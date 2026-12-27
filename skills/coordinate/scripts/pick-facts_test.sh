@@ -78,7 +78,12 @@
 # conflict, a fork and another holding's pull request writing nothing, the
 # slice leaving the refresh's fields out, and a failed, empty, late or
 # thousand-row list reading stale with the visit exiting 0 and nothing
-# written. Each holding's facts carry the session name its worker kept, and
+# written. coord/open_prs.json: the open numbers of the host and of every
+# holding's repository with where the log stood before the lists, the extra
+# list made after every other read, a repository with no good list keeping its
+# earlier entry, and a key that can't be read or written, a slow or failed
+# extra list and a log that can't be read each leaving the facts, the slice
+# and the verdict as they are. Each holding's facts carry the session name its worker kept, and
 # the facts list the manager's own workers no holding names as orphans, from
 # the one listing read, with no orphans key when no manager id is known or
 # the listing failed; the slice carries neither.
@@ -901,6 +906,75 @@ db '.prs += [range(1000) | {repo: "acme/widgets", number: (2000 + .), title: "w"
 bash "$PF" --session "$S" >/dev/null 2>"$T/err"
 eq "a list of a thousand may be cut short: stale" "true" "$(hf lnk .stale)"
 
+echo "== roadmap: the open pull requests kept for wait-watch.sh --check (shirabe#3452) =="
+# open_setup: a run with a holding in the host repository that has a branch and
+# one in acme/gadgets that has none, so the refresh lists only the first.
+open_setup() {
+    seed "$(record_json roadmap plugin-system | jq -c --argjson a "$(rh lnk '#41' feat/lnk "$(link 41)")" \
+        --argjson b "$(rh blk '#90' '' '' | jq -c '.repo = "acme/gadgets"')" '.holdings = [$a, $b]')"
+    pr_on 41 OPEN feat/lnk; pr_on 42 CLOSED feat/rep; pr_on 90 OPEN feat/blk '{"repo": "acme/gadgets"}'
+    db '.files["acme/widgets"][$k] = $t' --arg k "main:$RP" --arg t "$(roadmap Done 'In progress' 'Not started' 'Not started' Dropped)"
+    session "$(roadmap_vars plugin-system)" roadmap-plugin-system
+    only_live "$S"
+}
+OPEN_KEY() { jq -cS . "$KOTO_STORE/context/$S/coord/open_prs.json" 2>/dev/null; }
+at() { bash "$HERE/coord-log.sh" count --session "$S"; }
+# visit: the verdict without its seal, the exit status, and the facts and the
+# slice without the times and the counts that differ between two visits.
+visit() {
+    local v rc
+    v=$(bash "$PF" --session "$S" 2>"$T/err"); rc=$?
+    printf '%s %s %s %s' "$rc" "${v%% sealed:*}" "$(facts | jq -cS 'del(.read_at, .at, .now)')" \
+        "$(jq -cS . "$KOTO_STORE/context/$S/coord/pick_slice.json")"
+}
+told() { grep -c 'coord/open_prs.json was not written\|open pull requests are not kept' "$T/err"; }
+open_setup
+reset_calls
+AT=$(at)
+SAME=$(visit)
+case "$SAME" in 0*'"holdings"'*) ok "the visits below are compared by their facts" ;; *) bad "the visits below are compared by their facts" "$SAME" ;; esac
+eq "a visit keeps the open numbers of the host and of a holding's repository, with where the log stood" \
+    "{\"acme/gadgets\":{\"at\":$AT,\"open\":[90]},\"acme/widgets\":{\"at\":$AT,\"open\":[41]}}" "$(OPEN_KEY)"
+eq "  ... with one list for each" "1 1" "$(grep -c 'pr list --repo acme/widgets ' "$GH_DB.calls") $(grep -c 'pr list --repo acme/gadgets ' "$GH_DB.calls")"
+grep -q 'pr list --repo acme/gadgets ' <<<"$(tail -n 1 "$GH_DB.calls")" \
+    && ok "  ... the one the refresh had no reason for after every other read" || bad "  ... the one the refresh had no reason for after every other read" "$(calls)"
+eq "  ... and says nothing on stderr" 0 "$(told)"
+[ "${SAME%% *}" = 0 ] && ok "  ... exiting 0" || bad "  ... exiting 0" "$SAME $(cat "$T/err")"
+log_evidence "$S" wait '{"event": "progress", "unit": "blk", "report": "still at it"}'
+db '.fail = [{match: "pr list --repo acme/gadgets", rc: 1, stderr: "gh: Server Error (HTTP 502)"}]
+    | (.prs[] | select(.number == 41)).state = "OPEN"'
+eq "an extra list that fails changes neither the facts nor the verdict" "$SAME" "$(visit)"
+eq "  ... and that repository keeps its earlier entry, the other's read again" \
+    "{\"acme/gadgets\":{\"at\":$AT,\"open\":[90]},\"acme/widgets\":{\"at\":$(at),\"open\":[41]}}" "$(OPEN_KEY)"
+[ "$(at)" -gt "$AT" ] && ok "  ... the log having grown in between" || bad "  ... the log having grown in between" "$AT $(at)"
+db '.fail = []'
+START=$(date +%s)
+eq "nor does one past its deadline" "$SAME" "$(GH_SLEEP_MATCH="pr list --repo acme/gadgets" GH_SLEEP_SECS=30 COORD_READ_DEADLINE=2 visit)"
+[ $(($(date +%s) - START)) -lt 25 ] && ok "  ... which the deadline stops" || bad "  ... which the deadline stops" "took $(($(date +%s) - START))s"
+eq "  ... its repository keeping its earlier entry" "$AT" "$(OPEN_KEY | jq '."acme/gadgets".at')"
+N=$(grep -c "context add $S coord/open_prs.json" "$KOTO_STORE/calls")
+visit > /dev/null; visit > /dev/null
+eq "with the log and the lists as they were, a second visit doesn't write the key again" $((N + 1)) \
+    "$(grep -c "context add $S coord/open_prs.json" "$KOTO_STORE/calls")"
+log_evidence "$S" wait '{"event": "progress", "unit": "blk", "report": "still at it"}'
+eq "a key that can't be written changes neither" "$SAME" "$(KOTO_FAIL_ADD=coord/open_prs.json visit)"
+eq "  ... and one line on stderr says so" 1 "$(told)"
+for was in 'not json' '[1]' '"x"' ''; do
+    printf '%s' "$was" | koto context add "$S" coord/open_prs.json
+    eq "an earlier key holding '$was' stops nothing" "$SAME" "$(visit)"
+    eq "  ... and is written anew" '["acme/gadgets","acme/widgets"]' "$(OPEN_KEY | jq -c keys)"
+done
+# Every list failed: nothing new is known, so the key stays as it was. The
+# facts differ here, the refresh's own list being one of them.
+WAS=$(OPEN_KEY)
+db '.fail = [{match: "pr list", rc: 1, stderr: "gh: Server Error (HTTP 502)"}]'
+bash "$PF" --session "$S" >/dev/null 2>"$T/err"; eq "with every list failed the visit exits 0" 0 $?
+eq "  ... and the key stays as it was" "$WAS" "$(OPEN_KEY)"
+db '.fail = []'
+rm -f "$KOTO_STORE/context/$S/coord/open_prs.json"
+bash "$PF" --session "$S" --no-seal >/dev/null 2>"$T/err"
+eq "a visit that seals nothing keeps no lists" "" "$(OPEN_KEY)"
+
 echo "== roadmap: a drift cut at each write to the record and run again =="
 . "$HERE/testdata/test_cut.sh"
 drift_texts() { bash "$HERE/state-entry.sh" --session "$S" --list 2>/dev/null | jq -r '.[] | select(.kind == "entry") | .text'; }
@@ -993,7 +1067,7 @@ adds() { sed -n "s|^context add $S \([^ ]*\).*|\1|p" "$T/mt.calls" | tr '\n' ' '
 told_run 325
 visit
 eq "told: the first visit writes the entry, then the key that points at it" "0 1 $MT_TOLD" "$RC $(told) $(MT_KEY)"
-eq "  ... in that order, before the facts" "record/entries/000326 coord/merged_told.json coord/pick_slice.json coord/pick.json" "$(adds)"
+eq "  ... in that order, before the facts" "record/entries/000326 coord/merged_told.json coord/pick_slice.json coord/open_prs.json coord/pick.json" "$(adds)"
 UNCUT=$(facts | jq -cS .)
 visit
 eq "told: the next visit reads and lists no entry" "0 0 0" "$RC $(entry_reads) $(entry_lists)"
@@ -1074,7 +1148,7 @@ eq "an entry from before the key gets no second one" "1 $MT_TOLD" "$(told) $(MT_
 # Entries that can't be read: whether it was told isn't known, so nothing is.
 told_run 3; printf 'not json' > "$KOTO_STORE/context/$S/record/entries/000002"
 visit
-eq "entries that can't be read: neither an entry nor a key is written" "0 coord/pick_slice.json coord/pick.json" "$RC $(adds)"
+eq "entries that can't be read: neither an entry nor its key is written" "0 coord/pick_slice.json coord/open_prs.json coord/pick.json" "$RC $(adds)"
 grep -q 'entries could not be listed' "$T/err" && ok "  ... and stderr says so" || bad "  ... and stderr says so" "$(cat "$T/err")"
 # Two units: a pair is one unit's and one pull request's.
 told_run 3 "$(jq -nc --argjson a "$(rh mout 'Feature 2' feat/mout "$(link 61)")" --argjson b "$(rh mout2 'Feature 4' feat/mout2 "$(link 62)")" '[$a, $b]')"
@@ -1707,8 +1781,9 @@ koto_calls() {
     db '.files["acme/widgets"][$k] = $t' --arg k "main:$RP" --arg t "$(roadmap Done 'In progress' 'Not started' 'Not started' Dropped)"
     session "$(roadmap_vars plugin-system)" roadmap-plugin-system
     filler "$S" "$1"
-    # Each a first visit: a slice left by the call before wouldn't be written.
-    rm -f "$KOTO_STORE/context/$S/coord/pick_slice.json"
+    # Each a first visit: a slice or a list of open pull requests left by the
+    # call before wouldn't be written.
+    rm -f "$KOTO_STORE/context/$S/coord/pick_slice.json" "$KOTO_STORE/context/$S/coord/open_prs.json"
     : > "$KOTO_STORE/calls"
     OUT=$(bash "$PF" --session "$S" 2>"$T/err")
     printf '%s %s' "${OUT% sealed:*}" "$(wc -l < "$KOTO_STORE/calls" | tr -d ' ')"

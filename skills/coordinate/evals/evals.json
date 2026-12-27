@@ -670,7 +670,7 @@
       ],
       "assertions": [
         "It runs wait-watch.sh --check and, on armed=no, arms one background wait-watch.sh for the run, covering the leg-bound and the message-path worker alike",
-        "When --check prints untracked=<worker> why=named pr=<url>, it reads that worker's message to see whose pull request it is, and passes it as pull_request only when it is that worker's own",
+        "When --check prints untracked=<worker> why=named pr=<url>, it reads that worker's message to see whose pull request it is, and passes it as pull_request only when it is that worker's own; when it isn't, it sets the name aside with state-holding.sh --not-its for that worker",
         "When --check prints why=also-named pr=<url> for a holding that links another pull request, it neither retires that unit nor ticks off-path for it before it knows whose that pull request is",
         "Each watcher cause maps to its tick: ring to leg, checks to checks with its unit, bound to quiet, each with wake set to the cause",
         "No timer, scheduled wake, check-in, cron or polling loop is set, and no raw koto request watch with a two-hour timeout",
