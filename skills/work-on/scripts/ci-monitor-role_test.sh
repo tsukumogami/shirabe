@@ -35,6 +35,7 @@
 
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/unit-ended-fixture.sh" || exit 1
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 SKILL_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
@@ -233,6 +234,8 @@ Hand-back.
 ## done_blocked
 Blocked.
 FIXTURE
+    # The cut-out states name unit_ended: its shipped declarations.
+    unit_ended_fixture "$TEMPLATE" "$dir/fixture.md"
 }
 
 # land <dir> <session> <block> <evidence-json-or-empty> [ci] [merge] [is_root]
@@ -358,9 +361,10 @@ fi
 # ---------------------------------------------------------------------------
 # Case 4c — no edge out of ci_monitor is unconditional, and every one names
 # ci_passing: green CI is the only way to done or the cascade, and the two
-# evidence values apply only while it fails. Read from the shipped block.
+# evidence values apply only while it fails. The edge to unit_ended is left
+# out: no run takes it by itself. Read from the shipped block.
 # ---------------------------------------------------------------------------
-EDGES=$(printf '%s\n' "$CI_MONITOR" | awk '/^      - target:/ { n++ } END { print n + 0 }')
+EDGES=$(printf '%s\n' "$CI_MONITOR" | awk '/^      - target:/ && $3 != "unit_ended" { n++ } END { print n + 0 }')
 NAMED=$(printf '%s\n' "$CI_MONITOR" | grep -c '^          gates\.ci_passing\.exit_code:')
 if [[ "$EDGES" -gt 0 && "$EDGES" -eq "$NAMED" ]]; then
     pass "every ci_monitor edge names ci_passing ($EDGES of $EDGES)"

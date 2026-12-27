@@ -60,8 +60,11 @@
 #                      of <session>'s with no ground; koto prints an entry
 #                      it can't read with status unreadable, no decision
 #                      and exit 0)
-#   (`decisions settle-on-intent` prints a closing record numbered from the
-#   counter, in the session its --in names)
+#   (`decisions settle-on-intent` and `decisions moot` print a closing record
+#   numbered from the counter, in the session --in names, with koto's `counts`)
+#   counts             what `counts` is in that record instead of true:
+#                      "false", with koto's anomaly beside it, or "none" for
+#                      a record without the field
 #   readdress.json     the JSON `decisions readdress` prints; without it, a
 #                      pass-up numbered from the counter
 #   trust.json         the JSON `owner trust --list` prints (default: the
@@ -421,17 +424,25 @@ case "${1:-} ${2:-}" in
                 ;;
         esac
         ;;
-    "decisions settle-on-intent")
+    "decisions settle-on-intent" | "decisions moot")
         # `decisions settle-on-intent <raiser> <id> --in <x> ...`: the
-        # closing record, at the counter's next id.
+        # closing record, at the counter's next id. koto stores it and exits
+        # 0 whether or not it counts it.
         id=$(next_id)
+        kind=settled-on-intent
+        [ "$2" = moot ] && kind=moot
         in=""
         rest=("$@")
         for ((i = 0; i < ${#rest[@]}; i++)); do
             [ "${rest[$i]}" = --in ] && in="${rest[$((i + 1))]}"
         done
-        printf '{"v":1,"id":"%s","session":"%s","question":"sid-%s/%s","status":"in-effect","outcome":"settled-on-intent"}\n' \
-            "$id" "$in" "$3" "$4"
+        counts=',"counts":true'
+        case "$(cat "$D/counts" 2>/dev/null)" in
+            false) counts=',"counts":false,"anomaly":{"writer":"'"$in"'","kind":"'"$kind"'","reason":"writer_not_allowed"}' ;;
+            none) counts="" ;;
+        esac
+        printf '{"v":1,"id":"%s","session":"%s","question":"sid-%s/%s","status":"in-effect","outcome":"%s"%s}\n' \
+            "$id" "$in" "$3" "$4" "$kind" "$counts"
         ;;
     "decisions list")
         if [ -f "$D/list/$3" ]; then cat "$D/list/$3"; else

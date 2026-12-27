@@ -12,6 +12,10 @@ scripts/ablation/check-public-content_test.sh
 scripts/check-mktemp-guards_test.sh
 scripts/validate-template-mermaid_test.sh
 scripts/template-waits_engine_test.sh
+scripts/unit-ended-edges_test.sh
+scripts/end-unit-run_test.sh
+scripts/lib/unit-ended-fixture_test.sh
+scripts/lib/unit-ended-view_test.sh
 scripts/check-init-site-vars_test.sh
 scripts/check-no-fixture-design-leak_test.sh
 scripts/check-inline-evidence_test.sh

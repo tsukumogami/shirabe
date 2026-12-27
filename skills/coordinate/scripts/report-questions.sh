@@ -200,6 +200,7 @@ sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum | cut -d' ' -f1;
 "$KOTO" context get "$SESSION" worker_report > "$T/report" 2> "$T/koto.err" || { cat "$T/koto.err" >&2; verdict unreadable; }
 [ -s "$T/report" ] || verdict unreadable
 VIA=$("$KOTO" context get "$SESSION" report_source) || fail "cannot read how the report arrived (report_source)"
+case "$VIA" in *[![:space:]]*) ;; *) fail "cannot read how the report arrived (report_source): koto gave an empty answer" ;; esac
 # A leg report is the one line report-source.sh builds (its format is the
 # contract with that script). Its reason field is where a worker's question
 # goes, so that field alone is read: a reason ending in `?` is a question
@@ -338,12 +339,16 @@ fi
 # that already has an entry, or that koto listed twice, adds nothing. These
 # items don't count toward the caps. One whose stored content koto refuses as
 # incomplete is an item too, with no options, whose text says so and gives the
-# command that withdraws it; it doesn't stop the others. Limit: a worker
-# session named any other way is not matched, and its questions open nothing
-# until it reports them.
-koto_json() { # koto_json <file> <args...>: a failed koto read stops the run
+# command that withdraws it; it doesn't stop the others. An empty answer from
+# koto for the open questions, or a question's content or history, counts as a
+# failed read, which stops the run. Limit: a worker session named any other way
+# is not matched, and its questions open nothing until it reports them.
+koto_json() { # koto_json <file> <args...>: a failed koto read stops the run, an empty answer included
     local f=$1; shift
     "$KOTO" "$@" > "$f" 2> "$T/koto.err" || koto_failed "$1" "$2"
+    lib_answer_empty "$f" || return 0
+    printf 'koto gave an empty answer to: koto %s\n' "$*" > "$T/koto.err"
+    koto_failed "$1" "$2"
 }
 koto_failed() { lib_scrub < "$T/koto.err" >&2; echo >&2; fail "cannot read koto ($1 $2)"; }
 : > "$T/kitems"
@@ -408,6 +413,10 @@ read_koto_questions() {
                     options: [], source: "question \($q)", addressed: false, cite: null}' >> "$T/kitems" \
                     || fail "cannot build the item for $qid"
                 continue
+            fi
+            if lib_answer_empty "$T/content.json"; then
+                printf 'koto gave an empty answer for the content of %s\n' "$qid" > "$T/koto.err"
+                koto_failed decisions content
             fi
             jq -c --arg q "$qid" '{kind: "question", identity: $q,
                 text: ((.ask // .question // $q) | gsub("[\r\n]+"; " ") | gsub("@"; "&#64;")),

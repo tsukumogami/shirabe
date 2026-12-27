@@ -20,9 +20,13 @@
 #
 # Output, one key=value per line, in this order:
 #
-#   outcome=<merged|ready-awaiting-merge|paused-for-review|paused-awaiting-merges|waiting|error>
+#   outcome=<merged|ready-awaiting-merge|paused-for-review|paused-awaiting-merges|waiting|unit-ended|error>
 #                                          always; an unreadable or unknown
-#                                          outcome prints error
+#                                          outcome prints error. unit-ended is
+#                                          a run ended with its unit
+#                                          (scripts/end-unit-run.sh): nothing
+#                                          is left to do, and no exit= or
+#                                          resume= line follows
 #   step=<execute:...>                     on error only
 #   exit=<full-run|abandonment-forced|re-evaluation>
 #                                          the exit path the terminal maps to;
@@ -66,7 +70,7 @@ set -uo pipefail
 
 PROG=print-exit
 
-RE_OUTCOME='^(merged|ready-awaiting-merge|paused-for-review|paused-awaiting-merges|waiting|error)$'
+RE_OUTCOME='^(merged|ready-awaiting-merge|paused-for-review|paused-awaiting-merges|waiting|unit-ended|error)$'
 RE_QUESTION='^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$'
 RE_STEP='^execute:[a-z][a-z0-9_-]*$'
 RE_REPO_LIST='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(,[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)*$'

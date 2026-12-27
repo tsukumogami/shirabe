@@ -2,14 +2,14 @@
 name: scope
 version: "1.0"
 description: >
-  Tactical-chain orchestrator for /scope. Forty-four states across five phases:
+  Tactical-chain orchestrator for /scope. Forty-five states across five phases:
   setup (intake, the branch check, resume routing and its five ladder
   prompts, setup), discovery and the chain proposal, four hop states, the
   shared fold state, the check_exit marker a document gate's named exit
   passes through, and the hop selector a resume enters the chain through,
   decide_first and the waiting_record state behind it, six exit states,
   three publish states, three cleanup states, the two intent shortcuts and
-  the record state behind one of them, and nine terminals, each declaring
+  the record state behind one of them, and ten terminals, each declaring
   its result. Each hop delivers its own directive on
   entry and carries a command gate that decides completion from the artifact
   tree through skills/scope/scripts/hop-complete.sh; the full-run exit re-runs
@@ -21,7 +21,9 @@ description: >
   transition with a when clause keyed on an agent evidence field: koto fires a
   state's unconditional transition on entry unless the state has a conditional
   one, so a state with an accepts block and no guarded transition is advanced
-  through silently and never delivers its directive. Second, every gate is
+  through silently and never delivers its directive. The condition on
+  UNIT_ENDED that every edge carries is no such guard, since every ordinary run
+  meets it. Second, every gate is
   co-routed with an evidence field in the same when clause: a guard referencing
   gate output alone resolves without the agent, which delivers no directive
   either, and a gate no when clause references is evaluated, reported and
@@ -35,14 +37,16 @@ description: >
   `hop_select` route on non-overridable gates alone, because where a run
   resumes is read from the tree, never asserted. `branch_check` advances on
   its gate alone on the passing path and asks for evidence only when the gate
-  fails. `check_exit` has one unconditional transition on purpose: it is a
-  marker the run passes through on the way to `exit_abandonment`.
+  fails. `check_exit` has one transition that waits on nothing on purpose: it
+  is a marker the run passes through on the way to `exit_abandonment`. Its
+  condition, UNIT_ENDED unset, always holds.
 
   Every terminal declares a `result:` map, and every edge into one assigns
   `outcome` (and `step` on the error edges) as a literal through
-  `context_assignments`. A value that comes from the repository -- the PLAN's
-  path and mode, the next command, the owned PR -- is written to context by a
-  record script run as a default action and read by the map as
+  `context_assignments`, but for `unit_ended`, whose result is fixed. A value
+  that comes from the repository -- the PLAN's path and mode, the next command,
+  the owned PR -- is written to context by a record script run as a default
+  action and read by the map as
   `${context.<key>}`, because an assignment cannot read context and a command
   gate carries nothing but an exit code. skills/scope/scripts/print-scope-exit.sh
   renders the printed exit block from that result.
@@ -176,6 +180,14 @@ variables:
       basename) run in `intake`. Not rebindable.
     pattern: '^(([A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*:)?docs/roadmaps/(([^/.][^/]*|\.[^/.][^/]*|\.\.[^/]+)/)*ROADMAP-[^/]*\.md)?$'
     default: ""
+  UNIT_ENDED:
+    description: >-
+      Never set. The edge every state has to `unit_ended` asks for it, and every
+      other conditional edge asks for its absence, so no run takes that edge by
+      itself. Only a directed transition does (scripts/end-unit-run.sh). The
+      pattern refuses any value but the empty one.
+    pattern: '^$'
+    default: ""
 
 states:
   intake:
@@ -222,6 +234,8 @@ states:
       - target: branch_check
         when:
           gates.intake_ok.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
       # The refusal. Only literals and a variable are assigned here: an
       # assignment cannot read context, so `reason` and `recorded`, which the
       # script wrote, are read by done_refused's result map instead.
@@ -229,6 +243,8 @@ states:
         when:
           gates.intake_ok.matches: false
           gates.intake_refused.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: refused
           step: "scope:refused"
@@ -239,11 +255,17 @@ states:
         when:
           gates.intake_ok.matches: false
           gates.intake_refused.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "scope:intake"
           requested: "{{INTENT_FLAG}}"
           failure_reason: "intake: a check could not read what it needs, or no verdict was recorded"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   branch_check:
     # phase: 0
@@ -291,14 +313,24 @@ states:
       - target: resume_route
         when:
           gates.on_named_non_default_branch.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: resume_route
         when:
           gates.on_named_non_default_branch.exit_code: 1
           branch_status: override
+          vars.UNIT_ENDED:
+            is_set: false
       - target: bail
         when:
           gates.on_named_non_default_branch.exit_code: 1
           branch_status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   resume_route:
     # phase: 0
@@ -338,69 +370,99 @@ states:
       - target: setup
         when:
           gates.ladder.exit_code: 10
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           resume_hop: ""
       - target: setup
         when:
           gates.ladder.exit_code: 11
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           resume_hop: ""
       - target: setup
         when:
           gates.ladder.exit_code: 12
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           resume_hop: ""
       - target: setup
         when:
           gates.ladder.exit_code: 49
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           resume_hop: ""
       # 20-22: a fresh state file, resumed at its pointer.
       - target: discovery
         when:
           gates.ladder.exit_code: 20
+          vars.UNIT_ENDED:
+            is_set: false
       - target: hop_select
         when:
           gates.ladder.exit_code: 21
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           resume_hop: ""
       - target: finalize
         when:
           gates.ladder.exit_code: 22
+          vars.UNIT_ENDED:
+            is_set: false
       - target: resume_stale
         when:
           gates.ladder.exit_code: 24
+          vars.UNIT_ENDED:
+            is_set: false
       - target: resume_malformed
         when:
           gates.ladder.exit_code: 25
+          vars.UNIT_ENDED:
+            is_set: false
       - target: resume_exit_set
         when:
           gates.ladder.exit_code: 26
+          vars.UNIT_ENDED:
+            is_set: false
       # 27-29: an exit recorded with a failed publish; the retry.
       - target: publish_full_run
         when:
           gates.ladder.exit_code: 27
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           exit: full-run
       - target: publish_re_evaluation
         when:
           gates.ladder.exit_code: 28
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           exit: re-evaluation
       - target: publish_abandonment
         when:
           gates.ladder.exit_code: 29
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           exit: abandonment-forced
       # 40-44: the PLAN's own lifecycle, and the two intent shortcuts.
       - target: republish
         when:
           gates.ladder.exit_code: 40
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           exit: full-run
       - target: done_refused
         when:
           gates.ladder.exit_code: 41
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: refused
           reason: plan-active
@@ -410,6 +472,8 @@ states:
       - target: done_refused
         when:
           gates.ladder.exit_code: 42
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: refused
           reason: plan-done
@@ -420,69 +484,97 @@ states:
       - target: resume_draft
         when:
           gates.ladder.exit_code: 43
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           resume_hop: plan
       - target: executed_report
         when:
           gates.ladder.exit_code: 44
+          vars.UNIT_ENDED:
+            is_set: false
       # 45-50: the settled boundaries and the drafts below the PLAN.
       - target: resume_boundary
         when:
           gates.ladder.exit_code: 45
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           resume_hop: design
           boundary: design
       - target: resume_draft
         when:
           gates.ladder.exit_code: 46
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           resume_hop: design
       - target: resume_boundary
         when:
           gates.ladder.exit_code: 47
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           resume_hop: prd
           boundary: prd
       - target: resume_draft
         when:
           gates.ladder.exit_code: 48
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           resume_hop: prd
       - target: resume_draft
         when:
           gates.ladder.exit_code: 50
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           resume_hop: brief
       # 60-63: a child partial. setup runs, then hop_select enters its hop.
       - target: setup
         when:
           gates.ladder.exit_code: 60
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           resume_hop: plan
       - target: setup
         when:
           gates.ladder.exit_code: 61
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           resume_hop: design
       - target: setup
         when:
           gates.ladder.exit_code: 62
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           resume_hop: prd
       - target: setup
         when:
           gates.ladder.exit_code: 63
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           resume_hop: brief
       # 2: the probe could not tell.
       - target: done_error
         when:
           gates.ladder.exit_code: 2
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "scope:resume-probe"
           requested: "{{INTENT_FLAG}}"
           failure_reason: "resume_route: the resume probe could not read what it needs (exit 2)"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   resume_stale:
     # phase: 0
@@ -509,24 +601,38 @@ states:
         when:
           stale_choice: resume
           gates.pointer.exit_code: 20
+          vars.UNIT_ENDED:
+            is_set: false
       - target: hop_select
         when:
           stale_choice: resume
           gates.pointer.exit_code: 21
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           resume_hop: ""
       - target: finalize
         when:
           stale_choice: resume
           gates.pointer.exit_code: 22
+          vars.UNIT_ENDED:
+            is_set: false
       - target: exit_abandonment
         when:
           stale_choice: force_materialize
+          vars.UNIT_ENDED:
+            is_set: false
       - target: setup
         when:
           stale_choice: discard
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           resume_hop: ""
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   resume_malformed:
     # phase: 0
@@ -546,14 +652,22 @@ states:
       - target: setup
         when:
           malformed_choice: discard
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           resume_hop: ""
       - target: done_cancelled
         when:
           malformed_choice: stop
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: cancelled
           via: resume_malformed
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   resume_exit_set:
     # phase: 0
@@ -574,17 +688,27 @@ states:
       - target: finalize
         when:
           exit_set_choice: revise
+          vars.UNIT_ENDED:
+            is_set: false
       - target: setup
         when:
           exit_set_choice: start_fresh
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           resume_hop: ""
       - target: done_cancelled
         when:
           exit_set_choice: bail
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: cancelled
           via: resume_exit_set
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   resume_draft:
     # phase: 0
@@ -605,17 +729,27 @@ states:
       - target: setup
         when:
           draft_choice: continue
+          vars.UNIT_ENDED:
+            is_set: false
       - target: setup
         when:
           draft_choice: discard
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           resume_hop: ""
       - target: done_cancelled
         when:
           draft_choice: bail
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: cancelled
           via: resume_draft
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   resume_boundary:
     # phase: 0
@@ -636,15 +770,25 @@ states:
       - target: exit_re_evaluation
         when:
           boundary_choice: re_evaluate
+          vars.UNIT_ENDED:
+            is_set: false
       - target: setup
         when:
           boundary_choice: revise
+          vars.UNIT_ENDED:
+            is_set: false
       - target: done_cancelled
         when:
           boundary_choice: bail
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: cancelled
           via: resume_boundary
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   setup:
     # phase: 0
@@ -681,18 +825,30 @@ states:
           setup_result: ready
           gates.resume_hop_set.matches: true
           gates.held_take_refused.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
       - target: discovery
         when:
           setup_result: ready
           gates.resume_hop_set.matches: false
           gates.held_take_refused.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
       - target: bail
         when:
           setup_result: ready
           gates.held_take_refused.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
       - target: bail
         when:
           setup_result: blocked
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   hop_select:
     # phase: 2
@@ -730,21 +886,29 @@ states:
       - target: hop_brief
         when:
           gates.sel_brief.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
       - target: hop_prd
         when:
           gates.sel_brief.matches: false
           gates.sel_prd.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
       - target: hop_design
         when:
           gates.sel_brief.matches: false
           gates.sel_prd.matches: false
           gates.sel_design.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
       - target: hop_plan
         when:
           gates.sel_brief.matches: false
           gates.sel_prd.matches: false
           gates.sel_design.matches: false
           gates.sel_plan.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
       - target: hop_brief
         when:
           gates.sel_brief.matches: false
@@ -752,6 +916,8 @@ states:
           gates.sel_design.matches: false
           gates.sel_plan.matches: false
           gates.first_open.exit_code: 11
+          vars.UNIT_ENDED:
+            is_set: false
       - target: hop_prd
         when:
           gates.sel_brief.matches: false
@@ -759,6 +925,8 @@ states:
           gates.sel_design.matches: false
           gates.sel_plan.matches: false
           gates.first_open.exit_code: 12
+          vars.UNIT_ENDED:
+            is_set: false
       - target: hop_design
         when:
           gates.sel_brief.matches: false
@@ -766,6 +934,8 @@ states:
           gates.sel_design.matches: false
           gates.sel_plan.matches: false
           gates.first_open.exit_code: 13
+          vars.UNIT_ENDED:
+            is_set: false
       - target: hop_plan
         when:
           gates.sel_brief.matches: false
@@ -773,6 +943,8 @@ states:
           gates.sel_design.matches: false
           gates.sel_plan.matches: false
           gates.first_open.exit_code: 14
+          vars.UNIT_ENDED:
+            is_set: false
       - target: finalize
         when:
           gates.sel_brief.matches: false
@@ -780,6 +952,12 @@ states:
           gates.sel_design.matches: false
           gates.sel_plan.matches: false
           gates.first_open.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   discovery:
     # phase: 1
@@ -795,9 +973,17 @@ states:
       - target: chain_proposal
         when:
           discovery_result: proposed
+          vars.UNIT_ENDED:
+            is_set: false
       - target: bail
         when:
           discovery_result: blocked
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   chain_proposal:
     # phase: 1
@@ -816,12 +1002,22 @@ states:
       - target: hop_brief
         when:
           author_decision: proceed
+          vars.UNIT_ENDED:
+            is_set: false
       - target: discovery
         when:
           author_decision: adjust
+          vars.UNIT_ENDED:
+            is_set: false
       - target: bail
         when:
           author_decision: bail
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   hop_brief:
     # phase: 2
@@ -878,6 +1074,8 @@ states:
         when:
           outcome: check_unsatisfiable
           gates.brief_document.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           check_exit_reason: "${evidence.check_exit_reason}"
       - target: hop_prd
@@ -885,20 +1083,32 @@ states:
           outcome: landed
           gates.brief_complete.exit_code: 0
           gates.brief_document.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: hop_prd
         when:
           outcome: skipped
+          vars.UNIT_ENDED:
+            is_set: false
       - target: exit_re_evaluation
         when:
           outcome: rejected
+          vars.UNIT_ENDED:
+            is_set: false
       # A bail goes to decide_first first: the run settles what it can, or
       # raises the question and waits on it, and reaches bail from there only
       # on a decision to stop.
       - target: decide_first
         when:
           outcome: bail
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           decide_origin: hop_brief
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   hop_prd:
     # phase: 2
@@ -937,6 +1147,8 @@ states:
         when:
           outcome: check_unsatisfiable
           gates.prd_document.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           check_exit_reason: "${evidence.check_exit_reason}"
       - target: fold
@@ -944,20 +1156,32 @@ states:
           outcome: landed
           gates.prd_complete.exit_code: 0
           gates.prd_document.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: hop_design
         when:
           outcome: skipped
+          vars.UNIT_ENDED:
+            is_set: false
       - target: exit_re_evaluation
         when:
           outcome: rejected
+          vars.UNIT_ENDED:
+            is_set: false
       # A bail goes to decide_first first: the run settles what it can, or
       # raises the question and waits on it, and reaches bail from there only
       # on a decision to stop.
       - target: decide_first
         when:
           outcome: bail
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           decide_origin: hop_prd
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   hop_design:
     # phase: 2
@@ -1001,6 +1225,8 @@ states:
         when:
           outcome: check_unsatisfiable
           gates.design_document.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           check_exit_reason: "${evidence.check_exit_reason}"
       - target: fold
@@ -1008,20 +1234,32 @@ states:
           outcome: landed
           gates.design_complete.exit_code: 0
           gates.design_document.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: hop_plan
         when:
           outcome: skipped
+          vars.UNIT_ENDED:
+            is_set: false
       - target: exit_re_evaluation
         when:
           outcome: rejected
+          vars.UNIT_ENDED:
+            is_set: false
       # A bail goes to decide_first first: the run settles what it can, or
       # raises the question and waits on it, and reaches bail from there only
       # on a decision to stop.
       - target: decide_first
         when:
           outcome: bail
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           decide_origin: hop_design
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   hop_plan:
     # phase: 2
@@ -1093,6 +1331,8 @@ states:
         when:
           outcome: check_unsatisfiable
           gates.plan_document.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           check_exit_reason: "${evidence.check_exit_reason}"
       - target: fold
@@ -1102,6 +1342,8 @@ states:
           gates.plan_document.exit_code: 0
           gates.plan_mode_consistent.exit_code: 0
           gates.plan_filing.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: fold
         when:
           outcome: landed
@@ -1110,6 +1352,8 @@ states:
           gates.plan_mode_consistent.exit_code: 0
           gates.plan_filing.exit_code: 3
           gates.filing_approval.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
       - target: bail
         when:
           outcome: landed
@@ -1117,6 +1361,8 @@ states:
           gates.plan_mode_consistent.exit_code: 0
           gates.plan_filing.exit_code: 3
           gates.filing_approval.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "hop_plan: the PLAN files GitHub issues but no filing approval was recorded under plan_filing_approval"
       - target: bail
@@ -1125,6 +1371,8 @@ states:
           gates.plan_complete.exit_code: 0
           gates.plan_mode_consistent.exit_code: 0
           gates.plan_filing.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "hop_plan: the PLAN files GitHub issues under --auto, but CLAUDE.md declares no filing tracking level (plan_filing exit 1)"
       - target: bail
@@ -1132,19 +1380,29 @@ states:
           outcome: landed
           gates.plan_complete.exit_code: 0
           gates.plan_mode_consistent.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "hop_plan: the PLAN's execution_mode or split_mode_source differs from what the forwarded intent and coordination flag resolve to (plan_mode_consistent exit 1)"
       - target: finalize
         when:
           outcome: skipped
+          vars.UNIT_ENDED:
+            is_set: false
       # A bail goes to decide_first first: the run settles what it can, or
       # raises the question and waits on it, and reaches bail from there only
       # on a decision to stop.
       - target: decide_first
         when:
           outcome: bail
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           decide_origin: hop_plan
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   fold:
     # phase: 2
@@ -1192,12 +1450,16 @@ states:
       - target: bail
         when:
           verdict: bail
+          vars.UNIT_ENDED:
+            is_set: false
       # The named exit, as in hop_brief: unlike bail, it is open only while
       # fold_documents fails on a rule, and it keeps the run's documents.
       - target: check_exit
         when:
           verdict: check_unsatisfiable
           gates.fold_documents.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           check_exit_reason: "${evidence.check_exit_reason}"
       # Nothing remains: the plan hop is satisfied, so the chain is at its end.
@@ -1206,11 +1468,15 @@ states:
           verdict: keep
           gates.fold_documents.exit_code: 0
           gates.plan_present.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: finalize
         when:
           verdict: absorb
           gates.fold_documents.exit_code: 0
           gates.plan_present.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       # The design hop is satisfied and the plan hop is not: the plan is next.
       - target: hop_plan
         when:
@@ -1218,12 +1484,16 @@ states:
           gates.fold_documents.exit_code: 0
           gates.plan_present.exit_code: 1
           gates.design_present.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: hop_plan
         when:
           verdict: absorb
           gates.fold_documents.exit_code: 0
           gates.plan_present.exit_code: 1
           gates.design_present.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       # Neither is satisfied: the design is next.
       - target: hop_design
         when:
@@ -1231,12 +1501,16 @@ states:
           gates.fold_documents.exit_code: 0
           gates.plan_present.exit_code: 1
           gates.design_present.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
       - target: hop_design
         when:
           verdict: absorb
           gates.fold_documents.exit_code: 0
           gates.plan_present.exit_code: 1
           gates.design_present.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
       # Cannot-tell arms. A gate returning 2 routes exactly where that gate
       # returning 1 routes, which is the only reading that satisfies both halves
       # of the rule: a hop the predicate could not decide is never treated as
@@ -1254,6 +1528,8 @@ states:
           gates.fold_documents.exit_code: 0
           gates.plan_present.exit_code: 1
           gates.design_present.exit_code: 2
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "fold: the design hop could not be decided (design_present exit 2). Routed as not-yet-run; no hop was found incomplete."
       - target: hop_design
@@ -1262,6 +1538,8 @@ states:
           gates.fold_documents.exit_code: 0
           gates.plan_present.exit_code: 1
           gates.design_present.exit_code: 2
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "fold: the design hop could not be decided (design_present exit 2). Routed as not-yet-run; no hop was found incomplete."
       - target: hop_plan
@@ -1270,6 +1548,8 @@ states:
           gates.fold_documents.exit_code: 0
           gates.plan_present.exit_code: 2
           gates.design_present.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "fold: the plan hop could not be decided (plan_present exit 2). Routed as not-yet-run; no hop was found incomplete."
       - target: hop_plan
@@ -1278,6 +1558,8 @@ states:
           gates.fold_documents.exit_code: 0
           gates.plan_present.exit_code: 2
           gates.design_present.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "fold: the plan hop could not be decided (plan_present exit 2). Routed as not-yet-run; no hop was found incomplete."
       - target: hop_design
@@ -1286,6 +1568,8 @@ states:
           gates.fold_documents.exit_code: 0
           gates.plan_present.exit_code: 2
           gates.design_present.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "fold: the plan hop could not be decided (plan_present exit 2). Routed as not-yet-run; no hop was found incomplete."
       - target: hop_design
@@ -1294,6 +1578,8 @@ states:
           gates.fold_documents.exit_code: 0
           gates.plan_present.exit_code: 2
           gates.design_present.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "fold: the plan hop could not be decided (plan_present exit 2). Routed as not-yet-run; no hop was found incomplete."
       - target: hop_design
@@ -1302,6 +1588,8 @@ states:
           gates.fold_documents.exit_code: 0
           gates.plan_present.exit_code: 2
           gates.design_present.exit_code: 2
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "fold: neither the design nor the plan hop could be decided (both gates exit 2). Routed as not-yet-run; no hop was found incomplete."
       - target: hop_design
@@ -1310,17 +1598,30 @@ states:
           gates.fold_documents.exit_code: 0
           gates.plan_present.exit_code: 2
           gates.design_present.exit_code: 2
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "fold: neither the design nor the plan hop could be decided (both gates exit 2). Routed as not-yet-run; no hop was found incomplete."
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   check_exit:
     # phase: 2
-    # The marker state of a document gate's named exit. Its one transition is
-    # unconditional, so koto passes through it on entry: the state_entered
+    # The marker state of a document gate's named exit. Its one way on asks
+    # only that UNIT_ENDED is unset, so koto passes through it on entry: the state_entered
     # record it leaves is what tells a check exit apart from a bail, and the
     # run ends at the abandonment exit with its committed documents kept.
     transitions:
       - target: exit_abandonment
+        when:
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   finalize:
     # phase: 3
@@ -1337,12 +1638,22 @@ states:
       - target: exit_full_run
         when:
           exit: full-run
+          vars.UNIT_ENDED:
+            is_set: false
       - target: exit_re_evaluation
         when:
           exit: re-evaluation
+          vars.UNIT_ENDED:
+            is_set: false
       - target: exit_abandonment
         when:
           exit: abandonment-forced
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   exit_full_run:
     # phase: 3
@@ -1389,6 +1700,8 @@ states:
           evidence.exit_artifacts: present
           gates.chain_complete.exit_code: 0
           gates.intent_declared.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           exit: full-run
       - target: cleanup_full_run
@@ -1396,12 +1709,16 @@ states:
           evidence.exit_artifacts: present
           gates.chain_complete.exit_code: 0
           gates.intent_declared.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           exit: full-run
       - target: full_run_blocked
         when:
           evidence.exit_artifacts: present
           gates.chain_complete.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
       # Exit 2 is cannot-tell, and it goes where the refusal goes. It must not
       # route as complete, and it must not stall here: a broken or absent
       # validator is exactly the situation where an author most needs the
@@ -1413,8 +1730,14 @@ states:
         when:
           evidence.exit_artifacts: present
           gates.chain_complete.exit_code: 2
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "exit_full_run: chain completion could not be decided (chain_complete exit 2). No hop was found incomplete; the predicate reached no verdict."
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   full_run_blocked:
     # phase: 3
@@ -1443,6 +1766,8 @@ states:
           next_move: recheck
           gates.chain_complete.exit_code: 0
           gates.intent_declared.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           exit: full-run
       - target: cleanup_full_run
@@ -1450,12 +1775,16 @@ states:
           next_move: recheck
           gates.chain_complete.exit_code: 0
           gates.intent_declared.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           exit: full-run
       - target: full_run_blocked
         when:
           next_move: recheck
           gates.chain_complete.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
       # A recheck that cannot be decided goes where the refused recheck goes,
       # rather than leaving the recheck with no arm at all. Same rule as at
       # exit_full_run, same reason: the state offering `abandon` is the one an
@@ -1464,6 +1793,8 @@ states:
         when:
           next_move: recheck
           gates.chain_complete.exit_code: 2
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           failure_reason: "full_run_blocked: recheck could not be decided (chain_complete exit 2). No hop was found incomplete; the predicate reached no verdict."
       # The escape. An agent that cannot satisfy the chain-wide gate is not
@@ -1473,8 +1804,14 @@ states:
       - target: decide_first
         when:
           next_move: abandon
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           decide_origin: full_run_blocked
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   exit_re_evaluation:
     # phase: 3
@@ -1512,6 +1849,8 @@ states:
           retry_or_abandon: retry
           gates.decision_record_present.exit_code: 0
           gates.intent_declared.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           exit: re-evaluation
           boundary: "${evidence.boundary}"
@@ -1520,6 +1859,8 @@ states:
           retry_or_abandon: retry
           gates.decision_record_present.exit_code: 0
           gates.intent_declared.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           exit: re-evaluation
           boundary: "${evidence.boundary}"
@@ -1527,9 +1868,17 @@ states:
         when:
           retry_or_abandon: retry
           gates.decision_record_present.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
       - target: exit_abandonment
         when:
           retry_or_abandon: abandon
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   exit_abandonment:
     # phase: 3
@@ -1571,6 +1920,8 @@ states:
           retry_or_cancel: retry
           gates.forced_artifact_present.matches: true
           gates.intent_declared.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           exit: abandonment-forced
       - target: cleanup_abandonment
@@ -1578,19 +1929,29 @@ states:
           retry_or_cancel: retry
           gates.forced_artifact_present.matches: true
           gates.intent_declared.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           exit: abandonment-forced
       - target: exit_abandonment
         when:
           retry_or_cancel: retry
           gates.forced_artifact_present.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
       # The escape, for the same reason exit_re_evaluation has one.
       - target: done_cancelled
         when:
           retry_or_cancel: cancel
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: cancelled
           via: exit_abandonment
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   bail:
     # phase: 3
@@ -1633,10 +1994,14 @@ states:
         when:
           bail_ack: force_materialize
           gates.child_intermediate_present.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: exit_abandonment
         when:
           bail_ack: force_materialize
           gates.child_intermediate_present.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
       # has-work can exit for a reason that is neither "work" nor "no work" --
       # a session whose state it cannot tell, say -- which the gate maps to
       # exit 2. Without this arm that status matches nothing, and the run
@@ -1648,12 +2013,20 @@ states:
         when:
           bail_ack: force_materialize
           gates.child_intermediate_present.exit_code: 2
+          vars.UNIT_ENDED:
+            is_set: false
       - target: done_cancelled
         when:
           bail_ack: cancel
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: cancelled
           via: bail
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   # The covered exits: a hop's bail and full_run_blocked's abandon arrive here
   # first. As in /work-on and /execute, the action names the arrival in
@@ -1708,6 +2081,8 @@ states:
         when:
           decide_outcome: raised
           gates.attempt_recorded.exit_code: 3
+          vars.UNIT_ENDED:
+            is_set: false
       - target: hop_brief
         when:
           decide_outcome: decided
@@ -1715,6 +2090,8 @@ states:
           gates.attempt_recorded.exit_code: 0
           gates.decide_from.exit_code: 30
           gates.decide_laps.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: hop_prd
         when:
           decide_outcome: decided
@@ -1722,6 +2099,8 @@ states:
           gates.attempt_recorded.exit_code: 0
           gates.decide_from.exit_code: 31
           gates.decide_laps.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: hop_design
         when:
           decide_outcome: decided
@@ -1729,6 +2108,8 @@ states:
           gates.attempt_recorded.exit_code: 0
           gates.decide_from.exit_code: 32
           gates.decide_laps.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: hop_plan
         when:
           decide_outcome: decided
@@ -1736,6 +2117,8 @@ states:
           gates.attempt_recorded.exit_code: 0
           gates.decide_from.exit_code: 33
           gates.decide_laps.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: full_run_blocked
         when:
           decide_outcome: decided
@@ -1743,36 +2126,52 @@ states:
           gates.attempt_recorded.exit_code: 0
           gates.decide_from.exit_code: 34
           gates.decide_laps.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: bail
         when:
           decide_outcome: decided
           decided_next: stop
           gates.attempt_recorded.exit_code: 0
           gates.decide_from.exit_code: 30
+          vars.UNIT_ENDED:
+            is_set: false
       - target: bail
         when:
           decide_outcome: decided
           decided_next: stop
           gates.attempt_recorded.exit_code: 0
           gates.decide_from.exit_code: 31
+          vars.UNIT_ENDED:
+            is_set: false
       - target: bail
         when:
           decide_outcome: decided
           decided_next: stop
           gates.attempt_recorded.exit_code: 0
           gates.decide_from.exit_code: 32
+          vars.UNIT_ENDED:
+            is_set: false
       - target: bail
         when:
           decide_outcome: decided
           decided_next: stop
           gates.attempt_recorded.exit_code: 0
           gates.decide_from.exit_code: 33
+          vars.UNIT_ENDED:
+            is_set: false
       - target: exit_abandonment
         when:
           decide_outcome: decided
           decided_next: stop
           gates.attempt_recorded.exit_code: 0
           gates.decide_from.exit_code: 34
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   # Records the run's own open question in decide_question (the default
   # action, as /work-on's waiting_record does; no gate writes context) and
@@ -1799,6 +2198,8 @@ states:
       - target: done_waiting
         when:
           gates.question_recorded.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: waiting
           failure_reason: "scope: waiting on an open question"
@@ -1809,6 +2210,12 @@ states:
       - target: decide_first
         when:
           gates.question_recorded.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   publish_full_run:
     # phase: 3
@@ -1849,11 +2256,15 @@ states:
         when:
           publish_result: attempted
           gates.published.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: done_error
         when:
           publish_result: attempted
           gates.published.exit_code: 1
           gates.publish_push.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "scope:push"
@@ -1864,6 +2275,8 @@ states:
           publish_result: attempted
           gates.published.exit_code: 1
           gates.publish_push.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "scope:pr-create"
@@ -1874,6 +2287,8 @@ states:
           publish_result: attempted
           gates.published.exit_code: 2
           gates.publish_push.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "scope:push"
@@ -1884,11 +2299,17 @@ states:
           publish_result: attempted
           gates.published.exit_code: 2
           gates.publish_push.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "scope:pr-create"
           failure_reason: "publish_full_run: the publish did not verify (scope:pr-create)"
           exit: full-run
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   publish_re_evaluation:
     # phase: 3
@@ -1916,11 +2337,15 @@ states:
         when:
           publish_result: attempted
           gates.published.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: done_error
         when:
           publish_result: attempted
           gates.published.exit_code: 1
           gates.publish_push.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "scope:push"
@@ -1931,6 +2356,8 @@ states:
           publish_result: attempted
           gates.published.exit_code: 1
           gates.publish_push.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "scope:pr-create"
@@ -1941,6 +2368,8 @@ states:
           publish_result: attempted
           gates.published.exit_code: 2
           gates.publish_push.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "scope:push"
@@ -1951,11 +2380,17 @@ states:
           publish_result: attempted
           gates.published.exit_code: 2
           gates.publish_push.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "scope:pr-create"
           failure_reason: "publish_re_evaluation: the publish did not verify (scope:pr-create)"
           exit: re-evaluation
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   publish_abandonment:
     # phase: 3
@@ -1983,11 +2418,15 @@ states:
         when:
           publish_result: attempted
           gates.published.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: done_error
         when:
           publish_result: attempted
           gates.published.exit_code: 1
           gates.publish_push.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "scope:push"
@@ -1998,6 +2437,8 @@ states:
           publish_result: attempted
           gates.published.exit_code: 1
           gates.publish_push.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "scope:pr-create"
@@ -2008,6 +2449,8 @@ states:
           publish_result: attempted
           gates.published.exit_code: 2
           gates.publish_push.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "scope:push"
@@ -2018,11 +2461,17 @@ states:
           publish_result: attempted
           gates.published.exit_code: 2
           gates.publish_push.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "scope:pr-create"
           failure_reason: "publish_abandonment: the publish did not verify (scope:pr-create)"
           exit: abandonment-forced
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   republish:
     # phase: 3
@@ -2057,11 +2506,15 @@ states:
         when:
           publish_result: attempted
           gates.published.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
       - target: done_error
         when:
           publish_result: attempted
           gates.published.exit_code: 1
           gates.publish_push.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "scope:push"
@@ -2071,6 +2524,8 @@ states:
           publish_result: attempted
           gates.published.exit_code: 1
           gates.publish_push.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "scope:pr-create"
@@ -2080,6 +2535,8 @@ states:
           publish_result: attempted
           gates.published.exit_code: 2
           gates.publish_push.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "scope:push"
@@ -2089,10 +2546,16 @@ states:
           publish_result: attempted
           gates.published.exit_code: 2
           gates.publish_push.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "scope:pr-create"
           failure_reason: "republish: the republish did not verify (scope:pr-create)"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   republish_record:
     # phase: 4
@@ -2121,6 +2584,8 @@ states:
         when:
           gates.exit_recorded.matches: true
           gates.mode_multi.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: handed-off-multi-pr
           exit: full-run
@@ -2128,17 +2593,25 @@ states:
         when:
           gates.exit_recorded.matches: true
           gates.mode_multi.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: scoped
           exit: full-run
       - target: done_error
         when:
           gates.exit_recorded.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "scope:pr-create"
           failure_reason: "republish_record: the owned PR could not be recorded (scope:pr-create)"
           exit: full-run
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   executed_report:
     # phase: 4
@@ -2175,12 +2648,16 @@ states:
         when:
           gates.executed_one.matches: true
           gates.executed_live.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: executed
       - target: done_error
         when:
           gates.executed_one.matches: true
           gates.executed_live.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "scope:pr-create"
@@ -2188,10 +2665,16 @@ states:
       - target: done_error
         when:
           gates.executed_one.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "scope:pr-create"
           failure_reason: "executed_report: no single owned merged or open PR was found (scope:pr-create)"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   cleanup_full_run:
     # phase: 4
@@ -2231,6 +2714,8 @@ states:
           cleanup_result: done
           gates.exit_recorded.matches: true
           gates.mode_multi.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: handed-off-multi-pr
       - target: done_full_run
@@ -2238,16 +2723,24 @@ states:
           cleanup_result: done
           gates.exit_recorded.matches: true
           gates.mode_multi.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: scoped
       - target: done_error
         when:
           cleanup_result: done
           gates.exit_recorded.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "scope:pr-create"
           failure_reason: "cleanup_full_run: the owned PR could not be recorded (scope:pr-create)"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   cleanup_re_evaluation:
     # phase: 4
@@ -2273,16 +2766,24 @@ states:
         when:
           cleanup_result: done
           gates.exit_recorded.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: re-evaluation
       - target: done_error
         when:
           cleanup_result: done
           gates.exit_recorded.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "scope:pr-create"
           failure_reason: "cleanup_re_evaluation: the owned PR could not be recorded (scope:pr-create)"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   cleanup_abandonment:
     # phase: 4
@@ -2308,16 +2809,24 @@ states:
         when:
           cleanup_result: done
           gates.exit_recorded.matches: true
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: abandonment
       - target: done_error
         when:
           cleanup_result: done
           gates.exit_recorded.matches: false
+          vars.UNIT_ENDED:
+            is_set: false
         context_assignments:
           outcome: error
           step: "scope:pr-create"
           failure_reason: "cleanup_abandonment: the owned PR could not be recorded (scope:pr-create)"
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
 
   # The terminals. Every one declares a result map; this is what a coordinator
   # reads on a koto request leg and what print-scope-exit.sh renders. The
@@ -2443,6 +2952,18 @@ states:
       requested: "${context.requested}"
       exit: "${context.exit}"
       forced_artifact: "${context.forced_artifact}"
+
+  # The unit this run was working on is over, landed another way or dropped, and
+  # the run was still open. Every state above has an edge here that only
+  # `koto next <run> --no-cleanup --to unit_ended` takes (scripts/end-unit-run.sh). It's a
+  # failure, so a parent never takes the run for finished work.
+  unit_ended:
+    terminal: true
+    failure: true
+    result:
+      outcome: unit-ended
+      step: unit_ended
+      reason: "the unit this run was working on is over"
 ---
 
 ## intake
@@ -3836,3 +4357,9 @@ one exists, is unchanged. The printed exit line is `outcome=error` with
 The run stopped on an error it could not resolve. The result's `step` names
 where. After a failed publish the state file still records the exit and
 `publish_error:`, and the next invocation retries the publish.
+
+## unit_ended
+
+The unit this run was working on is over, so the run was ended where it stood.
+Nothing is left to do here: the branch, the pull request and this session's
+record stay as they are.

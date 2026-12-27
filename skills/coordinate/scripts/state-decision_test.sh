@@ -942,6 +942,47 @@ eq "  ... each with its raiser and an age in minutes" "w2|yes" "$(printf '%s' "$
 : > "$KOTO_STORE/decisions/open-fail"
 oq
 eq "--open-questions: a koto read that fails is exit 2, never none open" "2|" "$RC|$OUT"
+rm -f "$KOTO_STORE/decisions/open-fail"
+for blank in '' $' \n'; do
+    koto_open "$blank"
+    oq
+    eq "--open-questions: an empty answer ('$(printf '%q' "$blank")') is exit 2, never none open" "2|" "$RC|$OUT"
+    grep -q "koto gave an empty answer to: koto decisions open --at $S" "$T/err" && ok "  ... and says so" || bad "  ... and says so" "$(cat "$T/err")"
+done
+koto_open "{\"at\":\"$S\",\"questions\":[],\"v\":1}"
+oq
+eq "--open-questions: a list with no questions is none open, exit 0" '0 {"questions":[],"unhandled":[]}' "$RC $OUT"
+# empty_read <label> <koto call> <verdict> <fixture dir/file> <args...>: the
+# write whose read koto answers with nothing, or white space alone, is a
+# failed read that leaves entry 1 awaiting its verdict.
+empty_read() {
+    local label=$1 call=$2 state=$3 file=$4 blank
+    shift 4
+    for blank in '' ' \n'; do
+        setup "[$(E 1 coordinator-verdict "$HELD_A")]"
+        qready
+        [ "$state" = open ] || answered "$QA" answered SQLite
+        printf "$blank" > "$KOTO_STORE/decisions/$file"
+        route "verdict 1" decision_verdict
+        rd "$@"
+        eq "$label on an empty answer ('$blank') for $call: exit 2, the entry as it was" "2 coordinator-verdict" "$RC $(f 1 state)"
+        grep -q "koto gave an empty answer to: koto $call" "$T/err" && ok "  ... and says so" || bad "  ... and says so" "$(cat "$T/err")"
+    done
+}
+empty_read --settle "decisions history" closed "history/$(qkey "$QA").json" --settle
+empty_read --settle "decisions show" closed show/director_000000000001.json --settle
+empty_read --escalate "decisions history" open "history/$(qkey "$QA").json" --escalate "${ESC_ARGS[@]}"
+empty_read --escalate "decisions attempts" open "attempts/$S.json" --escalate "${ESC_ARGS[@]}"
+# The release of a queued escalation reads the attempt behind it too.
+setup "[$(E 1 escalated "$ESCALATED"), $(E 2 coordinator-verdict "$QUEUED_HELD")]"
+qb_ready
+: > "$KOTO_STORE/decisions/attempts/$S.json"
+arrive decision_answer '{"event":"answer","decision":"1","round":"1"}'
+rd --answer --outcome wait
+eq "--answer: an empty answer for the attempt behind a queued escalation is exit 2, neither entry changed" \
+    "2 escalated coordinator-verdict" "$RC $(f 1 state) $(f 2 state)"
+grep -q "koto gave an empty answer to: koto decisions attempts" "$T/err" && ok "  ... and says so" || bad "  ... and says so" "$(cat "$T/err")"
+eq "  ... and nothing is passed up" "" "$(shirabe_calls pass-up)"
 
 echo "== compaction =="
 setup "[$(E 1 settled '{outcome: "wait; reason: r", decided_by: "a person", verdict: "settle", evidence: "2026-09-26T07:40Z dispatcher [20260926T070000Z wait 3]: mixed"}'), $(E 2 proposed)]"
