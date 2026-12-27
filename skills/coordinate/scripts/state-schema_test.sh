@@ -309,6 +309,9 @@ same "  ... with no What" "$(STS "$(PW "lift s1" | jq -c 'del(.what)')")" "stand
 same "  ... with a What that isn't a string" "$(STS "$(PW "lift s1" | jq -c '.what = {a: 1}')")" "standing.what"
 same "a parent-word row that is a bare string" "$(STS '"parent-word"')" "standing"
 same "  ... or an Owner" "$(STS "$(PW "lift s1" | jq -c '.owner = "the human"')")" "standing.s4: a parent-word row's Owner must be blank"
+eq "rule_lifted: an ordinary rule row is lifted, the person's own answer isn't" "lifted in-force" \
+    "$(jq -nr -L "$HERE" 'include "state-schema"; {s1: {action: "lift", by: "s4"}} as $e
+        | [("inferred", "owner-said") | {standing: "s1", kind: "rule", status: "in-force", class: .} | rule_lifted($e) | .status] | join(" ")')"
 eq "parent_word_effects: the latest row naming a row decides it" '{"s1":{"action":"hold","by":"s5"},"s2":{"action":"lift","by":"s4"}}' \
     "$(jq -nc -L "$HERE" --argjson a "$(PW "lift s1 s2")" --argjson b "$(PW "hold s1" | jq -c '.standing = "s5"')" 'include "state-schema"; parent_word_effects([$b, $a])')"
 # normal <standing-json>: the Standing rows normalize_state gives back.

@@ -436,14 +436,15 @@ if [ "$KIND" = reserved-step ]; then
         merge|close|release|teardown)
             bash "$HERE/report-item.sh" list --session "$SESSION" < /dev/null > "$T/items.json" 2> /dev/null \
                 || die2 "cannot read the report items"
-            # A target is the same however it was written: its URL,
-            # owner/repo#n, or #n in the run's host repository.
+            # A target is the same however it was written: its URL, a link to
+            # a comment or a tab of it, owner/repo#n, or #n in the run's host
+            # repository.
             GHOST=
             if jq -e 'any(.[]?; .kind == "gate-refusal")' "$T/items.json" > /dev/null 2>&1; then
                 GHOST=$(bash "$HERE/coord-log.sh" vars --session "$SESSION" 2> /dev/null | jq -r '.HOST_REPO // ""') || GHOST=
             fi
             if jq -e --arg s "$NSTEP" --arg t "$NTARGET" --arg h "$GHOST" '
-                    def norm: sub("^https://github\\.com/(?<r>[^/]+/[^/]+)/(pull|issues)/(?<n>[0-9]+)$"; "\(.r)#\(.n)")
+                    def norm: sub("^https://github\\.com/(?<r>[^/]+/[^/]+)/(pull|issues)/(?<n>[0-9]+)([/#].*)?$"; "\(.r)#\(.n)")
                         | if startswith("#") then $h + . else . end | ascii_downcase;
                     any(.[]?; .kind == "gate-refusal" and .step == $s and (.target | norm) == ($t | norm))' \
                     "$T/items.json" > /dev/null 2>&1; then

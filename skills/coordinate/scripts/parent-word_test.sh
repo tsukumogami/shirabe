@@ -210,6 +210,8 @@ refused "a revoke whose quote is too long keeps the naming" "at most 400 bytes" 
     --parent-word revoke --from lead-coord --what "$(printf '%0401d' 0)" --by coord
 refused "  ... and so does one naming a repository that isn't public" "acme/secret" \
     --parent-word revoke --from lead-coord --what "deputy-coord went to acme/secret#4." --by coord
+refused "  ... or a --by that names one" "acme/secret" \
+    --parent-word revoke --from lead-coord --what "deputy-coord no longer directs you." --by "coord for acme/secret#4"
 refused "  ... and one holding a control character" "control character" \
     --parent-word revoke --from lead-coord --what "$(printf 'deputy-coord \033[1mstops\033[0m.')" --by coord
 pw --parent-word revoke --from lead-coord --what "deputy-coord no longer directs you." --by coord

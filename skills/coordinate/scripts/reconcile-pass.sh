@@ -389,7 +389,7 @@ if [ -z "$WJ" ]; then
             --arg prior "$PRIOR_REPORT" --arg pat "$PRIOR_AT" --arg rat "$REC_AT" \
         '$recs[0] as $rec | {visit: $v, record: $rec, record_read_at: $rat, run_start: $rs, chain_start: (if $b == "" then $rs else null end),
           plugin_root: $place, facts: {}, owe: $owe, done: false, first_report: ($prior == "0"),
-          prior_reconciled_at: (if $pat == "" then null else $pat end)}
+          parent_words_since: (if $pat == "" then null else $pat end)}
          + (if $b == "" then {} else {chain_back_to: $b, chain_cursor: null} end)') \
         || die "the record could not be stored"
     save "$NEW"
@@ -887,10 +887,11 @@ jq -c --arg at "$(iso)" --argjson succ "$SUCC" --argjson parent "$PARENT" '
     + (if .first_report == true then {grant_first_notice: true} else {} end)
     + (if (.record_read_at // "") == "" then {} else {record_read_at} end)
     + (if $parent == null then {} else {parent: {line: $parent.parent_line, relation: $parent.relation, source: $parent.source}} end)
-    # The parent-word rows set since the last start report, compared by the
+    # The parent-word rows set since the last start report's visit read the
+    # record (its reconcile time when it recorded no read), compared by the
     # minute (a row'"'"'s Set is YYYY-MM-DDTHH:MMZ); every one when there was
     # no earlier report.
-    + ((.prior_reconciled_at // null) as $since
+    + ((.parent_words_since // null) as $since
        | [($rec.parent_words // [])[] | select($since == null or ((.set // "") >= ($since[0:16] + "Z")))]
        | if length == 0 then {} else {parent_words: .} end)' > "$T/facts.json" <<< "$WJ" \
     || die "the facts could not be assembled"

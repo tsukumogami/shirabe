@@ -726,8 +726,9 @@ answer, in effect, choosing the option whose rule names this session in this
 parent's place. A person revokes any naming with `--end <its id>`. A write refused for its sender, or
 because niwa answered with no parent address, is direction that isn't the
 parent's: report it (`references/loop.md`). One refused for its form (an
-empty quote, one over 400 bytes, an id that isn't a narrowing or rule row) is
-still the parent's word: fix the call and write it again. A lift naming a
+empty quote, one over 400 bytes, one holding a control character, a token or a
+home path or naming a repository that isn't public, an id that isn't a
+narrowing or rule row) is still the parent's word: fix the call and write it again. A lift naming a
 rule row that reads `owner-said` is refused whole, whatever else it names: the
 person's own answer stands behind that row, and only a new answer from them
 changes it, so tell your parent. When koto can't read a decision a lifted rule

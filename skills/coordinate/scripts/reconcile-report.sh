@@ -207,7 +207,8 @@
 #
 #   header         {scope, written, reconciled_at, source, handoff_date,
 #                   import (null, or the import facts; the text gives them one
-#                   sentence), repo, plugin_root}
+#                   sentence), repo, plugin_root, record_read_at (when the
+#                   facts carry it; the next visit's pass reads it)}
 #   changes[]      {topic, what, recorded, live, written, grade}
 #   holdings[]     {topic, unit, phase, phase_flag, state, merge_state,
 #                   board, leg, next, next_code, source, read_at,

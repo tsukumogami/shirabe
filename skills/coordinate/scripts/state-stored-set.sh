@@ -452,8 +452,11 @@
 #   name --named ADDR  the session the parent names to direct in its place;
 #                      an earlier naming ends in the same write
 #   revoke             the parent ends the naming; the row goes, and an end
-#                      entry quotes the message. A person's revocation is
-#                      --end on the naming row
+#                      entry quotes the message. Its quote or --by holding a
+#                      control character, or naming a repository that isn't
+#                      public on a public host, is refused (65) with the
+#                      naming kept. A person's revocation is --end on the
+#                      naming row
 # The row's What is the quoted message (at most 400 bytes), its On `lift
 # s<n>...`, `hold s<n>...` or `name ADDR`, its Source `parent <from>`. The
 # same word already recorded writes nothing and exits 0. Its entry is a rule
@@ -1935,7 +1938,7 @@ parent-word)
     # check it in, and its entry would be refused after the naming was gone.
     n=$(jq -rn --arg w "$WHAT" '$w | utf8bytelength') || lib_die2 "jq failed"
     [ "$n" -le 400 ] || refuse "a parent-word row's What is at most 400 bytes; this one is $n: quote the part that directs"
-    if ! jq -n -L "$HERE" --arg w "$WHAT" 'include "state-schema"; {what: $w} | scan_strings([]) | empty' 2> "$WD/rule.err"; then
+    if ! jq -n -L "$HERE" --arg w "$WHAT" --arg b "$BY" 'include "state-schema"; {what: $w, by: $b} | scan_strings([]) | empty' 2> "$WD/rule.err"; then
         grep -q 'refused: ' "$WD/rule.err" || lib_die2 "state-schema.jq failed: $(lib_scrub < "$WD/rule.err")"
         refuse "$(sed -n 's/.*refused: //p' "$WD/rule.err" | head -1 | lib_scrub)"
     fi
@@ -1944,19 +1947,22 @@ parent-word)
         case "$(printf '%s' "$WHAT$BY" | tr -d '\n\t')" in
             *[[:cntrl:]]*) refuse "the quote or --by holds a control character; quote the message as plain text" ;;
         esac
-        # The core reads the visibility of each repository the state names; this
-        # quote is in the entry alone, which would be refused after the write.
-        jq -nr -L "$HERE" --arg w "$WHAT" 'include "state-schema"; $w | text_named_repos[]' > "$WD/named.txt" || lib_die2 "jq failed"
+        # The core reads the visibility of each repository the state names; the
+        # quote and --by are in the entry alone, which would be refused after
+        # the write.
+        jq -nr -L "$HERE" --arg w "$WHAT $BY" 'include "state-schema"; $w | text_named_repos[]' > "$WD/named.txt" || lib_die2 "jq failed"
         if [ -s "$WD/named.txt" ]; then
-            VIS=$(gh api --method GET "repos/$REPO" --jq .private 2> /dev/null < /dev/null) || lib_die2 "cannot read $REPO's visibility"
-            while [ "$VIS" = false ] && IFS= read -r r; do
-                [ "$r" != "$REPO" ] || continue
-                if ! n=$(gh api --method GET "repos/$r" --jq .private 2> "$WD/v.err" < /dev/null); then
-                    grep -q 'HTTP 404' "$WD/v.err" || lib_die2 "cannot read $r's visibility"
-                    n=unreadable
-                fi
-                [ "$n" = false ] || refuse "the quote names $r, a repository that isn't public; quote the part that directs"
-            done < "$WD/named.txt"
+            # shellcheck source=dispatch-common.sh
+            . "$HERE/dispatch-common.sh" || lib_die2 "cannot load dispatch-common.sh"
+            rule_visibility "$REPO"
+            [ "$VIS" != 404 ] || lib_die2 "cannot read $REPO's visibility"
+            if [ "$VIS" = false ]; then
+                while IFS= read -r r; do
+                    [ "$(rule_lc "$r")" != "$(rule_lc "$REPO")" ] || continue
+                    rule_visibility "$r"
+                    [ "$VIS" = false ] || refuse "the quote or --by names $r, a repository that isn't public; quote the part that directs"
+                done < "$WD/named.txt"
+            fi
         fi
         jq --arg s "$NAMED_ROW" '.standing = [(.standing // [])[] | select(.standing != $s)]' "$P" > "$WD/next.json" || lib_die2 "jq failed"
         EKIND=end

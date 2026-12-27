@@ -797,6 +797,9 @@ log_evidence "$S" surface '{"surfaced":"blocker","need":"reserved-step merge acm
 log_to "$S" surface_check surface; log_to "$S" surface surface_check
 OUT=$(bash "$HERE/need-check.sh" --session "$S" 2>"$T/err"); RC=$?
 eq "  ... while another merge is checked as before (here, held by the grant: the session's own)" "own-step" "$(w | cut -d' ' -f1)"
+bash "$HERE/report-item.sh" add --session "$S" --kind gate-refusal --step merge --target https://github.com/acme/widgets/pull/13#issuecomment-9 --message-file "$T/gmsg" --for "parent lead-coord" > /dev/null 2>&1
+OUT=$(bash "$HERE/need-check.sh" --session "$S" 2>"$T/err"); RC=$?
+eq "  ... until its refusal is recorded too, here by a link to a comment" "refused 0" "$(w | cut -d' ' -f1) $(raised)"
 
 tokens_ok need-check
 done_tests need-check

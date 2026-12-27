@@ -1312,10 +1312,13 @@ def parent_word_effects($rows):
 # `lifted` and `lifted_by` the parent-word row, when the latest parent-word
 # row naming it lifts it and it would otherwise be in force or unconfirmed; a
 # lifted narrowing row holds no step (posture-read.sh reads in-force rows
-# only). Any other view as it is.
+# only). A rule row that reads owner-said stays as it is: the writer refuses to
+# lift one, and a decision row's class is read again each time, so a lift
+# written while it read otherwise doesn't outlast the person's answer. Any
+# other view as it is.
 def rule_lifted($effects):
   ($effects[.standing] // null) as $e
-  | if $e != null and $e.action == "lift" and (.kind == "narrowing" or .kind == "rule")
+  | if $e != null and $e.action == "lift" and (.kind == "narrowing" or (.kind == "rule" and .class != "owner-said"))
        and (.status == "in-force" or .status == "unconfirmed")
     then .status = "lifted" | .lifted_by = $e.by else . end;
 # person_naming($named; $parent): the rule a person's answer sets when it
