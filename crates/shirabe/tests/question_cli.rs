@@ -836,6 +836,143 @@ fn pending_marks_a_question_waiting_on_a_closed_anchor_as_stopped() {
     assert!(s.writes().is_empty(), "pending wrote: {:?}", s.writes());
 }
 
+/// koto's origin of `anchor`, an anchor: `via` is its own name.
+fn anchor_origin(s: &Standin, anchor: &str) {
+    s.write(
+        &format!("origin/{anchor}"),
+        json!({"session": anchor, "via": anchor, "origin": {"state": "none"}}).to_string(),
+    );
+}
+
+/// `worker`, dispatched by `anchor-up`, raises a question with no --to. koto
+/// names the dispatcher of a dispatch link as a workflow, so the raise records
+/// the anchor as a session. Returns the stand-in listing that question and one
+/// that names the same anchor by its kind.
+fn waiting_on_an_anchor_both_ways() -> Standin {
+    let s = Standin::new();
+    s.write(
+        "origin/worker",
+        r#"{"session":"worker","via":null,"origin":{"state":"dispatched","dispatcher":"anchor-up","dispatcher_kind":"workflow"}}"#,
+    );
+    anchor_origin(&s, "anchor-up");
+    undecided_attempt(&s, "worker");
+    let file = s.file("c.json", good().to_string());
+    let out = s
+        .cmd(&[
+            "raise",
+            "--in",
+            "worker",
+            "--content",
+            &file,
+            "--attempt",
+            "000000000001",
+        ])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let recipient = json(&out.stdout)["recipient"].as_str().unwrap().to_string();
+    assert_eq!(recipient, "session:anchor-up");
+
+    let mut items = Vec::new();
+    for (id, addressee) in [
+        ("000000000101", recipient.as_str()),
+        ("000000000102", "anchor:anchor-up"),
+    ] {
+        let identity = s.serve("worker", id, &stored_of(&good()), "");
+        items.push(element(&identity, "worker", addressee));
+    }
+    s.fleet_koto();
+    s.fleet(None, &items, &[]);
+    s
+}
+
+/// The addressee and its standing of each question `pending` lists, with the
+/// whole listing.
+fn standings(s: &Standin) -> (Vec<(String, Value)>, Value) {
+    let out = s
+        .cmd(&["pending", "--in", "worker", "--at", "worker"])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let p = json(&out.stdout);
+    let mut listed: Vec<(String, Value)> = p["questions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|q| {
+            (
+                q["addressee"].as_str().unwrap().to_string(),
+                q["addressee_standing"].clone(),
+            )
+        })
+        .collect();
+    listed.sort_by(|a, b| a.0.cmp(&b.0));
+    (listed, p)
+}
+
+/// Both forms of anchor-up's name, each with `standing`.
+fn both(standing: Value) -> Vec<(String, Value)> {
+    ["anchor:anchor-up", "session:anchor-up"]
+        .map(|a| (a.to_string(), standing.clone()))
+        .to_vec()
+}
+
+#[test]
+fn an_anchor_reads_stopped_once_closed_however_the_question_names_it() {
+    let s = waiting_on_an_anchor_both_ways();
+    assert_eq!(standings(&s).0, both(json!("live")));
+    s.write(
+        "origin/anchor-up-closed",
+        r#"{"session":"anchor-up-closed","via":null,"origin":{"state":"none"}}"#,
+    );
+    assert_eq!(standings(&s).0, both(json!("stopped")));
+}
+
+#[test]
+fn a_failed_read_of_an_anchors_close_record_leaves_both_forms_unread() {
+    let s = waiting_on_an_anchor_both_ways();
+    s.write(
+        "fail",
+        "session origin anchor-up-closed|io_error|the read failed\n",
+    );
+    let (listed, p) = standings(&s);
+    assert_eq!(listed, both(Value::Null), "{p}");
+    assert_eq!(p["unread"], json!(["standing"]), "{p}");
+}
+
+#[test]
+fn a_session_named_like_an_anchor_that_is_none_is_read_by_its_status() {
+    // koto gives a session it doesn't hold as an anchor no `via` of its own
+    // name, so only its state says whether it can still answer.
+    let s = fleet_with(&[
+        element("sid-x/000000000001", "worker", "session:anchor-plain"),
+        element("sid-x/000000000002", "worker", "session:anchor-over"),
+    ]);
+    for id in ["000000000001", "000000000002"] {
+        s.write(
+            &format!("history/sid-x_{id}"),
+            format!(r#"{{"v":1,"raiser":{{"name":"worker","id":"sid-x"}},"question":{{"id":"{id}","label":"l{id}"}},"open":true,"answer":null,"entries":[]}}"#),
+        );
+    }
+    s.write(
+        "origin/anchor-plain-closed",
+        r#"{"session":"anchor-plain-closed","via":null,"origin":{"state":"none"}}"#,
+    );
+    s.write(
+        "status/anchor-over",
+        r#"{"name":"anchor-over","current_state":"done","is_terminal":true}"#,
+    );
+    assert_eq!(
+        standings(&s).0,
+        vec![
+            ("session:anchor-over".to_string(), json!("stopped")),
+            ("session:anchor-plain".to_string(), json!("live")),
+        ]
+    );
+}
+
 #[test]
 fn pending_gives_a_person_addressee_no_standing() {
     let s = fleet_with(&[element("sid-x/000000000001", "x", "person:owner")]);
