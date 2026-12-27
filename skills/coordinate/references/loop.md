@@ -671,8 +671,7 @@ whenever a session, a worker or this run, skipped or shortcut a step its text
 told it to take, or did something it was told not to, and you'd otherwise
 answer it with a rule row or a brief line. That correction can still go in at
 once: the finding records it as a stopgap, and a stopgap never closes it.
-Only a merged fix in the product source the session read closes a finding,
-or a person's answer choosing a local close or a dismissal.
+The steps say what a finding owes and who closes it.
 
 When to send the event. Tick `wait` with `event: misbehavior`. For a new
 observation, leave `finding` empty and put `observed <what the session did>`
