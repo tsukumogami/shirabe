@@ -1,4 +1,4 @@
-workflow: .github/workflows/check-work-on-scripts.yml
+workflow: .github/workflows/check-work-on-shared-scripts.yml
 # The suites of the work-on floor that sit outside skills/work-on, so the skill
 # gate's macOS legs don't run them. Their job runs on a ready pull request.
 # The local runner, which sources work-on's verification-lib.sh: git

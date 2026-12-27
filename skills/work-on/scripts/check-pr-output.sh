@@ -145,8 +145,8 @@
 #           own. <word> is `passed` (status done, every command that wasn't
 #           skipped exit 0, none timed out), `timed out` (one timed out) or
 #           `failed`. A command is skipped when its outcome is
-#           skipped-no-signoff, which the verdict counts as neither a pass nor
-#           a failure. With neither source, only the ids and the reason are
+#           skipped-no-signoff or definition-changed, neither of which was
+#           started, so neither is a pass or a failure. With neither source, only the ids and the reason are
 #           asked for;
 #         - when the next result passed with commands skipped, each of them
 #           appears as a code span holding its id followed by `skipped`, so
@@ -219,7 +219,7 @@
 #   --no-verification-record
 #       For an auto run whose plan resolved none (run-verification.sh --plan,
 #       exit 3): a repository with no verification map, no pull-request
-#       workflow that reaches the change and no test entry point, so nothing
+#       workflow known to reach the change and no test entry point, so nothing
 #       verified the change. pr_creation holds until the body says so: a
 #       whole line `No verification: <why>`, with more than spaces after the
 #       colon. Read under either workflow-content setting, as the re-run lines
@@ -751,7 +751,7 @@ check_deferral_record() {
 
 # --no-verification-record: the line a pull request carries when nothing
 # verified its change, because its repository has no verification map, no
-# pull-request workflow that reaches the change and no test entry point
+# pull-request workflow known to reach the change and no test entry point
 # (run-verification.sh --plan resolved none). The body must have a whole line
 # `No verification: <why>`, with more than spaces after the colon. It is read
 # whatever the workflow-content setting: like a re-run line, it says what was
@@ -769,7 +769,7 @@ check_no_verification_record() {
     # CRLF and lone CRs become newlines, as --deferral-record reads them.
     jq -j '.body | gsub("\r\n?"; "\n")' "$WORK/pr.json" > "$WORK/body.md"
     if ! grep -Eq '^No verification:[[:space:]]*[^[:space:]]' "$WORK/body.md"; then
-        echo "check-pr-output: the PR body has no line saying the change was not verified: add one starting \`No verification: \` that says the repository has no verification map, no pull-request workflow that reaches the change and no test entry point, with gh pr edit" >&2
+        echo "check-pr-output: the PR body has no line saying the change was not verified: add one starting \`No verification: \` that says the repository has no verification map, no pull-request workflow known to reach the change and no test entry point, with gh pr edit" >&2
         exit 1
     fi
     echo "check-pr-output: the PR body says nothing verified the change" >&2
@@ -856,8 +856,9 @@ def hexes: [scan("[0-9A-Fa-f]{7,}") | ascii_downcase];
 def abspath:
     test("(^|[\\s`(\\[=\"'"'"'])(~/|/)[^\\s]")
     or test("(^|[\\s`(\\[=\"'"'"'])[A-Za-z]:[\\\\/]");
-# The same test as skipped_rec in verification-eligibility.sh: keep the two in step.
-def skipped: .outcome == "skipped-no-signoff" and .runaway != true and .not_started != true;
+# The same test as skipped_rec and changed_rec in verification-eligibility.sh: keep them in
+# step. The local runner started neither, so the line says `skipped` of both.
+def skipped: (.outcome == "skipped-no-signoff" or .outcome == "definition-changed") and .runaway != true and .not_started != true;
 def word:
     if ((.commands // []) | any(.[]; .timed_out == true)) then "timed out"
     elif .status == "done" and ((.commands // []) | all(.[]; skipped or (.exit_status == 0 and .timed_out != true))) then "passed"

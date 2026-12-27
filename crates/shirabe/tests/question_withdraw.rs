@@ -166,3 +166,16 @@ fn withdraw_with_koto_below_the_minimum_exits_3() {
     withdraw(&s, "w2", &["--reason", "x"]).assert().code(3);
     assert!(s.writes().is_empty());
 }
+
+#[test]
+fn a_question_that_says_what_it_asks_for_is_withdrawn_as_any_other() {
+    same_with_declared_keys(|stored| {
+        let s = Standin::new();
+        raised(&s);
+        s.attach_content(Q, stored);
+        let out = withdraw(&s, "w2", &["--reason", "the dependency landed"])
+            .output()
+            .unwrap();
+        (out, s.writes())
+    });
+}

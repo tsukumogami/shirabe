@@ -1363,7 +1363,8 @@ mode_close_product() {
 }
 
 # person_answer <choice>: read the cited answer from this host's koto store and
-# refuse it unless it is a person's answer, choosing <choice>, to this
+# refuse it unless it is a person's answer that counts on this machine
+# (mb_answer_binds), choosing <choice>, to this
 # finding's latest question to a person, given after that question was asked.
 # Leaves the answer's time in $T/answered_at.
 person_answer() {

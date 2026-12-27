@@ -175,6 +175,7 @@ mode_clear() { rm -f "$T/mode"/*; }
 koto_legacy_env_enable
 # session_seed and koto_store_ready.
 . "$HERE/testdata/engine-session.sh"
+. "$HERE/testdata/engine-tick.sh"    # pass_next: koto next, ticking on while reconcile_pass is pending
 
 # koto refuses a --var value outside its allowlist (a `+` in a checkout's
 # path, for one), so PLUGIN_ROOT is a symlink to the repository.
@@ -253,7 +254,7 @@ open_run() {
     # A write needs a found record (coord-log.sh run-facts): tick once so the
     # run passes record_find, as a live run does before it writes anything.
     local st
-    st=$( (cd "$WD" && koto next "$s" --no-cleanup 2> "$T/tick.err") | jq -r '.state // empty')
+    st=$( (cd "$WD" && pass_next "$s" --no-cleanup 2> "$T/tick.err") | jq -r '.state // empty')
     [ "$st" = reconcile ] || { needf "the run $s finds its record: at [$st] $(cat "$T/tick.err")"; return 1; }
 }
 # snap <session>: the record's key list, and every key but an entry as hex.

@@ -231,6 +231,9 @@ nothing else.
 
 3. **Tick.** Call `koto next deliver-<topic> --no-cleanup`, do what the
    directive says, submit the evidence it asks for, and repeat.
+   koto lists `unit_ended` among a state's options. It's never yours to choose,
+   or to reach with `--to`: only `${CLAUDE_PLUGIN_ROOT}/scripts/end-unit-run.sh`,
+   run from outside, ends a run there.
    **Every `koto next` carries `--no-cleanup`, on every tick.** The flag keeps
    the run's record readable after its terminal; see
    `${CLAUDE_PLUGIN_ROOT}/references/koto-session-retention.md`. The directives
@@ -278,10 +281,11 @@ nothing else.
    `/execute` returns, your first action is this run's note: write it before
    you read what it left or run `koto next`, so the entry names
    `deliver-<topic>` again. At every checkpoint, write a few plain lines to
-   `note.md` in a private scratch directory with the Write tool, not a shell
-   heredoc or an `echo` redirect: the state, the next step, and any words
-   from the author you're holding to. Never a token or a secret. Then
-   register it from this checkout, as a command of its own with nothing
+   `note.md` in a private scratch directory
+   (`${CLAUDE_PLUGIN_ROOT}/scripts/skill-session.sh scratch` makes one) with
+   the Write tool, not a shell heredoc or an `echo` redirect: the state, the
+   next step, and any words from the author you're holding to. Never a token
+   or a secret. Then register it from this checkout, as a command of its own with nothing
    chained before or after it:
 
    ```bash

@@ -1749,6 +1749,18 @@ RR_SKIP_OUT=$OUT
 [ "$RC" -eq 0 ] && [ "$RR_SKIP_OUT" = "$RR_SKIP_LINE" ] \
     && pass "--rerun-record: --print names the failed command as failed and the skipped one as skipped" \
     || fail "--rerun-record: --print with a skipped command: exit $RC, stdout [$RR_SKIP_OUT]"
+# A unit the re-run didn't start because the commit changes its definition reads
+# the same way in the line: the attempt passed beside it, and it is named.
+RR_SKIP_STORED="$KOTO_STUB_STORE/s-skip/verification_results.json"
+cp "$RR_SKIP_STORED" "$WORKDIR/rr-skip-kept.json"
+jq -c '(.commands[] | select(.id == "signoff") | .outcome) = "definition-changed"' "$WORKDIR/rr-skip-kept.json" > "$RR_SKIP_STORED"
+FAKE_GH_BRANCH_JSON=$(rr_body "$RR_SKIP_LINE")
+run --rerun-record --session s-skip
+rr_case "--rerun-record: a unit with a changed definition is named as skipped" 0 "records every verification re-run"
+FAKE_GH_BRANCH_JSON=$(rr_body "$RR_SKIP_HEAD; attempt 2 passed.")
+run --rerun-record --session s-skip
+rr_case "--rerun-record: a line that leaves out the changed unit is refused" 1 "does not say attempt 2 skipped command signoff"
+cp "$WORKDIR/rr-skip-kept.json" "$RR_SKIP_STORED"
 # The recorded line reads back, and asks for the same parts.
 FAKE_GH_BRANCH_JSON=$(rr_body "$RR_SKIP_LINE")
 run --rerun-record --line "$RR_SKIP_LINE"

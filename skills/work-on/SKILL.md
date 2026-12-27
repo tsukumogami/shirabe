@@ -185,14 +185,24 @@ that selects nothing, with no test entry point to run in its place (or a map tha
 not parse) and 4 a command that needs a person, timed
 out with the hosted-of-record route closed, grew past its process bound, could not
 start, or a dirty tree — both of the last two cannot-verify, ending at `done_blocked`.
+A check this attempt skipped, after an earlier attempt at the same head and
+merge-base ran it without passing, is never a pass: it exits 5 with the route open,
+else 1 or 4 as it last ended.
 Exit 6 is a head with no result and no run in flight, as after the head moved while
 an older head's finished run sat unread: the run goes back to `verification_ready`,
 and the go there starts the run for the current head, so the gate never waits on a
 head nothing is verifying. Exit 7 is the same with a launcher that keeps failing: the third try in a
 row launched no supervisor, so the state holds instead of trying again, and
 `verification_status: blocked` ends the run at `done_blocked`.
-Exit 5 is the timed-out hold: a check timed out, none failed, and the route is open, so
-the run may run the suite again at the same head (`rerun`, with a reason), settle the
+A coverage unit whose definition the commit changes is never a pass either, since the
+local runner starts it under neither definition: it exits 5 when only its `paths` gained
+entries and everything else passed, so that its hosted job can settle it, else 1.
+Exit 5 is the timed-out hold: a check timed out, or this attempt skipped one that didn't
+pass when last run at the same head and merge-base, or there is such a changed unit, none
+failed in this attempt, and the
+route is open, so
+the run may, when a check timed out in this attempt, run the suite again at the same head
+(`rerun`, with a reason), settle the
 timed-out checks on the hosted jobs their map rows declare (`hosted_of_record`, with a
 public reason), return to fix them, or stop. On the hosted route, what was cut off or
 never started locally rests on the hosted checks alone. A `rerun` archives the timed-out attempt
@@ -222,7 +232,10 @@ definition-of-done gate runs, set at init with `--verification=<value>` (see
   (`references/verification-map.md`, **Placement**). A declared twin whose
   workflow or job isn't at the head holds the run at `verification_plan` (exit 5,
   the reason naming each missing twin) until the map or the workflows agree;
-  `plan_status: blocked` ends it at `done_blocked`. Hosted
+  `plan_status: blocked` ends it at `done_blocked`. One that is there but that this
+  change doesn't start (a `paths` filter that matches nothing it touches, an `if` that
+  isn't known to pass) leaves its command `local_only`, the reason naming the workflow
+  and why. Hosted
   CI is the build of record when every command is placed on a hosted job and no
   changed path, either
   side of a rename, is in the ci, security, template or engine class of
@@ -239,7 +252,9 @@ definition-of-done gate runs, set at init with `--verification=<value>` (see
   left to start. A repository with no map at the merge-base, or a map that selects
   nothing for the change, is one of three cases. A pull-request workflow that
   reaches the change makes hosted CI the build of record, with the reason
-  `no verification map: hosted CI is the build of record`. Otherwise the
+  `no verification map: hosted CI is the build of record`; one only
+  `pull_request_target` starts doesn't count, since its run usually checks out the
+  base branch, and neither does one whose trigger the plan can't parse. Otherwise the
   repository's own test entry point (a Makefile `test` target, `scripts/test.sh`,
   `go.mod`, `Cargo.toml` or a `package.json` test script) runs here in the map's
   place. With neither, the plan resolves `none`: the run goes on through
@@ -251,13 +266,22 @@ definition-of-done gate runs, set at init with `--verification=<value>` (see
   edge, `hosted_twins` (`run-verification.sh --twins`) fetches the default branch
   and re-reads the twins from its current map: a twin that is gone sends the run
   back to local verification and keeps it local from then on
-  (`verification_twin_gone`). A failing twin is a failing check, fixed at
+  (`verification_twin_gone`). It also needs each job the run left a check to to have
+  reported at the head and passed, skipped and neutral not counting. The gate holds
+  while a run of that job's workflow is queued or in progress; once nothing at the
+  head can report the job, it holds ten minutes more and then sends the run back to
+  local verification the same way. It holds too while HEAD isn't the pull request's
+  head. A failing twin is a failing check, fixed at
   `ci_monitor` like any other. A hosted resolution whose pull request still has no
   checks ten minutes after `ci_monitor` first read none at the head
   (`SHIRABE_ZERO_CHECKS_WINDOW`, in seconds) goes back to `verification_plan`,
   which records `zero_checks` and never resolves hosted again. A run that
-  resolved `none`, or verified here after that return or through an entry point,
-  goes on past `ci_monitor` with no checks.
+  resolved `none`, or verified here after that return, through an entry point or
+  because the change doesn't start the job a map row names, goes on past
+  `ci_monitor` with no checks, unless the head has moved since it was planned:
+  then it goes back and is planned, and verified, at the new head. It waits instead
+  when a check was skipped here, or timed out and was left to its hosted job, since
+  nothing passed that check.
 - **`local`, the opt-out.** `--verification=local` always runs the gate described
   above, here, and never asks where.
 - **`hosted-ci`, an explicit deferral.** Some hosts must not run a repository's
@@ -312,7 +336,11 @@ silent skip:
 `ci_monitor` waits on every check of the pull request unless the verification map
 at the merge-base carries `always_required` (`references/verification-map.md`,
 **Waiting only on relevant checks**). With it, `ci_passing` waits only on the
-checks the change can reach: the `hosted` twins of the commands the change selects,
+checks the change can reach: the `hosted` twins of the commands the change selects
+(less a twin the plan checked that can't report at the head: no event starts its
+workflow there and the default branch has the same workflow file, or nothing there has
+been able to report it for ten minutes; one that does run is waited on, wherever its
+command ran),
 and the `always_required` list, read from the merge-base's map and again from the
 current default branch's on every read, keeping the union
 (`run-verification.sh --relevant`, recorded as `relevant_checks.txt`). Checks match
@@ -328,8 +356,10 @@ workflow that has no run at the head ten minutes after the head's newest run
 A failing check outside that set doesn't hold the green edge. The gate posts one pull
 request comment carrying only the check's name and link, mentions and markup
 neutralised, once per check per head, and lists it in `ci_outside_failures.txt`:
-name every check there in the final report. Merging is unchanged: `/execute`'s merge
-readiness still needs every check green.
+name every check there in the final report. A job stopped at its time limit is a
+failing one, and a line ending in `reason-unknown` is a cancelled check that may
+have been (`scripts/cancel-reason.sh`, under **Scripts**). Merging is unchanged:
+`/execute`'s merge readiness still needs every check green.
 
 `CI_WAIT=all`, the opt-out, waits on every check whatever the map says: pass
 `--ci-wait=all` in the invocation (see **Initialize**). koto refuses any other value
@@ -368,19 +398,30 @@ the rules; this is the route.
   due), and a `weakens` or `not_shown` judgment is an open blocking finding. A
   held run submits `counting_status: declined` and goes back through
   implementation to the panels, whose re-verifier judges what is due; nothing
-  waits for a person. When `panel-retry-budget.sh --remaining` reports no retry
-  left, or the run already went back once and still no panel has recorded,
-  `status` exits 3 and the run ends at `done_blocked`. A run that finds a
+  waits for a person. A test edited after the panels judged can be cleared in
+  place instead: while `status` prints the commands for it, a fresh helper that
+  didn't write the edit judges it once (`panel-scope.sh --late-plan`, then
+  `--late-record`), and a `corrects` stands in for every panel it is due for.
+  `references/red-first.md` (A late edit, judged once in place) has the
+  conditions. When `panel-retry-budget.sh --remaining` reports no retry left and
+  the edit can't be judged in place, or the run already went back once and still
+  no panel has recorded, `status` exits 3 and the run ends at `done_blocked`.
+  When no retry is left and the pull request's checks or head couldn't be read,
+  `status` exits 2 instead: the run stays, and the next tick reads again. A run
+  that finds a
   gap in its own tests while held submits `counting_status: test_gap`, naming
   the gap: it returns to implementation for a test-only fix, which the first
   panel's re-verifier judges before verification runs again. A unit that only
   adds tests is counted at once.
 - **`pr_precheck`** re-runs `status` as `tests_still_counted`, so a commit made
   after counting that edits a test is held again (`precheck_status: recount`
-  goes back to `pass_counting`).
+  goes back to `pass_counting`). A child on a shared branch is counted once more
+  at `pr_creation` (`shared_tests_counted`), where the same `pr_status: shared`
+  goes back to `pass_counting` while a test is held.
 - **`ci_pass_counting`**, after CI passes on the open pull request. The same two
-  gates run again, since a commit that fixed CI may have edited a test;
-  `declined` returns the run to `ci_monitor`. The record reads back from the
+  gates run again, since a commit that fixed CI may have edited a test. A late
+  edit can be judged in place here too, when the pull request's checks passed at
+  HEAD; `declined` returns the run to `ci_monitor`. The record reads back from the
   session with `test-change.sh record`; nothing is written to the pull request.
 
 ### Finalization and No Silent Deferral
@@ -406,7 +447,8 @@ Either decision rests on the answer to a question the run raised for this
 deferral, from someone with authority over the run. The `answer_cited` gate,
 which can't be overridden, holds `approved` and `rejected` until a deciding
 attempt for the deferral cites such an answer, or a settle whose basis holds a
-verified person's answer; whether that answer speaks to this deferral is the
+person's answer that counts on this machine (given to a prompt, typed, or given
+through an app); whether that answer speaks to this deferral is the
 settling session's judgment, and the gate checks only what the settle rests
 on. An answer the run gave itself, one given in a session it continues, and an
 answer to a question some other session raised approve nothing.
@@ -815,9 +857,10 @@ below applies: the run opens as **Initialize** says, with no leg.
 Once bound, the run is still a root session: every tick carries `--no-cleanup`
 as always, and the terminal tick still promotes the result onto the leg. That
 result is `status` (`success`, or
-`failure` for `done_blocked`) and the terminal state, which the leg records as
-`result_final_state` and a `request-leg` gate exposes as `final_state` (`done`,
-`done_already_complete`, `done_blocked`, `validation_exit`). koto 0.13.0 defines
+`failure` for `done_blocked`, `done_waiting` and `unit_ended`) and the terminal
+state, which the leg records as `result_final_state` and a `request-leg` gate
+exposes as `final_state` (`done`, `done_already_complete`, `done_blocked`,
+`done_waiting`, `validation_exit`, `unit_ended`). koto 0.13.0 defines
 that gate output, empty for explicit and refused results, in its koto-author
 template-format reference (the `request-leg` rows of the gate output table). A coordinator routes a
 promoted `work-on` leg on both, since `validation_exit` is a success too, and routes
@@ -828,9 +871,11 @@ The payload carries the leg result's named fields that a `/work-on` run fills:
 `outcome`, `step` and `reason` at every terminal, `pr` at the success terminals,
 and `artifact` and `record` when the run states them. `version`, `scope`, `host`,
 `successor` and `successor_id` stay empty. A root run reaches `done` or
-`done_already_complete` through `result_report`, whose evidence schema requires
-`outcome` (`pr_ready` or `already_complete`), `step` and `reason`, so koto refuses
-a submission that leaves one out. `result_check` then runs `result-fields.sh
+`done_already_complete` through `closing_check` and `result_report` (see **The End
+of a Run**, which has the one exception). `result_report`'s evidence schema requires `outcome` (`pr_ready`,
+`already_complete` or `blocked`), `step` and `reason`, so koto refuses a submission
+that leaves one out. `blocked` is only for a run-end brief that can't be written or
+checked, and ends the run at `done_blocked`. After the other two, `result_check` runs `result-fields.sh
 check`, which caps `step` at 120 characters, `reason` at 500 and `artifact` and
 `record` at 300, checks that `outcome` matches how the run got there, and requires
 the pull request URL on a `pr_ready` run; a run that breaks a rule holds there
@@ -847,7 +892,10 @@ no head: a coordinator reads that from GitHub when it verifies. `done_blocked` a
 them writes (a validation `exit` writes its `rationale` there).
 `skipped_due_to_dep_failure` fills `outcome` `skipped`, its own name as `step`,
 and a fixed `reason`, since no edge of this run leads to it. `done_waiting` is a failure whose payload adds `question`, the identity of
-the question the run waits on, and carries no `pr`. A coordinator still routes on
+the question the run waits on, and carries no `pr`. `unit_ended` is a failure
+too, for a run ended from outside because its unit is over
+(`${CLAUDE_PLUGIN_ROOT}/scripts/end-unit-run.sh`): `outcome` is `unit-ended`,
+`step` and `reason` are fixed, and it carries no `pr`. A coordinator still routes on
 status and final state, and reads the pull request from `pr`.
 
 Some exits never reach the leg, which stays open and unbound: an `error=usage` or a
@@ -879,8 +927,9 @@ leg, since one leg answers one session.
 - `scripts/session-role.sh <session-name>` — prints `root` or `child`, from
   koto's `parent_workflow`. The discriminator for any `/work-on` behaviour that
   must differ between a directly-invoked run and one materialized as a child of
-  `/execute`; its one caller today is `ci_pass_counting`'s `is_root` gate, which
-  sends a root to the cascade and a child to `done`. Call it as
+  `/execute`. `ci_pass_counting`'s `is_root` gate calls it, and sends a root to
+  the cascade and a child to `done`; `scripts/run-close.sh` calls it to tell
+  whether the closing check is this run's. Call it as
   `${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/session-role.sh <WF>`, and
   **treat any answer that is not exactly `root` as `child`** — that is what
   makes its fail-safe hold. The script's header covers calling it from a
@@ -893,8 +942,9 @@ leg, since one leg answers one session.
   `ci_cancelled_after_merge.txt`; otherwise 1. It matches by workflow and the
   PR's state, not by when the cancel happened, and close-cancel cancels whole
   runs, so a Linux job of a floor workflow counts too; a failed one still
-  blocks. A repo without that script gets a quiet 1. `/execute`'s
-  `owned_ci_passing` runs the same script with `--owned <held-own.sh arguments>`,
+  blocks, and so does one stopped at its time limit or cancelled for an
+  unknown reason (`cancel-reason.sh`, below). A repo without that script gets
+  a quiet 1. `/execute`'s `owned_ci_passing` runs the same script with `--owned <held-own.sh arguments>`,
   which judges the PR that run owns instead of the current branch's, so the
   rule has one copy. `scripts/ci-cancel-after-merge_test.sh` is its harness, and
   `skills/execute/scripts/owned-ci-cancel_test.sh` covers `--owned`.
@@ -922,6 +972,26 @@ leg, since one leg answers one session.
   match a line of the relevant set, listing one not reported yet as pending;
   `--outside <file>` keeps the others. gh never sees either flag, and both
   work on the fallback too. `scripts/pr-checks_test.sh` is its harness.
+- `scripts/checks-superseded.sh --repo <r> --head <sha>`: filters a
+  `pr-checks.sh` list on stdin. A cancelled check is dropped when another
+  check of its name and workflow is pending or started later. One left over
+  is judged by the newest later run of the same workflow, for the same event,
+  at the head, that wasn't skipped: dropped when that run passed and its own
+  jobs named `<name>` or `<name> (...)` (a matrix job cancelled before it
+  expanded) all passed,
+  rewritten to `pending` from that run's start while it is still going, and
+  kept otherwise. By this second rule a run that skipped the job answers
+  nothing: a job that timed out reads as cancelled too. Whatever it can't
+  settle stays cancelled. `/execute`'s merge-verdict.sh and `/coordinate`'s
+  roadmap-held.sh read through it, and `merge-verdict_test.sh` holds its cases.
+- `scripts/twin-jobs.sh [--cancelled <file>] [--any-event] <twins.json>` —
+  run by `run-verification.sh --twins` and `--relevant`, never by the agent. Prints,
+  for each hosted job it is given, whether it `passed`, `failed`, is still `waiting`
+  or is `absent` at the pull request's head, from the newest run of its workflow
+  that the pull request started (`--any-event`: over the newest run of each event). Exit 2
+  when GitHub can't be read. `scripts/twin-jobs_test.sh` and
+  `scripts/twins-reported_test.sh` are its harnesses, and
+  `scripts/workflow-start_test.sh` covers which jobs a change starts.
 - `scripts/ci-relevant.sh --session <s> [--ci-wait <all|>] [<pr>]` — run by
   koto, never by the agent, as `ci_passing`'s first read (see **Waiting Only on
   Relevant Checks**). It reads the relevant set with `run-verification.sh
@@ -938,12 +1008,22 @@ leg, since one leg answers one session.
   exception is `ci-none-declared.sh --owned`, whose declaration read comes
   before the lookup and stays on gh's default host, the one held-own.sh
   searches. `scripts/pr-url_test.sh` is its harness.
-- `scripts/record-changed-paths.sh --base <session-name> [--shared-branch <b>]|--write <session-name>`
+- `scripts/cancel-reason.sh` — sourced, never run: `cancel_reason` says why
+  GitHub ended a job as cancelled, from the job's annotations. A job that
+  reached its `timeout-minutes` also ends as cancelled, and it counts as
+  failed; one that a person or a newer run called off doesn't. When the
+  annotations can't be read or say nothing known, the reason is unknown and
+  never taken as called off. `ci-cancel-after-merge.sh` and `ci-relevant.sh`
+  ask it once for each cancelled check they judge, and the token needs
+  `checks: read`. `scripts/cancel-reason_test.sh` is its harness.
+- `scripts/record-changed-paths.sh --base <session-name> [--shared-branch <b>]|--write <session-name>|--check <session-name>`
   — run by koto itself, never by the agent: `analysis` runs `--base` on entry
   to record `impl_base` once (the merge-base with the default branch off a
   shared branch, HEAD on one or in a fix round), and `changed_paths_record` runs `--write` to put
   `changed_paths.txt` in context before `issue_type_routing` asks for the type.
-  Exit codes: 0 written, 64 no base resolves, 66 a context write failed, 67 a
+  Its gate, and `code_route`, run `--check`, which passes only on the record of
+  this base and HEAD, so an earlier round's record that koto failed to remove or
+  replace doesn't. Exit codes: 0 written or matching, 1 `--check` doesn't match, 64 no base resolves, 66 a context write failed, 67 a
   missing argument. The script's header has the base rules and the caps.
 - `scripts/panel-scope.sh --plan|--carried|--recorded|--verdict|--open-count|--open-ids|--record|--mark-fixed|--promote <panel> <session>`
   — the findings ledger and what a panel round runs. koto runs `--plan` on
@@ -960,11 +1040,24 @@ leg, since one leg answers one session.
   and the ids of those findings. The phase files
   under `references/phases/phase-4*` say how to act on the scope;
   `scripts/panel-scope_test.sh` is its harness.
+- `scripts/panel-scope.sh --late-open|--late-plan|--late-record <session> [<file>] [--reader <id>]`
+  — one judgment of a late test edit in the panels' place
+  (`references/red-first.md`), from the sourced `scripts/panel-scope-late.sh`.
+  `test-change.sh status` asks `--late-open` while a test is held; the agent runs
+  `--late-plan` to write the fresh reader's packet and `--late-record` to store
+  the answer, with the id of the helper that gave it (`--reader`, required), as a
+  `late_edits` entry of `verdict_ledger.json`, which
+  `--due-items` then reads. `scripts/late-test-edit_test.sh`,
+  `scripts/late-test-edit-sent-back_test.sh`,
+  `scripts/late-test-edit-head_test.sh`,
+  `scripts/late-test-edit-git-fails_test.sh`,
+  `scripts/late-test-edit-doubts_test.sh` and
+  `scripts/late-test-edit-forms_test.sh` are its harnesses.
 - `scripts/review-level.sh init|set|set-from-facts|facts|check|slice|report|level` — the run's
   review level (`references/review-levels.md`). koto runs `init` in
   `analysis`'s action (and again, as a no-op safety net, in
-  `fix_determination`'s), and `facts`, `set-from-facts`, `level --exit`,
-  `check` and `slice` at `review_level_check`, where `set-from-facts` sets the
+  `fix_determination`'s), and `facts`, `set-from-facts`, `level --exit`
+  and `check` at `review_level_check`, where `set-from-facts` sets the
   level from the facts within the bound; the agent runs `set <session> <level>`
   to raise (or, with a reason, lower) it from `analysis` on. Each of the two
   rebinds `REVIEW_LEVEL` and appends to the
@@ -1007,13 +1100,14 @@ leg, since one leg answers one session.
   — the held test change (`references/red-first.md`), the only writer of the
   `test_change_ledger.jsonl` context key. A passing `status` also records
   the head it counted at as `counted_head`, which `/execute`'s
-  `ci-fix-tests.sh` reads. koto runs `init --entry` in
+  `ci-fix-tests.sh` reads with the run's `impl_base`. koto runs `init --entry` in
   `fix_determination`'s action and `status` as `pass_counting`'s and
   `ci_pass_counting`'s `tests_counted` gate and `pr_precheck`'s
-  `tests_still_counted` (finding `test-change/held`); the agent runs `note` while
+  `tests_still_counted`, and `pr_creation`'s `shared_tests_counted` on a shared
+  branch (finding `test-change/held`); the agent runs `note` while
   implementing, and anyone runs `record` to read the ledger back. `status` and
-  `covered` answer from the panels' record (`panel-scope.sh --due-items`) and
-  `panel-retry-budget.sh --remaining`, never from a ledger line but the header.
+  `covered` answer from the panels' record (`panel-scope.sh --due-items`, and
+  `--late-open` for a held test) and `panel-retry-budget.sh --remaining`, never from a ledger line but the header.
   Exit codes are in its header; `scripts/test-change_test.sh` and
   `scripts/test-change-routes_test.sh` are its harnesses.
 - `scripts/session-name.sh <N> [<owner/repo>]` — prints an issue-backed run's
@@ -1044,6 +1138,8 @@ leg, since one leg answers one session.
   Done**). Exit codes: 0 started, 1 refused (`not-done`,
   `round-open`, `cap`, `wrong-branch`, `child`, `wrong-owner`), 2 a koto call or a read of the run's
   log failed, 64 usage.
+  A write koto reports as failed after the round started is read back, and a
+  key that holds what was written counts as recorded, with a note on stderr.
   `scripts/fix-round_test.sh` is its harness.
 - `scripts/panel-retry-budget.sh <session-name> <panel>` — decides
   whether a review panel that found blocking issues may send the work back
@@ -1052,7 +1148,9 @@ leg, since one leg answers one session.
   retry it grants in `panel_retries`. The panel
   directives run it before the retry loop. Exit codes: 0 granted, 1 refused,
   64 the record could not be read or is malformed, 66 the grant could not be
-  recorded, 67 bad arguments; every exit but 0 means escalate.
+  recorded, 67 bad arguments; every exit but 0 means escalate. A write koto
+  reports as failed is read back, and a record that holds the retry is a grant
+  (0), with a note on stderr.
   `--remaining <session-name>` is its read-only mode for `test-change.sh
   status`: it prints how many retries the ceiling still allows and writes
   nothing.
@@ -1120,7 +1218,11 @@ Repeat:
    rm <scratch>/evidence.json
    ```
    Provide the fields listed in `expects`. Check `expects.options` for valid values.
-4. If `action: "done"` — report the outcome and stop.
+   `unit_ended` is listed there too. It's never yours to choose, or to reach with
+   `--to`: only `${CLAUDE_PLUGIN_ROOT}/scripts/end-unit-run.sh`, run from outside,
+   ends a run there.
+4. If `action: "done"` — report the outcome and stop. When the state is `done_blocked`, first read
+   `${CLAUDE_PLUGIN_ROOT}/skills/work-on/references/after-a-stop.md`: it says how to go on after a stop.
 
 **Evidence goes in a file, never inline.** Every command in this workflow that
 passes `--with-data` (`koto next`, `koto decisions record`) passes `@<file>`,
@@ -1181,6 +1283,41 @@ other way, carry on without a note and say so in your next report.
 **Errors:** exit 1 = gate failed (fix and retry), exit 2 = bad evidence (check `expects`).
 Use `koto rewind <WF>` to step back. A rewind doesn't reopen a round at `done`;
 see **A Fix Round After Done**.
+
+### The End of a Run
+
+A root run that finishes stops before it ends while its worktree holds a stray file,
+an uncommitted change or a commit only this checkout has, and it ends with a run-end
+brief a later session can read. A run that ends blocked or waiting writes no brief at
+that ending, though it keeps one it wrote just before. Neither check nor brief stops
+a root run whose role can't be read at `ci_pass_counting`: it is taken for a child
+and goes to `done`. `closing_check` runs the check (`scripts/run-close.sh check`)
+and names each thing. Clear what is the run's own and
+tick again; nothing is deleted, committed or pushed for you, and a file that was
+there before the run is named but doesn't stop it, and nothing checks whether this
+run changed it; the brief names the first 20 of those and counts the rest. No reviewer sees a commit made
+here, so commit only a leftover that changes no behaviour; an uncommitted change or a
+stray file of the run's in code, a test, a script or configuration ends the run as
+blocked. A commit pushed to clear the
+check goes back through `ci_monitor` (`closing_status: pushed`). A pull request
+from the run's branch that GitHub reports `MERGED` settles a missing upstream, an
+unpushed commit and a moved head, for every commit the pull request held when it landed,
+its branch deleted or not; a stray file or an uncommitted change still stops the run, and
+nothing is committed or pushed after the merge. A run that can't settle something, a
+commit it was told not to push included, submits `closing_status: blocked` with
+the reason and ends at `done_blocked`; it doesn't push to get past the check.
+`result_report` then holds until the brief is written, with
+`scripts/run-close.sh write <WF> <scratch>/reasoning.md`. A run stopped by its own
+verdict passes both at `exit_closing`, before `validation_exit`. A child of
+`/execute` isn't held: the run that owns its branch checks its own checkout. It
+passes `closing_check` at once, and stopped by its own verdict it goes from
+`decide_first` straight to `validation_exit`, so that `koto rewind` on it lands at
+`decide_first`. A coordinated run's work item counts as a child by its
+`SHARED_BRANCH`, since it has no koto parent. A child in a worktree of its own, a
+coordinated node's or a grouped step's, gets no closing check, though landing a
+grouped step refuses uncommitted changes to tracked files.
+`references/handoff-brief.md` (**Inside a /work-on or /execute run**) lists the
+endings that get no brief, and why.
 
 ### Review Level
 
@@ -1285,9 +1422,11 @@ with `--in` naming the session the prompt was opened from, never the run's
 own, since koto records an answer where it was given), records a deciding
 attempt citing the answer, and submits `decided`. An `answer` that exits 10
 (`not_recorded`) recorded nothing, so there is no answer to cite yet: tell
-the person it is owed, run its `retry_command` from the same session once
-koto answers, and submit `raised` if no retry has exited 0 by the end of the
-turn. In any
+the person it is owed, run its `retry_command` from the same session now,
+once, allowing the call the seconds its message names, and submit `raised` if
+it doesn't exit 0. A later turn records a pick only on the terms
+`references/question-procedure.md` (step 6) gives; otherwise the question is
+asked again. In any
 other turn, and in every unattended run, it opens no prompt and submits
 `raised`. `scripts/decide-first-gate.sh` is the gate; its header says what each
 exit code means.
@@ -1310,13 +1449,16 @@ to `resume_waiting` instead.
    ```
    `is_terminal: true` means a previous run already finished. It is NOT
    resumable, and this run has done no work — do not report the issue complete.
-   Start fresh instead: `koto session cleanup <WF>` when its record is no longer
+   When it ended at `done_blocked`, first read
+   `${CLAUDE_PLUGIN_ROOT}/skills/work-on/references/after-a-stop.md`: it says how to go on after a stop,
+   and where it names another way than a new run, take that one.
+   Otherwise start fresh: `koto session cleanup <WF>` when its record is no longer
    wanted and then open as **Initialize** says, or open under a different
    workflow name (`--workflow <WF>_<suffix>`, with no dot in it) to keep the record. (An open on a name still in
    use is refused and says the same.) Either open goes through
    `work-on-open.sh`; a renamed run still passes `ARTIFACT_PREFIX=issue_<N>`, so
    a leg that pins it still admits the session.
-   The one exception is `done_waiting`: the run is waiting on its question, and
+   A run at `done_waiting` is waiting on its question, and
    is continued, not started fresh. The continuation needs koto's succession
    flags on `koto init`; check them first, and report anything this prints as a
    missing prerequisite and stop:
@@ -1420,8 +1562,8 @@ The round's review floor is never below the run's: `review-level.sh facts`
 takes the run's last floor as a rule of its own, `fix_round_parent`, since on a
 shared branch the round's diff is the fix alone. The script refuses
 (`refused=<reason>`, exit 1, nothing started) a run at neither `done` nor
-`done_already_complete` (`not-done`; a run at `done_blocked` walks back with
-`koto rewind`), a second round while one is
+`done_already_complete` (`not-done`; a run at `done_blocked` is taken up
+again as `references/after-a-stop.md` says), a second round while one is
 open (`round-open`), a fourth round (`cap`), which is a person's call, and a start
 from a branch other than the run's `SHARED_BRANCH` (`wrong-branch`).
 

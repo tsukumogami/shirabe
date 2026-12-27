@@ -17,7 +17,9 @@
 #   - koto: a stand-in on PATH over $KOTO_STUB_STORE/<session>/<key>
 #     (context add, get, exists, remove), `session list` printing
 #     $KOTO_STUB_STORE/sessions.json; KOTO_STUB_FAIL=<subcommand> makes that
-#     subcommand exit 7.
+#     subcommand exit 7, and KOTO_STUB_BOUND=<session> with KOTO_STUB_BOUND_DIR
+#     refuses that session (exit 2) from any other directory;
+#     KOTO_STUB_SAY=<text> makes `context exists` print it and exit 1.
 #   - gh: a stand-in on PATH over $FAKE_GH: `pr view` prints pr.json,
 #     `pr edit --body-file` stores the body (edited-body) and sets it in
 #     pr.json, `pr ready` clears isDraft, `api <path>` prints
@@ -66,11 +68,16 @@ cat > "$WORKDIR/bin/koto" <<'EOF'
 #!/bin/sh
 echo "$*" >> "$KOTO_STUB_STORE/calls"
 [ -n "${KOTO_STUB_FAIL-}" ] && [ "${2-}" = "$KOTO_STUB_FAIL" ] && exit 7
+if [ -n "${KOTO_STUB_BOUND-}" ] && [ "${3-}" = "$KOTO_STUB_BOUND" ] && [ "$(pwd -P)" != "$KOTO_STUB_BOUND_DIR" ]; then
+    echo '{"error":"session_bound_elsewhere"}'
+    exit 2
+fi
 case "$1 ${2-}" in
     "context add")
         mkdir -p "$(dirname "$KOTO_STUB_STORE/$3/$4")"
         [ "${5-}" = --from-file ] && cp "$6" "$KOTO_STUB_STORE/$3/$4" || cat > "$KOTO_STUB_STORE/$3/$4" ;;
-    "context exists") [ -f "$KOTO_STUB_STORE/$3/$4" ] ;;
+    "context exists") [ -z "${KOTO_STUB_SAY-}" ] || { echo "$KOTO_STUB_SAY"; exit 1; }
+        [ -f "$KOTO_STUB_STORE/$3/$4" ] ;;
     "context get") [ -f "$KOTO_STUB_STORE/$3/$4" ] || exit 1; cat "$KOTO_STUB_STORE/$3/$4" ;;
     "context remove") rm -f "$KOTO_STUB_STORE/$3/$4" ;;
     "session list") [ -f "$KOTO_STUB_STORE/sessions.json" ] || exit 9; cat "$KOTO_STUB_STORE/sessions.json" ;;
@@ -791,6 +798,142 @@ PRIMARY='{"message": "API rate limit exceeded for user ID 1."}'
 SECONDARY='{"message": "You have exceeded a secondary rate limit. Please wait a few minutes before you try again."}'
 FORBIDDEN='{"message": "Resource not accessible by integration"}'
 
+# A merge that also deletes the branch leaves each run of the pull request with
+# an empty `pull_requests` list. The shapes below are what GitHub answered for
+# such a pull request, the run its own merge started included.
+echo "--- --read: a merged pull request whose runs name no pull request"
+RECORD=$(jq -c '.checks[].jobs[] |= (.run_id = null | .conclusion = null | .attempt = null)' <<<"$(key_of s-read)")
+TOPIC=topic/widgets
+MERGED_AT="2026-11-20T01:00:00Z"
+EMPTIED=$(jq -cn --arg b "$TOPIC" '{pull_requests: [], head_branch: $b}')
+branch_prs_path() { printf 'repos/acme/widgets/pulls?state=all&head=acme:topic%%2Fwidgets&per_page=100&page=%s' "$1"; }
+# branch_prs <page> <json array>: the pull requests listed for the branch.
+branch_prs() { printf '%s\n' "$2" > "$FAKE_GH/api/$(api_name "$(branch_prs_path "$1")").json"; }
+# branch_pr <number> [<json merged in>]: one of them, at the record's head.
+branch_pr() {
+    local x=${2:-}
+    [ -n "$x" ] || x='{}'
+    jq -cn --argjson n "$1" --arg h "$HEAD_SHA" --arg b "$TOPIC" --argjson x "$x" \
+        '{number: $n, state: "closed", head: ({sha: $h, ref: $b, repo: {full_name: "acme/widgets"}} + $x)}'
+}
+# pr_state <OPEN|CLOSED|MERGED>: the pull request, out of draft, in that state.
+pr_state() {
+    jq --arg s "$1" --arg at "$MERGED_AT" --arg b "$TOPIC" '.isDraft = false | .headRefName = $b | .state = $s
+        | .mergedAt = (if $s == "MERGED" then $at else null end)' "$FAKE_GH/pr.json" > "$WORKDIR/p" && cp "$WORKDIR/p" "$FAKE_GH/pr.json"
+}
+# merged_setup <run json> [<state>] [<pull request head>] [<job conclusion>]:
+# the pull request in <state> (default MERGED), the only one of its branch, and
+# one run at the record's head with one job.
+merged_setup() {
+    gh_reset s-read "${3:-$HEAD_SHA}"
+    pr_state "${2:-MERGED}"
+    branch_prs 1 "[$(branch_pr 12)]"
+    runs_page "$HEAD_SHA" 1 "[$1]"
+    jobs_at "$(jq -r .id <<<"$1")" 1 "[$(job_obj completed "${4:-success}")]"
+    run_file "$1"
+}
+GONE=$(run_obj 580 9 1 completed success "$EMPTIED")
+merged_setup "$GONE"
+read_at 30
+expect "--read: a merged pull request, each run with an empty \`pull_requests\` list, every job passed (0)" 0
+[ "$(key_of s-read | jq -c '.checks[0].jobs[0] | [.run_id, .conclusion, .attempt]')" = '[580,"success",1]' ] \
+    && pass "--read: fills the record from that run" || fail "--read: a merged pull request's record is $(key_of s-read)"
+route --settled --session s-read
+expect "--settled: that record, the run's list still empty (0)" 0
+route --ready --session s-read
+expect "--ready: that record on the merged pull request (0)" 0
+merged_setup "$GONE"
+read_at 600
+expect "--read: a first read ten hours after the route was taken settles the same way (0)" 0
+merged_setup "$(run_obj 581 9 1 completed failure "$EMPTIED")" MERGED "" failure
+read_at 30
+expect "--read: merged, empty lists, a job that failed (1)" 1 "concluded failure"
+merged_setup "$GONE" MERGED 1111111111111111111111111111111111111111
+read_at 30
+expect "--read: merged at another commit than the record's (1)" 1 "a new commit voids the route"
+for st in OPEN CLOSED; do
+    merged_setup "$GONE" "$st"
+    read_at 30
+    expect "--read: an empty list doesn't count while the pull request reads $st (75)" 75
+    set_key s-read "$(jq -c '.checks[0].jobs[0] |= (.run_id = 580 | .conclusion = "success" | .attempt = 1)' <<<"$RECORD")"
+    route --settled --session s-read
+    expect "--settled: nor in a record's run (1)" 1 "for this pull request"
+done
+
+# not_counted <label> <run json>: on the merged pull request that run is
+# ignored by the read, and a record filled with it isn't settled.
+not_counted() {
+    merged_setup "$2"
+    read_at 30
+    expect "--read: merged, $1 is ignored (75)" 75
+    set_key s-read "$(jq -c --argjson id "$(jq .id <<<"$2")" \
+        '.checks[0].jobs[0] |= (.run_id = $id | .conclusion = "success" | .attempt = 1)' <<<"$RECORD")"
+    route --settled --session s-read
+    expect "--settled: merged, a record naming $1 (1)" 1 "for this pull request"
+}
+not_counted "a run whose list names another pull request" "$(run_obj 582 9 1 completed success "$(jq -c '.pull_requests = [{number: 13}]' <<<"$EMPTIED")")"
+not_counted "a run with a null list" "$(run_obj 583 9 1 completed success "$(jq -c '.pull_requests = null' <<<"$EMPTIED")")"
+not_counted "a run with no list at all" "$(run_obj 584 9 1 completed success "$EMPTIED" | jq -c 'del(.pull_requests)')"
+not_counted "a run of another branch" "$(run_obj 585 9 1 completed success "$(jq -c '.head_branch = "topic/other"' <<<"$EMPTIED")")"
+not_counted "a run created after the merge" "$(run_obj 586 9 1 completed success "$(jq -c '.created_at = "2026-11-20T01:00:04Z"' <<<"$EMPTIED")")"
+not_counted "a run with no creation time" "$(run_obj 587 9 1 completed success "$(jq -c '.created_at = null' <<<"$EMPTIED")")"
+merged_setup "$GONE"
+runs_page "$HEAD_SHA" 1 "[$GONE, $(run_obj 588 10 1 completed failure "$(jq -c '.created_at = "2026-11-20T01:00:04Z"' <<<"$EMPTIED")")]"
+jobs_at 588 1 "[$(job_obj completed failure)]"
+read_at 30
+[ "$RC" -eq 0 ] && [ "$(key_of s-read | jq '.checks[0].jobs[0].run_id')" = 580 ] \
+    && pass "--read: merged, a newer run the merge started doesn't stand in for the one before it (0)" \
+    || fail "--read: merged, with a run the merge started: rc $RC, $(key_of s-read); $(cat "$ERR")"
+
+merged_setup "$GONE"
+pr_state OPEN
+read_at 30
+expect "--read: the pull request read as open and the lists already empty waits (75)" 75
+pr_state MERGED
+read_at 35
+expect "--read: the next read sees the merge and settles (0)" 0
+
+echo "--- two pull requests with one head and branch"
+# held_twice <label> <fragment>: --read, and --settled on a filled record, hold
+# (2), saying why, and the record is left as it was.
+held_twice() {
+    local before
+    before=$(key_of s-read)
+    read_at 30
+    expect "--read: $1 holds (2)" 2 "$2"
+    [ "$(key_of s-read)" = "$before" ] && ! grep -q '^pr edit' "$FAKE_GH/calls" \
+        && pass "--read: $1 writes nothing" || fail "--read: $1 wrote $(key_of s-read)"
+    set_key s-read "$(jq -c '.checks[0].jobs[0] |= (.run_id = 580 | .conclusion = "success" | .attempt = 1)' <<<"$RECORD")"
+    route --settled --session s-read
+    expect "--settled: $1 holds (2)" 2 "$2"
+}
+merged_setup "$GONE"
+branch_prs 1 "[$(branch_pr 12), $(branch_pr 11)]"
+held_twice "a second pull request at the same head and branch" "#11"
+merged_setup "$GONE"
+branch_prs 1 "$(jq -cn --argjson p "$(branch_pr 7 '{"sha": "3333333333333333333333333333333333333333"}')" '[range(100) | $p + {number: (100 + .)}]')"
+branch_prs 2 "[$(branch_pr 11)]"
+held_twice "one on the listing's second page" "#11"
+merged_setup "$GONE"
+touch "$FAKE_GH/api/$(api_name "$(branch_prs_path 1)").fail"
+held_twice "a listing that can't be read" "could not"
+merged_setup "$GONE"
+branch_prs 1 '{"message": "no list"}'
+held_twice "a listing that isn't one" "is not a listing"
+merged_setup "$GONE"
+branch_prs 1 "[$(branch_pr 12), $(branch_pr 10 '{"sha": "3333333333333333333333333333333333333333"}'), $(branch_pr 9 '{"repo": null}'), $(branch_pr 8 '{"repo": {"full_name": "fork/widgets"}}')]"
+read_at 30
+expect "--read: other pull requests of the branch, at another head or from another repository, don't hold it (0)" 0
+merged_setup "$GONE"
+refuse "$(branch_prs_path 1)" "403 Forbidden" "$PRIMARY" "X-Ratelimit-Remaining: 0" "X-Ratelimit-Reset: $((T0 + 55 * 60))"
+read_at 30
+expect "--read: the branch's listing refused for quota is a wait (75)" 75 "GitHub refused the call"
+merged_setup "$(run_obj 589 9 1 completed success)"
+read_at 30
+[ "$RC" -eq 0 ] && ! grep -q 'pulls?state=all' "$FAKE_GH/calls" \
+    && pass "--read: merged, a run that still names the pull request needs no listing (0)" \
+    || fail "--read: merged, with the list still filled: rc $RC, calls $(cat "$FAKE_GH/calls")"
+
 echo "--- one read per run"
 RECORD=$(key_of s-read2)
 gh_reset s-read2
@@ -808,6 +951,7 @@ calls_are "--settled: two jobs in one workflow cost one read of the run" 'action
 calls_are "--settled: two jobs in one workflow cost one listing of its jobs" 'runs/540/attempts/1/jobs' 1
 clear_calls
 route --settled --session s-read2
+expect "--settled: a second call settles too (0)" 0
 calls_are "--settled: a second call reads the run again rather than trusting the first" 'actions/runs/540 ' 1
 
 echo "--- the pace of the wait"
@@ -1428,6 +1572,378 @@ expect "--key outside hosted_of_record and run/hosted/<node> is a usage error (2
 route --read --session p-node --pr "not-a-url"
 expect "--pr that is no pull request URL is a usage error (2)" 2
 cp "$WORKDIR/koto.orig" "$WORKDIR/bin/koto"
+git checkout -q work
+
+# --- held skips ----------------------------------------------------------------------------
+#
+# A sign-off-only row (`unit`) this attempt skipped, that an earlier attempt at
+# the same head and merge-base ran without passing. Its hosted job runs a suite
+# list and leaves out what is signed off locally.
+
+echo "--- held skips"
+LWF=.github/workflows/build-and-test.yml
+mkfix held ok
+git checkout -q main
+jq -c --arg wf "$LWF" '.commands.unit = {run: ["scripts/run-suites.sh", "--list", "scripts/ci/build-and-test.list", "--only", "unit"],
+        signoff_only: true, hosted: [{workflow: $wf, job: "build-and-test", runs: "run-suites --list scripts/ci/build-and-test.list --only unit"}]}
+    | .commands["unit-two"] = (.commands.unit | .run[4] = "unit-two" | .hosted[0].runs = "run-suites --list scripts/ci/build-and-test.list --only unit-two")' \
+    .claude/shirabe-extensions/verification-map.json > "$WORKDIR/m" && cat "$WORKDIR/m" > .claude/shirabe-extensions/verification-map.json
+echo 'name: Build and Test' > "$LWF"
+git add -A && git commit -q -m "a sign-off-only row"
+git checkout -q -B work main
+echo change >> skills/plan/SKILL.md
+git commit -q -am "a change"
+UNIT_SKIP=$(cmd_rec unit skipped-no-signoff '{"exit_status": null}')
+UNIT_TO=$(cmd_rec unit timed-out-limit)
+UNIT_FAIL=$(cmd_rec unit failed)
+UNIT_OK=$(cmd_rec unit passed)
+
+# archived <session> <commands json>...: the attempts before the stored result,
+# oldest first: each one's result beside it and its line in the ledger, in the
+# shapes run-verification.sh --archive writes. --archive itself takes a result
+# with a skipped check only when another check failed or timed out, so a
+# history holding a skip alone is only written here.
+archived() {
+    local s=$1 res n=0 c d
+    shift
+    res=$("$START" --locate --session "$s" | sed -n 3p)
+    mkdir -p "$KOTO_STUB_STORE/$s"
+    : > "$KOTO_STUB_STORE/$s/verification_attempts"
+    rm -rf "$(dirname "$res")/attempts"
+    for c in "$@"; do
+        n=$((n + 1))
+        d="$(dirname "$res")/attempts/$n"
+        mkdir -p "$d"
+        jq -c --argjson c "$c" '.commands = $c' "$res" > "$d/result.json"
+        jq -c --argjson n "$n" '{attempt: $n, folder: $n, head, merge_base, exit: 1, status, reason: "x", archived_at: .finished_at,
+            commands: [.commands[] | {id, exit_status, timed_out, duration_secs, log}]}' "$d/result.json" \
+            >> "$KOTO_STUB_STORE/$s/verification_attempts"
+    done
+}
+
+put_result s-held "[$UNIT_SKIP, $PLAN_OK]"
+archived s-held "[$UNIT_FAIL, $PLAN_OK]"
+route --open --session s-held
+expect "--open: a skipped check that failed in the attempt before: open (0)" 0
+archived s-held "[$UNIT_TO, $PLAN_OK]" "[$UNIT_SKIP, $PLAN_OK]"
+route --open --session s-held
+expect "--open: a skipped check that timed out two attempts back: open (0)" 0
+archived s-held "[$UNIT_FAIL, $PLAN_OK]" "[$UNIT_OK, $PLAN_OK]"
+closed "a skipped check that passed in the newest attempt that ran it" s-held "no check timed out"
+archived s-held
+closed "a skipped check with no earlier attempt" s-held "no check timed out"
+archived s-held "[$UNIT_FAIL, $PLAN_OK]"
+rm "$(dirname "$("$START" --locate --session s-held | sed -n 3p)")/attempts/1/result.json"
+closed "a skipped check whose earlier result is missing" s-held "the earlier attempts can't be read" "unit"
+archived s-held "[$UNIT_FAIL, $PLAN_OK]"
+KOTO_STUB_FAIL=get closed "a skipped check whose ledger koto can't read" s-held "could not read verification_attempts"
+archived s-held
+KOTO_STUB_SAY='{"error":"backend"}' closed "koto failing with the exit an absent key has" s-held "could not read verification_attempts"
+put_result s-heldfail "[$UNIT_SKIP, $(cmd_rec check-skill:plan failed)]"
+archived s-heldfail "[$UNIT_FAIL, $PLAN_OK]"
+closed "a held skip beside a check that failed in this attempt" s-heldfail "check check-skill:plan failed"
+put_result s-odd "[$UNIT_TO, $(cmd_rec check-skill:plan odd)]"
+closed "an outcome the script doesn't know" s-odd "check check-skill:plan has an outcome this script does not know"
+put_result s-heldrow "[$(cmd_rec plain skipped-no-signoff)]"
+archived s-heldrow "[$(cmd_rec plain failed)]"
+closed "a held skip whose row declares no hosted jobs" s-heldrow \
+    "check plain was skipped after it failed in attempt 1 and its row plain declares no hosted jobs"
+
+put_result s-held "[$UNIT_SKIP, $PLAN_OK]"
+archived s-held "[$UNIT_FAIL, $PLAN_OK]"
+route --record --session s-held --reason "$REASON"
+expect "--record: a held skip: 0" 0
+HELD_SHA=$(git rev-parse HEAD)
+[ "$(key_of s-held | jq -c '[.checks[] | {id, jobs: [.jobs[] | {workflow, job}]}]')" = "[{\"id\":\"unit\",\"jobs\":[{\"workflow\":\"$LWF\",\"job\":\"build-and-test\"}]}]" ] \
+    && pass "--record: lists the held skip with its row's hosted job" || fail "--record: a held skip: $(key_of s-held)"
+HELD_KEY=$(key_of s-held)
+route --check-record --session s-held
+expect "--check-record: a held skip's record is valid (0)" 0
+set_key s-held "$(jq -c '.checks[0].id = "check-skill:plan"' <<<"$HELD_KEY")"
+route --check-record --session s-held
+expect "--check-record: a held skip missing from the record (1)" 1 \
+    "check unit was skipped after it failed in attempt 1" "is missing from the record" "is no held skip there"
+set_key s-held "$HELD_KEY"
+archived s-held "[$UNIT_OK, $PLAN_OK]"
+route --check-record --session s-held
+expect "--check-record: a check whose earlier attempt passed is no held skip (1)" 1 "is no held skip there"
+archived s-held "[$UNIT_FAIL, $PLAN_OK]"
+printf 'not json\n' >> "$KOTO_STUB_STORE/s-held/verification_attempts"
+route --check-record --session s-held
+expect "--check-record: a ledger that doesn't parse (1)" 1 "the earlier attempts can't be read"
+archived s-held "[$UNIT_FAIL, $PLAN_OK]"
+
+# A coordinated node's child answers koto only in the node's worktree, and
+# /execute reads the node's record from its own checkout with no --child-dir.
+git worktree add -q --detach "$WORKDIR/nodewt" HEAD
+NODEWT=$(cd "$WORKDIR/nodewt" && pwd -P)
+export KOTO_STUB_BOUND=c-bound KOTO_STUB_BOUND_DIR="$NODEWT"
+bound_case() {
+    put_result c-bound "$2"
+    archived c-bound ${3+"$3"}
+    KOTO_STUB_BOUND="" route --record --session c-bound --reason "$REASON"
+    route --collect --session p-bound --key run/hosted/nb --head "$HELD_SHA" --base main \
+        --work-tree "$NODEWT" --child-dir "$NODEWT" --child c-bound
+    expect "--collect in the node's worktree: $1: 0" 0
+    route --check-record --session p-bound --key run/hosted/nb --head "$HELD_SHA"
+    expect "--check-record from another checkout: $1: 0" 0
+    parent_pr "$HELD_SHA"
+    # Each check has its own job, in its own workflow; both are green.
+    RUN_HEAD=$HELD_SHA WF=$LWF runs_page "$HELD_SHA" 1 "[$(RUN_HEAD=$HELD_SHA WF=$LWF run_obj 611 7 1 completed success)]"
+    jobs_at 611 1 "[$(job_obj completed success build-and-test)]"
+    printf '[]\n' > "$FAKE_GH/api/$(api_name "repos/acme/widgets/commits/$HELD_SHA/statuses?per_page=100&page=1").json"
+    route --read --dry-run --session p-bound --key run/hosted/nb --pr "$SURL" --head "$HELD_SHA"
+    expect "--read --dry-run from another checkout: $1: 0" 0
+    run_file "$(RUN_HEAD=$HELD_SHA WF=$LWF run_obj 611 7 1 completed success)"
+    route --read --session p-bound --key run/hosted/nb --pr "$SURL" --head "$HELD_SHA"
+    route --mark-ready --session p-bound --key run/hosted/nb --pr "$SURL" --head "$HELD_SHA"
+    route --ready --session p-bound --key run/hosted/nb --pr "$SURL" --head "$HELD_SHA"
+    expect "--ready from another checkout: $1: 0" 0
+}
+bound_case "a child that also skipped a check" "[$UNIT_TO, $(cmd_rec plain skipped-no-signoff '{"exit_status": null}')]"
+bound_case "a child with a held skip" "[$UNIT_SKIP, $PLAN_OK]" "[$UNIT_FAIL, $PLAN_OK]"
+git worktree remove --force "$NODEWT"
+route --check-record --session p-bound --key run/hosted/nb --head "$HELD_SHA"
+expect "--check-record once the node's worktree is gone: refused, never read as clean (1)" 1 "the earlier attempts can't be read"
+unset KOTO_STUB_BOUND KOTO_STUB_BOUND_DIR
+
+n=0
+for p in "$LWF" scripts/run-suites.sh scripts/lib/suite-run.sh scripts/lib/suite-slice.sh scripts/lib/suite-skip.sh \
+        scripts/signoff-decide.sh scripts/signoff-check.sh scripts/signoff-read.sh \
+        scripts/ci/build-and-test.list scripts/ci/entry-floor.list scripts/ci/declared-skips.tsv; do
+    n=$((n + 1))
+    branch "unit$n" "$p"
+    put_result "s-unit$n" "[$UNIT_TO]"
+    closed "a sign-off-only check and a diff touching $p" "s-unit$n" "touches $p, which decides what the hosted job runs"
+done
+branch unitother scripts/run-suites.sh
+put_result s-unitother "[$PLAN_TO]"
+route --open --session s-unitother
+expect "--open: the suite runner changed, for a check that is no sign-off-only row, stays open (0)" 0
+git checkout -q work
+
+# The hosted job is green; whether that says anything about the unit depends
+# on the sign-offs posted at the commit.
+statuses_page() { # <page> <json array>
+    printf '%s\n' "$2" > "$FAKE_GH/api/$(api_name "repos/acme/widgets/commits/$HELD_SHA/statuses?per_page=100&page=$1").json"
+}
+status_of() { jq -cn --arg c "$1" --arg s "$2" '{context: $c, state: $s, description: "def=0 base=0"}'; }
+held_green() {
+    RECORD=$HELD_KEY
+    gh_reset s-held "$HELD_SHA"
+    RUN_HEAD=$HELD_SHA WF=$LWF runs_page "$HELD_SHA" 1 "[$(RUN_HEAD=$HELD_SHA WF=$LWF run_obj 601 7 1 completed success)]"
+    jobs_at 601 1 "[$(job_obj completed success build-and-test)]"
+    run_file "$(RUN_HEAD=$HELD_SHA WF=$LWF run_obj 601 7 1 completed success)"
+}
+held_green
+statuses_page 1 "[$(status_of local-ci/other@linux success), $(status_of local-ci/unit@linux failure), $(status_of local-ci/unit-two@linux success)]"
+read_at 30 s-held
+expect "--read: a held skip settles on its green job when the unit was never signed off (0)" 0
+[ "$(key_of s-held | jq -c '.checks[0].jobs[0] | [.run_id, .conclusion]')" = '[601,"success"]' ] \
+    && pass "--read: fills the held skip's run" || fail "--read filled $(key_of s-held)"
+route --settled --session s-held
+expect "--settled: the held skip's record settles (0)" 0
+rm -f "$FAKE_GH"/api/*statuses*
+route --settled --session s-held
+expect "--settled: statuses that can't be read settle nothing (1)" 1 "not settled" "gh api could not read the statuses"
+SIGNED="[$(status_of local-ci/unit@linux failure), $(status_of local-ci/unit@linux success)]"
+statuses_page 1 "$SIGNED"
+route --settled --session s-held
+expect "--settled: a sign-off posted at the commit unsettles it (1)" 1 "a local sign-off was posted at $HELD_SHA (local-ci/unit@linux)"
+# Passed and signed off, then failed, then skipped: the green job may have
+# skipped the unit on that sign-off, so it doesn't count.
+held_green
+archived s-held "[$UNIT_OK, $PLAN_OK]" "[$UNIT_FAIL, $PLAN_OK]"
+statuses_page 1 "$SIGNED"
+read_at 30 s-held
+expect "--read: passed and signed off, then failed, then skipped: the green job doesn't count (1)" 1 \
+    "check unit, job build-and-test, commit $HELD_SHA: refused, a local sign-off was posted at this commit (local-ci/unit@linux)"
+[ "$(key_of s-held | jq -c '.checks[0].jobs[0].run_id')" = null ] \
+    && pass "--read: a signed-off unit's run is not recorded" || fail "--read recorded $(key_of s-held)"
+held_green
+statuses_page 1 "[$(status_of local-ci/unit@macos success)]"
+read_at 30 s-held
+expect "--read: a sign-off from the other platform refuses too (1)" 1 "local-ci/unit@macos"
+held_green
+statuses_page 1 "$(jq -cn '[range(100) | {context: "x/\(.)", state: "success"}]')"
+statuses_page 2 "$SIGNED"
+read_at 30 s-held
+expect "--read: a sign-off on the second page of statuses is found (1)" 1 "local-ci/unit@linux"
+held_green
+read_at 30 s-held
+expect "--read: statuses that can't be read refuse the job (1)" 1 "refused, unreadable: gh api could not read the statuses"
+held_green
+statuses_page 1 '{"message": "no"}'
+read_at 30 s-held
+expect "--read: an answer that is no list of statuses refuses the job (1)" 1 "not a statuses listing"
+
+# GitHub refusing the statuses for want of quota is a wait, as for every other
+# call, and says nothing about the check.
+STATUSES="repos/acme/widgets/commits/$HELD_SHA/statuses?per_page=100&page=1"
+STATUSES_REPLY="$FAKE_GH/api/$(api_name "$STATUSES").reply"
+held_green
+statuses_page 1 "[]"
+refuse "$STATUSES" "403 Forbidden" "$PRIMARY" "X-Ratelimit-Remaining: 0" "X-Ratelimit-Reset: $((T0 + 3000))"
+read_at 30 s-held
+expect "--read: the statuses refused for quota is a wait, not a refused job (75)" 75 "its quota used up"
+[ "$(wait_of s-held | jq -c '[.head, .refusals, .until]')" = "[\"$HELD_SHA\",1,$((T0 + 3000))]" ] \
+    && pass "--read: the statuses' refusal saves its wait" || fail "--read saved $(wait_of s-held)"
+rm -f "$STATUSES_REPLY"
+clear_calls
+read_at 40 s-held
+expect "--read: before the named time it still waits (75)" 75
+calls_are "--read: before the named time it makes no call" . 0
+read_at 51 s-held
+expect "--read: past the named time the statuses are read and the job settles (0)" 0
+refuse "$STATUSES" "403 Forbidden" "$PRIMARY" "X-Ratelimit-Remaining: 0" "X-Ratelimit-Reset: $((T0 + 6000))"
+SHIRABE_ROUTE_NOW=$((T0 + 3100)) route --settled --session s-held
+expect "--settled: the statuses refused for quota settle nothing and wait (1)" 1 "not settled" "its quota used up"
+[ "$(wait_of s-held | jq -c .until)" = "$((T0 + 6000))" ] \
+    && pass "--settled: the statuses' refusal saves its wait" || fail "--settled saved $(wait_of s-held)"
+rm -f "$STATUSES_REPLY"
+clear_calls
+SHIRABE_ROUTE_NOW=$((T0 + 3200)) route --settled --session s-held
+calls_are "--settled: before the named time it makes no call" . 0
+SHIRABE_ROUTE_NOW=$((T0 + 6100)) route --settled --session s-held
+expect "--settled: past the named time the record settles (0)" 0
+# A 403 that is no quota refusal still refuses the job.
+held_green
+refuse "$STATUSES" "403 Forbidden" "$FORBIDDEN"
+read_at 30 s-held
+expect "--read: statuses this token may not read refuse the job (1)" 1 "refused, unreadable: gh api could not read the statuses"
+
+# A merged pull request's run that counts by its empty list goes through the
+# sign-off check like any other: it settles when nothing was signed off at the
+# commit, and is refused when something was.
+held_merged() {
+    local run
+    held_green
+    pr_state MERGED
+    branch_prs 1 "[$(branch_pr 12 "{\"sha\": \"$HELD_SHA\"}")]"
+    run=$(RUN_HEAD=$HELD_SHA WF=$LWF run_obj 604 7 1 completed success "$EMPTIED")
+    runs_page "$HELD_SHA" 1 "[$run]"
+    jobs_at 604 1 "[$(job_obj completed success build-and-test)]"
+    run_file "$run"
+}
+held_merged
+statuses_page 1 "[$(status_of local-ci/other@linux success), $(status_of local-ci/unit@linux failure)]"
+read_at 30 s-held
+expect "--read: merged, an empty list and no sign-off: the held skip settles (0)" 0
+[ "$(key_of s-held | jq -c '.checks[0].jobs[0] | [.run_id, .conclusion]')" = '[604,"success"]' ] \
+    && pass "--read: merged, fills the held skip's run" || fail "--read: merged, filled $(key_of s-held)"
+route --settled --session s-held
+expect "--settled: merged, that record settles (0)" 0
+route --ready --session s-held
+expect "--ready: merged, that record is ready (0)" 0
+statuses_page 1 "$SIGNED"
+route --settled --session s-held
+expect "--settled: merged, a sign-off posted at the commit unsettles it (1)" 1 "a local sign-off was posted at $HELD_SHA (local-ci/unit@linux)"
+route --ready --session s-held
+expect "--ready: merged, nor is it ready (1)" 1 "a local sign-off was posted at $HELD_SHA (local-ci/unit@linux)"
+rm -f "$FAKE_GH"/api/*statuses*
+route --settled --session s-held
+expect "--settled: merged, statuses that can't be read settle nothing (1)" 1 "gh api could not read the statuses"
+held_merged
+statuses_page 1 "$SIGNED"
+read_at 30 s-held
+expect "--read: merged, an empty list and a sign-off: the green job doesn't count (1)" 1 \
+    "check unit, job build-and-test, commit $HELD_SHA: refused, a local sign-off was posted at this commit (local-ci/unit@linux)"
+[ "$(key_of s-held | jq -c '.checks[0].jobs[0].run_id')" = null ] && ! grep -q '^pr edit' "$FAKE_GH/calls" \
+    && pass "--read: merged, the signed-off unit's run is not recorded" || fail "--read: merged, recorded $(key_of s-held)"
+held_merged
+read_at 30 s-held
+expect "--read: merged, statuses that can't be read refuse the job (1)" 1 "refused, unreadable: gh api could not read the statuses"
+held_merged
+statuses_page 1 "$SIGNED"
+branch_prs 1 "[$(branch_pr 12 "{\"sha\": \"$HELD_SHA\"}"), $(branch_pr 11 "{\"sha\": \"$HELD_SHA\"}")]"
+read_at 30 s-held
+expect "--read: merged, a second pull request at the head holds, signed off or not (2)" 2 "#11"
+
+# A sign-off-only check that timed out in this attempt passes only on its green job.
+put_result s-unitto "[$UNIT_TO, $PLAN_OK]"
+route --record --session s-unitto --reason "$REASON"
+HELD_KEY=$(key_of s-unitto)
+for c in failure success; do
+    RECORD=$HELD_KEY
+    gh_reset s-unitto "$HELD_SHA"
+    runs_page "$HELD_SHA" 1 "[$(RUN_HEAD=$HELD_SHA WF=$LWF run_obj 602 7 1 completed "$c")]"
+    jobs_at 602 1 "[$(job_obj completed "$c" build-and-test)]"
+    statuses_page 1 "[]"
+    read_at 30 s-unitto
+    if [ "$c" = success ]; then expect "--read: a timed-out sign-off-only check settles on its green job (0)" 0
+    else expect "--read: a timed-out sign-off-only check doesn't settle on a red job (1)" 1 "concluded failure"; fi
+done
+
+# Two checks on one job ask about the same commit's sign-offs, which are
+# listed once per command.
+put_result s-units "[$UNIT_TO, $(cmd_rec unit-two timed-out-limit), $PLAN_OK]"
+route --record --session s-units --reason "$REASON"
+expect "--record: two sign-off-only checks that timed out (0)" 0
+RECORD=$(key_of s-units)
+gh_reset s-units "$HELD_SHA"
+RUN_HEAD=$HELD_SHA WF=$LWF runs_page "$HELD_SHA" 1 "[$(RUN_HEAD=$HELD_SHA WF=$LWF run_obj 603 7 1 completed success)]"
+jobs_at 603 1 "[$(job_obj completed success build-and-test)]"
+run_file "$(RUN_HEAD=$HELD_SHA WF=$LWF run_obj 603 7 1 completed success)"
+statuses_page 1 "[]"
+clear_calls
+read_at 30 s-units
+expect "--read: two sign-off-only checks settle on one green job (0)" 0
+calls_are "--read: two sign-off-only checks cost one listing of the statuses" "commits/$HELD_SHA/statuses" 1
+clear_calls
+route --settled --session s-units
+expect "--settled: two sign-off-only checks on one green job (0)" 0
+calls_are "--settled: two sign-off-only checks cost one listing of the statuses" "commits/$HELD_SHA/statuses" 1
+
+# A child of /execute: its ledger is read from the child's own session.
+put_result s-hchild "[$UNIT_SKIP, $PLAN_OK]"
+archived s-hchild "[$UNIT_FAIL, $PLAN_OK]"
+child_session s-hchild
+route --record --session s-hchild --reason "$REASON"
+root_session p-held
+route --collect --session p-held --head "$HELD_SHA" --base main --child s-hchild
+expect "--collect: a child's held skip is collected (0)" 0
+[ "$(key_of p-held | jq -c '[.checks[] | [.id, .session]]')" = '[["unit","s-hchild"]]' ] \
+    && pass "--collect: the record names the held skip and its child" || fail "--collect: $(key_of p-held)"
+route --check-record --session p-held --head "$HELD_SHA"
+expect "--check-record: the parent's record of a child's held skip is valid (0)" 0
+: > "$KOTO_STUB_STORE/s-hchild/verification_attempts"
+route --check-record --session p-held --head "$HELD_SHA"
+expect "--check-record: the parent's record, once the child's ledger lost its line (1)" 1 "session s-hchild at $HELD_SHA: the earlier attempts can't be read"
+archived s-hchild "[$UNIT_FAIL, $PLAN_OK]"
+put_result s-hchild "[$UNIT_SKIP, $(cmd_rec check-skill:plan odd)]"
+archived s-hchild "[$UNIT_FAIL, $PLAN_OK]"
+child_session s-hchild
+route --check-record --session p-held --head "$HELD_SHA"
+expect "--check-record: a child's outcome the script doesn't know (1)" 1 "check check-skill:plan has an outcome this script does not know"
+put_result s-hchild "[$UNIT_SKIP, $PLAN_OK]"
+archived s-hchild "[$UNIT_FAIL, $PLAN_OK]"
+child_session s-hchild
+# A second child, with no sign-off-only check, doesn't hide the first one's.
+put_result s-hchild2 "[$PLAN_TO]"
+route --record --session s-hchild2 --reason "$REASON"
+child_session s-hchild2
+for signed in no yes; do
+    parent_pr "$HELD_SHA"
+    RUN_HEAD=$HELD_SHA runs_page "$HELD_SHA" 1 "[$(RUN_HEAD=$HELD_SHA WF=$LWF run_obj 621 7 1 completed success), $(RUN_HEAD=$HELD_SHA run_obj 622 8 1 completed success)]"
+    jobs_at 621 1 "[$(job_obj completed success build-and-test)]"
+    jobs_at 622 1 "[$(job_obj completed success)]"
+    rm -f "$KOTO_STUB_STORE/p-two/hosted_of_record"
+    if [ "$signed" = no ]; then
+        statuses_page 1 "[]"
+        route --parent-read --session p-two --pr "$SURL" --base main --child s-hchild --child s-hchild2
+        expect "--parent-read: two children, nothing signed off (0)" 0
+    else
+        statuses_page 1 "$SIGNED"
+        route --parent-read --session p-two --pr "$SURL" --base main --child s-hchild --child s-hchild2
+        expect "--parent-read: two children, the first one's check signed off (1)" 1 "local-ci/unit@linux"
+    fi
+done
+git checkout -q -B shared work
+echo change >> scripts/x && mkdir -p scripts/ci && echo x > scripts/ci/build-and-test.list
+git add -A && git commit -q -m "the list, elsewhere on the shared branch"
+route --collect --session p-held --head "$(git rev-parse HEAD)" --base main --child s-hchild
+expect "--collect: the shared branch changing the suite list closes a sign-off-only check's route (1)" 1 \
+    "touches scripts/ci/build-and-test.list"
 git checkout -q work
 
 echo

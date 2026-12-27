@@ -25,14 +25,18 @@ sessions raised, or that waits on one of them, to the coordinator's session
 (one koto `carried` event each, recorded in the coordinator's session with a
 reason naming the retirement, so `/shirabe:pending` at the coordinator lists
 it waiting there, still raised by the worker, and the coordinator can answer
-or settle it), and copies the transcript, the job's files and the worker's
-koto sessions into the archive with a checksummed manifest. It leaves the
-build trees a worker left in its job's `tmp/` out of the archive (a cargo
-target directory or cargo home, known by the marker cargo writes in it, and
-any `node_modules`), and lists each one it left out, with its size, in the
-archive's `SKIPPED`. Before the ask it writes the unit's cost entry into the
-coordinator's record (`unit-cost.md`), which can make the pass run up to two
-minutes longer and never changes its exit code or last line.
+or settle it), leaves a question that waits on a person with that person,
+writes one entry naming it into the coordinator's record, since the
+coordinator then acts on the answer (and one for a question a person answered
+that no run has used), and copies the transcript,
+the job's files and the worker's koto sessions into the archive with a
+checksummed manifest. It leaves the build trees a worker left in its job's
+`tmp/` out of the archive (a cargo target directory or cargo home, known by
+the marker cargo writes in it, and any `node_modules`), and lists each one it
+left out, with its size, in the archive's `SKIPPED`. Before the ask it writes
+the unit's cost entry into the coordinator's record (`unit-cost.md`), which
+can make the pass run up to two minutes longer and never changes its exit code
+or last line.
 
 Then it asks niwa once, `niwa cleanup --json`, about the one instance, and
 niwa's own answer decides: removed, held or could not check. The script never
@@ -56,14 +60,26 @@ no reason to be discarded and the unit stays on disk). The script writes its
 own record entry for a live, kept or incomplete unit. Then wait for the next
 pass.
 
+A question that waits on a person isn't a refusal: its line reads `left
+<identity> waiting on person:<handle>: it stays there, ...`, nothing is
+written to it, and the pass goes on. Report that line, and any `answered
+<identity> by person:<handle>: ...` line, with the last one.
+
 A question the script can't carry refuses the pass before anything is
 removed: one koto refuses to carry (such as a destination outside the
-raiser's fleet tree), or one raised and waiting outside the unit, which isn't
-the unit's to carry. Its `left <identity> ...` line names the question and
-why; a question that already waits on the coordinator is named too, as
-needing no carry, and doesn't refuse. The carries made before a refusal
-stand. Report those lines with the last one. What to do about a question the
-pass couldn't carry is the coordinator's call, not yours.
+raiser's fleet tree), one raised and waiting outside the unit, which isn't
+the unit's to carry, one whose addressee has a kind the script doesn't know
+or can't be read, one that waits on a person and isn't on that person's list
+or whose list can't be read, one that waits on a person and that koto can't
+list at the coordinator, one that moved while the script ran, or one
+whose record entry can't be written. A question a carry took from a person
+refuses too, until the coordinator has it and passes it back up to them, and
+so does a read of koto's store, any session in it (its log or a decision
+file), a session's questions or a question's history that fails. A `left <identity> ...` line or the last line
+names the question, or what couldn't be read, and why; a question that already
+waits on the coordinator is named too, as needing no carry, and doesn't refuse. The carries made before a
+refusal stand. Report those lines with the last one. What to do about a
+question the pass couldn't carry is the coordinator's call, not yours.
 
 ## A removed pass
 
@@ -77,10 +93,11 @@ there is no instance left. It archives what survived, the worker's last
 transcript and its koto sessions, along with `teardown.json`, and posts the
 cost entry. There is nothing left to remove. A stopped worker whose instance
 niwa no longer lists by the time of the seal is a removed pass too, not a
-defect. With `job -` no session survived, so it archives and posts
-nothing, and its last line still starts `teardown-pass: done`. A removed pass
-changes nothing about what you may run; it only means the script has less to
-do.
+defect. With `job -` no Claude Code session survived, so it archives and posts
+nothing, and its last line still starts `teardown-pass: done`. It still
+carries and names the open questions of the unit's koto sessions, and can
+refuse over one, as any pass does. A removed pass changes nothing about what
+you may run; it only means the script has less to do.
 
 Run the pass for a removed verdict even when someone else already archived
 the unit as they tore it down. The coordinator's retire reads only the archive

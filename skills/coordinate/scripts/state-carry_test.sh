@@ -202,19 +202,19 @@ rm -rf "$KOTO_STORE/context/$DST"
 carry "$SRC" "$DST" > /dev/null 2>"$T/err"
 eq "rows behind a byte order mark: the new record reads back without the parent's words" "0 s8 10" \
     "$? $(ids_read) $(jq -r .standing_used "$KOTO_STORE/context/$DST/record/meta")"
-# A reader takes a key's first value, and jq -e answers for the last.
-rm -rf "$KOTO_STORE/context/$DST"
-{ jq -nc "$WORDS"; echo '[]'; } > "$KOTO_STORE/context/$SRC/record/standing"
-carry "$SRC" "$DST" > /dev/null 2>"$T/err"
-eq "rows before a second value: the new record reads back without the parent's words" "0 s8 10" \
-    "$? $(ids_read) $(jq -r .standing_used "$KOTO_STORE/context/$DST/record/meta")"
-# The checks turn down a null, but only as a key's last value. As the first it
-# reads as no rows, and the carry takes the key as it is.
-rm -rf "$KOTO_STORE/context/$DST"
-printf 'null\n[]\n' > "$KOTO_STORE/context/$SRC/record/standing"
-carry "$SRC" "$DST" > /dev/null 2>"$T/err"
-eq "a null before a second value is carried as it is" "0 null []" \
-    "$? $(tr '\n' ' ' < "$KOTO_STORE/context/$DST/record/standing" 2>/dev/null | sed 's/ $//')"
+# A key that isn't exactly one JSON document is refused by the source's read,
+# so the look for the parent's rows never sees one and nothing is copied.
+for second in rows null; do
+    rm -rf "$KOTO_STORE/context/$DST"
+    case $second in
+        rows) { jq -nc "$WORDS"; echo '[]'; } ;;
+        null) printf 'null\n[]\n' ;;
+    esac > "$KOTO_STORE/context/$SRC/record/standing"
+    carry "$SRC" "$DST" > /dev/null 2>"$T/err"
+    eq "$second before a second value: the carry refuses the record and copies nothing" "2 absent" \
+        "$? $([ -e "$KOTO_STORE/context/$DST/record" ] && echo present || echo absent)"
+    eq "  ... saying the source's record can't be read" 1 "$(grep -c "cannot read session $SRC's record" "$T/err")"
+done
 # The source's read refuses a row that isn't an object, so one gets as far as
 # the look for these rows only when the key changes after that read. It is
 # carried as it was, and the parent's words beside it are still left behind.

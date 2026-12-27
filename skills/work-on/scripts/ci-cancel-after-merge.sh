@@ -5,9 +5,11 @@
 #
 # When a pull request closes, MERGED included,
 # .github/workflows/cancel-closed-pr-macos-runs.yml cancels its unfinished runs
-# of the macOS floor workflows (#950). macOS jobs don't gate a merge, and
-# macos-floor.yml on main is the post-merge macOS check, so a MERGED pull
-# request can end up with checks in gh's `cancel` bucket that nothing failed.
+# of the macOS floor workflows (#950). macOS jobs don't gate a merge. After it,
+# macos-floor.yml checks most lists on main; the lists it leaves out (NOT_DAILY
+# in scripts/check-macos-floor-setup.sh) run in their own workflows when a push
+# to main changes a file they watch. So a MERGED pull request can end up with
+# checks in gh's `cancel` bucket that nothing failed.
 # ci_monitor's `ci_passing` gate counts a cancel as not green, so a run still
 # watching CI when its pull request MERGED could only end at done_blocked
 # (#952).
@@ -47,6 +49,10 @@
 #     request's URL (pr-url.sh parses it), so on a server that isn't gh's
 #     default host the runs are read from the pull request's own (#1051). A
 #     URL that isn't a pull request's is named and blocks.
+#   - none of them was stopped at its time limit, which GitHub also reports as
+#     cancelled (#3211). cancel-reason.sh reads each one's annotations, once,
+#     after every check above has passed. A job at its limit blocks, and so
+#     does one whose reason can't be read or isn't known.
 #
 # On a pass it records the cancelled checks, one `<name>\t<workflow>\t<link>`
 # line each under a header line, in koto context as
@@ -56,13 +62,14 @@
 # Nothing on stdout. Diagnostics go to stderr: none on the exits where the
 # fallback doesn't apply (no floor script, the pull request not MERGED), and
 # one line naming the first blocking check on a MERGED pull request, which is
-# what the agent reads before choosing failing_unresolvable.
+# what the agent reads before choosing failing_unresolvable. For a job at its
+# time limit or of unknown reason the line also says what to do next.
 #
 # Usage: ci-cancel-after-merge.sh <koto-session-name> [--owned <held-own.sh arguments>...]
 #
 # Exit codes:
-#   0 -- MERGED, and every non-green check is a cancelled floor-workflow run;
-#        the note is recorded
+#   0 -- MERGED, and every non-green check is a cancelled floor-workflow run
+#        that wasn't stopped at its time limit; the note is recorded
 #   1 -- anything else, including a missing session argument or a malformed
 #        --owned. ci_monitor's edges match exit 0 and 1 only, so this script
 #        never exits otherwise.
@@ -93,6 +100,8 @@ FLOOR="$TOP/scripts/check-macos-floor-setup.sh"
 HERE=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || no
 # shellcheck source=pr-url.sh
 . "$HERE/pr-url.sh" || no "pr-url.sh not found at $HERE/pr-url.sh"
+# shellcheck source=cancel-reason.sh
+. "$HERE/cancel-reason.sh" || no "cancel-reason.sh not found at $HERE/cancel-reason.sh"
 
 if [ "$OWNED" = 1 ]; then
     # The rest of the arguments are held-own.sh's, passed as given. Its answer
@@ -172,6 +181,29 @@ while read -r run; do
     grep -qxF -- "$file" <<<"$LIST" \
         || no "#$NUMBER is MERGED, but run $run's workflow $file is not a floor workflow"
 done <<<"$(sort -u <<<"$RUNS")"
+
+# What the line says to do next. /execute routes a MERGED pull request as
+# merged whatever this answers, and takes no failing_unresolvable for one.
+if [ "$OWNED" = 1 ]; then
+    AT_LIMIT_NEXT="Name it in the final report; it doesn't hold a MERGED pull request."
+    UNKNOWN_NEXT="$AT_LIMIT_NEXT"
+else
+    AT_LIMIT_NEXT="Submit ci_outcome: failing_unresolvable naming this check."
+    UNKNOWN_NEXT="Tick again if the read may work later. Otherwise submit ci_outcome: failing_unresolvable naming this check: a person who can see the job, or a token with checks: read, settles it."
+fi
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/ci-cancel-after-merge.XXXXXX") || no "mktemp failed"
+trap 'rm -rf "$TMP"' EXIT
+# no-reason passes: a job that never started has no annotation and never gets
+# one, so holding on it would hold for good. The cost is a job that ended just
+# before this read, whose annotation may still be on its way.
+while IFS="$US" read -r _ name _ link; do
+    cancel_reason "$TMP" "$HOST" "$REPO" "$link"
+    case "$CANCEL_REASON" in
+        called-off|no-reason) ;;
+        limit) no "#$NUMBER is MERGED, but check \"$name\" was stopped at its time limit, which counts as failed: $link. $AT_LIMIT_NEXT" ;;
+        *) no "#$NUMBER is MERGED, but why check \"$name\" was cancelled isn't known, so it may have been stopped at its time limit: $CANCEL_WHY. $UNKNOWN_NEXT" ;;
+    esac
+done <<<"$CHECKS"
 
 {
     echo "#$NUMBER is MERGED; these macOS floor checks were cancelled and count as resolved:"

@@ -1,0 +1,43 @@
+name: Static checks on a new base
+
+# Runs the static checks again when a pull request moves to another base
+# branch: its diff is then another one, and the `static-checks` result at its
+# head was made against the old base.
+#
+# GitHub reports a new base as `edited`, the event an edit to the title or the
+# description sends too, and no trigger tells them apart. So this workflow
+# starts on both, and its job runs only when `changes.base` is set.
+#
+# Every job here only calls another workflow. A skipped job reports under its
+# own name and counts as passed, so a job with steps would have a red result
+# replaced by the next text edit's skip. A calling job doesn't: on a text edit
+# it reports as `base-change`, skipped, and with a new base the called job
+# reports as `base-change / static-checks`. Neither name is
+# `static-checks`, so neither replaces the result of ci-static.yml's own run:
+# that one, made against the old base, stays at the head until the next push,
+# red or green, beside the new run's.
+
+on:
+  pull_request:
+    types: [edited]
+
+permissions: {}
+
+# A second base change supersedes the first, so it cancels it. A text edit
+# groups on its own run, so it cancels nothing. The called file has a group of
+# its own (ci-static.yml), so a push's run and this one don't cancel each
+# other either.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.changes.base && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  base-change:
+    if: github.event.changes.base
+    # The scopes ci-static.yml declares, and nothing more.
+    permissions:
+      contents: read
+      statuses: read
+      checks: read
+      issues: read
+    uses: ./.github/workflows/ci-static.yml

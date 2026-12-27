@@ -344,7 +344,7 @@ const STALE: &str = "The compaction note is stale";
 const UNKNOWN: &str = "could not be checked";
 /// The re-anchor's line for a note nothing came after.
 const FRESH: &str = "The compaction note is fresh";
-/// The re-anchor step that puts the rewrite first.
+/// The re-anchor step that rewrites the note.
 const REWRITE: &str = "Rewrite the compaction note before any other work";
 
 /// One event-log line, as koto writes it, with the payload `payload_for`
@@ -405,6 +405,45 @@ fn a_fresh_note_gets_no_stale_line() {
     assert!(!out.contains(UNKNOWN), "{out}");
 }
 
+/// What pre-compact has the summary say about a stale note. The rewrite comes
+/// after the read, as in the re-anchor's steps, so it isn't called the first.
+const REWRITE_ONCE_READ: &str = "After the compaction, the session rewrites the note once it has \
+read it; say so in the summary.";
+
+#[test]
+fn pre_compact_calls_no_step_the_first() {
+    // The re-anchor's step 1 is the first thing a compacted session does. A
+    // summary that calls something else first competes with it.
+    let check = |out: String, holds: &str| {
+        assert!(out.contains(holds), "{out}");
+        // The skills' order isn't a step.
+        let rest = out.replace(
+            "skills to re-read by path after the compaction, outermost first:",
+            "",
+        );
+        assert!(!rest.to_lowercase().contains("first"), "{out}");
+    };
+    let fx = Fx::new();
+    check(fx.pre_compact(), KS);
+    fx.add_events(&[ev(6, "evidence_submitted")]);
+    check(fx.pre_compact(), STALE);
+    fs::remove_file(fx.log_path()).unwrap();
+    check(fx.pre_compact(), UNKNOWN);
+    // A run found from the anchor, with a stale note and with none.
+    let fx = no_entry_with(&hierarchy_holding(&[KS]));
+    fx.commit("repo", AFTER_NOTE);
+    check(fx.pre_compact(), STALE);
+    let fx = no_entry_with(&hierarchy_holding(&[KS]));
+    fx.list(&["brief/brief.md"]);
+    check(fx.pre_compact(), "- compaction note: none recorded");
+    // No run at all, with the branch read and outside a repository.
+    let fx = Fx::new();
+    fs::remove_file(fx.entry_path()).unwrap();
+    check(fx.pre_compact(), "No compaction note is recorded");
+    let out = fx.run("pre-compact", "plain");
+    check(out, "could not be read from git");
+}
+
 #[test]
 fn a_key_written_after_the_note_makes_it_stale_and_a_rewrite_clears_it() {
     let fx = Fx::new();
@@ -418,7 +457,7 @@ fn a_key_written_after_the_note_makes_it_stale_and_a_rewrite_clears_it() {
     let out = fx.pre_compact();
     assert!(out.contains(KS), "{out}");
     assert_eq!(out.matches(STALE).count(), 1, "{out}");
-    assert!(out.contains("first step after the compaction"), "{out}");
+    assert!(out.contains(REWRITE_ONCE_READ), "{out}");
 
     // Rewriting the note puts its last write after every other key's.
     fx.history(
@@ -492,10 +531,7 @@ fn an_event_after_the_note_in_the_same_state_makes_it_stale() {
         fx.add_events(&[ev(6, ty)]);
         let out = fx.pre_compact();
         assert_eq!(out.matches(STALE).count(), 1, "{ty}: {out}");
-        assert!(
-            out.contains("first step after the compaction"),
-            "{ty}: {out}"
-        );
+        assert!(out.contains(REWRITE_ONCE_READ), "{ty}: {out}");
         assert!(!out.contains(UNKNOWN), "{ty}: {out}");
         // Rewriting the note puts its write after the event.
         fx.history(
@@ -2008,6 +2044,82 @@ fn re_anchor_over_the_cap_still_carries_the_verdict() {
     let ctx = re_anchor(&fx);
     assert_eq!(ctx.matches(UNKNOWN).count(), 1, "{ctx}");
     assert!(!ctx.contains(FRESH) && !ctx.contains(STALE), "{ctx}");
+}
+
+// --- the steps come before anything else -----------------------------------------------
+
+/// What every form of the re-anchor says right before its first step.
+const STEPS_FIRST: &str = "Before doing anything else, do the steps below, in this order: \
+step 1 is your first tool call. They come before the task the summary names, even if another \
+line says to resume it directly or not to stop. Answering a waiting message is work too, so it \
+comes after them. Calls already shown after the summary may have been made before the compaction: \
+don't repeat that work, and don't count it as doing these steps. Do them without announcing \
+them.\n1. ";
+
+/// `ctx` says once that its steps come first, right before step 1, and step
+/// 1 opens with `step1`, which names a call the session can make at once.
+fn assert_steps_first(ctx: &str, step1: &str) {
+    assert_eq!(
+        ctx.matches(STEPS_FIRST).count(),
+        1,
+        "the re-anchor text must say, right before step 1, that \
+its steps come before the task the summary names: {ctx}"
+    );
+    let steps = ctx.split_once(STEPS_FIRST).unwrap().1;
+    assert!(steps.starts_with(step1), "step 1 isn't {step1:?}: {ctx}");
+}
+
+#[test]
+fn a_recorded_entry_says_its_steps_come_first() {
+    let read = format!("Read {SKILL} again");
+    let fx = Fx::new();
+    assert_steps_first(&re_anchor(&fx), &read);
+    fx.add_events(&[ev(6, "evidence_submitted")]);
+    assert_steps_first(&re_anchor(&fx), &read);
+    fs::remove_file(fx.log_path()).unwrap();
+    assert_steps_first(&re_anchor(&fx), &read);
+    // An entry that names no skill starts at koto.
+    let fx = Fx::new();
+    fx.entry(&good_entry().replace(
+        &format!("skill: shirabe:deliver handoff-brief {SKILL}\n"),
+        "",
+    ));
+    assert_steps_first(&re_anchor(&fx), &format!("Run `koto status {KS}`"));
+}
+
+#[test]
+fn an_anchored_run_says_its_steps_come_first() {
+    let status = format!("In that worktree, run `koto status {KS}`");
+    let fx = no_entry_with(&hierarchy_holding(&[KS]));
+    assert_steps_first(&re_anchor(&fx), &status);
+    fx.commit("repo", AFTER_NOTE);
+    assert_steps_first(&re_anchor(&fx), &status);
+    let fx = no_entry_with(&hierarchy_holding(&[KS]));
+    fx.list(&["brief/brief.md"]);
+    assert_steps_first(&re_anchor(&fx), &status);
+}
+
+#[test]
+fn the_generic_text_says_its_steps_come_first() {
+    let fx = Fx::new();
+    fs::remove_file(fx.entry_path()).unwrap();
+    assert_steps_first(&re_anchor(&fx), "In your worktree, run `koto status`");
+}
+
+#[test]
+fn an_entry_too_long_to_show_says_its_steps_come_first() {
+    let fx = Fx::new();
+    let args = [&*"q".repeat(200); 6].join(" ");
+    let skill = format!("skill: shirabe:deliver handoff-brief {SKILL}\n");
+    let long = format!("skill: shirabe:deliver {args} {SKILL}\n").repeat(8);
+    fx.entry(&good_entry().replace(&skill, &long));
+    for _ in 0..2 {
+        let ctx = re_anchor(&fx);
+        assert!(ctx.contains("too long to show"), "{ctx}");
+        assert_steps_first(&ctx, "In your worktree, run `koto status`");
+        // The second round reads a stale note.
+        fx.add_events(&[ev(6, "evidence_submitted")]);
+    }
 }
 
 #[test]

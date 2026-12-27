@@ -155,9 +155,11 @@ question with `shirabe question render <identity>` and record the reply with
 (`references/question-procedure.md`, steps 5 and 6). Otherwise the question
 waits, and the run stops before Phase 3, reporting the open question.
 `answer` exiting 10 (`not_recorded`) recorded nothing: the answer is owed,
-not given. Tell the person it is kept and not yet recorded, run its
-`retry_command` from this session once koto answers, and treat the decision
-as still `undecided` until a retry exits 0.
+not given. Tell the person it is not yet recorded, run its
+`retry_command` from this session now, once, allowing the call the seconds its
+message names, and treat the decision as still `undecided` until a retry exits
+0. A later turn records a pick only on the terms step 6 there gives; otherwise
+ask the question again.
 
 When the answer is recorded (`koto decisions history <identity>` shows it),
 write it as the choice: record `shirabe question attempt --in design-<topic>

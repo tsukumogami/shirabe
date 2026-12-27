@@ -7,7 +7,8 @@
 # asserts the whole printed block. Covers every terminal in scope.md
 # (done_full_run by mode with and without intent, done_republished,
 # done_executed, done_re_evaluation, done_abandonment, done_cancelled,
-# done_refused, done_error, done_waiting), asserts no terminal ever prints outcome=refused,
+# done_refused, done_error, done_waiting, unit_ended), asserts no terminal ever
+# prints outcome=refused,
 # and that values outside their closed patterns are dropped rather than
 # printed. Through --session, against a stand-in koto, it pins that a session
 # koto removed at its terminal prints its block from the record koto answers
@@ -141,6 +142,11 @@ question=q1-aaaa/000000000001
 next=/scope t" "$OUT"
 render done_waiting '{"outcome":"waiting","intent":"none","question":"q1 aaaa; rm -rf /"}'
 case "$OUT" in *question=*) bad "a question outside its pattern is dropped" "$OUT" ;; *) ok "a question outside its pattern is dropped" ;; esac
+
+echo "== ended with its unit =="
+render unit_ended '{"outcome":"unit-ended","step":"unit_ended","reason":"the unit this run was working on is over"}'
+eq "a run ended with its unit" "/scope stopped: the unit this run was working on is over
+outcome=unit-ended" "$OUT"
 
 echo "== refusals and errors =="
 render done_refused '{"outcome":"refused","reason":"upstream-wip","step":"scope:refused","intent":"none","recorded":"","requested":""}'

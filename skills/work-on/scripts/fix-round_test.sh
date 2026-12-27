@@ -234,6 +234,9 @@ ledger_at "$DONE_HEAD" | koto context add par.kid verdict_ledger.json >/dev/null
 # The criteria review-level.sh stored from the child's context.md.
 printf 'criteria\n' | koto context add par.kid review_level_criteria.txt >/dev/null
 OFF_BRANCH=$(git -C "$REPO" commit-tree "HEAD^{tree}" -m "not on the branch")
+# What the worktree held before the child opened, as its opener records it.
+BASELINE=$'head: 1111111111111111111111111111111111111111\nstray: there-before.txt'
+printf '%s\n' "$BASELINE" | koto context add par.kid closing_baseline >/dev/null
 
 OUT=$(in_repo bash "$FIX_ROUND" start --from par.kid); RC=$?
 if [[ $RC -eq 0 && "$OUT" == $'session=par.kid-fix-1\nround=1\ninherited=par.kid' ]]; then
@@ -251,6 +254,11 @@ else
 fi
 
 R1=par.kid-fix-1
+if [[ $(koto context get "$R1" closing_baseline 2>/dev/null) == "$BASELINE" ]]; then
+    pass "the round is held to what the worktree had before the child opened"
+else
+    fail "the round's closing_baseline is [$(koto context get "$R1" closing_baseline 2>&1)]"
+fi
 PARENT=$(koto session list | jq -r --arg s "$R1" 'map(select(.id == $s))[0].parent_workflow // empty')
 if [[ $PARENT == par && $(bash "$SCRIPT_DIR/session-role.sh" "$R1" 2>/dev/null) == child ]]; then
     pass "the round is a child of the same parent, so it never cascades"
@@ -311,17 +319,21 @@ else
 fi
 
 # --- review-round.sh at the fix head ---------------------------------------------
+# $REPO has no origin, so the round is stored without its unit: one notice on
+# stderr says so, and nothing else is there.
 jq -n --arg h "$FIX_HEAD" '{reviewed_head: $h, seats: [
     {seat: "architect", model: "m", run: "run-a1", verdict: "pass"},
     {seat: "maintainer", model: "m", run: "run-m1", verdict: "pass"},
     {seat: "pragmatic", model: "m", run: "run-p1", verdict: "pass"}]}' > "$W/round.json"
 for s in par.kid "$R1"; do
-    OUT=$(bash "$REVIEW_ROUND" record --session "$s" "$W/round.json" 2>&1); RC=$?
+    OUT=$(in_repo bash "$REVIEW_ROUND" record --session "$s" "$W/round.json" 2>"$W/round.err"); RC=$?
     if [[ $RC -eq 0 && "$OUT" == "recorded 3 seats at $FIX_HEAD" ]] \
+       && [[ $(wc -l < "$W/round.err") -eq 1 ]] \
+       && grep -q '^review-round: the round is stored without its unit, because there is no checkout here' "$W/round.err" \
        && [[ $(koto context get "$s" review_round.json | jq -r .reviewed_head) == "$FIX_HEAD" ]]; then
         pass "review-round.sh records the round at the fix head in $s ($(state_of "$s"))"
     else
-        fail "review-round.sh in $s: rc=$RC out=[$OUT]"
+        fail "review-round.sh in $s: rc=$RC out=[$OUT] stderr=[$(cat "$W/round.err")]"
     fi
 done
 
@@ -381,6 +393,50 @@ if [[ $RC -eq 1 && "$OUT" == "refused=cap" && $N -eq 3 ]] \
 else
     fail "a fourth round was not refused (rc=$RC, out=[$OUT], rounds=$N)"
 fi
+
+# --- a write koto reports as failed (#3361) -----------------------------------------
+# With cloud sync on, `koto context add` stores the key and then fails when its
+# upload does. The round has started by then, so a second start would be
+# refused: the script reads the key back and goes by what it holds. The
+# stand-in runs the real koto in this suite's own store, then exits 1.
+REAL_KOTO=$(command -v koto)
+mkdir -p "$W/landbin"
+cat > "$W/landbin/koto" <<EOF
+#!/usr/bin/env bash
+if [ "\$1 \$2" = "context add" ]; then
+    case "\${LAND:-}:\$4" in
+        *:fix_round.json|*:fix_rounds.jsonl|*:verdict_ledger.json)
+            if [ "\$LAND" = stored ]; then "$REAL_KOTO" "\$@"; else cat >/dev/null; fi
+            echo "warning: cloud sync failed for state upload" >&2
+            exit 1 ;;
+    esac
+fi
+exec "$REAL_KOTO" "\$@"
+EOF
+chmod +x "$W/landbin/koto"
+
+for how in stored dropped; do
+    S="land.$how"
+    koto init "$S" --template "$W/child.md" --var ARTIFACT_PREFIX="$S" --var PLUGIN_ROOT=/nowhere >/dev/null 2>&1 \
+        || fail "could not init $S"
+    tick "$S" '{"pr_status":"shared"}'
+    ledger_at "$DONE_HEAD" | koto context add "$S" verdict_ledger.json >/dev/null
+    OUT=$(PATH="$W/landbin:$PATH" LAND=$how in_repo bash "$FIX_ROUND" start --from "$S" 2>"$W/land.err"); RC=$?
+    N=$(koto context get "$S" fix_rounds.jsonl 2>/dev/null | jq -s length)
+    if [ "$how" = stored ]; then
+        if [[ $RC -eq 0 && "$OUT" == *"session=$S-fix-1"*"inherited=$S"* && $N -eq 1 ]] \
+           && koto context get "$S-fix-1" verdict_ledger.json 2>/dev/null | jq -e --arg s "$S" '.inherited.from == $s' >/dev/null \
+           && grep -qF "the write reported a failure" "$W/land.err"; then
+            pass "a round whose writes landed and still failed is started, with a note"
+        else
+            fail "stored then failed: rc=$RC out=[$OUT] rounds=$N err=[$(cat "$W/land.err")]"
+        fi
+    elif [[ $RC -eq 2 && -z "$OUT" ]] && grep -qF "could not be stored" "$W/land.err"; then
+        pass "a round whose write stored nothing still exits 2"
+    else
+        fail "stored nothing: rc=$RC out=[$OUT] err=[$(cat "$W/land.err")]"
+    fi
+done
 
 # --- the PLAN's checkout moved (#2104) -------------------------------------------
 # A plan-backed child of a coordinated run records PLAN_DOC as the run's plan_abs

@@ -14,7 +14,9 @@ version: "1.0"
 # describes (pick_facts writes two: the facts and the decider's slice of them);
 # directives, deciders and the progress table read them, and no gate reads a
 # check's detail key except as a decider input (pick_slice_input,
-# report_input) or the facts a decider's slice is cut from (pick_input). The
+# report_input), as the facts a decider's slice is cut from (pick_input), or
+# to print why a tick is held (coord/record_confirm.json, which
+# record_verdict and verified_confirm_verdict print and don't route on). The
 # dispatch path's keys, listed after these, are different: some are read by
 # its gates, each named there with what backs it.
 #   coord/record_find.json      record_find: the verdict, the record's
@@ -36,7 +38,8 @@ version: "1.0"
 #                               verified head in this run: the verdict, the
 #                               pull request, the head GitHub merged and why
 #   coord/record_confirm.json   record, verified_confirm: the source state, the
-#                               expectation and why it isn't met yet
+#                               visit, the expectation and why it isn't met
+#                               yet; a held tick prints the last two
 #   coord/report.json           report_facts: the unit's holding and pull
 #                               request facts (classify_report's decider input)
 #   coord/board.json            verify_board: board-verdict.sh's JSON
@@ -78,6 +81,8 @@ version: "1.0"
 #   coord/questions.json        report_questions on `questions`: the extracted
 #                               questions, sealed; state-decision.sh
 #                               --open-from-report reads it only through the seal
+#                               (an item marked `unread` says koto's questions
+#                               for the report couldn't be read)
 #   coord/decision_message.txt  the render states: the message to send, sealed;
 #                               state-decision.sh --sent checks it
 #   coord/decision_question.json  escalate: the same escalation as a question
@@ -493,10 +498,22 @@ states:
 
   pick_facts:
     default_action:
-      command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/pick-facts.sh" --session "{{SESSION_NAME}}"'
+      command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/pick-facts.sh" --session "{{SESSION_NAME}}" --give-up'
       capture_stdout_as: PICK
+      # In the background for report_questions' reason: one koto write or
+      # read on a shared store takes seconds, and the script makes several,
+      # so a foreground action's 30 seconds can stop it on every tick
+      # (shirabe#3041, whose slowest visit took 61). 300 is that state's
+      # limit too, so a coordinator waits for both in the same way.
+      background: true
+      timeout_secs: 300
       fallback: >-
-        The read failed or could not reach a verdict; the action's own output above says why. Fix the cause (a gh or koto error, a network failure) and tick again with no evidence: the action re-runs on entry. There is no evidence to submit here and no override.
+        The read of what pick needs ended badly, so what can be picked is
+        unknown, not nothing; the message above says why. Tick again with
+        nothing submitted: koto starts the read again. After three such runs
+        the next one reads nothing and leads back to wait, where reports are
+        taken. If a run after that ends badly too, stop ticking and take the
+        message above to whoever dispatched you.
     gates:
       pick_facts_verdict:
         type: command
@@ -540,6 +557,25 @@ states:
       - target: release_milestone
         when:
           gates.pick_facts_verdict.exit_code: 34  # release-owed
+      # Three runs in this visit ended badly: back to the hub, by way of the
+      # one state that says so, since wait can't tell this from nothing-free.
+      - target: pick_unread
+        when:
+          gates.pick_facts_verdict.exit_code: 35  # pick-unread
+
+  # Only pick_facts leads here, so its capture is always set when the
+  # directive names it; koto refuses a directive naming an unset one.
+  pick_unread:
+    accepts:
+      go:
+        type: enum
+        values: [wait]
+        required: true
+        description: wait, to go back to the hub and take what is waiting there.
+    transitions:
+      - target: wait
+        when:
+          go: wait
 
   pick:
     # choice carries a decider in shadow mode: its answer is recorded beside the
@@ -550,8 +586,9 @@ states:
     # Run section's `cap` and `parked-bound` rows, when it has them, over the
     # CAP and PARKED_BOUND variables), so neither variable is a separate input:
     # one would show the decider a bound the row has replaced.
-    # pick_facts stores the slice and the facts before it seals its verdict, so
-    # a sealed verdict means both are this visit's; its pick_slice_input and
+    # pick_facts stores the facts, and the slice when it changed, before it
+    # seals its verdict, so a sealed `pick` means both hold what this visit
+    # read (`pick-unread` writes neither); its pick_slice_input and
     # pick_input gates only say each exists. The directive reads the full
     # coord/pick.json. Fixtures:
     # coordinate.pick.choice.decider.jsonl; declarations:
@@ -1537,7 +1574,29 @@ states:
     default_action:
       command: '"{{PLUGIN_ROOT}}/skills/coordinate/scripts/report-questions.sh" --session "{{SESSION_NAME}}"'
       capture_stdout_as: QUESTIONS
-      fallback: The read failed; tick again.
+      # koto stops a foreground action at 30 seconds, and its own read of the
+      # open questions may take 120 (`koto decisions open`'s default
+      # --deadline-secs), so this one runs in the background, where the time
+      # is the template's to set (shirabe#2270). 300 seconds is that read at
+      # its limit, one question's content at its own (another 120), and the
+      # 50 seconds the whole script was measured at on a loaded host. With two
+      # questions that slow a run is cut off, and three such runs end in the
+      # `unread` decision. When this number changes, change AT_MOST and the
+      # header's 300 and 310 in report-questions.sh, the 300, 310 and 330000 in
+      # the state's directive, the design's 300, the 330000 in evals.json, and
+      # the 300 and 330000 in report-questions-slow_engine_test.sh. pick_facts
+      # has the same limit: change it there too, with AT_MOST and the header in
+      # pick-facts.sh, the numbers in its directive and in loop.md, and those
+      # in pick-facts-slow_engine_test.sh.
+      background: true
+      timeout_secs: 300
+      fallback: >-
+        The read of the report's questions ended badly, so which questions are
+        open is unknown, not none. Tick again with nothing submitted: koto
+        starts the read again. After three such runs the next one reads koto's
+        questions no more and opens a decision that says they are unread. If
+        a run after that ends badly too, stop ticking and take the message
+        above to whoever dispatched you.
     gates:
       report_questions_verdict:
         type: command
@@ -4207,7 +4266,22 @@ Computing what pick needs. koto runs `pick-facts.sh` itself: the scope's units
 in order with what blocks each, the holdings with their phase, and the active
 and parked counts.
 
+When the answer's `__action__` condition is `running` (or `orphaned`), koto is
+still reading and nothing will wake you when it ends. Submit nothing, don't
+run the script yourself to get a verdict, and wait with one call, giving the
+Bash tool a `timeout` of 330000:
+`"{{PLUGIN_ROOT}}/skills/coordinate/scripts/pick-facts.sh" --hold
+--session {{SESSION_NAME}}`. It returns as soon as the read has ended, usually
+within seconds and after 310 at the latest. Then tick. The call changes
+nothing: when it is cut off, run it again; when it is moved to the background,
+tick once it ends.
+
 <!-- details -->
+
+A read that fails or runs past its 300 seconds says nothing about what is
+free: the next tick starts it again. After three in this visit the run reads
+nothing more and goes back to `wait` by way of `pick_unread`, so a report that
+came in meanwhile can be taken. Nothing a worker sent is lost on the way.
 
 It also decides whether the scope is done: every roadmap feature Done or Dropped
 goes to the roadmap close-out; a rotation whose end date has passed goes to the
@@ -4216,6 +4290,26 @@ rotation close-out. Before either, owed decision work (`decisions`) goes to
 entry or one waiting for your verdict. A held entry, and an escalation that
 owes nothing, don't count. The facts also carry the record's unsettled decision
 entries, the rows the progress table renders.
+
+## pick_unread
+
+Three reads of what pick needs ended badly, so what is free is unknown and
+nothing was picked: submit `go: wait`, take the reports waiting there, then
+tick `resume` to read again ({{PICK}}).
+
+<!-- details -->
+
+This is not "nothing free": units may well be free, so don't report the scope
+as held or idle. The words in brackets are the verdict, with the number of bad
+runs and the part the last one stopped at. `uncounted` in place of the number
+means koto's log couldn't be read for it: fewer than three may have ended badly,
+and `resume` may lead straight back here. What the last one said is in koto's
+log, printed by
+`"{{PLUGIN_ROOT}}/skills/coordinate/scripts/coord-log.sh" action-runs --session {{SESSION_NAME}} --state pick_facts`.
+A cause you can mend (a `gh` login, a roadmap path) is mended before the
+`resume`; slowness is not yours to mend, so just try later. `resume` counts
+the bad runs from none and reads everything again. When that visit ends here
+too, tell whoever dispatched you, with what the last run said.
 
 ## pick
 
@@ -4563,11 +4657,15 @@ a request leg when the entry point accepts `--koto-leg`, writes the holding
 (dispatching) before it runs `niwa dispatch --name <topic> --detach`, and
 rewrites it dispatched, or dispatch-failed when the worker didn't start. It
 prints the worker's session name, which you use to message it and never
-record. It is safe to run again: a dispatched topic prints
+record. Ask your shell tool for the longest timeout it allows (600 seconds)
+when you run it: a launch can take most of that on a busy machine. It is safe
+to run again: a dispatched topic prints
 `already-dispatched`, and while you are still in this state for the topic,
-running it again settles a `dispatching` row it left from `niwa list` without
-a second launch. Once the run has moved on (the record refused the write and
-the run restarted, say), dispatch_check refuses the topic as `duplicate-topic`
+running it again settles a `dispatching` row it left, from `niwa list` and the
+row's leg. It launches again only when niwa lists nothing for the topic and no
+leg shows that a worker started. At exit 6 nothing more was launched: stderr
+says what to wait for, or what to check by hand. Once the run has moved on (the
+record refused the write and the run restarted, say), dispatch_check refuses the topic as `duplicate-topic`
 because a holding already names it: don't try to dispatch it again. The next
 run's reconcile settles the row instead: when the listing finds the worker and
 its leg (if it has one) is bound, the pass rewrites the row `dispatched` and
@@ -4575,11 +4673,15 @@ reports it under "Changed since then".
 
 `sent` leaves this state only when the record shows the holding dispatched
 (the `holding_recorded` gate reads it). Its exit codes: 1 no holding (run the
-script), 4 still dispatching (run the script again to settle it), 3
+script), 4 still dispatching (run the script again; if it exits 6, do what
+stderr says), 3
 dispatch-failed (submit `failed`; the unit is dispatched again under a new
 topic, but after the script's exit 11 never with a wider grant), 2 the record
 couldn't be read. The script's own exit codes are in its
-header; 5 means a live session already uses the topic, 8 the record refused the
+header; 5 means a live session already uses the topic, niwa is still making
+an instance for it (wait and run the script again), niwa lists a half-removed
+instance for it (use another topic), or niwa lists something for
+it that can't be told apart (stderr says which), 8 the record refused the
 write. A dispatch-failed row this state no longer acts on, such as one a
 takeover carried into this run, counts against the cap until it goes: retire
 it with `state-holding.sh --topic <topic> --retire`, which removes it only
@@ -4630,9 +4732,9 @@ report both versions to the human and ask once, as at `record_conflict`.
 `state-holding.sh` does the read and the compare for you.
 
 If this state stays blocked, the record doesn't yet show what this state expects.
-What that is depends on the state you came from: `koto context get <session>
-coord/record_confirm.json` names it (`expectation`) and why it isn't met yet
-(`reason`). Usually the rewrite hasn't reached GitHub: write it and tick again.
+What that is depends on the state you came from: the tick prints it in the
+`record_verdict` gate's output (`record expects:`), and why it isn't met yet
+(`record not met:`). Usually the rewrite hasn't reached GitHub: write it and tick again.
 A `koto next --to` anywhere in this run sends it to the human, unless the run
 recorded a decision entry naming the target state before the move.
 
@@ -4657,27 +4759,29 @@ write makes the check read `conflict`: the run goes to `record_conflict` with
 
 ## wait
 
-First, each time, check that this run has reconciled on this host:
+Each time, first check this run has reconciled here:
 `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/reconcile-report-get.sh" --session {{SESSION_NAME}} --check`.
-Exit 3 means it was imported here and hasn't reconciled since: tick `moved`
-first, and take the event you came with on the tick after that. Then run
+Exit 3 means it hasn't since an import: tick `moved`
+first, then the event you came with. Then run
 `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/owed-answer.sh" --session {{SESSION_NAME}} --retry`
-for owed answers, and `shirabe question recheck --in {{SESSION_NAME}}`, which
-withdraws a need of yours already met. Run any `withdraw` it prints whose
-answer you no longer need.
+for owed answers, in the background if `--list` prints a row, doing what it
+prints (`references/loop.md`, An answer koto didn't record), and
+`shirabe question recheck --in {{SESSION_NAME}}`, which
+withdraws a need already met. Run any `withdraw` it prints for
+one you don't need.
 Then `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/wait-watch.sh" --check --session {{SESSION_NAME}}` (Waking, below).
 
 Tick on each message or notification and name the `event`, with the `unit` it is
 about; never poll. `progress` for a worker's checkpoint report that only says
 where it is (its brief asks for one at each checkpoint, and it is never the
-worker's result), with the message as `report` and its pull request, once it
-names one, as `pull_request`; `report` for any other message from a worker
+worker's result), with the message as `report` and its pull request, if
+named, as `pull_request`; `report` for any other message from a worker
 (done, blocked, a problem, a question), the same way; `leg` when a notification says a worker's request leg may have
 resolved, or when a leg-bound worker has been quiet; `quiet` when a worker has
 been silent; `decision` or `deferral` for a new decision from whoever
-dispatched you that isn't the answer to an escalation; `answer` when an answer
+dispatched you that answers no escalation; `answer` when an answer
 to an escalated decision arrives, naming its `decision` and `round` as the
-answer names them; `evidence` when a fact arrives that bears on a decision
+answer does; `evidence` when a fact arrives that bears on a decision
 entry, naming its `decision` (a held entry's fact included); `raise` when you
 need a decision made that no entry holds yet; `merged` when the human merged a
 pull request you handed over; `landed`, with the feature's tag as `unit`, when a
@@ -4688,11 +4792,11 @@ seen done (it goes to its verdict, never to Done by itself); `failure`, with
 the milestone's tag as `unit`, when a person or you find that a milestone
 reading Done on a milestone roadmap no longer meets a clause of its Evidence
 (a failed dispatch is never this: that is `redispatch`); `retire` to finish with a worker; `resume` when a pause has ended
-or its condition may be met, so pick reads the pauses again; `redispatch`, with
-the unit, to take up again a re-dispatch a pause held; `end` when the
+or its condition may be met, or, after `pick_unread`, once no report waits, so
+pick reads again; `redispatch`, with the unit, to resume a re-dispatch a pause held; `end` when the
 rotation or the scope ends; `moved` when the check above exits 3 (the opener
-prints `tick=moved` when an import finds the run here), so a full reconcile
-reads this host before anything acts; `director-hold` for your director's message.
+prints `tick=moved` for an import), so a full reconcile
+runs before anything acts; `director-hold` for your director's message.
 
 Two writes come before acting, whatever event follows. When a person's word
 arrives, on the record's thread or anywhere else (a pause or a resume, a cap, a
@@ -4755,23 +4859,24 @@ leg-bound worker's; `references/loop.md`, "Questions Addressed to This Run".
 background watcher waits for the run. On `armed=no` from the check above, run
 the `arm:` line it printed, in the background, adding `--since` with the
 `cursor=` of the last line a watcher printed (hold it in your turn, never in
-the record or a file); on `armed=extra`, run its `stop:` line. The watcher
-prints one line when something needs you; tick it with `wake` set to its
+the record or a file); on `armed=extra`, run its `stop:` line. On
+`untracked=<worker> why=named pr=<url>`, read whose it is (maybe a
+neighbour's); if the unit's own, tick `progress` (a coordinate run:
+`report`) with it as `pull_request`. The watcher
+prints one line when you're needed; tick it with `wake` set to its
 cause. `cause=ring` ticks `leg` with `wake: ring`, then `leg` again, with no
 `wake`, until `leg_pick` offers none; `cause=checks` or `checks-error` ticks `checks` with its
 `unit`, the line as `report`, and `wake: checks`; `cause=bound` ticks `quiet` with `wake: bound`
-(without it a quiet tick isn't a wake); `cause=superseded` is Taken over,
+(else it isn't a wake); `cause=superseded` is Taken over,
 below. A non-zero exit: arm again. A worker's message is its own wake: tick
 its event with `wake: message`. After a takeover (`outcome=continued`), arm
 the first watcher on the `session=` the opener printed, before the first
 tick. Arm nothing else: no timer, scheduled wake, check-in or polling loop.
-`references/loop.md`, "The Wait", has the rest.
+`references/loop.md`, "The Wait", has the rest: `untracked=`, `refused=`.
 
 **Taken over.** When `koto next`, a write script or a watch answers
-`session_superseded`, another session has taken the run over; koto refuses
-every write and names the newest (`newest`). The
-takeover rings this run's wake file once, so a watch that wakes with no
-worker's message behind it may be that ring: the tick it brings is refused.
+`session_superseded`, another session has the run; koto refuses
+every write and names it (`newest`).
 Stop: tick and write nothing, don't re-arm the watch, report that name to
 whoever launched you, and end your turn.
 
@@ -4794,7 +4899,7 @@ From `report_questions` with a checkpoint report whose questions
 were over the bound (`overflow`), message the worker to raise them as its
 brief says.
 
-Arriving here straight after `surface` with a blocker means `surface_check`
+Arriving here from `surface` with a blocker means `surface_check`
 accepted the need in `coord/need.json`. When it carries `dropped`, nothing was
 raised or routed: report nothing for it and message the worker to go on.
 Otherwise, before anything else, report it up with the progress table,
@@ -4880,9 +4985,11 @@ accept alone), refuse goes to `leg_spent`.
 
 `origin_answer` reads the question's answer. It waits (exit 1) while no
 question is raised, while the question is open, and while an answer is
-there that `settle` hasn't recorded. It counts a verified person's answer in
-effect, or a settle whose basis holds one; anything else (withdrawn, answered
-by a session, or text that is neither `accept` nor `refuse`) is exit 4: raise
+there that `settle` hasn't recorded. It counts a person's answer in effect
+that counts on this machine (one koto reads verified, or one given through an
+app that koto counts here), or a settle whose basis holds one; anything else
+(withdrawn, answered by a session, or text that is neither `accept` nor
+`refuse`) is exit 4: raise
 the question again and submit `owner: raised` with the new identity. `settle`
 on accept writes `origin_answer accept` on the leg key and a record entry
 that the owner accepted the result, its status kept; on refuse it abandons
@@ -5022,7 +5129,28 @@ dispatched, an escalation or a withdrawal, stored as `coord/questions.json`.
 The questions koto lists as open at this session and raised by the reporting
 worker come first, each by its `identity`, whatever the report's text says.
 
+When the answer's `__action__` condition is `running` (or `orphaned`), koto is
+still reading and nothing will wake you when it ends. Submit nothing, don't
+run the script yourself to get a verdict, and wait with one call, giving the
+Bash tool a `timeout` of 330000:
+`"{{PLUGIN_ROOT}}/skills/coordinate/scripts/report-questions.sh" --hold
+--session {{SESSION_NAME}}`. It returns as soon as the read has ended, usually
+within seconds and after 310 at the latest. Then tick. The call changes
+nothing: when it is cut off, run it again; when it is moved to the background,
+tick once it ends.
+
 <!-- details -->
+
+A read that fails or runs past its 300 seconds is never `none`: the next tick
+starts it again. After three in this visit the run stops reading koto's
+questions and opens a decision saying they are unread, beside any question the
+report's text asks. The questions themselves stay open in koto. When the text
+is over the cap below, that run opens no decision: the report goes back to its
+worker, and the worker's next report reads koto's questions again. Nor does it
+open one for a report with a holding that carries a line only a coordinator
+sends (an escalation's first line, its answer line or its digest, or a
+withdrawal's), whoever sent it, since that run can't check it: that report goes
+to `surface` as `unreadable`, so read koto's open questions by hand there.
 
 More than ten questions in the text, or a worker's question over 400
 characters, sends the report back to its worker to record and raise them as
@@ -5160,10 +5288,12 @@ Open the items of `coord/questions.json` together: write a file mapping the
 `opened: opened`. An item with an `identity` is a question koto holds: it
 opens from koto's content, Source `question <identity>`, and is never
 re-worded, so leave it out of the file (the script refuses a wording for it).
+Leave out an item marked `unread` too: it says koto's questions for this report
+couldn't be read, and opens in the script's own words, Source `self`.
 
 <!-- details -->
 
-Cover every item with no identity, other than a withdrawal, exactly once. A
+Cover every item with no identity, other than a withdrawal or an `unread` one, exactly once. A
 worker's text is never pasted into the public record: a question, an option,
 each on one line, in words a reader of the record understands without the
 report. The identities come from koto's listing of the questions open at this
@@ -5224,13 +5354,19 @@ the asker's, so a question this session raised itself can't be answered here:
 it stays open for the owner, who answers it from another session.
 
 When `shirabe question answer` exits 10 (`not_recorded`), koto didn't record
-the answer and the owner isn't asked again: tell them it is owed, not yet
+the answer: tell the owner it is owed, not yet
 recorded, keep what it printed in a file and
 run `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/owed-answer.sh" --session
-{{SESSION_NAME}} --add <file> --label <the option the owner chose>`, then
-submit `answered: recorded`. The answer is owed from then on, retried at every
-wait turn and every reconcile until koto holds it; `decision_next` settles the
-entry once it does. Exit 6 means the write's outcome is unknown: read the
+{{SESSION_NAME}} --add <file> --label <the option the owner chose>`, then the
+same script with `--retry --identity <identity>` once, in the background since
+it may take 600 seconds,
+then submit `answered: recorded`. For a reply the owner typed (`--typed`), run
+the printed `retry_command` yourself first, once, at once, allowing the seconds
+its message names, and keep the error only if that doesn't exit 0 or 7. A refusal of field `key` that
+prints a `retry` is kept with `--add` too. The answer is owed from then on, and every wait turn and
+every reconcile retries it until koto holds it or the answer command refuses it
+for good: then the question is asked again (`references/loop.md`, An answer koto
+didn't record). `decision_next` settles the entry once koto holds the answer. Exit 6 means the write's outcome is unknown: read the
 question's history (`koto decisions history <identity>`) before doing anything
 else, since it may be recorded.
 
@@ -5642,6 +5778,10 @@ Report"). Re-derive a claim at the moment you repeat it; a read from an earlier
 turn is not a verification. If the head moves before the record shows the
 verified sha, the run goes back to verify.
 
+If this state stays blocked, the tick prints what it expects in the
+`verified_confirm_verdict` gate's output (`verified_confirm expects:`), and why
+it isn't met yet (`verified_confirm not met:`).
+
 ## land
 
 Checking the land step. koto runs `land-check.sh` itself: it re-reads the pull
@@ -5876,7 +6016,9 @@ call failed.
 
 It reads the land check's verdict from the session log, re-reads the posture,
 and builds the squash message again from the live title and Part 1. It
-merges only at the verified head, with that message. After it returns, the next
+merges only at the verified head, with that message. When the pull request was
+already merged at that head, it prints `already-merged:<sha>`, exits 0 and
+merges nothing: submit `merge: attempted`. After it returns, the next
 state confirms the merge from GitHub's record: merged from the verified head,
 its merge commit on the default branch, not by trusting the command's exit.
 
@@ -6118,7 +6260,8 @@ the last step: the trace named no product source, or one reads `unknown`.
 Only a person's answer to that question, given after it was raised, closes
 the finding locally or dismisses it; `coord/finding.json`'s `person_answer`
 carries it once it binds, read from the latest question to a person, so an
-answer to an earlier one never counts. A write that printed `refused=` is
+answer to an earlier one never counts, and a person's answer to a finding is
+taken only when koto says it counts on this machine. A write that printed `refused=` is
 read again at `finding_facts`; submit the outcome the ask had.
 
 ## finding_trace
@@ -6544,35 +6687,57 @@ runs `teardown-pass.sh run --cleanup --session "{{SESSION_NAME}}" --keyseal
 <keyseal>`, which reads its target from this session's sealed verdict,
 re-reads every fact, carries each open question the worker's koto sessions
 raised, or that waits on one of them, to this session (the reason naming the
-retirement), copies the transcript, the job's files and the worker's koto
-sessions into the archive, then asks niwa once with `niwa cleanup --json` on
-the one instance. niwa's own answer decides: removed, held or could not
-check. A held answer gets one round of acts for the items this run caused (a
-release on a merged pull request's proof, a push to the URL the row recorded,
-a commit of uncommitted work first, `niwa stop` on the unit's own session) and
-one more ask; then each still-held item is accounted for or kept, and
-unpushed commits are bundled into the archive before a forced ask discards
-them. Where your harness has no subagent tool, run that one command yourself.
-The pass writes the unit's `cost` entry before the ask
-(`references/unit-cost.md`), which can add up to two minutes, so when you run
-it yourself ask your shell tool for the longest timeout it allows. The
-teardown agent acts only on a verdict it is handed.
+retirement), except one that waits on a person, copies the transcript, the
+job's files and the worker's koto sessions into the archive, then asks niwa
+once with `niwa cleanup --json` on the one instance. niwa's own answer
+decides: removed, held or could not check. A held answer gets one round of
+acts for the items this run caused (a release on a merged pull request's
+proof, a push to the URL the row recorded, a commit of uncommitted work first,
+`niwa stop` on the unit's own session) and one more ask; then each still-held
+item is accounted for or kept, and unpushed commits are bundled into the
+archive before a forced ask discards them. Where your harness has no subagent
+tool, run that one command yourself. The pass writes the unit's `cost` entry
+before the ask (`references/unit-cost.md`), which can add up to two minutes,
+so when you run it yourself ask your shell tool for the longest timeout it
+allows. The teardown agent acts only on a verdict it is handed.
 
 A carried question answers nothing: it waits on this session, still raised by
 the worker's, and `shirabe question pending` here lists it to answer or settle
 (`references/question-procedure.md`). A question already waiting on this
-session needs no carry. A question that isn't the unit's (raised below one of
-its sessions by a session outside it, and waiting outside it too) refuses the
-pass before anything is carried or removed, with a `left <identity> ...` line,
-and so does a carry koto refuses, after the carries before it, which stand.
-Resolve what the `left` lines name, then hand the pass to the agent again.
+session needs no carry. A question that waits on a person stays on that
+person's list, named in a `left <identity> waiting on person:<handle>` line
+and in one record entry. The worker's session is over, so this one acts on the
+answer; the pass links a run this session didn't dispatch to it, so that koto
+lists the question here. Nothing announces it: once the owner answers, `shirabe question pending
+--in {{SESSION_NAME}}` lists it under `unseen`, here and in a run that replaces
+this one, until a decision cites it (`shirabe question seen`). `koto decisions
+history <identity>` shows any person's answer. A question a person answered
+that no run has used gets such an entry too. The pass refuses before anything
+is carried or removed, with a `left <identity> ...` line, for a question whose
+addressee can't be told, one missing from its person's list, a list that can't
+be read, one whose holder koto's listings disagree on, one that isn't the
+unit's (raised and waiting outside it), and one waiting on a person that koto
+can't list here: leave the unit up, act on the answer once `koto decisions
+history <identity>` shows it, then hand the pass over again. It refuses there too, naming what it
+couldn't read, when koto's session store, any session in it (its log or a
+decision file), a session's questions or a question's history can't be read:
+no unit is torn down until that reads again. It refuses after the carries
+before it, which stand, when koto refuses a carry, a question moved right
+before its carry, its history can't be read then or a record entry can't be
+written. When a carry took a question from a person, the pass refuses until
+you pass it back up to them (`shirabe question pass-up`,
+`references/question-procedure.md`), after a `koto decisions carry` to this
+session when it waits on another one.
+Resolve what the `left` lines or the refusal name, then hand the pass to the
+agent again.
 
 A verdict that says `removed yes` is a removed pass: the unit was torn down
 outside the pass. The agent runs the same command; the pass checks the pull
 requests, the handoff and that niwa and Claude Code list nothing for the
 unit, archives the surviving transcript and koto sessions, records the cost
-entry, and asks niwa nothing. With `job -` there is nothing to archive and its
-last line still says done. A verdict that says `handoff none` has no comment
+entry, and asks niwa nothing. With `job -` there is nothing to archive; the
+unit's open questions are still carried or named, and its last line still says
+done. A verdict that says `handoff none` has no comment
 to check; the pass appends a record entry in its place before it says done,
 and refuses if it can't. For any pass, removed or not, on `done` remove the
 holding row with `state-holding.sh --retire` (it confirms the done pass for
@@ -7185,6 +7350,9 @@ opens the next one rather than taking this run over, and the dispatch refuses
 id, it submits `reasoning: written` itself and prints `ended=done_succeeded`:
 the run has ended, answering a caller's `coordinate` leg `handed_over`
 (`references/loop.md`, "Handing over"), and there is nothing left to submit.
+With no `ended=` line that step wasn't confirmed: stderr says why, and while
+`koto status {{SESSION_NAME}}` says `rotation_end`, run the same dispatch again
+with the same topic, which repeats the step and launches nothing.
 A hand-over from `wait` never comes here: the rotation goes on under the
 successor, which takes this run over, so after that dispatch tick nothing.
 
@@ -7212,7 +7380,7 @@ you haven't marked seen: the `unseen` field of `state-handover.sh --session
 {{SESSION_NAME}}`, each with the question's identity and the answer's
 `<session>:<id>`. They never hold the handover. Put them in
 `successor_input.json` as `unseen_answers` (each one's `identity`, `answer`,
-`text` and `label`) so the successor's brief lists them, and mark one you
+`text` and `label`, and its `program` when it has one) so the successor's brief lists them, and mark one you
 have acted on with `shirabe question seen <session>:<id> --in
 {{SESSION_NAME}}`.
 

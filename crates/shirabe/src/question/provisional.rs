@@ -152,6 +152,8 @@ fn element(
     let overturned = state == "reversed"
         || (state == "reviewed" && answer.is_some_and(|t| t != REVIEW_OPTIONS[0].0));
     e.insert("overturned".into(), json!(overturned));
+    let mut review = review;
+    super::untrusted::programs(&mut review);
     e.insert("review".into(), review);
     Ok(Some((time.to_string(), Value::Object(e))))
 }

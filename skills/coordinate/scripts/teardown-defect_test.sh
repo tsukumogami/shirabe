@@ -19,7 +19,10 @@
 #   - a forced ask niwa refuses is a defect (exit 12); a lineage that doesn't
 #     match exits 13 and asks nothing; missing bundles are a defect and ask
 #     nothing;
-#   - no outcome raises a question or adds a reserved step.
+#   - no outcome raises a question or adds a reserved step;
+#   - teardown-defect.sh itself, cut after each of its writes and run again,
+#     leaves one entry and one row, and no cut leaves a row that says an entry
+#     exists when it doesn't.
 #
 # Everything the run touches is under this test's own temporary directory. The
 # niwa stand-in logs every call and records a violation when it is called from
@@ -558,6 +561,66 @@ clone widgets
 ask --discard-unpushed --dispatch "$DID" --path "$IP" --topic w5 --archive "$T/archive/y" >/dev/null; RCB=$?
 eq "no accounting in the record: exit 12, niwa never asked, one defect entry" "12 0 1" "$RCB $(cleanup_calls) $(defects | grep -c .)"
 case "$(defects | tail -n 1)" in *"no-accounting"*) ok "the entry names the cause" ;; *) bad "the entry names the cause" "$(defects | tail -n 1)" ;; esac
+
+# Read here too: the cases below start $STUB afresh, and with it this file.
+eq "no other niwa command ran" "" "$(cat "$STUB/other" 2>/dev/null)"
+
+echo "== teardown-defect.sh cut at each point between its writes and run again =="
+. "$HERE/testdata/test_cut.sh"
+# With the real entry writer, so the entry is counted in the record itself.
+defect_setup() {
+    setup acme/widgets "$LOSS_COMMITS"
+    reset_coord
+    found_session "$SR" "$(roadmap_vars plugin-system)"
+    log_to "$SR" destroy teardown_confirm
+    log_to "$SR" teardown_confirm teardown_defect
+    printf 'w5' | koto context add "$SR" teardown_topic
+    printf '{"reason":"the instance is still there"}' | koto context add "$SR" coord/teardown_confirm.json
+}
+defect_row() { jq -r .key "$KOTO_STORE/context/$SR/coord/teardown_defect/unit-w5.json" 2>/dev/null; }
+defect_entries() { bash "$HERE/state-entry.sh" --session "$SR" --list 2>/dev/null | jq '[.[] | select(.text | startswith("Teardown defect: key w5|confirm-incomplete."))] | length'; }
+n=0
+while :; do
+    n=$((n + 1))
+    defect_setup
+    CUT_NTH=$n cut_run after 'koto context add *' bash "$HERE/teardown-defect.sh" --session "$SR"
+    cut_hit || break
+    if [ -z "$(defect_row)" ] || [ "$(defect_entries)" = 1 ]; then ok "cut after write $n: no row says an entry exists that doesn't"
+    else bad "cut after write $n: no row says an entry exists that doesn't" "row $(defect_row), $(defect_entries) entries"; fi
+    OUT=$(bash "$HERE/teardown-defect.sh" --session "$SR" 2>"$T/err"); rc=$?
+    eq "cut after write $n and run again: leaves one entry and one row" "0 1 w5|confirm-incomplete" "$rc $(defect_entries) $(defect_row)"
+    case "$OUT" in "defect-recorded sealed:"*) ok "  ... and the rerun seals defect-recorded" ;; *) bad "  ... and the rerun seals defect-recorded" "$OUT $(cat "$T/err")" ;; esac
+done
+if [ "$n" -gt 2 ]; then ok "the cuts covered both writes"; else bad "the cuts covered both writes" "$((n - 1)) cut: $(cat "$T/cut/err")"; fi
+eq "a run that isn't cut leaves one entry and one row" "0 1 w5|confirm-incomplete" "$CUT_RC $(defect_entries) $(defect_row)"
+bash "$HERE/teardown-defect.sh" --session "$SR" >/dev/null 2>&1
+eq "  ... and a second visit adds no second entry" "0 1" "$? $(defect_entries)"
+
+# The step has koto's 30 seconds and each entry is a koto process, so neither
+# it nor a run again after a cut reads the entries written before it arrived.
+defect_setup
+old_entries "$SR" 20
+entry_reader "$T/reader"
+PATH="$T/reader:$PATH" CUT_NTH=1 cut_run after 'koto context add * record/entries/*' bash "$HERE/teardown-defect.sh" --session "$SR"
+cut_hit && ok "a defect on a record of 20 older entries is cut after its entry" || bad "a defect on a record of 20 older entries is cut after its entry" "$(cat "$T/cut/err")"
+PATH="$T/reader:$PATH" bash "$HERE/teardown-defect.sh" --session "$SR" >/dev/null 2>"$T/err"; rc=$?
+eq "  ... and run again: one entry and one row" "0 1 w5|confirm-incomplete" "$rc $(defect_entries) $(defect_row)"
+eq "  ... having read its own entry and none of the older ones" record/entries/000021 "$(LC_ALL=C sort -u "$T/reader/entry-reads")"
+
+# A reason the record refuses (a home-directory path, on a public host) is
+# refused every time, and the entry now goes first: without its own answer the
+# defect would never be recorded and every visit would end here.
+defect_setup
+printf '{"reason":"the instance is still at /ho''me/someone/ws"}' | koto context add "$SR" coord/teardown_confirm.json
+OUT=$(bash "$HERE/teardown-defect.sh" --session "$SR" 2>"$T/err"); rc=$?
+eq "a reason the record refuses: the entry is written without it, once, with its row" "0 1 w5|confirm-incomplete" "$rc $(defect_entries) $(defect_row)"
+case "$(bash "$HERE/state-entry.sh" --session "$SR" --list 2>/dev/null | jq -r '.[].text')" in
+    *"/ho""me/someone"*) bad "  ... saying the reason can't be kept" "the path is in the record" ;;
+    *"its reason can't be kept in this record"*) ok "  ... saying the reason can't be kept" ;;
+    *) bad "  ... saying the reason can't be kept" "$OUT $(cat "$T/err")" ;;
+esac
+bash "$HERE/teardown-defect.sh" --session "$SR" >/dev/null 2>&1
+eq "  ... and a second visit adds no second entry" "0 1" "$? $(defect_entries)"
 
 echo "== nothing here raises a question or adds a step =="
 eq "no other niwa command ran" "" "$(cat "$STUB/other" 2>/dev/null)"

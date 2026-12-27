@@ -133,7 +133,7 @@ enum Commands {
     /// session cannot settle alone, record an attempt, and read the owner's
     /// earlier answers, recorded in koto. Exits 0 done, 1 refused before any koto write,
     /// 2 usage, 3 koto missing or below the minimum, 4 koto refused,
-    /// 5 cannot be presented or the answer does not read as verified,
+    /// 5 cannot be presented or the answer does not count here as the owner's,
     /// 6 a koto call ran past its time bound or failed to answer, 7 an answer
     /// koto recorded that did not read back, 8 a question no longer open.
     Question(question::QuestionArgs),

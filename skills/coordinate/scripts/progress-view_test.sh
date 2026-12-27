@@ -71,6 +71,12 @@ jq '.holdings += [{worker: "plugin-quiet", unit: "Feature 9: Themes", phase: "ex
 SOUT=$(bash "$V" --merge-order plugin-sandbox,plugin-manifest "$T/pick-stranded.json" 2> "$T/err")
 grep -qF '| Ongoing | Feature 9: Themes | `plugin-quiet` | none yet | stranded | dispatch its unit again under a new topic |' <<<"$SOUT" \
     && ok "a stranded row reads stranded, its unit to dispatch again" || bad "a stranded row reads stranded, its unit to dispatch again" "$SOUT $(cat "$T/err")"
+# Two holdings of one unit, the second with the pull request: the first says whose it is (shirabe#3452).
+jq '.holdings += [{worker: "plugin-first", unit: "Feature 9: Themes", phase: "executing", dispatch_status: "dispatched", parked: false, pull_request: ""},
+    {worker: "plugin-second", unit: "Feature 9: Themes", phase: "executing", dispatch_status: "dispatched", parked: false, pull_request: "[#19](https://github.com/acme/widgets/pull/19)"}]' "$F" > "$T/pick-taken.json"
+KOUT=$(bash "$V" --merge-order plugin-sandbox,plugin-manifest "$T/pick-taken.json" 2> "$T/err")
+grep -qF '| Ongoing | Feature 9: Themes | `plugin-first` | with `plugin-second` | executing |' <<<"$KOUT" \
+    && ok "a holding whose pull request a later worker took over names that worker, not none yet" || bad "a taken-over holding" "$KOUT $(cat "$T/err")"
 [ "$(col "$OUT" 2)" = "Feature 4: Plugin sandbox,Feature 1: Plugin manifest,Feature 6: CLI,Feature 7: Guides,Feature 3: Plugin registry,Feature 2: Plugin loader," ] \
     && ok "the queue is unblocked first, then blocked, and done or held units are left out" || bad "the queue order" "$(col "$OUT" 2)"
 grep -qF '| Waiting to be assigned | Feature 2: Plugin loader | N/A | N/A | waits on feature 1 | assigned as the cap frees, 2 of 2 in line |' <<<"$OUT" \
@@ -670,6 +676,17 @@ PENDING_OUT=$(jq -nc --arg k "$KEY_CRED" '{needs: [{key: $k, identity: "coord/00
 BOUT=$(backed)
 grep -qF '| blocked; not yet backed (the question queue read was partial; no open need under' <<<"$BOUT" \
     && ok "a partial read keeps the row it can't confirm, marked not yet backed" || bad "a partial read keeps the row" "$BOUT $(cat "$T/err")"
+# A tree that wasn't read has a null needs list, whatever this machine's store
+# holds beside it: no row is dropped on it.
+PENDING_OUT=$(jq -nc --arg k "$KEY_CRED" '{needs: null, met: null, incomplete: null, store: {needs: [{key: $k, identity: "coord/000000000001", store_only: true}]}, listing: "partial", unread: ["tree"], tree_unread: null}')
+BOUT=$(backed)
+[ "$(grep -cF 'blocked; not yet backed (the question queue read printed no needs)' <<<"$BOUT")" = 2 ] && ! grep -q "no recorded need" "$T/err" \
+    && ok "an unread tree keeps every row, marked not yet backed" || bad "an unread tree keeps every row" "$BOUT $(cat "$T/err")"
+# A tree read in part, its needs with one the store added: that one backs its row.
+PENDING_OUT=$(jq -nc --arg k "$KEY_CRED" '{needs: [{key: $k, identity: "coord/000000000001", store_only: true}], met: [], incomplete: [], listing: "partial", unread: ["tree"], tree_unread: [{machine: "host-b"}]}')
+BOUT=$(backed)
+grep -qF '| blocked; question `coord/000000000001` | credential: NPM_TOKEN |' <<<"$BOUT" \
+    && ok "a need the store added to a partial listing backs its row" || bad "a need the store added to a partial listing backs its row" "$BOUT $(cat "$T/err")"
 # A row routed to the dispatcher asks no person anything and is never looked
 # up, so the queue's answer doesn't touch it: it reads as it did.
 PENDING_OUT='{"needs":[],"met":[]}'

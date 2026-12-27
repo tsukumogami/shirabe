@@ -1,6 +1,7 @@
 # state-write-core.sh -- the coordinator record's one write path. Sourced, never
 # run, and only by the agent-run write scripts (state-write.sh, which
-# state-holding.sh calls, the decision writer, the hold writer, the stored-set
+# state-holding.sh calls, state-holding.sh itself for --not-its, which needs
+# only the lock, the decision writer, the hold writer, the stored-set
 # writer, the opener for its seeding writes and coordinate-open.sh for the
 # carry, and the legacy importer in ../legacy-import for its import); no check
 # script sources it, which keeps state-common.sh's promise that everything a
@@ -136,8 +137,9 @@ CORE_LOCK= CORE_LOCK_WAIT=${CORE_LOCK_WAIT:-60}
 # core_lock <session>: take the session's record write lock
 # (state-read.sh rs_write_lock_path; shirabe#2059), a file created with bash's
 # noclobber (one O_EXCL open), holding `<pid> <epoch secs>`. A lock whose
-# holder is gone, or older than RS_LOCK_MAX_SECONDS, is taken over: renamed
-# aside and removed when the renamed copy still names the owner judged stale.
+# holder is gone, or whose process id a later process now has
+# (rs_lock_live), is taken over: renamed aside and removed when the renamed
+# copy still names the owner judged stale. Its age alone never makes it stale.
 # One a live writer holds is waited for, a second at a time, for at most
 # CORE_LOCK_WAIT seconds, then the write is refused record-changed (12), which
 # every caller retries on the fresh record. The lock is released by
@@ -347,6 +349,12 @@ core_write_session() {
         # key the stopped writer changed may differ from the copy read.
         [ "$(jq -r '.pending // false' "$T/meta.now")" = true ] && STALE=1
     fi
+    # record/meta is written twice, here and after the last section, and both
+    # stay: a writer stopped in between leaves this mark, the only sign that the
+    # sections may hold half a write. The next writer then writes every section
+    # (STALE above), and a reader waits for a live writer (state-read.sh).
+    # state-entry.sh's checked_before relies on it too: no write changes the Run
+    # coordinator row without changing record/meta.
     jq -c '.pending = true' "$T/meta.now" > "$T/meta.pending"
     "$KOTO" context add "$s" record/meta --from-file "$T/meta.pending" < /dev/null > /dev/null 2> "$T/k.err" \
         || { echo "$PROG: the session write failed: $(lib_scrub < "$T/k.err")" >&2; exit 11; }

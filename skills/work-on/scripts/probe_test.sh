@@ -698,7 +698,7 @@ gh_clean; leak leak-pr "$SL"
 grep -q 'repos/o/r/pulls/7/comments' "$GHD/calls" && grep -q -- '--paginate repos/o/r/pulls/7/comments' "$GHD/calls" \
     && grep -q 'repos/o/r/issues/42/comments' "$GHD/calls" \
     && pass "leak-pr reads every page of the inline comments and the issue's comments" \
-    || fail "leak-pr's gh calls: $(cat "$GHD/calls" | tr '\n' ';')"
+    || fail "leak-pr's gh calls: $(cat "$GHD/calls" | tr '\n' ';') rc=$LRC out=[$(printf '%s' "$LOUT" | sed "s/$LV/<value>/g")]"
 
 # gh failing or hanging once the pull request exists holds.
 gh_clean; : > "$GHD/fail"; leak leak-pr "$SL"; check "a gh failure once the pull request exists: exit 2" "$LRC" 2
@@ -744,14 +744,23 @@ check "with_limit, $((WL_CALLERS * WL_CALLS)) calls from $WL_CALLERS callers at 
 
 # Stopping the watchdog stops its sleep too. A sleep left behind outlives the
 # call by up to a second, so a burst of quick calls piles up hundreds of them.
-# A sleep on PATH records each pid; none may still run once the call is back.
+# A sleep on PATH records each pid, and makes the watchdog's one-second sleep a
+# 30-second one. A killed sleep answers kill -0 until it is reaped, which can be
+# a moment after the call returns (shirabe#2873), so the check gives the pids up
+# to 10 seconds to go. That can't pass a sleep left running: it has most of its
+# 30 seconds still to go when the 10 are up.
 WS="$T/sl"; mkdir -p "$WS/bin"
-printf '#!/bin/sh\necho $$ >> "%s/pids"\nexec %s "$@"\n' "$WS" "$(command -v sleep)" > "$WS/bin/sleep"
+printf '#!/bin/sh\necho $$ >> "%s/pids"\n[ "$1" = 1 ] && set -- 30\nexec %s "$@"\n' "$WS" "$(command -v sleep)" > "$WS/bin/sleep"
 chmod +x "$WS/bin/sleep"
 ( PATH="$WS/bin:$PATH"; . "$SUT"; i=0; while [ $i -lt 20 ]; do with_limit 5 "$WS/out" true; i=$((i + 1)); done ) 2>/dev/null
-left=0
-for p in $(cat "$WS/pids" 2>/dev/null); do kill -0 "$p" 2>/dev/null && left=$((left + 1)); done
-check "with_limit, 20 quick calls: no watchdog sleep still running after the call returns" "$left" "0"
+ws_left() { # the recorded sleeps that still answer kill -0
+    for p in $(cat "$WS/pids" 2>/dev/null); do kill -0 "$p" 2>/dev/null && echo "$p"; done
+}
+start=$SECONDS
+while LEFT=$(ws_left); [ -n "$LEFT" ] && [ $((SECONDS - start)) -lt 10 ]; do sleep 0.1; done
+check "with_limit, 20 quick calls: no watchdog sleep still running after the call returns" "$(printf '%s' "$LEFT" | grep -c .)" "0"
+# shellcheck disable=SC2086 # the pids, one word each
+[ -z "$LEFT" ] || { ps -o pid= -o stat= -o args= -p "$(echo $LEFT | tr ' ' ',')"; kill $LEFT 2>/dev/null; }
 
 # The matching and the stderr discipline, read from the source.
 grep -q 'grep -F -i -q -e "$LEAK_VALUE"' "$SUT" && pass "the leak gates match with grep -F -i -e" \

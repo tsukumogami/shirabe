@@ -6,7 +6,11 @@
 #
 # Covers: a round stored and replaced; a failing seat still stored; a
 # document jury's round stored with its level, and an unknown jury refused; a
-# malformed round refused; stdin; an unreadable file; a failed add; usage.
+# malformed round refused; stdin; an unreadable file; a failed add; usage. The
+# unit it adds from the checkout (origin's repository, the branch, the
+# session's issue), in place of any the round came with; and a checkout that
+# doesn't settle it (another branch, a detached head, no origin, no checkout):
+# stored without one, with a notice.
 #
 # Usage: bash skills/coordinate/scripts/review-round_test.sh
 set -uo pipefail
@@ -19,8 +23,15 @@ ktg_on_exit 'rm -rf "$T"'
 RR="$HERE/review-round.sh"
 export KOTO_STORE="$T/store" PATH="$HERE/testdata:$PATH"
 mkdir -p "$KOTO_STORE"
-H=0123456789abcdef0123456789abcdef01234567
-G=89abcdef0123456789abcdef0123456789abcdef
+# The worker's checkout: branch feat/x of acme/widgets, holding both heads.
+git init -q "$T/work" && cd "$T/work" || exit 1
+git config user.name t && git config user.email t@example.com && git config commit.gpgsign false || exit 1
+git remote add origin git@github.com:acme/widgets.git
+git checkout -q -b feat/x && git commit -q --allow-empty -m one && G=$(git rev-parse HEAD) \
+    && git commit -q --allow-empty -m two && H=$(git rev-parse HEAD) || exit 1
+UNIT='{"repo":"acme/widgets","branch":"feat/x"}'
+# with_unit <file>: the round in it as it is stored from that checkout.
+with_unit() { jq -c --argjson u "$UNIT" '. + {unit: $u}' "$1"; }
 PASS=0 FAIL=0
 ok()  { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
 bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n     %s\n' "$1" "${2-}"; }
@@ -38,7 +49,7 @@ round "$H" > "$T/r1"
 OUT=$(bash "$RR" record --session issue_7 "$T/r1" 2>&1); RC=$?
 eq "a well-formed round: exit 0" 0 "$RC"
 eq "  ... says what it recorded" "recorded 3 seats at $H" "$OUT"
-eq "  ... stored as review_round.json, compacted" "$(jq -c . "$T/r1")" "$(stored)"
+eq "  ... stored as review_round.json, compacted, with its unit" "$(with_unit "$T/r1")" "$(stored)"
 
 round "$G" > "$T/r2"
 bash "$RR" record --session issue_7 "$T/r2" >/dev/null 2>&1
@@ -99,7 +110,7 @@ eq "telemetry: the next round is round 2" "2 2" "$(review_calls issue_8 | tail -
 
 OUT=$(KOTO_FAIL_REVIEW=1 bash "$RR" record --session issue_8 "$T/r1" 2> "$T/err"); RC=$?
 eq "telemetry: a refused call: exit 0 and the same line" "0 recorded 3 seats at $H" "$RC $OUT"
-eq "telemetry:   ... the round still stored" "$(jq -c . "$T/r1")" "$(cat "$KOTO_STORE/context/issue_8/review_round.json")"
+eq "telemetry:   ... the round still stored" "$(with_unit "$T/r1")" "$(cat "$KOTO_STORE/context/issue_8/review_round.json")"
 eq "telemetry:   ... one notice on stderr" "1 review-round:" "$(wc -l < "$T/err" | tr -d ' ') $(cut -d' ' -f1 "$T/err")"
 eq "telemetry:   ... and the round count unchanged" 2 "$(count issue_8)"
 
@@ -120,8 +131,53 @@ eq "telemetry: a malformed round is never sent" "" "$(review_calls issue_11)"
 OUT=$(KOTO_FAIL_REVIEW=session_terminal bash "$RR" record --session issue_12 "$T/r1" 2>&1); RC=$?
 eq "telemetry: a finished session koto takes no review event on: exit 0, the line alone" \
     "0 recorded 3 seats at $H" "$RC $OUT"
-eq "telemetry:   ... the round still stored and no round count" "$(jq -c . "$T/r1") " \
+eq "telemetry:   ... the round still stored and no round count" "$(with_unit "$T/r1") " \
     "$(cat "$KOTO_STORE/context/issue_12/review_round.json") $(count issue_12)"
+
+# The unit: whose round it is, read from the checkout.
+unit() { cat "$KOTO_STORE/context/$1/review_round.json" | jq -c '.unit // "none"'; }
+# of_issue <session> <ISSUE_NUMBER> <ISSUE_REPO>: the session's log.
+of_issue() {
+    mkdir -p "$KOTO_STORE/sessions/$1"
+    jq -nc --arg s "$1" '{schema_version: 1, workflow: $s, template_hash: "x", created_at: "2026-09-26T10:00:00.000Z"}' > "$KOTO_STORE/sessions/$1/koto-$1.state.jsonl"
+    jq -nc --arg n "$2" --arg r "$3" '{seq: 1, timestamp: "2026-09-26T10:00:00.000Z", type: "workflow_initialized",
+        payload: {template_path: "x", variables: {ISSUE_NUMBER: $n, ISSUE_REPO: $r}}}' >> "$KOTO_STORE/sessions/$1/koto-$1.state.jsonl"
+}
+of_issue issue_20 20 ""
+bash "$RR" record --session issue_20 "$T/r1" >/dev/null 2>&1
+eq "unit: the session's issue is in it, in the checkout's repository" acme/widgets#20 "$(unit issue_20 | jq -r .issue)"
+of_issue issue_21 21 acme/tracker
+bash "$RR" record --session issue_21 "$T/r1" >/dev/null 2>&1
+eq "unit: an issue in another repository keeps it" "acme/widgets acme/tracker#21" "$(unit issue_21 | jq -r '"\(.repo) \(.issue)"')"
+of_issue issue_22 "" ""
+bash "$RR" record --session issue_22 "$T/r1" >/dev/null 2>&1
+eq "unit: a session with no issue leaves it out" "$UNIT" "$(unit issue_22)"
+bash "$RR" record --session issue_23 "$T/r2" >/dev/null 2>&1
+eq "unit: a reviewed head the branch has moved past is still that branch's" "$UNIT" "$(unit issue_23)"
+jq -c '. + {unit: {repo: "acme/other", branch: "mine"}}' "$T/r1" | bash "$RR" record --session issue_24 - >/dev/null 2>&1
+eq "unit: one the round came with is replaced" "$UNIT" "$(unit issue_24)"
+jq -c '. + {unit: "x"}' "$T/r1" | bash "$RR" record --session issue_24 - >/dev/null 2>&1
+eq "unit:   ... a malformed one included" "0 $UNIT" "$? $(unit issue_24)"
+git remote set-url origin https://github.com/acme/widgets.git/
+bash "$RR" record --session issue_25 "$T/r1" >/dev/null 2>&1
+eq "unit: an https origin reads the same" "$UNIT" "$(unit issue_25)"
+# unsettled <name> <session>: from here the round is stored with no unit, one
+# notice says so, and the exit code and the line are the same.
+unsettled() {
+    OUT=$(bash "$RR" record --session "$2" "$T/r1" 2> "$T/err"); RC=$?
+    eq "unit: $1: stored without one" "0 recorded 3 seats at $H \"none\"" "$RC $OUT $(unit "$2")"
+    eq "unit:   ... one notice on stderr" "1 1" "$(wc -l < "$T/err" | tr -d ' ') $(grep -c 'stored without its unit' "$T/err")"
+}
+git checkout -q -b feat/other "$G"
+unsettled "a branch that doesn't hold the reviewed head" issue_26
+git checkout -q --detach "$H"
+unsettled "a detached head" issue_27
+git checkout -q feat/x && git remote remove origin
+unsettled "no origin" issue_28
+cd "$T" || exit 1
+export GIT_CEILING_DIRECTORIES=$T
+unsettled "no checkout" issue_29
+cd "$HERE" || exit 1
 
 echo
 echo "review-round: $PASS passed, $FAIL failed"

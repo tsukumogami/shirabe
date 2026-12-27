@@ -66,6 +66,32 @@ run_check() {
     TEMPLATE_DIRECTIVES_ALLOWLIST="$TEST_DIR/allow" "$CHECK_SCRIPT" "$@" 2>&1
 }
 
+# run_limited <seconds> <command>...: the command's exit code, or 124 once it has
+# run for that long, when it and everything it started are killed. timeout(1)
+# isn't used because macOS has none: there it exited 127, and a case that looks
+# for 124 passed without running the check.
+run_limited() {
+    local limit="$1" pid started status=0
+    shift
+    # With job control on, the command leads a process group of its own, so the
+    # kill reaches a command substitution that is spinning inside it.
+    set -m
+    "$@" </dev/null >/dev/null 2>&1 &
+    pid=$!
+    set +m
+    started=$SECONDS
+    while kill -0 "$pid" 2>/dev/null; do
+        if [ $((SECONDS - started)) -ge "$limit" ]; then
+            kill -KILL -- "-$pid" 2>/dev/null || true
+            wait "$pid" 2>/dev/null || true
+            return 124
+        fi
+        sleep 0.2
+    done
+    wait "$pid" || status=$?
+    return "$status"
+}
+
 assert_fails() {
     local name="$1" needle="$2"
     shift 2
@@ -129,6 +155,127 @@ states:
 EOF
     assert_fails "$name" "state 'gather' accepts evidence with no guarded transition" \
         "$TEST_DIR/skills/demo/koto-templates/demo.md"
+    teardown
+}
+
+# The malformed state with the edges scripts/add-unit-ended-edges.py writes. The
+# condition holds on every ordinary run, so koto still advances straight through.
+test_unit_ended_condition_is_no_guard() {
+    local name="a when that asks for UNIT_ENDED alone is no guard"
+    setup
+    demo_template <<'EOF'
+---
+name: demo
+version: "1.0"
+initial_state: gather
+
+states:
+  gather:
+    accepts:
+      outcome:
+        type: enum
+        values: [landed, refused]
+        required: true
+    transitions:
+      - target: done
+        when:
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
+
+  done:
+    terminal: true
+
+  unit_ended:
+    terminal: true
+---
+
+# Demo
+EOF
+    assert_fails "$name" "state 'gather' accepts evidence with no guarded transition" \
+        "$TEST_DIR/skills/demo/koto-templates/demo.md"
+    teardown
+}
+
+# Beside a condition on evidence, in either order, the state is guarded.
+test_unit_ended_beside_a_guard_passes() {
+    local name="UNIT_ENDED after the condition that guards the state passes"
+    setup
+    demo_template <<'EOF'
+---
+name: demo
+version: "1.0"
+initial_state: gather
+
+states:
+  gather:
+    accepts:
+      outcome:
+        type: enum
+        values: [landed, refused]
+        required: true
+    transitions:
+      - target: done
+        when:
+          outcome: landed
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
+
+  done:
+    terminal: true
+
+  unit_ended:
+    terminal: true
+---
+
+# Demo
+EOF
+    assert_passes "$name" "$TEST_DIR/skills/demo/koto-templates/demo.md"
+    teardown
+
+    name="UNIT_ENDED before the condition that guards the state passes"
+    setup
+    demo_template <<'EOF'
+---
+name: demo
+version: "1.0"
+initial_state: gather
+
+states:
+  gather:
+    accepts:
+      outcome:
+        type: enum
+        values: [landed, refused]
+        required: true
+    transitions:
+      - target: done
+        when:
+          vars.UNIT_ENDED:
+            is_set: false
+          outcome: landed
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
+
+  done:
+    terminal: true
+
+  unit_ended:
+    terminal: true
+---
+
+# Demo
+EOF
+    assert_passes "$name" "$TEST_DIR/skills/demo/koto-templates/demo.md"
     teardown
 }
 
@@ -626,15 +773,29 @@ states:
 ---
 EOF
     local status=0
-    timeout 20 env TEMPLATE_DIRECTIVES_ALLOWLIST="$TEST_DIR/allow" \
-        "$CHECK_SCRIPT" "$TEST_DIR/skills/scope/koto-templates/scope.md" >/dev/null 2>&1 || status=$?
+    run_limited 20 env TEMPLATE_DIRECTIVES_ALLOWLIST="$TEST_DIR/allow" \
+        "$CHECK_SCRIPT" "$TEST_DIR/skills/scope/koto-templates/scope.md" || status=$?
 
     if [ "$status" -eq 124 ]; then
         fail "$name" "the check timed out, so the stripper did not terminate"
+    elif [ "$status" -gt 1 ]; then
+        fail "$name" "the check exited $status, so it reached no verdict"
     else
         pass "$name"
     fi
     teardown
+}
+
+# The case above proves something only if the limit catches a hang, on every
+# host, one inside a command substitution (where the stripper runs) included.
+test_time_limit_catches_a_hang() {
+    local name="the time limit stops and reports a command that never ends" status=0
+    run_limited 1 bash -c 'x=$(while :; do :; done)' || status=$?
+    if [ "$status" -eq 124 ]; then
+        pass "$name"
+    else
+        fail "$name" "it returned $status, not 124"
+    fi
 }
 
 # The children keep their state as session keys, so a gate command that looks
@@ -1257,6 +1418,8 @@ test_shipped_templates_have_four_known_violations() {
 # ---------------------------------------------------------------------------
 
 test_malformed_state_fails
+test_unit_ended_condition_is_no_guard
+test_unit_ended_beside_a_guard_passes
 test_guarded_state_passes
 test_terminal_with_accepts_passes
 test_directive_prose_is_not_parsed_as_states
@@ -1273,6 +1436,7 @@ test_scope_invoked_script_trailing_comment_still_read
 test_scope_block_scalar_command_is_read
 test_template_variable_is_not_evidence
 test_malformed_interpolation_terminates
+test_time_limit_catches_a_hang
 test_gate_wip_path_flagged
 test_gate_bare_wip_flagged
 test_gate_wip_identifier_passes

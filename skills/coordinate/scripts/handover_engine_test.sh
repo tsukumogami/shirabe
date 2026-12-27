@@ -131,7 +131,31 @@ done
 WS_A=$(host_ws a)
 
 ON=a
-tick() { host_on "$ON" koto next "$S" "$@" --no-cleanup 2>"$T/tick.err"; }
+# While pick_facts reads in the background, waits as its directive says to, with
+# one --hold, and then ticks. Ticking on meanwhile would write to the session
+# beside the read's own writes, and on a shared bucket either of the two can
+# then be answered push_owed (exit 3) in place of its answer. host_on runs koto
+# through env, which passes ktg_settle_background's function by, so the wait is
+# here. koto's last answer is kept in $T/tick.out for bad to print.
+tick() {
+    local rc n=0
+    host_on "$ON" koto next "$S" "$@" --no-cleanup >"$T/tick.out" 2>"$T/tick.err"
+    rc=$?
+    while [ "$n" -lt 3 ] && grep -q '"name":"__action__".*"status":"running"' "$T/tick.out"; do
+        run pick-facts.sh --hold >"$T/hold.out" 2>&1
+        host_on "$ON" koto next "$S" --no-cleanup >"$T/tick.out" 2>"$T/tick.err"
+        rc=$?
+        n=$((n + 1))
+    done
+    cat "$T/tick.out"
+    return "$rc"
+}
+# test-lib.sh's bad, and what koto answered the last tick.
+bad() {
+    FAIL=$((FAIL + 1)); printf 'FAIL %s\n     %s\n' "$1" "${2-}"
+    [ ! -s "$T/tick.out" ] || printf '     the last tick: %s\n' "$(jq -c 'del(.directive, .details)' "$T/tick.out" 2>/dev/null | cut -c1-900)"
+    [ ! -s "$T/tick.err" ] || tail -n 3 "$T/tick.err" | cut -c1-300 | sed 's/^/     koto stderr: /'
+}
 at() { tick "$@" | jq -r '.state // empty'; }
 run() { # run <script> <args...>: a coordinate script on session $S, on host $ON
     local s=$1; shift

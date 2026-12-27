@@ -134,10 +134,12 @@ k() { (cd "$R" && HOME="$KH" PATH="$BIN:$PATH" GHF="$GHF" koto "$@"); }
 open() {
     local topic="$1"; shift
     # $KOTO_LEGACY_ENV_ARG: #483.
+    # koto warns on stderr that unit_ended writes no failure_reason (its result
+    # says why instead), and init.out is read as JSON below.
     k init "scope-$topic" $KOTO_LEGACY_ENV_ARG --template "$TEMPLATE" --var TOPIC="$topic" \
         --var PLUGIN_ROOT="$PLUGIN_ROOT_VAR" --var PLUGIN_ROOT_PLACEMENT=outside \
-        --replace-terminal "$@" >"$T/init.out" 2>&1 \
-        || bad "koto init scope-$topic" "$(cat "$T/init.out")"
+        --replace-terminal "$@" >"$T/init.out" 2>"$T/init.err" \
+        || bad "koto init scope-$topic" "$(cat "$T/init.out" "$T/init.err")"
     # The run identity scope-open.sh mints at the session's birth; the
     # record scripts only read it.
     printf '00112233445566778899aabbccddeeff' | k context add "scope-$topic" run_id >/dev/null 2>&1
@@ -263,9 +265,10 @@ eq "no intent: outcome scoped" "scoped" "$(result fn outcome)"
 eq "no intent: next" "/execute docs/plans/PLAN-fn.md" "$(result fn next)"
 eq "no intent: pr empty" "" "$(result fn pr)"
 # The PLAN validator the chain gate runs (shirabe validate, FC09) probes
-# `gh auth status` itself, read-only, as it did before intent existed; /scope
+# `gh auth status --active` itself (plain `gh auth status` too, when gh doesn't
+# know the flag), read-only, as it did before intent existed; /scope
 # makes no gh call of its own on a no-intent run.
-eq "no intent: no gh call beyond the validator's auth probe" "" "$(grep -vx 'auth status' "$GHF/calls")"
+eq "no intent: no gh call beyond the validator's auth probe" "" "$(grep -vxE 'auth status( --active)?' "$GHF/calls")"
 eq "no intent: nothing pushed" "" "$(git -C "$R" ls-remote origin refs/heads/docs/fn)"
 OUT=$(printed fn)
 has "no intent: prints intent=none" "intent=none" "$OUT"

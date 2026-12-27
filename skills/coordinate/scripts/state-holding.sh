@@ -35,6 +35,8 @@
 #   state-holding.sh --session S --topic T --merge-row SHA print the Side effects
 #                                                           merge row the merged
 #                                                           pair at SHA drops
+#   state-holding.sh --session S --topic T --not-its PR    PR, which T's messages
+#                                                           name, isn't T's own
 #   ... [--scope roadmap|discipline --name N --repo O/R
 #        --skip-session-checks]                             (tests)
 #
@@ -180,6 +182,18 @@
 # was removed but the entry wasn't written, it exits 14 with the entry's text,
 # as it does for a holding torn down outside the run.
 #
+# A retirement can be cut after the row is gone and before its leg is released
+# or its entry written. So --retire first keeps what is still owed, in context
+# key coord/retired/<topic>.json ({owed, at, row, check, outside_text,
+# nopr_end, offpath_end, entry}), and sets its `owed` to false at the end. A
+# retirement with nothing to do after the row (no leg to release, no entry)
+# writes `owed` false at once, and nothing at the end. Run again with no row
+# for T: `owed` true finishes what is left (the request is abandoned only
+# while it is still open, the entry written only when it isn't there), and
+# `owed` false, a unit this run already retired, exits 0 and writes nothing,
+# unless a cut inside the record's write left its mark, which it writes again
+# to clear. With no trace T was never retired here, and is refused (65).
+#
 # --off-path is the manager's one write at `record` after off_path_facts
 # (docs/designs/current/DESIGN-cf2-off-path-exit.md). It reads the facts the latest
 # visit to off_path_facts stored, only through their key seal (unit-prs.sh
@@ -241,6 +255,15 @@
 # nothing; off-path-facts.sh keeps it as prior.merge_row. Two such rows
 # refuse (65): no write could tell which one to put back.
 #
+# --not-its sets aside a pull request (or an issue) T's worker named that isn't
+# its own, so wait-watch.sh --check stops naming it for T (shirabe#3452). PR is
+# its URL, `owner/repo#n` or a Markdown link (state-common.sh lib_pr_ref). It
+# adds {worker, repo, number} to the context key coord/not_its.json, an array,
+# and changes nothing in the record. It hides the name for T alone, and a
+# pull request passed as `pull_request` is linked all the same. A pair already
+# there writes nothing. Refused (65): a PR of another shape, and a T no holding
+# has.
+#
 # --check-row is the gate on destroy's `destroyed` evidence
 # (docs/designs/current/DESIGN-coordinator-teardown-question.md, shirabe#2209): it
 # prints `no holding row for T` and exits 0 once the unit's row is gone, and
@@ -252,7 +275,8 @@
 # no row for the topic (--read and --merge-row only; --check-row: the row
 # stands), or no holding keeps the session name (--by-session); 3 two or more
 # holdings keep it (--by-session); 2 a read failed, --retire's teardown
-# check couldn't run, or its worker listing couldn't be read; 10 refused (no found
+# check couldn't run, its worker listing couldn't be read, or its trace
+# (coord/retired/<topic>.json) couldn't be kept or isn't one it wrote; 10 refused (no found
 # record, the session holds no record of this scope, provenance, a directed
 # transition, or a writing session that isn't the record's driver); 12 the record changed
 # between this script's read and its write (record-changed: run it again); 11
@@ -261,14 +285,15 @@
 # or a --withdraw row put back, but its entry wasn't; 64 usage; 65 the row was refused
 # (the reason on stderr).
 #
-# The record is read through state-read.sh; writes happen only in
-# state-write.sh.
+# The record is read through state-read.sh; the record is written only in
+# state-write.sh. The two other context keys here, coord/retired/<topic>.json
+# and coord/not_its.json, aren't part of it.
 set -uo pipefail
 
 PROG=state-holding
 HERE=$(cd "$(dirname "$0")" && pwd)
 SESSION= SCOPE= NAME= REPO= TOPIC= ROWFILE= MODE= PUSHED= IDFILE= ROW_IDENTITY=0 OUTSIDE_TEXT= MERGED=0 NOPR_END=0 OFFPATH_END=
-SKIP_CHECKS=0 WITHDRAW=0 MR_SHA= BYSESSION= KIND=
+SKIP_CHECKS=0 WITHDRAW=0 MR_SHA= BYSESSION= KIND= NOT_ITS=
 
 usage() { sed -n '/^# Usage:/,/^# The session gives/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 64; }
 
@@ -342,6 +367,7 @@ while [ $# -gt 0 ]; do
         --off-path) [ -z "$MODE" ] || usage; MODE=offpath; shift ;;
         --withdraw) WITHDRAW=1; shift ;;
         --merge-row) [ $# -ge 2 ] || usage; [ -z "$MODE" ] || usage; MODE=mergerow; MR_SHA=$2; shift 2 ;;
+        --not-its) [ $# -ge 2 ] || usage; [ -z "$MODE" ] || usage; MODE=notits; NOT_ITS=$2; shift 2 ;;
         --skip-session-checks) SKIP_CHECKS=1; shift ;;
         *) usage ;;
     esac
@@ -354,7 +380,7 @@ fi
 case "$MODE" in
     write) [ -n "$TOPIC" ] && [ -r "$ROWFILE" ] || usage ;;
     identity) [ -n "$TOPIC" ] && [ -r "$IDFILE" ] || usage ;;
-    pushed|read|checkrow|strand|retire) [ -n "$TOPIC" ] || usage ;;
+    pushed|read|checkrow|strand|retire|notits) [ -n "$TOPIC" ] || usage ;;
     kind) [ -n "$TOPIC" ] && [[ $KIND =~ ^(pr|report)$ ]] || usage ;;
     mergerow) [ -n "$TOPIC" ] && [[ $MR_SHA =~ ^[0-9a-f]{40}$ ]] || usage ;;
     offpath|withdraw) [ -n "$TOPIC" ] && [ -n "$SESSION" ] && [ -z "$SCOPE$NAME$REPO" ] || usage ;;
@@ -377,6 +403,13 @@ if [ -n "$TOPIC" ] && ! [[ $TOPIC =~ $RE_TOPIC ]]; then usage; fi
 lib_facts
 lib_run_found || { echo "$PROG: refused: the run has no found record" >&2; exit 10; }
 
+if [ "$MODE" = notits ]; then
+    lib_pr_ref "$NOT_ITS" || { echo "$PROG: refused: --not-its takes a pull request as its URL, owner/repo#n or a Markdown link to it, not $(lib_scrub <<< "$NOT_ITS")" >&2; exit 65; }
+    # For core_lock. Only in this mode, since the check scripts run --list and
+    # nothing they run may source the write core.
+    . "$HERE/state-write-core.sh"
+fi
+
 if [ "$MODE" = pushed ] || [ "$MODE" = identity ]; then
     if [ "$MODE" = pushed ]; then set -- --pushed-head "$TOPIC" "$PUSHED"; else set -- --identity "$TOPIC" "$IDFILE"; fi
     [ -n "$SESSION" ] && set -- "$@" --session "$SESSION"
@@ -390,9 +423,28 @@ fi
 T=$(mktemp -d "${TMPDIR:-/tmp}/state-holding.XXXXXX") || lib_die2 "cannot make a temporary directory"
 trap 'rm -rf "$T"' EXIT
 
+# A retirement's trace, one context key per topic: written before the row goes,
+# with what is still owed after it, and marked paid once nothing is.
+RETIRE_S=${RS_SESSION:-$SESSION} RETIRE_KEY="coord/retired/$TOPIC.json" RETIRE_RESUMED=0 RETIRE_ROW_GONE=0
+retire_keep() { "$KOTO" context add "$RETIRE_S" "$RETIRE_KEY" --from-file "$T/retired.json" < /dev/null > /dev/null; }
+# retire_done: nothing is owed. A trace that can't be marked is said and
+# changes nothing else: the next run finds each step done and marks it. A
+# trace that already says so is left as it is.
+retire_done() {
+    jq -e '.owed == true' "$T/retired.json" > /dev/null 2>&1 || return 0
+    { jq -c '.owed = false' "$T/retired.json" > "$T/retired.next" && mv "$T/retired.next" "$T/retired.json" && retire_keep; } \
+        || echo "$PROG: the holding was retired, but $RETIRE_KEY couldn't be marked so" >&2
+}
+# retire_leg_closed <request>: whether this host's open requests no longer hold
+# it. A list that can't be read says no, and the abandon is asked.
+retire_leg_closed() {
+    "$KOTO" request list --state open < /dev/null > "$T/open-requests.json" || return 1
+    jq -e --arg r "$1" '(.requests | type) == "array" and all(.requests[]; .request_id != $r)' "$T/open-requests.json" > /dev/null
+}
+
 # --read and --list print Holdings alone, so they read that one section; a
 # write's mode reads the whole record it writes back (shirabe#1315).
-case "$MODE" in read|list|bysession|checkrow) FIELDS=holdings ;; mergerow) FIELDS="holdings side_effects" ;; *) FIELDS= ;; esac
+case "$MODE" in read|list|bysession|checkrow|notits) FIELDS=holdings ;; mergerow) FIELDS="holdings side_effects" ;; *) FIELDS= ;; esac
 rs_record "$T/parsed.json" "$FIELDS"
 case $? in
     0) ;;
@@ -465,6 +517,27 @@ mergerow)
     esac
     exit 0
     ;;
+notits)
+    jq -e --arg t "$TOPIC" 'any((.holdings // [])[]; .worker == $t)' "$T/parsed.json" > /dev/null \
+        || { echo "$PROG: refused: no holding's Worker is $TOPIC" >&2; exit 65; }
+    lib_write_guard
+    NI_S=${RS_SESSION:-$SESSION} NI_KEY=coord/not_its.json
+    core_lock "$NI_S"
+    rs_key "$NI_S" "$NI_KEY" "$T/not-its.json"
+    case $? in
+        0) jq -e 'type == "array"' "$T/not-its.json" > /dev/null 2>&1 || lib_die2 "$NI_S's $NI_KEY isn't a list; read it with koto context get" ;;
+        1) echo '[]' > "$T/not-its.json" ;;
+        *) lib_die2 "cannot read $NI_S's $NI_KEY: $(lib_scrub < "$T/not-its.json.err" | head -1)" ;;
+    esac
+    jq -c --arg t "$TOPIC" --arg r "$LINK_REPO" --argjson n "$LINK_NUM" '{worker: $t, repo: ($r | ascii_downcase), number: $n} as $new
+        | if any(.[]; . == $new) then empty else . + [$new] end' "$T/not-its.json" > "$T/not-its.new" || lib_die2 "jq failed"
+    if [ -s "$T/not-its.new" ]; then
+        "$KOTO" context add "$NI_S" "$NI_KEY" --from-file "$T/not-its.new" < /dev/null > /dev/null 2> "$T/not-its.err" \
+            || { echo "$PROG: the $NI_KEY write failed: $(lib_scrub < "$T/not-its.err" | head -1)" >&2; exit 11; }
+    fi
+    printf '%s\n' "$NI_S"
+    exit 0
+    ;;
 kind)
     ROW=$(jq -c --arg t "$TOPIC" '[.holdings[] | select(.worker == $t)][0] // empty' "$T/parsed.json")
     [ -n "$ROW" ] || { echo "$PROG: refused: no holding's Worker is $TOPIC" >&2; exit 65; }
@@ -479,9 +552,48 @@ kind)
     ;;
 strand|retire)
     ROW=$(jq -c --arg t "$TOPIC" '[.holdings[] | select(.worker == $t)][0] // empty' "$T/parsed.json")
+    if [ -z "$ROW" ] && [ "$MODE" = retire ]; then
+        # No row: a unit this run already retired, one whose retirement was
+        # cut after its row went, or one that was never held (no trace).
+        rs_key "$RETIRE_S" "$RETIRE_KEY" "$T/retired.json"
+        case $? in
+            0) RETIRE_OWED=$(jq -r '.owed | if type == "boolean" then . else error("owed") end' "$T/retired.json" 2> /dev/null) \
+                   || lib_die2 "$RETIRE_KEY isn't the retirement trace this script writes" ;;
+            1) RETIRE_OWED= ;;
+            *) lib_die2 "cannot read $RETIRE_KEY: $(lib_scrub < "$T/retired.json.err" | head -1)" ;;
+        esac
+        if [ "$RETIRE_OWED" = false ]; then
+            rs_key "$RETIRE_S" record/meta "$T/retired.meta" || lib_die2 "cannot read record/meta"
+            if ! jq -e '.pending == true' "$T/retired.meta" > /dev/null; then
+                printf '%s\n' "$RETIRE_S"
+                exit 0
+            fi
+            # Cut inside the record's write: written again below, as an owed
+            # retirement is; the leg and entry steps after it find what is
+            # already done.
+            RETIRE_OWED=true
+        fi
+        if [ "$RETIRE_OWED" = true ]; then
+            lib_write_guard
+            [ "$OVERRIDE" = 1 ] || lib_driver_check
+            ROW=$(jq -c '.row' "$T/retired.json") && CHECK_OUT=$(jq -r '.check' "$T/retired.json") \
+                && OUTSIDE_TEXT=$(jq -r '.outside_text' "$T/retired.json") && NOPR_END=$(jq -r '.nopr_end' "$T/retired.json") \
+                && OFFPATH_END=$(jq -r '.offpath_end' "$T/retired.json") && RETIRE_AT=$(jq -r '.at' "$T/retired.json") \
+                && jq -j '.entry' "$T/retired.json" > "$T/retire-entry" || lib_die2 "cannot read $RETIRE_KEY"
+            RETIRE_RESUMED=1
+            cp "$T/parsed.json" "$T/next.json" || lib_die2 "cannot copy the record"
+            # A cut inside the record's write left its mark: this run writes
+            # the same state again, which clears it. Otherwise the row's
+            # removal is whole, and only what follows it is left to do.
+            rs_key "$RETIRE_S" record/meta "$T/retired.meta" || lib_die2 "cannot read record/meta"
+            jq -e '.pending == true' "$T/retired.meta" > /dev/null || RETIRE_ROW_GONE=1
+        fi
+    fi
     [ -n "$ROW" ] || { echo "$PROG: refused: no holding's Worker is $TOPIC" >&2; exit 65; }
     ST=$(jq -r '.dispatch_status' <<< "$ROW")
-    if [ "$MODE" = strand ]; then
+    if [ "$RETIRE_RESUMED" = 1 ]; then
+        :
+    elif [ "$MODE" = strand ]; then
         [ "$ST" = dispatched ] || { echo "$PROG: refused: only a dispatched holding is stranded; $TOPIC is $ST" >&2; exit 65; }
         [ "$(jq -r '.return_path' <<< "$ROW")" = message ] \
             || { echo "$PROG: refused: only a holding on the message path is stranded; $TOPIC reports on $(jq -r '.return_path' <<< "$ROW")" >&2; exit 65; }
@@ -508,7 +620,10 @@ strand|retire)
                     echo "$PROG: refused: niwa lists $TOPIC's session $(jq -r '.row | .session_name // .name // "" | strings' <<< "$WJ_A" | lib_scrub) at $(jq -r '.row.path // "" | strings' <<< "$WJ_A" | lib_scrub); a dispatch-failed holding is retired only when no worker exists for it" >&2
                     exit 65 ;;
                 gone) ;;
-                *) lib_die2 "niwa's listing can't be read ($(jq -r '.reason' <<< "$WJ_A" | lib_scrub)), so $TOPIC's worker can't be ruled out" ;;
+                *)
+                    [ "$(jq -r '.reason' <<< "$WJ_A")" != being-made ] ||
+                        lib_die2 "niwa is still making an instance for $TOPIC, so its worker can't be ruled out; run this again once it's done"
+                    lib_die2 "niwa's listing can't be read ($(jq -r '.reason' <<< "$WJ_A" | lib_scrub)), so $TOPIC's worker can't be ruled out" ;;
             esac
             JOBS_HOME=${DC_CLAUDE_HOME:-$HOME/.claude}
             OTHER_ROOTS=
@@ -644,6 +759,17 @@ strand|retire)
             esac
         fi
         jq --arg t "$TOPIC" '.holdings |= map(select(.worker != $t))' "$T/parsed.json" > "$T/next.json" || lib_die2 "jq failed"
+        # What follows the row's removal (the leg's release, the entry) can't
+        # be read back from a record that no longer has the row, so it is kept
+        # first; a run cut after the row went finishes from it.
+        [ "$OVERRIDE" = 1 ] || lib_driver_check
+        RETIRE_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+        [ -e "$T/retire-entry" ] || : > "$T/retire-entry"
+        jq -nc --argjson row "$ROW" --arg at "$RETIRE_AT" --arg check "${CHECK_OUT:-}" --arg ot "$OUTSIDE_TEXT" \
+            --argjson np "$NOPR_END" --arg oe "$OFFPATH_END" --rawfile entry "$T/retire-entry" \
+            '{owed: ($ot != "" or $entry != ""), at: $at, row: $row, check: $check, outside_text: $ot, nopr_end: $np, offpath_end: $oe, entry: $entry}' \
+            > "$T/retired.json" || lib_die2 "jq failed"
+        retire_keep || lib_die2 "cannot keep what $TOPIC's retirement owes in $RETIRE_KEY; nothing was retired"
     fi
     ;;
 offpath)
@@ -863,6 +989,9 @@ if [ "$OVERRIDE" = 1 ]; then
 fi
 if [ "${OFFPATH_ROW_DONE:-0}" = 1 ]; then
     RC=0
+elif [ "$RETIRE_ROW_GONE" = 1 ]; then
+    printf '%s\n' "$RETIRE_S"
+    RC=0
 else
     bash "$HERE/state-write.sh" "$@"
     RC=$?
@@ -912,7 +1041,10 @@ if [ -n "$OUTSIDE_TEXT" ]; then
     [[ $CHECK_OUT =~ $RE_HANDOFF ]] && RATIONALE="$RATIONALE; handoff ${BASH_REMATCH[1]}"
     if [[ $RP =~ $RE_LEG_RP ]]; then
         LREQ=${BASH_REMATCH[1]} LLEG="${BASH_REMATCH[1]}:${BASH_REMATCH[2]}"
-        if "$KOTO" request abandon-request "$LREQ" \
+        if [ "$RETIRE_RESUMED" = 1 ] && retire_leg_closed "$LREQ"; then
+            # The run that was cut had released it.
+            LEG_CLAUSE="the retirement released its leg $LLEG"
+        elif "$KOTO" request abandon-request "$LREQ" \
             --rationale "$RATIONALE" </dev/null >/dev/null; then
             LEG_CLAUSE="the retirement released its leg $LLEG"
         else
@@ -940,13 +1072,26 @@ fi
 # The record keeps no history of a removed row, so a dispatch-failed holding's
 # retirement (shirabe#1612), and one torn down outside the run (shirabe#1196),
 # is also told as an entry in the account.
-[ -s "$T/retire-entry" ] || exit 0
+[ -s "$T/retire-entry" ] || { retire_done; exit 0; }
 if [ "$OVERRIDE" = 1 ]; then
     ADDR_ARGS=(--scope "$SCOPE" --name "$NAME" --repo "$REPO")
 else
     ADDR_ARGS=(--session "$SESSION")
 fi
+# A resumed retirement posts the entry only when the run that was cut hadn't:
+# one since the retirement began, starting as this one does (its leg's clause,
+# at the end, may have read differently then).
+if [ "$RETIRE_RESUMED" = 1 ]; then
+    HAVE=$(bash "$HERE/state-entry.sh" "${ADDR_ARGS[@]}" --list) || lib_die2 "the entries can't be listed"
+    BASE=$(jq -r 'if .outside_text != "" then .outside_text else (.entry | rtrimstr("\n")) end' "$T/retired.json") || lib_die2 "jq failed"
+    if printf '%s' "$HAVE" | jq -e --arg b "$BASE" --arg at "$RETIRE_AT" \
+        'any(.[]; .kind == "entry" and (.text | startswith($b)) and (.stamp // "") >= $at)' > /dev/null; then
+        retire_done
+        exit 0
+    fi
+fi
 if ! bash "$HERE/state-entry.sh" "${ADDR_ARGS[@]}" --kind entry --text-file "$T/retire-entry" > /dev/null; then
     echo "$PROG: the holding was retired, but its entry wasn't written; post it with state-entry.sh --kind entry: $(cat "$T/retire-entry")" >&2
     exit 14
 fi
+retire_done

@@ -123,7 +123,8 @@ a fix, which then re-legs the /work-on worker.
 `unseen_answers`, on a coordinate brief only, lists the owner answers in
 effect at or below the run that no decision in it cites yet, as
 `state-handover.sh` prints them under `unseen`: each `{identity, answer,
-text, label}`, the label optional. A successor's brief carries them so the
+text, label, program}`, the label optional and `program`, the app's name,
+only on an answer given through an app. A successor's brief carries them so the
 run that takes over reads them; they render as an "Owner answers not yet
 marked seen" section before Keep-alive, which tells the successor to mark
 each with `shirabe question seen <answer> --in <its session>` once it has
@@ -251,7 +252,8 @@ coordinator reads its duties from the skill's Roles list for that role. A
 coordinate brief says "commit" where a worker brief says "head" (the review
 round line), and tells the started coordinator to fill its
 `no-reports-to` gap with `<the dispatcher's name> at <reports_to>`, never a
-bare name.
+bare name. When the invocation carries `--reports-to <topic>`, the name is that
+topic: a first row naming another seat is refused.
 
 `launch` is how niwa starts the worker, and changes nothing in the brief.
 Give it one or more of `model`, `permission_mode`,

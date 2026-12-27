@@ -55,6 +55,8 @@ skills/execute/scripts/shared-deferral-record_test.sh
 # ci_monitor's ci_fix_tests_judged script, over a koto stand-in and
 # real git: every case runs on 3.2.
 skills/execute/scripts/ci-fix-tests_test.sh
+# The same on the pull request's head, with gh and held-own.sh stood in.
+skills/execute/scripts/pr-head-tests_test.sh
 # The re-run record gate: the same split, its stub cases on 3.2 and
 # its engine cases skipped without koto.
 skills/execute/scripts/shared-rerun-record_test.sh

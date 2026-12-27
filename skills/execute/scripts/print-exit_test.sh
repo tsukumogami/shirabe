@@ -14,6 +14,7 @@
 #   done_blocked via a verdict error / a blocker     abandonment-forced  error + step
 #   re-evaluation                                    re-evaluation error, execute:re-evaluation
 #   done_waiting                                     (unset)       waiting + question= lines
+#   unit_ended                                       (unset)       unit-ended
 #   coordinated: merged / nothing left / a node waits on a predecessor / a
 #     coord_setup stop (its reason on a line of its own) / a body the last
 #     render couldn't post (body=stale, body=full) / the merge refusals /
@@ -46,6 +47,9 @@ URL="https://github.com/o/r/pull/7"
 URL2="https://github.com/o/s/pull/9"
 
 # result <status> <jq object for the payload> — a `koto next` terminal response.
+# A double-quoted object with a comma written inside its braces goes through a
+# variable first: straight in "$(result success "{...,...}")", bash 3.2 (macOS's
+# /bin/bash) brace-expands it at each comma and runs result once per piece.
 result() {
     jq -nc --arg status "$1" "{action: \"done\", state: \"x\", result: {status: \$status, summary: \"s\", payload: ($2)}}"
 }
@@ -200,8 +204,9 @@ resume=/execute /w/ws+inst/docs/plans/PLAN-topic.md"
 
 for bad in '/execute /w/ws+inst/PLAN-topic.md;x.md' '/execute /w/$(x)/PLAN-topic.md' \
     '/execute /w/`x`/PLAN-topic.md' '/execute docs/../PLAN-topic.md'; do
+    payload="{outcome: \"paused-awaiting-merges\", repos: \"o/r,o/s\", resume: \"$bad\", waiting: \"https://github.com/o/s/pull/9:predecessor\"}"
     check "coordinated: a resume [$bad] is dropped" \
-        "$(result success "{outcome: \"paused-awaiting-merges\", repos: \"o/r,o/s\", resume: \"$bad\", waiting: \"https://github.com/o/s/pull/9:predecessor\"}")" \
+        "$(result success "$payload")" \
 "outcome=paused-awaiting-merges
 repos=o/r,o/s
 pr=$URL2 waiting=predecessor"
@@ -381,6 +386,10 @@ check "a multi-line value is dropped" \
 "outcome=merged
 exit=full-run
 repos=o/r"
+
+check "a run ended with its unit says so, and isn't an error" \
+    "$(result failure '{outcome: "unit-ended", step: "unit_ended", reason: "the unit this run was working on is over"}')" \
+"outcome=unit-ended"
 
 check "an unknown outcome is an error the run could not read" \
     "$(result success '{outcome: "shipped", repos: "o/r"}')" \

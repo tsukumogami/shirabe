@@ -27,6 +27,7 @@
 
 set -uo pipefail
 . "$(dirname "$0")/../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../scripts/lib/process-running-testlib.sh" || exit 1
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 OPEN="$SCRIPT_DIR/koto-open.sh"
@@ -341,6 +342,80 @@ STUB_MODE=canned STUB_RC=2 STUB_RESPONSE='{"code":"invalid_var","command":"init"
     run_stub s1 "$T/t.md" "$A"
 assert_gone "the args file is removed on a koto refusal" "$A"
 
+# --- when the stand-in koto counts as stopped --------------------------------------
+#
+# koto-open.sh sends its koto TERM and exits without waiting for it, so a
+# signal case can find the stand-in dead and not yet reaped, or still ending.
+# process_running (scripts/lib/process-running-testlib.sh) counts the first as
+# stopped; the cases below test it for every suite that uses it.
+
+# stub_stopped <pid> [<looks>] -- true once the process isn't running, looked at
+# every 0.1 s, 50 times (about 5 s) unless told otherwise. The stand-in sleeps
+# for 30 s, so one that was never stopped is still there at the end.
+stub_stopped() {
+    local i=0
+    while process_running "$1"; do
+        i=$((i + 1))
+        [ "$i" -lt "${2:-50}" ] || return 1
+        sleep 0.1
+    done
+}
+stopped_or_running() { if stub_stopped "$@"; then echo stopped; else echo running; fi; }
+
+# A dead process nobody reaps: its parent becomes a sleep, which never does.
+# The child is killed only after that, since the shell the parent was before
+# would have reaped it.
+is_sleep() { case "$(ps -o comm= -p "$1" 2>/dev/null)" in *sleep*) return 0 ;; esac; return 1; }
+is_zombie() { case "$(ps -o stat= -p "$1" 2>/dev/null | tr -d ' ')" in Z*) return 0 ;; esac; return 1; }
+bash -c 'sleep 30 & echo "$!" >"$1"; exec sleep 30' _ "$T/dead.pid" &
+KEEPER=$!
+i=0
+until [ -s "$T/dead.pid" ] && is_sleep "$KEEPER"; do
+    [ "$i" -lt 100 ] || break
+    sleep 0.1; i=$((i + 1))
+done
+DEAD=$(cat "$T/dead.pid")
+kill "$DEAD"
+i=0
+until is_zombie "$DEAD"; do
+    [ "$i" -lt 100 ] || break
+    sleep 0.1; i=$((i + 1))
+done
+if is_zombie "$DEAD" && kill -0 "$DEAD" 2>/dev/null; then
+    pass "a process that is dead and not reaped was set up"
+else
+    fail "a process that is dead and not reaped was set up: $(ps -o pid=,ppid=,stat=,comm= -p "$DEAD" 2>&1)"
+fi
+assert_eq "a dead process nobody has reaped counts as stopped" stopped "$(stopped_or_running "$DEAD" 1)"
+assert_eq "a live process counts as running" running "$(stopped_or_running "$KEEPER" 3)"
+assert_eq "a live process whose state can't be read counts as running" running \
+    "$(ps() { return 1; }; stopped_or_running "$KEEPER" 3)"
+assert_eq "a dead process whose state can't be read counts as running" running \
+    "$(ps() { return 1; }; stopped_or_running "$DEAD" 3)"
+# SIGSTOP suspends a process: it is still there, and can go on.
+suspended() { case "$(ps -o stat= -p "$1" 2>/dev/null | tr -d ' ')" in T*) echo suspended ;; esac; }
+kill -STOP "$KEEPER"
+i=0
+until [ -n "$(suspended "$KEEPER")" ] || [ "$i" -ge 100 ]; do sleep 0.1; i=$((i + 1)); done
+assert_eq "a suspended process counts as running" "suspended running" \
+    "$(suspended "$KEEPER") $(stopped_or_running "$KEEPER" 3)"
+kill -CONT "$KEEPER"
+kill "$KEEPER"
+wait "$KEEPER" 2>/dev/null
+
+# A process slow to end after TERM: this one ends only once it's told to.
+bash -c 'trap "until [ -e \"$1.end\" ]; do sleep 0.1; done; exit 0" TERM
+    : >"$1.ready"; while :; do sleep 0.1; done' _ "$T/slow" &
+SLOW=$!
+i=0
+until [ -e "$T/slow.ready" ] || [ "$i" -ge 100 ]; do sleep 0.1; i=$((i + 1)); done
+kill "$SLOW"
+assert_eq "a process still ending counts as running at first" running "$(stopped_or_running "$SLOW" 3)"
+(sleep 0.5; : >"$T/slow.end") &
+assert_eq "  ... and as stopped once it has ended" stopped "$(stopped_or_running "$SLOW")"
+kill -KILL "$SLOW" 2>/dev/null
+wait "$SLOW" 2>/dev/null
+
 # The signal paths. Job control is on so the backgrounded script keeps its
 # default SIGINT disposition: a non-interactive shell starts & jobs with SIGINT
 # ignored, and a signal ignored on entry cannot be trapped.
@@ -364,11 +439,11 @@ signal_case() {
     wait "$pid" || rc=$?
     assert_eq "SIG$sig exits $want" "$want" "$rc"
     assert_gone "the args file is removed on SIG$sig" "$A"
-    if kill -0 "$(cat "$STUB_LOG.pid")" 2>/dev/null; then
+    if stub_stopped "$(cat "$STUB_LOG.pid")"; then
+        pass "SIG$sig stops the koto call too"
+    else
         fail "SIG$sig left koto running"
         kill -KILL "$(cat "$STUB_LOG.pid")" 2>/dev/null
-    else
-        pass "SIG$sig stops the koto call too"
     fi
 }
 signal_case INT 130
@@ -494,6 +569,25 @@ A=$(new_args "$OUTSIDE" '[["TOPIC","t1"]]')
 STUB_MODE=canned STUB_RC=2 STUB_RESPONSE='{"code":"var_mismatch","command":"init","error":"koto words","var":"TOPIC","live":["x"]}' \
     run_stub s1 "$T/t.md" "$A" --wording "$T/wording-replace.tsv"
 assert_eq "another refusal prints no live line and keeps koto's exit code" "refused=var_mismatch|2" "$STDOUT|$RC"
+
+# --- --dispatched-by: passed through in both spellings, and checked first ------------
+
+for form in "--dispatched-by execute-p" "--dispatched-by=execute-p"; do
+    A=$(new_args "$OUTSIDE" '[["TOPIC","t1"]]')
+    # shellcheck disable=SC2086  # one spelling is two words
+    run_stub s1 "$T/t.md" "$A" --attach-live $form
+    assert_eq "[$form] reaches koto as two arguments" \
+        "$(printf '%s\n' init s1 --template "$T/t.md" --vars-file "$A" --attach-live --dispatched-by execute-p)" "$(cat "$STUB_LOG")"
+done
+for bad in "" "-x" "a b" "a/b"; do
+    A=$(new_args "$OUTSIDE" '[["TOPIC","t1"]]')
+    run_stub s1 "$T/t.md" "$A" --dispatched-by "$bad"
+    if [ "$RC" -eq 64 ] && ! stub_called && [ ! -e "$A" ]; then
+        pass "a malformed --dispatched-by '$bad' is a usage error with no koto call, and the file is removed"
+    else
+        fail "--dispatched-by '$bad': rc=$RC, koto called: $(stub_called && echo yes || echo no), file left: $([ -e "$A" ] && echo yes || echo no)"
+    fi
+done
 
 # --- the session_opened event -------------------------------------------------------
 #

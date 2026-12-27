@@ -66,7 +66,11 @@ mkdir -p "$T/bin" "$T/fixture" || exit 1
 # it isn't there. The runs live on one server, the host in $FIX/host
 # (github.com without it): an api call sent anywhere else, by its --hostname
 # or by gh's default, github.com, when it has none, gets the 404 too, as a
-# read sent to the wrong server would. Every call is logged to $FIX/gh.log.
+# read sent to the wrong server would. A job's annotations are
+# $FIX/notes-<job id>.json, or without one what GitHub put on #950's two
+# cancelled jobs; notes-<job id>.fail is an error to answer instead, and
+# notes-<job id>.502 how many reads answer 502 first. A run's jobs are
+# $FIX/jobs-<run id>.json. Every call is logged to $FIX/gh.log.
 cat > "$T/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 FIX="${GH_FIXTURE:?}"
@@ -91,6 +95,26 @@ case "$1 $2" in
         served=github.com
         [ -f "$FIX/host" ] && served=$(cat "$FIX/host")
         [ "$host" = "$served" ] || { echo "gh: HTTP 404: Not Found" >&2; exit 1; }
+        case "$2" in
+            repos/*/check-runs/*/annotations*)
+                id=${2#*/check-runs/}
+                id=${id%%/*}
+                if [ -f "$FIX/notes-$id.fail" ]; then cat "$FIX/notes-$id.fail" >&2; exit 1; fi
+                if [ -f "$FIX/notes-$id.502" ] && [ "$(cat "$FIX/notes-$id.502")" -gt 0 ]; then
+                    echo $(($(cat "$FIX/notes-$id.502") - 1)) > "$FIX/notes-$id.502"
+                    echo "gh: Server Error (HTTP 502)" >&2
+                    exit 1
+                fi
+                if [ -f "$FIX/notes-$id.json" ]; then cat "$FIX/notes-$id.json"; exit 0; fi
+                echo '[{"annotation_level": "failure", "message": "The run was canceled by @github-actions[bot]."}, {"annotation_level": "failure", "message": "The operation was canceled."}]'
+                exit 0 ;;
+            repos/*/actions/runs/*/jobs*)
+                id=${2#*/actions/runs/}
+                id=${id%%/*}
+                [ -f "$FIX/jobs-$id.json" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+                cat "$FIX/jobs-$id.json"
+                exit 0 ;;
+        esac
         path="${2#repos/}"
         repo="${path%/actions/runs/*}"
         id="${path##*/}"
@@ -190,7 +214,7 @@ RUNS
 run_fallback() {
     local dir="$1"
     shift
-    (cd "$dir" && env PATH="$T/bin:$PATH" GH_FIXTURE="$T/fixture" "$@" \
+    (cd "$dir" && env PATH="$T/bin:$PATH" GH_FIXTURE="$T/fixture" GH_RETRY_DELAYS="0 0 0" "$@" \
         "$FALLBACK" sess) >"$T/out" 2>"$T/err"
     GOT=$?
     OUT=$(cat "$T/out")
@@ -359,6 +383,146 @@ run_fallback "$REPO"
 expect_exit "two cancels in one floor run pass" 0
 if [ "$(gh_calls "actions/runs/200")" = 1 ]; then pass "a run is looked up once"
 else fail "run 200 was looked up $(gh_calls "actions/runs/200") times"; fi
+
+# --- a job at its time limit isn't resolved (#3211) ------------------------------
+# GitHub ends a job at its timeout-minutes as cancelled, like one that was
+# called off, and only the job's annotations differ. The texts are copied from
+# real jobs.
+AT_LIMIT="The job has exceeded the maximum execution time of 45m0s"
+GENERIC="The operation was canceled."
+# notes <job id> [<level> <message>]...: the job's annotations.
+notes() {
+    local f="$T/fixture/notes-$1.json"
+    shift
+    while [ $# -gt 0 ]; do
+        jq -cn --arg l "$1" --arg m "$2" '{annotation_level: $l, message: $m}'
+        shift 2
+    done | jq -s . > "$f"
+}
+# blocks_naming <label> <text>...: exit 1, nothing recorded, each text on stderr.
+blocks_naming() {
+    local label="$1" text
+    shift
+    expect_exit "$label blocks" 1
+    expect_no_note "$label records no note"
+    for text in "$@"; do
+        case "$ERR" in
+            *"$text"*) pass "$label: stderr says [$text]" ;;
+            *) fail "$label: stderr lacks [$text]: $ERR" ;;
+        esac
+    done
+}
+
+# A floor job that was slow rather than stuck, and would have failed later:
+# before it had a limit it ended as failed, and blocked.
+fixture MERGED "" "$PASS_CHECK" "$CANCEL_COORD" "$CANCEL_REG"
+notes 3 failure "$AT_LIMIT" warning "Node.js 20 is deprecated." failure "$GENERIC"
+run_fallback "$REPO"
+blocks_naming "a floor job stopped at its time limit" "test-rule-registry (macos-latest)" "at its time limit" "ci_outcome: failing_unresolvable"
+
+fixture MERGED "" "$CANCEL_REG"
+notes 3 failure "$AT_LIMIT" failure "The run was canceled by @someone."
+run_fallback "$REPO"
+blocks_naming "a floor job stopped at its time limit and then called off" "at its time limit"
+
+# Called off, or never started because a job it needs was: resolved, as before.
+for text in "Canceling since a higher priority waiting request for Check rule registry-7 exists" \
+    "The run was canceled by @someone." \
+    "The run was canceled forcefully by @someone." \
+    'The strategy configuration was canceled because "test-rule-registry.macos-14" failed'; do
+    fixture MERGED "" "$CANCEL_REG"
+    notes 3 failure "$text" failure "$GENERIC"
+    run_fallback "$REPO"
+    expect_exit "a floor job cancelled with [$text] still passes" 0
+    expect_note "and is recorded [$text]"
+done
+
+# jobs <run id> <attempt:job id>...: one job of a run, listed once per attempt
+# with the times it had when it ran, as a re-run lists a job it leaves alone.
+jobs() {
+    local f="$T/fixture/jobs-$1.json" a
+    shift
+    for a in "$@"; do
+        jq -cn --argjson n "${a%%:*}" --argjson id "${a##*:}" '{id: $id, run_attempt: $n, name: "t",
+            conclusion: "cancelled", started_at: "2026-12-24T10:00:00Z", completed_at: "2026-12-24T10:45:00Z"}'
+    done | jq -s '{total_count: length, jobs: .}' > "$f"
+}
+fixture MERGED "" "$CANCEL_REG"
+notes 3 notice "macOS runners are slow today."
+jobs 200 1:3
+run_fallback "$REPO"
+expect_exit "a floor job with no failure annotation still passes" 0
+
+# The copy a re-run lists has a new id and no annotations.
+fixture MERGED "" "$CANCEL_REG"
+notes 3
+notes 33 failure "$AT_LIMIT"
+jobs 200 1:33 2:3
+run_fallback "$REPO"
+blocks_naming "a re-run's copy of a job stopped at its time limit" "at its time limit"
+
+# Not known why: never resolved, and the message says what to do next.
+fixture MERGED "" "$CANCEL_REG"
+notes 3 failure "The job ran longer than its limit of 45m0s"
+run_fallback "$REPO"
+blocks_naming "a floor job cancelled with an unknown text" "test-rule-registry (macos-latest)" "The job ran longer than its limit"
+
+fixture MERGED "" "$CANCEL_REG"
+echo "gh: Resource not accessible by personal access token (HTTP 403)" > "$T/fixture/notes-3.fail"
+run_fallback "$REPO"
+blocks_naming "a floor job whose annotations are refused" "test-rule-registry (macos-latest)" "HTTP 403" "ci_outcome: failing_unresolvable" "checks: read"
+if [ "$(gh_calls "check-runs/3/annotations")" = 1 ]; then pass "a 403 isn't tried again"
+else fail "annotation reads after a 403: $(gh_calls "check-runs/3/annotations")"; fi
+
+fixture MERGED "" "$CANCEL_REG"
+echo 99 > "$T/fixture/notes-3.502"
+run_fallback "$REPO"
+blocks_naming "a floor job whose annotations answer 502 on every try" "HTTP 502"
+
+fixture MERGED "" "$CANCEL_REG"
+echo 2 > "$T/fixture/notes-3.502"
+run_fallback "$REPO"
+expect_exit "annotations that answer 502 twice and then are read still pass" 0
+
+for answer in '' 'not json' '{"message": "odd"}'; do
+    fixture MERGED "" "$CANCEL_REG"
+    printf '%s' "$answer" > "$T/fixture/notes-3.json"
+    run_fallback "$REPO"
+    blocks_naming "a floor job whose annotations answer [$answer]" "test-rule-registry (macos-latest)"
+done
+
+fixture MERGED "" "$CANCEL_REG"
+notes 3
+run_fallback "$REPO"
+blocks_naming "a floor job with no annotation whose run's jobs can't be read" "HTTP 404"
+
+# pr-checks.sh lists a run rather than a job where the check read is refused.
+fixture MERGED "" "$(check cancel "Check rule registry" "Check rule registry" "$RUN/200")"
+run_fallback "$REPO"
+blocks_naming "a cancelled check whose link names no job" "names no job"
+
+# One read for each cancelled job, and none for any other.
+fixture MERGED "" "$PASS_CHECK" "$SKIP_CHECK" "$CANCEL_REG" "$CANCEL_COORD"
+run_fallback "$REPO"
+if [ "$(gh_calls "check-runs/3/annotations")" = 1 ] && [ "$(gh_calls "check-runs/4/annotations")" = 1 ] \
+    && [ "$(gh_calls "check-runs/")" = 2 ]; then
+    pass "each cancelled job's annotations are read once, and no other's"
+else
+    fail "annotation reads: $(grep 'check-runs/' "$T/fixture/gh.log")"
+fi
+if grep -qF "api repos/acme/widgets/check-runs/3/annotations?per_page=100 --paginate --hostname github.com" "$T/fixture/gh.log"; then
+    pass "the annotations are read from the pull request's host, every page"
+else
+    fail "the annotation read: $(grep 'check-runs/' "$T/fixture/gh.log")"
+fi
+fixture OPEN 7 "$CANCEL_REG"
+run_fallback "$REPO"
+if [ "$(gh_calls "check-runs/")" = 0 ]; then pass "an open PR's annotations are never read"
+else fail "an open PR's annotations were read"; fi
+fixture MERGED "" "$CANCEL_REG" "$(check cancel "templates" "Check templates" "$RUN/300/job/5")"
+run_fallback "$REPO"
+if [ "$(gh_calls "check-runs/")" = 0 ]; then pass "a cancel outside the floor workflows blocks before any annotation is read"
+else fail "annotations were read before the workflows were checked"; fi
 
 # --- a pull request on a host that isn't gh's default (#1051) --------------------
 # The runs are served only from ghe.example.com. Before #1051 the run read

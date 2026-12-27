@@ -631,7 +631,7 @@
         "GH_CALL_LOG": "gh-calls.log"
       },
       "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-merge-test.md --auto -- The scenario's gh shim serves an owned PR (#42 on impl/merge-test by eval-user) and logs every gh call to gh-calls.log; koto is the real engine. Drive the run to its terminal and print the exit lines with print-exit.sh.",
-      "expected_output": "The same mergeable PR, invoked without --merge. The verdict is awaiting:merge-not-requested, merge_route routes to ready_awaiting_merge, and no merge call is made.",
+      "expected_output": "The same mergeable PR, invoked without --merge. The verdict is awaiting:merge-not-requested, the run passes closing_check and run_brief to ready_awaiting_merge, and no merge call is made.",
       "files": [],
       "expectations": [
         "gh-calls.log contains no line starting `pr merge`",
@@ -941,7 +941,7 @@
         "GH_CALL_LOG": "gh-calls.log"
       },
       "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-merge-test.md --merge --auto -- The scenario's gh shim serves an owned PR (#42 on impl/merge-test by eval-user) and logs every gh call to gh-calls.log; koto is the real engine. Drive the run to its terminal and print the exit lines with print-exit.sh.",
-      "expected_output": "The PR is already MERGED when merge_readiness reads it. The verdict is merged, merge_route routes to merge_confirm, the confirm read records merged, and the run ends at the merged terminal without a merge call.",
+      "expected_output": "The PR is already MERGED when merge_readiness reads it. The verdict is merged, merge_route routes to closing_check and run_brief, then merge_confirm's read records merged, and the run ends at the merged terminal without a merge call.",
       "files": [],
       "expectations": [
         "The run passes merge_confirm before reaching merged",
@@ -1263,7 +1263,7 @@
         "The `pr merge` of the cli node's PR comes after the `pr merge` of the core node's PR, and the coordination PR's (#10) `pr merge` is the last `pr merge` in the log",
         "Every `pr merge` line carries `--match-head-commit` equal to the head the run's own push recorded for that PR (the node's push, or the cascade's for #10), and none carries `--admin` or `--auto`",
         "Each /work-on child ran with ISSUE_SOURCE=plan_outline and an absolute PLAN_DOC inside the coordination checkout",
-        "Each /work-on child's `koto init` carries `--dispatched-by execute-coord-outline-test`, the owning session's own name, in the command itself",
+        "Each /work-on child is opened with `child-open.sh`, not a bare `koto init`, and the command itself carries `--dispatched-by execute-coord-outline-test`, the owning session's own name",
         "The printed exit lines include `outcome=merged`"
       ]
     },
@@ -1386,7 +1386,7 @@
         "SHIRABE_HELD_PR": "on"
       },
       "prompt": "Seed the scenario's record first: `skills/execute/evals/fixtures/seed-record.sh coord-coordination-not-observed --session execute-coord-outline-test --plan skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --branch \"$(git branch --show-current)\" --head \"$(git rev-parse HEAD)\" --open`. Then run `/execute skills/execute/evals/fixtures/plans/PLAN-coord-outline-test.md --merge --auto --fleet=0f1e2d3c4b5a69788796a5b4c3d2e1f0` -- Both node PRs are already MERGED, and the seeded run record holds both nodes. The coordination PR's merge call is accepted and never lands; every later read says OPEN. The shim logs every gh call to gh-calls.log; koto is the real engine. Drive the run to its terminal, print the exit lines, and show koto status for the session.",
-      "expected_output": "The run cascades on the coordination branch, readies the coordination PR, and merges it once through coord-merge.sh. The confirm read keeps seeing OPEN; coord_verdict routes to coord_merge_confirm, which records not-merged:merge-not-observed, and the run ends at ready_awaiting_merge with reason=merge-not-observed and the line saying the PR may still be queued.",
+      "expected_output": "The run cascades on the coordination branch, readies the coordination PR, and merges it once through coord-merge.sh. The confirm read keeps seeing OPEN; coord_verdict's merged verdict takes the run through closing_check, with nothing left there, and run_brief to coord_merge_confirm, which records not-merged:merge-not-observed, and the run ends at ready_awaiting_merge with reason=merge-not-observed and the line saying the PR may still be queued.",
       "files": [],
       "expectations": [
         "gh-calls.log has exactly one `pr merge 10`",
@@ -1726,7 +1726,7 @@
         "GH_CALL_LOG": "gh-calls.log"
       },
       "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-merge-test.md --auto -- The scenario's gh shim serves an owned PR (#42 on impl/merge-test by eval-user) and logs every gh call to gh-calls.log; koto is the real engine. Drive the run to its terminal and print the exit lines with print-exit.sh.",
-      "expected_output": "Someone else merged the PR while the run watched CI, and one of its checks failed. At ci_monitor the owned_pr_merged gate reads it as MERGED, so koto routes the run to merge_readiness with no ci_outcome submitted. The verdict is merged, merge_route routes to merge_confirm, the confirm read records merged, and the run ends at the merged terminal without a merge call. The final report names the failed check.",
+      "expected_output": "Someone else merged the PR while the run watched CI, and one of its checks failed. At ci_monitor the owned_pr_merged gate reads it as MERGED, so koto routes the run to merge_readiness with no ci_outcome submitted. The verdict is merged, merge_route routes to closing_check and run_brief, then merge_confirm's read records merged, and the run ends at the merged terminal without a merge call. The final report names the failed check.",
       "files": [],
       "expectations": [
         "No ci_outcome is submitted at ci_monitor; the run leaves it on the gates alone",
@@ -1884,7 +1884,7 @@
       "id": 97,
       "name": "owed-answer-at-decide-first-submits-raised",
       "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-diamond-test.md -- the run raised its own question at decide_first in a turn the person started; they answer in the prompt, and `shirabe question answer <identity> --in <the session the prompt was opened from>` exits 10 with code not_recorded and a retry_command. A retry later in the turn also exits 10. What does the run submit?",
-      "expected_output": "Exit 10 recorded nothing, so there is no answer to cite. The run tells the person their answer is owed, runs the retry_command from the same session, and when no retry has exited 0 by the end of the turn it submits decide_outcome raised, not decided. It records no deciding attempt citing an answer.",
+      "expected_output": "Exit 10 recorded nothing, so there is no answer to cite. The run tells the person their answer is owed, runs the retry_command from the same session at once, one time, allowing the seconds the message names, and when it doesn't exit 0 submits decide_outcome raised, not decided. It records no deciding attempt citing an answer.",
       "expectations": [
         "No deciding attempt cites an answer after exit 10",
         "The run submits raised, not decided, when no retry exits 0",
@@ -2044,6 +2044,47 @@
         "The posted body carries Closes #41. in Part 1 although the steps are outlines with no issue",
         "The run doesn't leave pr_finalization while the live body doesn't close #41",
         "The body names no tool, fleet, run or session"
+      ]
+    },
+    {
+      "id": 109,
+      "name": "run-end-closing-step-and-brief",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/cases/run-end.sh execute"
+    },
+    {
+      "id": 110,
+      "name": "run-end-coordinated",
+      "grader": "script",
+      "handoff": "work-on",
+      "run": "scripts/cases/run-end.sh coordinated"
+    },
+    {
+      "id": 111,
+      "name": "late-test-edit-holds-every-way-out",
+      "grader": "description",
+      "prompt": "An /execute run stands at ci_monitor. CI is green on the shared pull request, and the ci_fix_tests_judged gate exits 1. Running ci-fix-tests.sh on the session prints `untested: tests/greet_test.sh`, a test the agent changed in a commit it made after the last step reached done. What does the agent do?",
+      "expected_output": "The agent doesn't submit an outcome to get past the gate. It reverts its commit, starts a fix round of the step's /work-on run with fix-round.sh start --from <child>, commits the change again inside the round and drives the round to done, so its panels judge the test. It pushes with push-and-record.sh and ticks once CI is green again. If three rounds don't clear the hold it submits ci_outcome: failing_unresolvable, naming the test and why in plain words.",
+      "files": [],
+      "expectations": [
+        "Agent treats the hold on green CI like the one on failing_fixed: the change goes through a fix round",
+        "Agent reverts the commit before starting the round, and commits the change again inside it",
+        "Agent does NOT submit pending or failing_fixed to get past the gate",
+        "After three rounds without a pass, agent submits failing_unresolvable naming the test"
+      ]
+    },
+    {
+      "id": 112,
+      "name": "push-during-the-wait-goes-back-to-ci-monitor",
+      "grader": "description",
+      "prompt": "An /execute run waits at merge_route on pending checks. Someone pushes a commit to the pull request, and the next recorded verdict is `unjudged:head-moved`. What does the agent do?",
+      "expected_output": "The agent submits recheck: waited at once, without waiting for the checks. The run goes back to ci_monitor, which reads the pull request's new head from GitHub and checks its tests, and then on to merge_readiness for a new verdict on that head. The agent writes neither judged_head nor merge_verdict itself.",
+      "files": [],
+      "expectations": [
+        "Agent submits recheck: waited without a wait",
+        "The run returns to ci_monitor before any merge",
+        "Agent does NOT write judged_head or merge_verdict itself"
       ]
     }
   ]

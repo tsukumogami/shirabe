@@ -475,6 +475,15 @@ fleet_ensure() {
         || echo "$PROG: could not record a fleet id in $1; run fleet-id.sh ensure $1 to record one" >&2
 }
 
+# closing_baseline <session> [<from>]: record what the worktree held as this
+# session opened, or copy the record of the session it carries on
+# (scripts/run-close.sh). Only for a session just created. A failure is a
+# warning: the run then stops at its end on files that were there before it.
+closing_baseline() {
+    bash "$SELF_DIR/../../../scripts/run-close.sh" baseline "$@" </dev/null >/dev/null 2>&1 \
+        || echo "$PROG: could not record what the worktree held before $1 opened; its closing step will name those files as the run's own" >&2
+}
+
 TOKENS=$(cat -- "$TOKENS_FILE") || own_refusal "could not read the tokens file"
 DIR=$(dirname -- "$TOKENS_FILE")
 rm -f -- "$TOKENS_FILE"
@@ -838,6 +847,7 @@ if [ "$CONTINUE" -eq 1 ]; then
         finish_continue "$INIT_RC"
     fi
     fleet_ensure "$SUCC" "$HEAD"
+    closing_baseline "$SUCC" "$HEAD"
     printf 'opened=continued\ncontinues=%s\nsession=%s\n' "$HEAD" "$SUCC"
     if [ "$HAVE_DISPATCHER" -eq 1 ]; then
         dl_link "$KOTO" "$SUCC" "$DISPATCHER" || true
@@ -853,6 +863,7 @@ RC=$?
 case "$OUT" in
     opened=*)
         fleet_ensure "$WORKFLOW"
+        [ "${OUT%%$'\n'*}" != opened=new ] || closing_baseline "$WORKFLOW"
         printf 'session=%s\n' "$WORKFLOW"
         # A failed link has printed its warning and recorded it; the open stands.
         # koto-open.sh prints opened= only on exit 0; the check keeps it so if

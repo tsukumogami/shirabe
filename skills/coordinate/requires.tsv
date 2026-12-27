@@ -92,12 +92,21 @@ koto	decisions content read	-	always
 koto	decisions open	--at,--person,--format	always
 koto	decisions show	-	always
 koto	decisions precedent	--person,--chain,--label	always
+# session-finished.sh records a unit's session as finished, and one of its
+# refusals names the same command for recording by hand.
+koto	decisions record	--kind,--outcome,--subject	always
 # teardown-questions.sh carries a retired unit's open questions to the
 # session that dispatched it, reading the unit sessions' `session origin` to
-# tell an anchor dispatcher from a session; coordinate-open.sh's takeover
-# carries the questions waiting on the predecessor to the new run the same way.
+# tell an anchor dispatcher from a session, and leaves one that waits on a
+# person, checked against `decisions open --person`. `decisions raised` finds
+# those a person has answered since. When the run that asked isn't linked under
+# the dispatcher yet, `session link` does that first, so the answer shows there.
+# coordinate-open.sh's takeover carries the questions waiting on the
+# predecessor to the new run the same way.
 koto	decisions carry	--in,--to,--reason,--by	always
+koto	decisions raised	-	always
 koto	session origin	-	always
+koto	session link	--dispatched-by	always
 # A Standing row citing a session's decision is read against the writer's run
 # and its request legs (standing-provenance.sh --writer): `decisions chain`
 # gives each predecessor's supersede marker and the hops koto follows forward

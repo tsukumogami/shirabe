@@ -168,6 +168,8 @@ stateDiagram-v2
     pick_facts --> decision_next : gates.pick_facts_verdict.exit_code: 136
     pick_facts --> wait : gates.pick_facts_verdict.exit_code: 33
     pick_facts --> release_milestone : gates.pick_facts_verdict.exit_code: 34
+    pick_facts --> pick_unread : gates.pick_facts_verdict.exit_code: 35
+    pick_unread --> wait : go: wait
     posture_ask --> record : merge: permitted
     posture_ask --> record : merge: reserved
     predecessor_carry --> record_find : carry: carried

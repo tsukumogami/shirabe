@@ -63,6 +63,7 @@ ORIG_PATH=$PATH
 T=$(cd -P "$T" && pwd -P) || exit 1
 unset KOTO_STORE KOTO_COMPILED_HASH
 . "$HERE/testdata/engine-session.sh"
+. "$HERE/testdata/engine-tick.sh"    # pass_next: koto next, ticking on while reconcile_pass is pending
 mkdir -p "$T/bin"
 ln -sf "$HERE/testdata/gh" "$T/bin/gh"
 ln -sf "$HERE/testdata/board/stand-in-shirabe" "$T/bin/shirabe"
@@ -90,7 +91,7 @@ TODAY=$(date -u +%Y-%m-%d)
 YESTERDAY=$(day -1)
 WEEK_AGO=$(day -7)
 
-tick() { (cd "$WD" && koto next "$S" "$@" --no-cleanup 2>"$T/tick.err"); }
+tick() { (KTG_SETTLE_TRIES=1200; ktg_settle_background; cd "$WD" && pass_next "$S" "$@" --no-cleanup 2>"$T/tick.err"); }
 at() { tick "$@" | jq -r '.state // empty'; }
 agent() { local s=$1; shift; (cd "$WD" && bash "$PS/$s" --session "$S" "$@"); } # a script as the agent runs it
 key() { (cd "$WD" && koto context get "$1" "$2" 2>/dev/null); }
@@ -310,7 +311,8 @@ DISC=rot
 open_run rot || bad "8: the first rotation opens" "$(cat "$T/open.err")"
 R1=$S
 eq "8: the first rotation opens as a manager" "record_open reconcile manager|start --role" "$(to_reconcile) $(drow "$R1")"
-agent state-stored-set.sh --run reports-to "$RRT" --by "the human" > /dev/null 2> "$T/w.err"
+# A person names the seat, a change from above (shirabe#2726).
+agent state-stored-set.sh --run reports-to "$RRT" --by "the human" --intervention person --reason "the human named the seat" > /dev/null 2> "$T/w.err"
 eq "8:   ... reporting to an address" 0 $?
 rotation_end_date "$R1" "$YESTERDAY"
 R1SNAP=$(dsnap "$R1")

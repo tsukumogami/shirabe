@@ -68,6 +68,8 @@
 
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/unit-ended-view.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/unit-ended-fixture.sh" || exit 1
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 SKILL_DIR=$(cd "$SCRIPT_DIR/.." && pwd)
@@ -226,8 +228,10 @@ fi
 # the reasoning that was wrong the first time: a state halts an auto-advance
 # chain only if it declares at least one CONDITIONAL transition. Declaring
 # `accepts` halts nothing, so a state can require evidence and still be chained
-# straight through to a terminal.
-ESCALATE_BLOCK=$(sed -n '/^  escalate:/,/^  [a-z_]*:$/p' "$TEMPLATE")
+# straight through to a terminal. A condition that asks only for UNIT_ENDED
+# halts nothing either, since koto answers it without evidence, so the block is
+# read without it; the engine case at the end drives the shape with it in.
+ESCALATE_BLOCK=$(unit_ended_view_source "$TEMPLATE" | sed -n '/^  escalate:/,/^  [a-z_]*:$/p')
 if grep -q 'accepts:' <<<"$ESCALATE_BLOCK" \
    && grep -q 'target: done_blocked' <<<"$ESCALATE_BLOCK" \
    && ! grep -q 'when:' <<<"$ESCALATE_BLOCK"; then
@@ -250,6 +254,8 @@ command -v koto >/dev/null 2>&1 || skip_engine_cases "koto not on PATH"
 # koto accepts it (scripts/lib/koto-legacy-env.sh; temporary, #483).
 . "$REPO_ROOT/scripts/lib/koto-legacy-env.sh"
 koto_legacy_env_enable
+# shellcheck source=../../../scripts/lib/closing-testlib.sh
+. "$REPO_ROOT/scripts/lib/closing-testlib.sh"
 # jq skips rather than failing, matching koto. A runner with koto but no jq is
 # an environment gap, not a defect in what this suite tests, and the Linux leg
 # installs both so the cases genuinely run where it matters.
@@ -280,7 +286,7 @@ FIXREPO="$WORKDIR/repo"
 mkdir -p "$FIXREPO"
 (
     cd "$FIXREPO" || exit 1
-    git init -q .
+    git init -q -b main .
     git config user.email t@example.com
     git config user.name t
     git commit -q --allow-empty -m init
@@ -352,6 +358,7 @@ case "$1 ${2:-}" in
         case " $* " in
             *" --json state --jq .state "*) key=state ;;
             *" --json state "*) key=confirm ;;
+            *" --json headRefOid --jq "*) jq -r .headRefOid "$fix/view.out"; exit ;;
             *) key=view ;;
         esac ;;
     "pr checks") key=checks ;;
@@ -375,7 +382,9 @@ STUB
 chmod +x "$WORKDIR/bin/gh"
 export PATH="$WORKDIR/bin:$PATH"
 
-HEAD_SHA=1111111111111111111111111111111111111111
+# The pull request's head is a commit the fixture has: ci_monitor's
+# ci_fix_tests_judged reads that commit's history.
+HEAD_SHA=$(git -C "$FIXREPO" rev-parse HEAD)
 PR_URL="https://github.com/o/r/pull/7"
 
 # gh_fixture <name> — a fresh fixture set for one session: an owned PR on
@@ -392,6 +401,7 @@ gh_fixture() {
         author: {login: "octo"}, baseRefName: "main", headRefName: "impl/probe"}]' > "$GH_FIX/list.out"
     jq -nc --arg head "$HEAD_SHA" '{state: "OPEN", isDraft: false, mergeStateStatus: "CLEAN",
         reviewDecision: "", headRefOid: $head, baseRefName: "main", changedFiles: 1,
+        title: "feat: a change", body: "What it does.",
         commits: [{oid: $head, committedDate: ((now - 600) | todate)}]}' > "$GH_FIX/view.out"
     echo '[{"name":"build","bucket":"pass"}]' > "$GH_FIX/checks.out"
     echo '{"name":"main","protected":false}' > "$GH_FIX/branch.out"
@@ -614,10 +624,21 @@ at_ci_monitor() {
     printf '%s' "$HEAD_SHA" | k context add "execute-$1" expected_head >/dev/null 2>&1
     k init "execute-$1.step-1" --template "$WORKDIR/counted-child.md" --parent "execute-$1" >/dev/null 2>&1
     (cd "$FIXREPO" && git rev-parse HEAD) | k context add "execute-$1.step-1" counted_head >/dev/null 2>&1
+    (cd "$FIXREPO" && git rev-parse main) | k context add "execute-$1.step-1" impl_base >/dev/null 2>&1
     if [ "$(state_of "execute-$1")" != "ci_monitor" ]; then
         echo "FAIL: the walk to ci_monitor stopped at $(state_of "execute-$1")" >&2
         exit 1
     fi
+    # The closing step holds an ending until the worktree is closed and the
+    # run-end brief is written; a case about that step clears one of them.
+    (cd "$FIXREPO" && closed_run "execute-$1") || fail "execute-$1: could not leave the run closed"
+}
+
+# after_brief <session> <flag|""> — a tick that stopped for the run-end brief
+# gets it, and one more tick decides; sets RESP.
+after_brief() {
+    (cd "$FIXREPO" && brief_asked "$1") || return 0
+    if [ -n "$2" ]; then RESP=$(k next "$1" "$2" 2>/dev/null); else RESP=$(k next "$1" 2>/dev/null); fi
 }
 
 # decide <session> <json> <flag|""> — the deciding tick; sets RESP.
@@ -627,6 +648,7 @@ decide() {
     else
         RESP=$(k next "$1" --with-data "$2" 2>/dev/null)
     fi
+    after_brief "$1" "$3"
 }
 
 # decide_plain <session> <flag|""> — the deciding tick with nothing submitted,
@@ -637,6 +659,7 @@ decide_plain() {
     else
         RESP=$(k next "$1" 2>/dev/null)
     fi
+    after_brief "$1" "$2"
 }
 
 # expect_payload <label> <session> <final state> <outcome> <step> <reason>
@@ -731,8 +754,8 @@ expect_control "the DIRTY done_blocked" execute-payload-dirty-ctl ready-awaiting
 
 # A PR someone else merged while the run watched CI (#917), with a check that
 # failed: ci_monitor's owned_pr_merged gate routes it, with nothing submitted,
-# through merge_readiness (the real verdict reads `merged`) and merge_confirm
-# to merged. MERGE stays false, as for a run that was never going to merge,
+# through merge_readiness (the real verdict reads `merged`), closing_check,
+# run_brief and merge_confirm to merged. MERGE stays false, as for a run that was never going to merge,
 # and no merge call is made. The PR is OPEN for the walk (pr_finalization and
 # plan_completion look it up with --state open) and merges once the run
 # stands at ci_monitor.
@@ -756,6 +779,97 @@ if [ "$(k context get execute-payload-merged-elsewhere merge_verdict 2>/dev/null
     pass "a PR merged elsewhere records the merged verdict"
 else
     fail "a PR merged elsewhere: merge_verdict [$(k context get execute-payload-merged-elsewhere merge_verdict 2>/dev/null)]"
+fi
+
+# Merged elsewhere at a head pushed after the judged one, with two test files
+# changed (shirabe#3427): the run isn't held, and the command run_brief's
+# directive gives, run as it stands there, names each of them for the report.
+gh_fixture merged-late
+at_ci_monitor merged-late
+late_view() {
+    jq -nc --arg head "$1" --arg m "$2" '{state: "MERGED", isDraft: false, mergeStateStatus: "UNKNOWN",
+        reviewDecision: "", headRefOid: $head, baseRefName: "main", changedFiles: 2, mergeCommit: {oid: $m},
+        commits: [{oid: $head, committedDate: ((now - 600) | todate)}]}' > "$GH_FIX/view.out"
+}
+LATE_TREE=$(cd "$FIXREPO" && blob=$(echo false | git hash-object -w --stdin) \
+    && printf '100644 blob %s\ta_test.sh\n100644 blob %s\tb_test.sh\n' "$blob" "$blob" | git mktree)
+LATE=$(cd "$FIXREPO" && git commit-tree -p "$HEAD_SHA" -m "fix: two late edits" "$LATE_TREE")
+LANDED=$(cd "$FIXREPO" && git commit-tree -p main -m "squashed" "$LATE_TREE")
+jq -nc --arg url "$PR_URL" '[{number: 7, url: $url, state: "MERGED", isCrossRepository: false,
+    author: {login: "octo"}, baseRefName: "main", headRefName: "impl/probe"}]' > "$GH_FIX/list.out"
+late_view "$LATE" "$LANDED"
+echo 'MERGED' > "$GH_FIX/state.out"
+RESP=$(k next execute-merged-late --no-cleanup 2>/dev/null)
+CMD=$(jq -r '.directive // ""' <<<"$RESP" | grep 'pr-head-tests\.sh name ')
+NAMED=$(cd "$FIXREPO" && sh -c "${CMD:-exit 9}" 2>/dev/null)
+if [ "$(state_of execute-merged-late)" = run_brief ] && [ "$NAMED" = "untested: a_test.sh
+untested: b_test.sh" ]; then
+    pass "run_brief's command names each test nobody judged, for the final report"
+else
+    fail "naming the tests: at [$(state_of execute-merged-late)], command [$CMD], printed [$NAMED]"
+fi
+late_view "$HEAD_SHA" "$(cd "$FIXREPO" && git commit-tree -p main -m "squashed" "$HEAD_SHA^{tree}")"
+NAMED=$(cd "$FIXREPO" && sh -c "${CMD:-exit 9}" 2>/dev/null)
+rc=$?
+if [ "$rc $NAMED" = "0 " ]; then
+    pass "merged at a head whose tests were all judged: the same command names nothing"
+else
+    fail "merged at a judged head: exit $rc, printed [$NAMED]"
+fi
+late_view "$LATE" "$LANDED"
+after_brief execute-merged-late --no-cleanup
+expect_payload "a PR merged elsewhere at a later head" execute-merged-late merged merged "" ""
+if [ "$(k context get execute-merged-late merged_head_unjudged 2>/dev/null)" = "$LATE" ]; then
+    pass "the merged head nobody judged is recorded"
+else
+    fail "merged_head_unjudged: [$(k context get execute-merged-late merged_head_unjudged 2>/dev/null)]"
+fi
+
+# The same two edits, on a merge only merge_confirm sees: the brief was written
+# before it, on a mergeable verdict, so SKILL.md's Exit Paths carries the
+# command. It is read from there and run with the values it names.
+gh_fixture merged-late-confirm
+at_ci_monitor merged-late-confirm true
+decide execute-merged-late-confirm '{"ci_outcome":"failing_fixed"}' --no-cleanup
+got=$(state_of execute-merged-late-confirm)
+late_view "$LATE" "$LANDED"
+jq -nc --arg url "$PR_URL" '[{number: 7, url: $url, state: "MERGED", isCrossRepository: false,
+    author: {login: "octo"}, baseRefName: "main", headRefName: "impl/probe"}]' > "$GH_FIX/list.out"
+decide execute-merged-late-confirm '{"merge_exec":"called","merge_line":"merge-called:squash:'"$HEAD_SHA"'"}' --no-cleanup
+expect_payload "from $got, a merge at a later head only merge_confirm saw" execute-merged-late-confirm merged merged "" ""
+got=$(k context get execute-merged-late-confirm merged_head_unjudged 2>/dev/null)
+CMD=$(tr '\n' ' ' < "$REPO_ROOT/skills/execute/SKILL.md" | tr -s ' ' | grep -o '`scripts/pr-head-tests\.sh name [^`]*`' | tr -d '`')
+CMD=${CMD/<session>/execute-merged-late-confirm}
+CMD=${CMD/<repos>/$(k context get execute-merged-late-confirm repos)}
+CMD=${CMD/<settled_branch>/$(k context get execute-merged-late-confirm settled_branch)}
+NAMED=$(cd "$FIXREPO" && bash -c "\"$REPO_ROOT/skills/execute\"/$CMD" 2>/dev/null)
+if [ "$got" = "$LATE" ] && [ "$NAMED" = "untested: a_test.sh
+untested: b_test.sh" ]; then
+    pass "SKILL.md's command names each test nobody judged, for a merge only merge_confirm saw"
+else
+    fail "SKILL.md's command: note [$got], command [$CMD], printed [$NAMED]"
+fi
+
+# The same merge, but the confirm read after it fails for its whole window. The
+# run has already read this PR as MERGED, and a failed read doesn't take that
+# back. The confirm step's own output says which read the answer rests on.
+gh_fixture merged-then-unreadable
+echo '[{"name":"build","bucket":"pass"},{"name":"test (macos-latest)","bucket":"fail"}]' > "$GH_FIX/checks.out"
+at_ci_monitor merged-then-unreadable
+jq -nc --arg url "$PR_URL" '[{number: 7, url: $url, state: "MERGED", isCrossRepository: false,
+    author: {login: "octo"}, baseRefName: "main", headRefName: "impl/probe"}]' > "$GH_FIX/list.out"
+jq -nc --arg head "$HEAD_SHA" '{state: "MERGED", isDraft: false, mergeStateStatus: "UNKNOWN",
+    reviewDecision: "", headRefOid: $head, baseRefName: "main", changedFiles: 1,
+    commits: [{oid: $head, committedDate: ((now - 600) | todate)}]}' > "$GH_FIX/view.out"
+echo 'MERGED' > "$GH_FIX/state.out"
+rm -f "$GH_FIX/confirm.out"
+echo 1 > "$GH_FIX/confirm.rc"
+decide_plain execute-merged-then-unreadable --no-cleanup
+expect_payload "a PR seen merged, then a confirm read that fails" execute-merged-then-unreadable merged merged "" ""
+if grep -q 'seen MERGED at the verdict.*the confirming read failed' "$(k session dir execute-merged-then-unreadable)"/*.state.jsonl 2>/dev/null; then
+    pass "the session's log says the merge was seen at the verdict and the confirming read failed"
+else
+    fail "the session's log doesn't say which read the merge rests on"
 fi
 
 # The open-PR control for the same checks: owned_pr_merged reads OPEN, so the
@@ -856,12 +970,60 @@ k session cleanup execute-payload-ready-ctl.step-1 >/dev/null 2>&1
 decide execute-payload-ready-ctl '{"ci_outcome":"pending"}' ""
 expect_control "ready_awaiting_merge" execute-payload-ready-ctl ready-awaiting-merge
 
+# The same ending with a file left in the worktree: the run holds at
+# closing_check with the file named, and goes on once it's gone.
+gh_fixture stray
+at_ci_monitor payload-stray false
+echo x > "$FIXREPO/leftover.txt"
+decide execute-payload-stray '{"ci_outcome":"pending"}' --no-cleanup
+if [ "$(state_of execute-payload-stray)" = closing_check ] && grep -q 'stray: leftover.txt' <<<"$RESP"; then
+    pass "a stray file holds the run at closing_check, named"
+else
+    fail "a stray file: state [$(state_of execute-payload-stray)], response [$(head -c 600 <<<"$RESP")]"
+fi
+rm -f "$FIXREPO/leftover.txt"
+decide_plain execute-payload-stray --no-cleanup
+expect_payload "ready_awaiting_merge once the stray file is gone" execute-payload-stray ready_awaiting_merge ready-awaiting-merge "" "merge-not-requested"
+
+# A run opened before the template had the closing step keeps the states it
+# was opened with, and calls today's scripts from them. It reaches both
+# endings without a closing step, the stray file still there; the first of the
+# two runs has nothing recorded for one either.
+NOW_TPL="$TPL"
+TPL="$WORKDIR/before-closing/skills/execute/koto-templates/execute.md"
+mkdir -p "$(dirname "$TPL")"
+ln -s "$REPO_ROOT/skills/work-on" "$WORKDIR/before-closing/skills/work-on"
+before_closing "$NOW_TPL" > "$TPL"
+if grep -qE '^  (closing_check|run_brief):$|target: (closing_check|run_brief)' "$TPL"; then
+    fail "the before-closing copy still has the closing states"
+fi
+echo x > "$FIXREPO/leftover.txt"
+gh_fixture before-ready
+at_ci_monitor before-ready false
+for key in closing_baseline closing_head closing_brief_head brief/brief.md; do
+    k context remove execute-before-ready "$key" >/dev/null 2>&1
+done
+decide execute-before-ready '{"ci_outcome":"pending"}' --no-cleanup
+expect_payload "a run opened before the closing step" execute-before-ready ready_awaiting_merge ready-awaiting-merge "" "merge-not-requested"
+gh_fixture before-merged
+at_ci_monitor before-merged true
+k next execute-before-merged --with-data '{"ci_outcome":"failing_fixed"}' --no-cleanup >/dev/null 2>&1
+if [ "$(state_of execute-before-merged)" = merge_attempt ]; then
+    pass "a run opened before the closing step goes straight to merge_attempt"
+else
+    fail "a run opened before the closing step, mergeable: [$(state_of execute-before-merged)]"
+fi
+decide execute-before-merged '{"merge_exec":"called","merge_line":"merge-called:squash:'"$HEAD_SHA"'"}' --no-cleanup
+expect_payload "a run opened before the closing step, merged" execute-before-merged merged merged "" ""
+rm -f "$FIXREPO/leftover.txt"
+TPL="$NOW_TPL"
+
 # merged: --merge, a mergeable verdict, merge_attempt, and a confirm read of
 # MERGED. The merge call itself is not made here (merge-exec.sh has its own
 # suite); what is under test is that merge_confirm alone leads to merged.
 gh_fixture merged
 at_ci_monitor payload-merged true
-k next execute-payload-merged --with-data '{"ci_outcome":"failing_fixed"}' --no-cleanup >/dev/null 2>&1
+decide execute-payload-merged '{"ci_outcome":"failing_fixed"}' --no-cleanup
 if [ "$(state_of execute-payload-merged)" = "merge_attempt" ]; then
     pass "a mergeable verdict with MERGE=true presents merge_attempt and asks for evidence"
 else
@@ -876,7 +1038,7 @@ else
 fi
 gh_fixture merged-ctl
 at_ci_monitor payload-merged-ctl true
-k next execute-payload-merged-ctl --with-data '{"ci_outcome":"failing_fixed"}' --no-cleanup >/dev/null 2>&1
+decide execute-payload-merged-ctl '{"ci_outcome":"failing_fixed"}' --no-cleanup
 k session cleanup execute-payload-merged-ctl.step-1 >/dev/null 2>&1
 decide execute-payload-merged-ctl '{"merge_exec":"called","merge_line":"merge-called:squash:'"$HEAD_SHA"'"}' ""
 expect_control "merged" execute-payload-merged-ctl merged
@@ -888,16 +1050,26 @@ expect_control "merged" execute-payload-merged-ctl merged
 gh_fixture stays-open
 echo '{"state":"OPEN"}' > "$GH_FIX/confirm.out"
 at_ci_monitor stays-open true
-k next execute-stays-open --with-data '{"ci_outcome":"failing_fixed"}' --no-cleanup >/dev/null 2>&1
+decide execute-stays-open '{"ci_outcome":"failing_fixed"}' --no-cleanup
 k next execute-stays-open --with-data '{"merge_exec":"called"}' --no-cleanup >/dev/null 2>&1
 expect_payload "merge called, PR still OPEN" execute-stays-open ready_awaiting_merge ready-awaiting-merge "" "merge-not-observed"
+
+# The same call, and every confirm read fails: nothing ever read this PR as
+# MERGED, so an unreadable confirm still doesn't end at merged.
+gh_fixture called-unreadable
+rm -f "$GH_FIX/confirm.out"
+echo 1 > "$GH_FIX/confirm.rc"
+at_ci_monitor called-unreadable true
+decide execute-called-unreadable '{"ci_outcome":"failing_fixed"}' --no-cleanup
+k next execute-called-unreadable --with-data '{"merge_exec":"called"}' --no-cleanup >/dev/null 2>&1
+expect_payload "merge called, confirm read failing" execute-called-unreadable ready_awaiting_merge ready-awaiting-merge "" "merge-not-observed"
 
 # A squash message merge-message.sh refused to build (an empty Part 1, a title
 # spanning lines, an attribution line): no merge call was made, and the run
 # ends ready-awaiting-merge with the edge's literal reason.
 gh_fixture squash-message
 at_ci_monitor squash-message true
-k next execute-squash-message --with-data '{"ci_outcome":"failing_fixed"}' --no-cleanup >/dev/null 2>&1
+decide execute-squash-message '{"ci_outcome":"failing_fixed"}' --no-cleanup
 k next execute-squash-message --with-data '{"merge_exec":"squash-message","merge_line":"merge-refused:squash-message"}' --no-cleanup >/dev/null 2>&1
 expect_payload "a squash message refused" execute-squash-message ready_awaiting_merge ready-awaiting-merge "" "merge-refused:squash-message"
 if grep -q '^pr merge' "$GH_FIX/gh.log"; then
@@ -911,7 +1083,7 @@ fi
 # fails before any evidence is asked for, and nothing merges.
 gh_fixture resume-without-merge
 at_ci_monitor resume-no-merge true
-k next execute-resume-no-merge --with-data '{"ci_outcome":"failing_fixed"}' --no-cleanup >/dev/null 2>&1
+decide execute-resume-no-merge '{"ci_outcome":"failing_fixed"}' --no-cleanup
 jq -nc --arg root "$PLUGIN_ROOT_VAR" '[["PLAN_DOC","docs/plans/PLAN-resume-no-merge.md"],["PLAN_SLUG","resume-no-merge"],
     ["PLUGIN_ROOT",$root],["PAUSE_BEFORE_FINALIZE","false"],["MERGE","false"]]' > "$ARGS_DIR/vars.json"
 OPEN_OUT=$(cd "$FIXREPO" && bash "$REPO_ROOT/scripts/koto-open.sh" execute-resume-no-merge "$TPL" "$ARGS_DIR/vars.json" \
@@ -924,6 +1096,109 @@ else
 fi
 expect_payload "resumed at merge_attempt without --merge" execute-resume-no-merge ready_awaiting_merge ready-awaiting-merge "" "merge-not-requested"
 
+# A push while the run waits on pending checks (shirabe#3427): the verdict sees
+# a head ci_monitor didn't judge, and the run goes back there and holds on the
+# test the push edits. Once the pull request is back at a judged head it goes
+# on to the verdict again.
+gh_fixture push-in-wait
+echo '[{"name":"build","bucket":"pending"}]' > "$GH_FIX/checks.out"
+at_ci_monitor push-in-wait true
+k next execute-push-in-wait --with-data '{"ci_outcome":"pending"}' --no-cleanup >/dev/null 2>&1
+got="$(state_of execute-push-in-wait) $(k context get execute-push-in-wait judged_head 2>/dev/null)"
+if [ "$got" = "merge_route $HEAD_SHA" ]; then
+    pass "the wait on pending checks starts at the judged head"
+else
+    fail "the wait on pending checks: want [merge_route $HEAD_SHA], got [$got]"
+fi
+PUSHED=$(cd "$FIXREPO" && blob=$(echo false | git hash-object -w --stdin) \
+    && tree=$(printf '100644 blob %s\ta_test.sh\n' "$blob" | git mktree) \
+    && git commit-tree -p "$HEAD_SHA" -m "fix: a late edit" "$tree")
+cp "$GH_FIX/view.out" "$GH_FIX/view.before"
+jq -c --arg h "$PUSHED" '.headRefOid = $h | .commits[0].oid = $h' "$GH_FIX/view.before" > "$GH_FIX/view.out"
+echo '[{"name":"build","bucket":"pass"}]' > "$GH_FIX/checks.out"
+k next execute-push-in-wait --with-data '{"recheck":"waited"}' --no-cleanup >/dev/null 2>&1
+got="$(state_of execute-push-in-wait) $(k context get execute-push-in-wait merge_verdict 2>/dev/null)"
+if [ "$got" = "merge_route unjudged:head-moved" ]; then
+    pass "a push during the wait: the verdict is unjudged:head-moved, with CI green on the new head"
+else
+    fail "a push during the wait: [$got]"
+fi
+k next execute-push-in-wait --with-data '{"recheck":"waited"}' --no-cleanup >/dev/null 2>&1
+if [ "$(state_of execute-push-in-wait)" = ci_monitor ] && ! grep -q '^pr merge' "$GH_FIX/gh.log"; then
+    pass "the run goes back to ci_monitor and holds there, and nothing merged"
+else
+    fail "after the push the run is at $(state_of execute-push-in-wait)"
+fi
+cp "$GH_FIX/view.before" "$GH_FIX/view.out"
+k next execute-push-in-wait --no-cleanup >/dev/null 2>&1
+got=$(k context get execute-push-in-wait merge_verdict 2>/dev/null)
+if [ "$got" = "mergeable:squash:$HEAD_SHA" ]; then
+    pass "back at a judged head, the run goes on to the verdict"
+else
+    fail "back at a judged head: state $(state_of execute-push-in-wait), verdict [$got]"
+fi
+
+# The merge step as the agent runs it: the block its directive prints. It
+# merges only the head ci_monitor judged; with none recorded, or another head
+# on the pull request, nothing merges and the run goes back to ci_monitor.
+# merge_step <session>: sets LINE, and submits what the directive says for it.
+merge_step() {
+    local block value
+    block=$(k next "$1" --no-cleanup 2>/dev/null | jq -r .directive | awk '/^```bash$/ { f = 1; next } /^```$/ { f = 0 } f')
+    LINE=$(cd "$FIXREPO" && bash -c "$block" 2>/dev/null)
+    case "$LINE" in
+        merge-called:*) value=called ;;
+        merge-refused:unjudged:head-moved) value=unjudged ;;
+        *) value=refused ;;
+    esac
+    decide "$1" "{\"merge_exec\":\"$value\"}" --no-cleanup
+}
+merges() { grep -c '^pr merge' "$GH_FIX/gh.log"; }
+at_merge_attempt() {
+    gh_fixture "$1"
+    : > "$GH_FIX/merge.out"
+    at_ci_monitor "$1" true
+    decide "execute-$1" '{"ci_outcome":"failing_fixed"}' --no-cleanup
+    [ "$(state_of "execute-$1")" = merge_attempt ] || fail "execute-$1 stands at $(state_of "execute-$1"), not merge_attempt"
+}
+
+at_merge_attempt judged-merge
+merge_step execute-judged-merge
+if [ "$LINE $(merges)" = "merge-called:squash:$HEAD_SHA 1" ]; then
+    pass "the pull request at the judged head is merged"
+else
+    fail "at the judged head: [$LINE], $(merges) merge calls"
+fi
+
+at_merge_attempt judged-missing
+k context remove execute-judged-missing judged_head >/dev/null 2>&1
+merge_step execute-judged-missing
+if [ "$LINE $(merges)" = "merge-refused:unjudged:head-moved 0" ]; then
+    pass "with no judged head recorded nothing merges"
+else
+    fail "with no judged head: [$LINE], $(merges) merge calls"
+fi
+# The head is one ci_monitor can judge, so the run goes through it, which
+# records the head, and on to the merge step.
+got="$(state_of execute-judged-missing) $(k context get execute-judged-missing judged_head 2>/dev/null)"
+if [ "$got" = "merge_attempt $HEAD_SHA" ]; then
+    pass "the run went back through ci_monitor, which judged the head"
+else
+    fail "with no judged head the run stands at [$got]"
+fi
+
+at_merge_attempt judged-moved
+cp "$GH_FIX/view.out" "$GH_FIX/view.before"
+jq -c --arg h "$PUSHED" '.headRefOid = $h | .commits[0].oid = $h' "$GH_FIX/view.before" > "$GH_FIX/view.out"
+k context add execute-judged-moved expected_head <<<"$PUSHED" >/dev/null 2>&1
+echo '[{"name":"build","bucket":"pending"}]' > "$GH_FIX/checks.out"
+merge_step execute-judged-moved
+if [ "$LINE $(merges) $(state_of execute-judged-moved)" = "merge-refused:unjudged:head-moved 0 ci_monitor" ]; then
+    pass "with another head on the pull request nothing merges, and the run holds at ci_monitor"
+else
+    fail "with another head: [$LINE], $(merges) merge calls, at $(state_of execute-judged-moved)"
+fi
+
 # Overrides on the gates that decide the merge are refused, with and without
 # --with-data. A session held at merge_route by a pending verdict:
 gh_fixture pending
@@ -935,7 +1210,7 @@ if [ "$(state_of execute-override-route)" = "merge_route" ]; then
 else
     fail "pending verdict: state [$(state_of execute-override-route)]"
 fi
-for g in verdict_merged verdict_mergeable verdict_awaiting verdict_error verdict_pending verdict_present; do
+for g in verdict_merged verdict_mergeable verdict_awaiting verdict_error verdict_pending verdict_unjudged verdict_present; do
     out=$(k overrides record execute-override-route --gate "$g" --rationale probe --with-data '{"matches":true,"exists":true}' 2>&1)
     rc=$?
     out2=$(k overrides record execute-override-route --gate "$g" --rationale probe 2>&1)
@@ -957,7 +1232,7 @@ fi
 # the lookup serves the verdict, then starts failing before the confirm read.
 gh_fixture confirm-held
 at_ci_monitor override-confirm true
-k next execute-override-confirm --with-data '{"ci_outcome":"failing_fixed"}' --no-cleanup >/dev/null 2>&1
+decide execute-override-confirm '{"ci_outcome":"failing_fixed"}' --no-cleanup
 rm -f "$GH_FIX/list.out"
 echo 1 > "$GH_FIX/list.rc"
 k next execute-override-confirm --with-data '{"merge_exec":"called"}' --no-cleanup >/dev/null 2>&1
@@ -988,8 +1263,9 @@ expect_payload "an unreadable confirm read" execute-override-confirm ready_await
 #
 # escalate's shape asserted above is only worth asserting if that shape actually
 # chains. This drives koto with a minimal template of exactly that shape -- a
-# state declaring required evidence whose single transition to a terminal
-# carries no `when` -- and shows one bare tick two states upstream landing on
+# state declaring required evidence whose transition to a terminal asks for
+# nothing but UNIT_ENDED unset, beside the edge to unit_ended -- and shows one
+# bare tick two states upstream landing on
 # the terminal and taking the record with it. The terminal is a success one,
 # since koto keeps a failure terminal's record anyway and the loss would not
 # show. A stand-in rather than
@@ -1001,7 +1277,7 @@ cat > "$WORKDIR/chain.md" <<'CHAIN_EOF'
 ---
 name: retention-chain-probe
 version: "1.0"
-description: A state with required evidence and one unconditional edge to a terminal.
+description: A state with required evidence and one edge to a terminal that needs none of it.
 initial_state: start
 states:
   start:
@@ -1024,6 +1300,13 @@ states:
         required: true
     transitions:
       - target: dead_end
+        when:
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: unit_ended
+        when:
+          vars.UNIT_ENDED:
+            is_set: true
   dead_end:
     terminal: true
   finished_ok:
@@ -1042,6 +1325,7 @@ Terminal.
 ## finished_ok
 Terminal.
 CHAIN_EOF
+unit_ended_fixture "$TEMPLATE" "$WORKDIR/chain.md"
 
 koto init chain_bare --template "$WORKDIR/chain.md" >/dev/null 2>&1
 printf 'the orchestrator record\n' | koto context add chain_bare summary.md >/dev/null 2>&1

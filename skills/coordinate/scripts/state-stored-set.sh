@@ -8,6 +8,7 @@
 # Usage:
 #   state-stored-set.sh --session S --run KEY VALUE --by WHO
 #   state-stored-set.sh --session S --run reports-to|cap|parked-bound VALUE --inferred SENTENCE --by WHO
+#   state-stored-set.sh --session S --run reports-to VALUE --by WHO --intervention dispatcher|person --reason TEXT
 #   state-stored-set.sh --session S --run role manager|director --by WHO [--intervention dispatcher|person]
 #   state-stored-set.sh --session S --successor dispatching|dispatched|dispatch-failed|stranded TOPIC --by RUN
 #   state-stored-set.sh --session S --successor clear --by WHO
@@ -125,13 +126,36 @@
 # new value, its Set by WHO and its Set the write's time, and the `run` entry
 # names the old role, the new one and the source. With no row or the same
 # value --intervention writes as a plain --run role does. --intervention on
-# any other mode or Run key, or with any other source, is a usage error (64)
-# made before anything is read. WHO, for --run role, is one line of at most 80
-# characters (65 otherwise). With --intervention the write may come before the
-# run's find has sealed the record (a carry the opener made, whose find hasn't
-# run yet), the path --rule-files takes below; without it --run role needs a
-# found record, as every other --run key does. The only other writer of the
-# row is state-open.sh's seed. Readers read it through state-read.sh --run.
+# any mode or Run key but role and reports-to (below), or with any other
+# source, is a usage error (64) made before anything is read. WHO, for --run
+# role, is one line of at most 80 characters (65 otherwise). With
+# --intervention the write may come before the run's find has sealed the
+# record (a carry the opener made, whose find hasn't run yet), the path
+# --rule-files takes below; without it --run role needs a found record, as
+# every other --run key does. The only other writer of the row is
+# state-open.sh's seed. Readers read it through state-read.sh --run.
+#
+# --run reports-to names the seat escalations go to (state-common.sh's
+# lib_escalation_target), so that seat is set, like the role, by a change from
+# above (shirabe#2726). The seat a row stands for is `coordinator <name>` for
+# `<name> at <address>` and, for a bare name, the one the run opened with
+# (REPORTS_TO, else a person). A write that stands for another seat than the
+# recorded row's is refused (65), naming both, and nothing is written;
+# --inferred doesn't change that. A new address for the same seat
+# (alignment-call.sh's succession) and a bare name renamed write as before.
+# A new row whose name the target can't hold (lib_row_seat) is refused (65),
+# --inferred and --intervention included: every later escalation would fail.
+# Such a row already recorded still takes a correction by --intervention.
+# With no row, a first row naming a seat is refused when an entry in the
+# Decisions section was already escalated to another target, and when the run
+# opened with --reports-to and the row names another seat. In a run opened
+# without it the first row is the coordinator's own reading, once, and
+# state-handover.sh reports an address nothing names (reports-to-unsourced).
+# --intervention dispatcher|person takes the change, with --reason, one line
+# saying why (at most 400 bytes): the `run` entry names the old row, the new
+# one, WHO, the source, the reason and the target escalations now go to, which
+# for a bare name is the one the run opened with. It
+# doesn't take the before-find path --run role's does.
 #
 # --successor writes the run's one Run `successor` row, the successor this
 # run dispatched and how its dispatch stands, `<status> <topic>
@@ -215,7 +239,11 @@
 # anything is written, one `koto decisions open --at` read must list each ID
 # as raised by this run (or a session it continues) and still open: a closed
 # question, or one another session raised, is refused (65) with nothing
-# written; koto lets only a question's raiser withdraw it. --covers on a rule
+# written; koto lets only a question's raiser withdraw it. When that read
+# fails, the row is written all the same, since it holds a person's words: no
+# ID is withdrawn, stderr says the read failed and names the command that
+# finishes each, and the exit is 14. An empty answer from koto for the open
+# questions counts as a failed read. --covers on a rule
 # row or any other mode, or an ID that isn't an identity, is a usage error
 # (64). Once the row is written, each ID is withdrawn with `shirabe question
 # withdraw ID --in S --reason R`, R built here from the row: the Owner's word,
@@ -253,8 +281,8 @@
 # (koto's `decisions show`, `decisions content read` for an owner's answer,
 # and for a session's decision the writer's run and request legs) and
 # state-schema.jq's rule_class decides from what it prints. So only the
-# owner's answer that koto reads verified, in effect and governing its
-# question, to a question marked standing on the question or on the option
+# owner's answer that counts on this machine (read verified, or given through
+# an app and counted here), in effect and governing its question, to a question marked standing on the question or on the option
 # chosen, whose chosen option sets a rule (its `rule`) that the What says
 # under the normalized match, or a session decision a request leg of the
 # writer reaches (the leg test), is cited. For a session's decision the What
@@ -449,7 +477,7 @@
 # entry matches. A `decision` Source's decision is read once per distinct
 # citation with standing-provenance.sh --record --writer <the record's
 # session>, read calls only, and rule_class decides from what it prints:
-# owner-said for the owner's verified answer to a question marked standing
+# owner-said for the owner's answer, counted here, to a question marked standing
 # whose chosen option sets the rule the What says, in force while koto reads
 # it in effect and governing, and superseded, with its reversal, once a
 # verified reversal reversed it; inferred for any other person decision;
@@ -611,6 +639,8 @@ RACTION= RKIND= HAS_RKIND=0
 CAP_KIND=rule
 # --intervention's source, and whether it was given.
 INTERVENTION= HAS_INTERVENTION=0
+# --reason's text, why a --run reports-to intervention moves the seat.
+REASON= HAS_REASON=0
 # --source's form, and whether it was given.
 SOURCE= HAS_SOURCE=0
 # --inferred's sentence, and whether it was given.
@@ -619,6 +649,8 @@ INFERRED= HAS_INFERRED=0
 RIDS=
 # --covers' question identities, one per line.
 COVERS= COVERS_REASON= COVERS_FAILED=0
+# Why the run's open questions couldn't be read for --covers; empty when they were.
+COVERS_UNREAD=
 SHIRABE=${SHIRABE_BIN:-shirabe}
 # A question identity as shirabe question prints it (owed-answer.sh's).
 RE_IDENTITY='^[A-Za-z0-9][A-Za-z0-9._-]{0,127}/[0-9]{12}$'
@@ -666,6 +698,7 @@ while [ $# -gt 0 ]; do
         --id) [ $# -ge 2 ] || usage; RIDS="$RIDS$2"$'\n'; shift 2 ;;
         --by) [ $# -ge 2 ] || usage; BY=$2; shift 2 ;;
         --intervention) [ $# -ge 2 ] && [ "$HAS_INTERVENTION" = 0 ] || usage; HAS_INTERVENTION=1; INTERVENTION=$2; shift 2 ;;
+        --reason) [ $# -ge 2 ] && [ "$HAS_REASON" = 0 ] || usage; HAS_REASON=1; REASON=$2; shift 2 ;;
         --what) [ $# -ge 2 ] && [ "$WHAT_GIVEN" = 0 ] || usage; WHAT=$2; WHAT_GIVEN=1; shift 2 ;;
         --what-file) [ $# -ge 2 ] && [ "$WHAT_GIVEN" = 0 ] && [ -n "$2" ] || usage; WHAT_FILE=$2; WHAT_GIVEN=1; shift 2 ;;
         --source) [ $# -ge 2 ] && [ "$HAS_SOURCE" = 0 ] || usage; HAS_SOURCE=1; SOURCE=$2; shift 2 ;;
@@ -787,11 +820,20 @@ if [ -n "$COVERS" ]; then
 $COVERS
 EOF
 fi
-# --intervention goes only with --run role, and names where the change comes
-# from: the dispatching session or a person.
+# --intervention goes only with --run role or --run reports-to, and names
+# where the change comes from: the dispatching session or a person.
 if [ "$HAS_INTERVENTION" = 1 ]; then
-    { [ "$MODE" = run ] && [ "$KEY" = role ]; } || { echo "$PROG: --intervention goes only with --run role" >&2; exit 64; }
+    { [ "$MODE" = run ] && { [ "$KEY" = role ] || [ "$KEY" = reports-to ]; }; } \
+        || { echo "$PROG: --intervention goes only with --run role or --run reports-to" >&2; exit 64; }
     case "$INTERVENTION" in dispatcher|person) ;; *) echo "$PROG: --intervention takes dispatcher or person" >&2; exit 64 ;; esac
+fi
+# A move of the escalation seat records why, one line, beside who and the source.
+if [ "$HAS_INTERVENTION" = 1 ] && [ "$KEY" = reports-to ]; then
+    [ -n "${REASON//[[:space:]]/}" ] || { echo "$PROG: --intervention on --run reports-to takes --reason, why the seat changed" >&2; exit 64; }
+    case "$REASON" in *[[:cntrl:]]*) echo "$PROG: refused: --reason is one line, with no line break or control character" >&2; exit 65 ;; esac
+    [ "$(printf %s "$REASON" | wc -c)" -le 400 ] || { echo "$PROG: refused: --reason is at most 400 bytes" >&2; exit 65; }
+elif [ "$HAS_REASON" = 1 ]; then
+    echo "$PROG: --reason goes only with --run reports-to and --intervention" >&2; exit 64
 fi
 # --source goes with --standing rule, which needs one and takes no --on or
 # --until; an event row takes a `decision <session> <id>` citation and no
@@ -838,6 +880,9 @@ if [ "$MODE" = successor ]; then
 fi
 [ "$COUNTS" = 0 ] || { [ "$MODE" = rules ] && [ -z "$RIDS" ]; } || usage
 . "$HERE/state-common.sh"
+# What the entries share (post_entry), emptied so nothing comes in through the
+# environment.
+ENTRY_SHARED= HOST_PRIVATE=
 lib_facts
 TOKEN_RE='(^|[^A-Za-z0-9_-])(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,})'
 TAB=$'\t'
@@ -968,7 +1013,7 @@ if [ "$MODE" = rule-files ]; then
     done <<EOF
 $(jq -s -r '.[] | [.label, .path, .digest] | join("\u001f")' "$RFILE")
 EOF
-elif [ "$HAS_INTERVENTION" = 0 ]; then
+elif [ "$HAS_INTERVENTION" = 0 ] || [ "$KEY" != role ]; then
     # A role change from above (--intervention) may come before the run's
     # find, as the rule files' write does; the write core still needs the
     # session to hold a record (START_WRITER below). Every other write needs
@@ -1153,19 +1198,30 @@ refuse() { echo "$PROG: refused: $*" >&2; exit 65; }
 # ---- an event row's questions (--covers) ------------------------------------
 # run_open_read: the open questions this run raised and that wait elsewhere or
 # on it, from one `koto decisions open --at` read (the run and the sessions it
-# continues), as `<identity>` lines in $WD/own-open.txt. Returns 1, writing
-# nothing, when koto can't be read.
+# continues), as `<identity>` lines in $WD/own-open.txt. Returns 1, with the
+# reason in $WD/open.err, when koto can't be read.
 run_open_read() {
     "$KOTO" decisions open --at="$SESSION" > "$WD/open.json" 2> "$WD/open.err" < /dev/null || return 1
+    if lib_answer_empty "$WD/open.json"; then
+        echo "koto gave an empty answer for the open questions at $SESSION" > "$WD/open.err"
+        return 1
+    fi
     jq -r '.questions[]? | select(.relation == "raised" or .relation == "both") | .identity // empty' \
-        "$WD/open.json" > "$WD/own-open.txt" 2> /dev/null || return 1
+        "$WD/open.json" > "$WD/own-open.txt" 2> /dev/null \
+        || { echo "koto's open questions could not be parsed" > "$WD/open.err"; return 1; }
 }
 # covers_checks: every --covers identity is open and raised by this run, or
 # the write is refused (65) with nothing written: koto lets only a question's
 # raiser, or a session continuing it, withdraw it, and a closed question has
-# nothing left to withdraw.
+# nothing left to withdraw. When the open questions can't be read, none of
+# this is known: COVERS_UNREAD says why, the row is written and nothing is
+# withdrawn.
 covers_checks() {
-    run_open_read || lib_die2 "cannot read this run's open questions: $(head -1 "$WD/open.err" | lib_scrub)"
+    if ! run_open_read; then
+        COVERS_UNREAD=$(head -1 "$WD/open.err" | lib_scrub)
+        COVERS_UNREAD=${COVERS_UNREAD:-koto gave no reason}
+        return 0
+    fi
     while IFS= read -r CID; do
         [ -n "$CID" ] || continue
         grep -qxF "$CID" "$WD/own-open.txt" && continue
@@ -1264,7 +1320,7 @@ cite_checks() {
         unreadable)
             refuse "standing.$SID: the Source cites a decision that reads unreadable, not owner-said or dispatcher-said ($why); write the ruling as an \`inferred\` rule row instead, --standing rule --source inferred with the ruling as its What" ;;
         *)
-            refuse "standing.$SID: the Source cites a decision that reads $cited_class, not owner-said or dispatcher-said ($why); only the owner's verified answer to a question marked standing, choosing an option whose rule the What says, or a session's decision a request leg of this run reaches, is cited, so write the row as inferred" ;;
+            refuse "standing.$SID: the Source cites a decision that reads $cited_class, not owner-said or dispatcher-said ($why); only the owner's answer that counts on this machine, to a question marked standing, choosing an option whose rule the What says, or a session's decision a request leg of this run reaches, is cited, so write the row as inferred" ;;
     esac
     [ "$cited_status" = in-effect ] \
         || refuse "standing.$SID: the Source cites a decision that reads $cited_class, but koto reads it $cited_status, not in effect${why:+ ($why)}: a ruling taken back or refused isn't written"
@@ -1552,6 +1608,48 @@ run)
         fi
         PROG_JQ=$LIB_COORD_ROW_JQ
         ETEXT="The coordinator's address is now $VALUE, set by $BY. Nobody has been told it yet."
+    elif [ "$KEY" = reports-to ]; then
+        # The row names the seat escalations go to (state-common.sh's
+        # lib_escalation_target), so the seat changes only through
+        # --intervention, a change from above (shirabe#2726); the header has
+        # the rules.
+        OLD=$(jq -r '[(.run // [])[] | select(.key == "reports-to") | .value][0] // ""' "$P") || lib_die2 "jq failed"
+        HAD_ROW=$(jq -r 'any((.run // [])[]; .key == "reports-to")' "$P") || lib_die2 "jq failed"
+        seat_words() { if [ -n "$1" ]; then printf 'the seat %s' "${1#coordinator }"; else printf 'no seat (REPORTS_TO, else a person)'; fi; }
+        lib_row_seat "$VALUE" || refuse "this write names ${VALUE% at *}, a name no escalation target can hold: words of letters, digits, \`.\`, \`_\` and \`-\`, starting with a letter or digit"
+        NEW_SEAT=$ROW_SEAT
+        # A recorded row may hold such a name from before that check. It's
+        # compared as it is written: with no seat read from it, it would pass
+        # for a bare name, and the coordinator could turn it into one without
+        # an intervention.
+        lib_row_seat "$OLD" || ROW_SEAT="coordinator ${OLD% at *}"
+        OLD_SEAT=$ROW_SEAT
+        if [ "$HAS_INTERVENTION" = 0 ] && [ "$OLD_SEAT" != "$NEW_SEAT" ]; then
+            # moves: whether the two rows stand for different seats, a bare
+            # name standing for the one the run opened with.
+            moves() {
+                lib_open_target "${RS_SESSION:-$SESSION}"
+                [ "${OLD_SEAT:-$OPEN_TARGET}" != "${NEW_SEAT:-$OPEN_TARGET}" ]
+            }
+            if [ "$HAD_ROW" = true ]; then
+                ! moves || refuse "the reports-to row ($OLD) names $(seat_words "$OLD_SEAT"), and this write names $(seat_words "$NEW_SEAT"); a recorded escalation seat changes only through --intervention dispatcher|person with --reason, a change from above, never by the coordinator's own rewrite"
+            else
+                SENT=$(jq -r --arg t "$NEW_SEAT" "$LIB_ENTRY_SEAT_JQ"'[(.decisions.entries // [])[] | entry_seat | select(. != "" and . != $t)][0] // ""' "$P") || lib_die2 "jq failed"
+                [ -z "$SENT" ] || refuse "the record has no reports-to row, an entry already went to ${SENT/#coordinator /the seat }, and this write names $(seat_words "$NEW_SEAT"); a recorded escalation seat changes only through --intervention dispatcher|person with --reason, a change from above"
+                ! moves || [ "$OPEN_TARGET" = "a person" ] || refuse "the record has no reports-to row, the run opened reporting to ${OPEN_TARGET/#coordinator /the seat } (--reports-to), and this write names $(seat_words "$NEW_SEAT"); a first row names the seat the run opened with, and another takes a change from above, --intervention dispatcher|person with --reason"
+            fi
+        fi
+        PROG_JQ='.run = ([(.run // [])[] | select(.key != $k)] + [{key: $k, value: $v, set_by: $b, set: $t}])'
+        if [ "$HAS_INTERVENTION" = 1 ]; then
+            # A bare name leaves escalations with the seat the run opened
+            # with, so the entry names that one, not the row's.
+            lib_open_target "${RS_SESSION:-$SESSION}"
+            GOES=${NEW_SEAT:-$OPEN_TARGET}
+            if [ "$OLD" != "$VALUE" ]; then CHANGED="changed from ${OLD:-no row} to $VALUE"; else CHANGED="kept as $VALUE"; fi
+            ETEXT="Run reports-to $CHANGED by $BY, an intervention from above; source: $INTERVENTION. Reason: ${REASON%.}. Escalations now go to ${GOES/#coordinator /the seat }."
+        else
+            ETEXT="Run $KEY set to $VALUE by $BY."
+        fi
     elif [ "$KEY" = rules ] || [ "$KEY" = briefs ]; then
         # One row per label: a new digest for a label replaces its row.
         PROG_JQ='($v | split(" ")[0]) as $l
@@ -1626,6 +1724,7 @@ standing)
     if [ -n "$ON" ] && [ "$ON" != all ] && [ "$KIND" != assignment ] && [ "$OVERRIDE" != 1 ] && [ -n "$SESSION" ]; then
         if "$KOTO" context exists "$SESSION" coord/pick.json; then
             "$KOTO" context get "$SESSION" coord/pick.json > "$WD/pick.json" || lib_die2 "cannot read coord/pick.json"
+            ! lib_answer_empty "$WD/pick.json" || lib_die2 "cannot read coord/pick.json: koto gave an empty answer"
         else
             echo '{}' > "$WD/pick.json"
         fi
@@ -1657,8 +1756,9 @@ standing)
             cite_checks
         fi
         # The questions --covers names must be the run's own and open,
-        # checked before anything is written. Without --covers nothing is
-        # read: the write makes no koto call it didn't make before.
+        # checked before anything is written; when koto can't be read for
+        # that, the row is written and nothing is withdrawn. Without --covers
+        # nothing is read: the write makes no koto call it didn't make before.
         if [ -n "$COVERS" ]; then
             covers_checks
             COVERS_REASON=$(covers_reason)
@@ -2008,6 +2108,7 @@ work)
     if { [ "$KIND" = decision ] || [ "$KIND" = follow-up ]; } && [ "$OVERRIDE" != 1 ] && [ -n "$SESSION" ] \
         && "$KOTO" context exists "$SESSION" coord/pick.json; then
         "$KOTO" context get "$SESSION" coord/pick.json > "$WD/pick.json" || lib_die2 "cannot read coord/pick.json"
+        ! lib_answer_empty "$WD/pick.json" || lib_die2 "cannot read coord/pick.json: koto gave an empty answer"
         if jq -e '(.units // []) | type == "array" and length > 0' "$WD/pick.json" > /dev/null; then
             jq -e --arg u "$ITEM" '.host as $h | any(.units[]; .unit == $u or ($h != null and ($h + .unit) == $u))' "$WD/pick.json" > /dev/null \
                 || refuse "$ITEM is not a unit pick lists; a $KIND row takes one of: $(jq -r '[.units[].unit] | join(", ")' "$WD/pick.json")"
@@ -2136,28 +2237,32 @@ CORE_HOST_PRIVATE=$RULE_HOST_PRIVATE CORE_NOT_PUBLIC=$RULE_NOT_PUBLIC
 # The rule files' write may come before the run's find (START_WRITER), and
 # writes record/host first, so a write cut short after it leaves a Run row
 # the next start still finds changed, and tells.
-EARGS=("${ADDR_ARGS[@]}")
+EFIND=
 if [ "$MODE" = rule-files ]; then
     START_WRITER=1
-    [ "$OVERRIDE" = 1 ] || EARGS+=(--before-find)
+    [ "$OVERRIDE" = 1 ] || EFIND=--before-find
     [ "$HOST_CHANGED" = false ] || core_write_host "$WD/host.next"
 fi
 # A role change from above takes the same before-find path.
-if [ "$HAS_INTERVENTION" = 1 ]; then
+if [ "$HAS_INTERVENTION" = 1 ] && [ "$KEY" = role ]; then
     START_WRITER=1
-    [ "$OVERRIDE" = 1 ] || EARGS+=(--before-find)
+    [ "$OVERRIDE" = 1 ] || EFIND=--before-find
 fi
 core_write
 # The record is written now, so a driver refusal of the entries below must not
 # say nothing was (lib_driver_check reads this tail).
-export LIB_DRIVER_TAIL="this entry wasn't written, but the record write before it was"
+LIB_DRIVER_TAIL="this entry wasn't written, but the record write before it was"
 # The row is written, so each question it covers is withdrawn now, with the
 # reason naming it: the owner's list stops showing a question the run has
-# already acted on (shirabe#2356). A withdrawal that fails leaves the row
-# and says how to finish; the exit is 14 once the entries are told.
+# already acted on (shirabe#2356). A withdrawal that fails, or one not tried
+# because the open questions couldn't be read, leaves the row and says how to
+# finish; the exit is 14 once the entries are told.
 while IFS= read -r CID; do
     [ -n "$CID" ] || continue
-    if WOUT=$("$SHIRABE" question withdraw "$CID" --in "$SESSION" --reason "$COVERS_REASON" < /dev/null); then
+    if [ -n "$COVERS_UNREAD" ]; then
+        echo "$PROG: the row $SID was written, but this run's open questions couldn't be read ($COVERS_UNREAD), so $CID wasn't withdrawn; once koto lists it as this run's and open, withdraw it with: shirabe question withdraw $CID --in $SESSION --reason $(printf '%q' "$COVERS_REASON")" >&2
+        COVERS_FAILED=1
+    elif WOUT=$("$SHIRABE" question withdraw "$CID" --in "$SESSION" --reason "$COVERS_REASON" < /dev/null); then
         printf 'withdrawn=%s entry=%s\n' "$CID" "$(printf '%s' "$WOUT" | jq -r '.entry // ""' 2> /dev/null)"
     else
         echo "$PROG: the row $SID was written, but $CID wasn't withdrawn; withdraw it with: shirabe question withdraw $CID --in $SESSION --reason $(printf '%q' "$COVERS_REASON")" >&2
@@ -2171,7 +2276,22 @@ EOF
 # when one isn't).
 [ -z "$INTAKE_CAPPED" ] || echo "$PROG: $INTAKE_CAPPED" >&2
 
-if ! bash "$HERE/state-entry.sh" "${EARGS[@]}" --kind "$EKIND" --text-file "$ENTRY_FILE"; then
+# post_entry <kind> <text file> [--before-find]: one entry through
+# state-entry.sh, sourced in a subshell: it shares what this call has read (its
+# header lists it; HOST_PRIVATE is the one core_write read), and its exit, traps
+# and variables end with the entry. That is why it is sourced whole rather than
+# split into functions: it exits and sets variables throughout. The shared
+# directory is in the core's scratch directory and goes with it. When it can't
+# be made, each entry runs the whole driver check: the record is already
+# written, so its entries must still be tried.
+ENTRY_SHARED=$T/entries-shared
+mkdir "$ENTRY_SHARED" 2> /dev/null
+post_entry() {
+    local k=$1 f=$2
+    shift 2
+    ( . "$HERE/state-entry.sh" "${ADDR_ARGS[@]}" "$@" --kind "$k" --text-file "$f" ) < /dev/null
+}
+if ! post_entry "$EKIND" "$ENTRY_FILE" $EFIND; then
     echo "$PROG: the record was written, but its entry wasn't posted; post it with state-entry.sh --kind $EKIND: $(cat "$ENTRY_FILE")" >&2
     while IFS= read -r LINE; do
         [ -n "$LINE" ] && echo "$PROG: and post with state-entry.sh --kind ${LINE%%"$TAB"*}: ${LINE#*"$TAB"}" >&2
@@ -2190,7 +2310,7 @@ while IFS= read -r LINE; do
     [ -n "$LINE" ] || continue
     XKIND=${LINE%%"$TAB"*}
     printf '%s\n' "${LINE#*"$TAB"}" > "$EXTRA_FILE.one"
-    if ! bash "$HERE/state-entry.sh" "${EARGS[@]}" --kind "$XKIND" --text-file "$EXTRA_FILE.one"; then
+    if ! post_entry "$XKIND" "$EXTRA_FILE.one" $EFIND; then
         echo "$PROG: the record was written, but its $XKIND entry wasn't posted; post it with state-entry.sh --kind $XKIND: ${LINE#*"$TAB"}" >&2
         UNPOSTED=1
     fi
@@ -2201,7 +2321,7 @@ rm -f "$EXTRA_FILE" "$EXTRA_FILE.one"
 while IFS= read -r LINE; do
     [ -n "$LINE" ] || continue
     printf '%s\n' "$LINE" > "$LEAVING_FILE.one"
-    if ! bash "$HERE/state-entry.sh" "${ADDR_ARGS[@]}" --kind work --text-file "$LEAVING_FILE.one"; then
+    if ! post_entry work "$LEAVING_FILE.one"; then
         echo "$PROG: the record was written, but a final count wasn't posted; post it with state-entry.sh --kind work: $LINE" >&2
         UNPOSTED=1
     fi

@@ -114,9 +114,10 @@ done
 
 WORKDIR=$(mktemp -d "${TMPDIR:-/tmp}/doc-criteria-wiring-test.XXXXXX") || exit 2
 WORKDIR=$(cd -P "$WORKDIR" && pwd -P) || exit 2
-STUB_PID=""
+# shellcheck source=fixtures/doc-criteria/start-stub.sh
+. "$SCRIPT_DIR/fixtures/doc-criteria/start-stub.sh" || exit 2
 cleanup() {
-    [ -z "$STUB_PID" ] || kill "$STUB_PID" 2>/dev/null
+    stop_stub "${WORKDIR:-}/sd"
     case "${WORKDIR:-}" in */doc-criteria-wiring-test.*) rm -rf "$WORKDIR" ;; esac
     return 0
 }
@@ -133,13 +134,7 @@ case "$(koto session dir 2>/dev/null)" in
 esac
 
 mkdir -p "$WORKDIR/sd"
-python3 -I "$STUB" "$WORKDIR/sd" &
-STUB_PID=$!
-for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-    [ -s "$WORKDIR/sd/port" ] && break
-    sleep 0.25
-done
-[ -s "$WORKDIR/sd/port" ] || { echo "the stub decider did not start" >&2; exit 2; }
+start_stub "$STUB" "$WORKDIR/sd" || exit 2
 echo pass > "$WORKDIR/sd/mode"
 export KOTO_DECIDER=shadow KOTO_DECIDER_API_KEY=doc-criteria-wiring-placeholder \
     KOTO_DECIDER_ENDPOINT="http://127.0.0.1:$(cat "$WORKDIR/sd/port")/v1/systemone"

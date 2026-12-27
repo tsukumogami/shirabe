@@ -705,10 +705,15 @@ Status moves the `--successor` write accepts, each from the row as read:
 | `dispatched` | `stranded` |
 | any | removed (the clear) |
 
-A `dispatching` row always leaves that status once `niwa list` can be
-read: a re-run with its topic confirms it, re-launches it, or rewrites it
-`dispatch-failed` when the launch fails, which frees the slot. A listing
-that can't be read leaves it `dispatching` (exit 6) for the next run.
+A `dispatching` row leaves that status once `niwa list` can be read and
+settles it: a re-run with its topic confirms it, re-launches it, or rewrites
+it `dispatch-failed` when the launch fails, which frees the slot. It stays
+`dispatching` (exit 6) for the next run when the listing can't be read, and
+while the listing shows an instance that may hold or still get its worker:
+one still being made, one with no session name, or one half-made or
+half-removed. The refusal names the instance and says what to check when it
+stays listed. A new topic isn't launched beside a half-removed instance of its
+own either (exit 5).
 
 ### Data Flow
 
@@ -801,7 +806,10 @@ text, the brief-template `role` paragraph, and the directive text, inside
 the `wait` ceiling that `directive-ceiling_engine_test.sh` enforces.
 
 Deliverables:
-- `successor-handover_engine_test.sh`
+- `successor-handover_engine_test.sh` (a roadmap),
+  `successor-handover-discipline_engine_test.sh` (a discipline),
+  `successor-handover-scopes_engine_test.sh` (both) and
+  `successor-handover-end_engine_test.sh` (how the predecessor ends)
 - `SKILL.md`, `references/brief-template.md`, `koto-templates/coordinate.md`
 
 ## Security Considerations

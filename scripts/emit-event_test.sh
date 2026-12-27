@@ -303,7 +303,10 @@ if command -v setfacl >/dev/null 2>&1 && setfacl -m u:4242:rwx "$SINK" 2>/dev/nu
     run "$AFTER" "${EV[@]}"
     sent && bad "a sender with an ACL is not sent" || ok "a sender with an ACL is not sent"
 else
-    echo "skip the ACL check: setfacl can't set one here"
+    # macOS has no setfacl. Each case left out is named, so a count lower than
+    # another host's says what it is missing.
+    echo "SKIP: a group-writable sender with an ACL is refused (setfacl can't set one here)"
+    echo "SKIP: a sender with an ACL is not sent (setfacl can't set one here)"
 fi
 for d in .local/libexec/fleet .local/libexec .local ""; do
     new_home
@@ -605,10 +608,22 @@ while [ "$i" -lt 20 ] && [ -z "$(own_sleeps 47)" ]; do sleep 0.1; i=$((i + 1)); 
 found=$(own_sleeps 47)
 [ "$found" = "$control" ] && ok "the search for leftovers finds a sleep the suite started, by its id" || bad "the search for leftovers finds a sleep the suite started, by its id" "started $control, found [$found]"
 stop_own_sleeps 47
+# Whether the stop worked is read from the sleep itself, by its own id, so a
+# broken search can't answer for it. After that the sleep is killed by its id,
+# whatever ps said: without the kill, a ps, a search or a stop that does
+# nothing would leave the wait below to last as long as the sleep.
+control_runs() { [ "$(ps -ww -o args= -p "$control" 2>/dev/null)" = "$OWN_SLEEP 47" ]; }
+i=0
+while [ "$i" -lt 20 ] && control_runs; do sleep 0.1; i=$((i + 1)); done
+control_runs && bad "and stops it through that search" "$control still runs" || ok "and stops it through that search"
+kill -KILL "$control" 2>/dev/null
 wait "$control" 2>/dev/null
 for nt in 0 1; do
     if [ "$nt" = 0 ] && [ ! -e "$BIN/timeout" ]; then
-        echo "skip the timeout-on-PATH check: no timeout on this host"
+        # As on macOS. The three cases of this turn, by name.
+        echo "SKIP: timeout on PATH: a hanging sender returns within the bound (no timeout on this host)"
+        echo "SKIP: timeout on PATH: nothing the sender started is left running (no timeout on this host)"
+        echo "SKIP: timeout on PATH: a failing sender still exits 0 (no timeout on this host)"
         continue
     fi
     label=$([ "$nt" = 1 ] && echo "the helper's own deadline" || echo "timeout on PATH")

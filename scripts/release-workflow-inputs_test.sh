@@ -430,15 +430,15 @@ fi
 
 # static_hits <extracted-dir>: sets HITS to the names of run steps whose text
 # contains an expression using inputs, steps, secrets, github.event or
-# github.token, at any position in the expression. -z reads the script as one
-# line, since an expression may span several; -i because context names are not
-# case-sensitive.
+# github.token, at any position in the expression. The script is joined into
+# one line first, since an expression may span several (macOS's grep has no -z
+# that does it); -i because context names are not case-sensitive.
 static_hits() {
     local d
     HITS=""
     for d in "$1"/steps/*; do
         [ -f "$d/run" ] || continue
-        if grep -qziE '\$\{\{(([^}]|\}[^}])*[^A-Za-z0-9_.-])?(inputs|steps|secrets|github\.event|github\.token)([^A-Za-z0-9_-]|$)' "$d/run"; then
+        if grep -qiE '\$\{\{(([^}]|\}[^}])*[^A-Za-z0-9_.-])?(inputs|steps|secrets|github\.event|github\.token)([^A-Za-z0-9_-]|$)' <<< "$(tr '\n' ' ' < "$d/run")"; then
             HITS="$HITS '$(cat "$d/name")'"
         fi
     done

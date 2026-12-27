@@ -15,7 +15,8 @@
 #     (exit_code 1) targets ready_awaiting_merge and whose other edges all
 #     require it to pass; its merge_exec enum adds squash-message, whose edge
 #     (gated on merge_intent 0) ends ready_awaiting_merge with the literal
-#     reason merge-refused:squash-message; its directive builds the message
+#     reason merge-refused:squash-message, and unjudged, whose edge (gated the
+#     same way) goes back to ci_monitor; its directive builds the message
 #     with merge-message.sh and passes it as merge-exec.sh's fourth argument
 #   every merge_route and merge_confirm gate is a context-matches gate declared
 #     overridable: false, and merge_confirm has no command gate
@@ -31,7 +32,10 @@
 #   no default_action command holds `${context.` (koto never substitutes it)
 #   every edge into a terminal assigns `outcome` as a literal, no assignment
 #     reads `${context.`, and a `step` or `reason` assignment is a literal
-#   every terminal declares the result map, with step and reason read from
+#   unit_ended is a failure terminal with three fixed result keys; the other
+#     checks read the template without the edges into it
+#     (scripts/lib/unit-ended-view.sh)
+#   every other terminal declares the result map, with step and reason read from
 #     context; done_waiting's adds question, the open identities, and nothing
 #     else
 #   a child at the waiting terminal routes the batch (parked_state 3) through
@@ -87,6 +91,7 @@
 
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/unit-ended-view.sh" || exit 1
 
 ROUTE=${HANDOFF_ROUTE:-}
 case "$ROUTE" in
@@ -132,8 +137,9 @@ CHECKS=(
 "merge_intent's failure edge targets ready_awaiting_merge|[.states.merge_attempt.transitions[] | select(.when == {\"gates.merge_intent.exit_code\": 1})] | length == 1 and .[0].target == \"ready_awaiting_merge\""
 "every other merge_attempt edge requires merge_intent to pass|[.states.merge_attempt.transitions[] | select(.when != {\"gates.merge_intent.exit_code\": 1}) | .when[\"gates.merge_intent.exit_code\"] == 0] | length > 0 and all"
 "merge_attempt's squash-message edge, gated on merge_intent 0, ends ready_awaiting_merge with the literal reason|[.states.merge_attempt.transitions[] | select(.when == {\"gates.merge_intent.exit_code\": 0, \"merge_exec\": \"squash-message\"})] | length == 1 and .[0].target == \"ready_awaiting_merge\" and .[0].context_assignments.reason == \"merge-refused:squash-message\" and .[0].context_assignments.outcome == \"ready-awaiting-merge\""
-"merge_exec accepts called, refused and squash-message|.states.merge_attempt.accepts.merge_exec.values == [\"called\",\"refused\",\"squash-message\"]"
-"merge_attempt's directive builds the message with merge-message.sh and passes it as merge-exec.sh's fourth argument|.states.merge_attempt.directive | (contains(\"scripts/merge-message.sh \\\"\$REPO\\\" \\\"\${HOME_PR##*/}\\\"\") and contains(\"scripts/merge-exec.sh \\\"\$REPO\\\" \\\"\${HOME_PR##*/}\\\" \\\"\$EXPECTED\\\" \\\"\$MSG\\\"\") and contains(\"LINE=merge-refused:squash-message\"))"
+"merge_attempt's unjudged edge, gated on merge_intent 0, goes back to ci_monitor|[.states.merge_attempt.transitions[] | select(.when == {\"gates.merge_intent.exit_code\": 0, \"merge_exec\": \"unjudged\"}) | .target] == [\"ci_monitor\"]"
+"merge_exec accepts called, refused, squash-message and unjudged|.states.merge_attempt.accepts.merge_exec.values == [\"called\",\"refused\",\"squash-message\",\"unjudged\"]"
+"merge_attempt's directive builds the message with merge-message.sh and passes it as merge-exec.sh's fourth argument|.states.merge_attempt.directive | (contains(\"scripts/merge-message.sh \\\"\$REPO\\\" \\\"\${HOME_PR##*/}\\\"\") and contains(\"scripts/merge-exec.sh \\\"\$REPO\\\" \\\"\${HOME_PR##*/}\\\" \\\"\$JUDGED\\\" \\\"\$MSG\\\"\") and contains(\"LINE=merge-refused:squash-message\"))"
 "every merge_route gate is a non-overridable context-matches gate|[.states.merge_route.gates[] | (.type == \"context-matches\" and .overridable == false)] | length > 0 and all"
 "every merge_confirm gate is a non-overridable context-matches gate|[.states.merge_confirm.gates[] | (.type == \"context-matches\" and .overridable == false)] | length > 0 and all"
 "merge_confirm has no command gate|[.states.merge_confirm.gates[] | select(.type == \"command\")] | length == 0"
@@ -152,10 +158,13 @@ CHECKS=(
 "every edge into a terminal assigns a literal outcome|[.states as \$all | .states[] | (.transitions // [])[] | select(\$all[.target].terminal == true) | ((.context_assignments.outcome // \"\") | (length > 0 and (contains(\"\${\") | not) and (contains(\"{{\") | not)))] | length > 0 and all"
 "no assignment reads \${context.|[.states[] | (.transitions // [])[] | (.context_assignments // {}) | .[] | contains(\"\${context.\")] | any | not"
 "step and reason are assigned only as literals|[.states[] | (.transitions // [])[] | (.context_assignments // {}) | to_entries[] | select(.key == \"step\" or .key == \"reason\") | .value | (contains(\"\${\") or contains(\"{{\"))] | any | not"
-"every terminal declares the full result map|[.states | to_entries[] | select(.value.terminal == true) | (if .key == \"done_waiting\" then (.value.result // {} | del(.question)) else (.value.result // {}) end) | keys == [\"outcome\",\"pr\",\"reason\",\"repos\",\"resume\",\"step\",\"waiting\"]] | length >= 5 and all"
+"unit_ended is a failure terminal with its three fixed result keys|.states.unit_ended | (.terminal == true and .failure == true and .result == {\"outcome\": \"unit-ended\", \"step\": \"unit_ended\", \"reason\": \"the unit this run was working on is over\"})"
+"every terminal but unit_ended declares the full result map|[.states | del(.unit_ended) | to_entries[] | select(.value.terminal == true) | (if .key == \"done_waiting\" then (.value.result // {} | del(.question)) elif .key == \"merged\" or .key == \"ready_awaiting_merge\" then (.value.result // {} | del(.left, .no_brief)) else (.value.result // {}) end) | keys == [\"outcome\",\"pr\",\"reason\",\"repos\",\"resume\",\"step\",\"waiting\"]] | length >= 5 and all"
 "done_waiting's result adds only question, the open identities|.states.done_waiting.result.question == \"\${context.waiting_questions}\" and (.states.done_waiting.result | keys | length) == 8"
+"merged and ready_awaiting_merge add left and no_brief, and no other terminal does|[.states | to_entries[] | select(.value.terminal == true and .value.result.left == \"\${context.closing_left}\" and .value.result.no_brief == \"\${context.no_brief}\") | .key] | sort == [\"merged\",\"ready_awaiting_merge\"]"
+"a merged verdict goes to closing_check, and no closing edge blocks it|([.states.merge_route.transitions[] | select(.when[\"gates.verdict_merged.matches\"] == true) | .target] == [\"closing_check\"]) and ([.states.closing_check, .states.run_brief | .transitions[] | select(.target == \"done_blocked\") | .when[\"gates.verdict_merged.matches\"] == false] | length > 0 and all)"
 "a waiting child routes the batch to done_waiting through waiting_record, a blocked one to escalate|([.states.spawn_and_await.transitions[] | select(.when[\"gates.parked_state.exit_code\"] == 3) | .target] == [\"waiting_record\"]) and ([.states.waiting_record.transitions[] | select(.target == \"done_waiting\")] | length == 1) and ([.states.spawn_and_await.transitions[] | select(.target == \"escalate\") | .when[\"gates.parked_state.exit_code\"]] == [0])"
-"every terminal reads step and reason from context|[.states[] | select(.terminal == true) | .result.step == \"\${context.step}\" and .result.reason == \"\${context.reason}\"] | all"
+"every terminal but unit_ended reads step and reason from context|[.states | del(.unit_ended)[] | select(.terminal == true) | .result.step == \"\${context.step}\" and .result.reason == \"\${context.reason}\"] | all"
 "the legacy done terminal's outcome is ready-awaiting-merge|.states.done.result.outcome == \"ready-awaiting-merge\""
 "only the merged and ready_awaiting_merge directives run build-output-end.sh|[.states | to_entries[] | select([.value.directive, .value.details, .value.default_action.command, ((.value.gates // {})[] | .command)] | map(. // \"\") | join(\"\\n\") | contains(\"build-output-end.sh\")) | .key] | sort == [\"merged\", \"ready_awaiting_merge\"]"
 "MERGE is values [true, false], default false, rebind|.variables.MERGE | (.values == [\"true\",\"false\"] and .default == \"false\" and .rebind == true)"
@@ -185,7 +194,10 @@ CHECKS=(
 )
 
 run_checks() { # run_checks <compiled json> -> prints the labels that fail
-    local json="$1" entry label filter
+    local json="$WORK/view.json" entry label filter
+    # The checks read the template without its edges to unit_ended. An empty
+    # view fails every one of them.
+    unit_ended_view "$1" > "$WORK/view.json" || : > "$WORK/view.json"
     for entry in "${CHECKS[@]}"; do
         label="${entry%%|*}"
         filter="${entry#*|}"
@@ -314,7 +326,7 @@ if runs ""; then
 
     mutate "an assignment writing home_pr from evidence" \
         "no context_assignments block writes home_pr" \
-        's/(          merge_exec: refused\n        context_assignments:\n)/$1          home_pr: "\${evidence.merge_line}"\n/'
+        's/(          merge_exec: refused\n          vars\.UNIT_ENDED:\n            is_set: false\n        context_assignments:\n)/$1          home_pr: "\${evidence.merge_line}"\n/'
     mutate "an overridable merge_intent gate" \
         "merge_attempt carries the non-overridable merge_intent gate" \
         's/(command: .test "\{\{MERGE\}\}" = true.\n        overridable: )false/${1}true/'
@@ -330,6 +342,9 @@ if runs ""; then
     mutate "a second edge into merged" \
         "merged's only incoming edge is from merge_confirm" \
         's/(      - target: )ready_awaiting_merge(\n        when:\n          gates.merge_intent.exit_code: 0\n          merge_exec: refused)/${1}merged$2/'
+    mutate "an unjudged head ending the run" \
+        "merge_attempt's unjudged edge, gated on merge_intent 0, goes back to ci_monitor" \
+        's/(      - target: )ci_monitor(\n        when:\n          gates.merge_intent.exit_code: 0\n          merge_exec: unjudged)/${1}done_blocked$2/'
     mutate "a \${context. in a default action" \
         "no default_action command holds \${context." \
         's/--head-branch "\$\(koto context get execute-\{\{PLAN_SLUG\}\} settled_branch\)"(.\n      fallback: >-\n        koto could not record the merge verdict)/--head-branch "\${context.settled_branch}"$1/'

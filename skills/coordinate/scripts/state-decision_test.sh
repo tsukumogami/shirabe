@@ -35,7 +35,11 @@
 # ground refusing the coordinator's own settle or answer; a withdrawal reaching
 # the entry by its identity; --list failing on a queued entry with no time;
 # raise times ordered as instants; --open-questions; the restart's attempt
-# line; SHIRABE_BIN.
+# line; SHIRABE_BIN. A coordinator's own rewrite of a person's reports-to row
+# to a seat, plain or --inferred, refused, so the pass-up keeps --to
+# person:owner, outside-scope stays refused and the send keeps --route
+# record; an entry with no stored target falling back to the REPORTS_TO
+# seat, not the row (shirabe#2726).
 #
 # Usage: bash skills/coordinate/scripts/state-decision_test.sh
 set -uo pipefail
@@ -361,6 +365,47 @@ qready
 route "verdict 1" decision_verdict
 rd --escalate "${ESC_ARGS[@]}"
 eq "--escalate: a seat name of several words is kept whole" "coordinator the lane manager" "$(f 1 target)"
+# A recorded name the target can't hold stops the escalation, and the error
+# names the one way to correct the row.
+RT_ROW="bad/name at x" setup "[$(E 1 coordinator-verdict "$HELD_A")]"
+qready
+route "verdict 1" decision_verdict
+rd --escalate "${ESC_ARGS[@]}"
+eq "--escalate: a reports-to name the target can't hold is an error" "2|coordinator-verdict" "$RC|$(f 1 state)"
+case "$(cat "$T/err")" in *"(bad/name)"*"--intervention dispatcher|person --reason"*) ok "  ... which names --intervention as the way to correct it" ;;
+    *) bad "  ... which names --intervention as the way to correct it" "$(cat "$T/err")" ;; esac
+# A coordinator's own mid-run rewrite of the reports-to row doesn't move the
+# escalation (shirabe#2726): state-stored-set.sh refuses a row that names
+# another seat, an --inferred one included, so a run that reports to a person
+# keeps the --to person:owner route, the outside-scope refusal and the
+# record route.
+rewrite_row() { # rewrite_row <row> [args...]: the coordinator's own write
+    RS_SESSION=$S bash "$HERE/state-stored-set.sh" --scope roadmap --name feat --repo "$REPO" --skip-session-checks \
+        --run reports-to "$@" > /dev/null 2> "$T/rewrite.err"
+    RW_RC=$?
+}
+RT_ROW="the human" setup "[$(E 1 coordinator-verdict "$HELD_A")]"
+qready
+rewrite_row "deputy at deputy-lead" --by "the coordinator"
+eq "--escalate: the coordinator's rewrite of a person's row to a seat is refused" 65 "$RW_RC"
+rewrite_row "deputy at deputy-lead" --inferred "Report to deputy-lead: worked out from the lane." --by "the coordinator"
+eq "  ... and so is the same rewrite as an --inferred rule row" 65 "$RW_RC"
+route "verdict 1" decision_verdict
+refused "  ... so outside-scope is still never passed up to a person" --escalate --grounds outside-scope --attempt 000000000005
+rd --escalate "${ESC_ARGS[@]}"
+eq "  ... and the escalation still goes to a person" "escalated|a person" "$(f 1 state)|$(f 1 target)"
+eq "  ... passed up with the --to person:owner route kept" \
+    "question pass-up $QA --in $S --ground changes-scope --attempt 000000000005 --to person:owner" "$(shirabe_calls pass-up)"
+# The send keeps a person's routes: a rewrite doesn't force the message route.
+RT_ROW="the human" setup "[$(E 1 escalated "$UNSENT_HELD")]"; qready
+rewrite_row "deputy at deputy-lead" --by "the coordinator"
+route "escalate 1" escalate
+log_capture "$S" ESCALATE_MESSAGE "$(bash "$HERE/decision-render.sh" --session "$S" --state escalate --kind escalation 2>"$T/render.err")"
+to escalate_send
+KOTO_RUN_MODE=unattended rd --sent --route record
+wrote "--sent: after a refused rewrite, an escalation to a person is still marked --route record, not forced to a message"
+case "$(f 1 evidence)" in *": waiting on the record"*) ok "  ... recorded as waiting on the record" ;;
+    *) bad "  ... recorded as waiting on the record" "$(f 1 evidence)" ;; esac
 # An entry with no identity is refused until it holds one this session raised.
 setup "[$(E 1 coordinator-verdict)]"
 route "verdict 1" decision_verdict
@@ -415,6 +460,10 @@ ev
 eq "release: a null question list from pending stops it with exit 2, passing nothing up" "2|" "$RC|$(shirabe_calls pass-up)"
 case "$(cat "$T/err")" in *TREE-UNREAD-MARK*"couldn't read what waits on the owner"*) ok "  ... naming pending's tree_error and why it stopped" ;;
     *) bad "  ... naming pending's tree_error and why it stopped" "$(cat "$T/err")" ;; esac
+# The same with what this machine's store holds listed beside the null lists.
+four_and_two '{"questions":null,"needs":null,"store":{"questions":[],"needs":[]},"listing":"partial","unread":["tree"],"tree_unread":null,"tree_error":{"code":"koto_timeout","message":"TREE-UNREAD-MARK"}}'
+ev
+eq "release: a null list beside a store read stops it with exit 2, passing nothing up" "2|" "$RC|$(shirabe_calls pass-up)"
 # A fifth --escalate for the target queues: nothing is passed up until a place frees.
 four_and_two '{"questions":[]}'
 put_decisions "$(sec | jq -c '.entries | map(if .decision == "5" then .verdict = "" | .grounds = "" | .target = "" else . end)')" 10
@@ -542,6 +591,33 @@ case "$(f 1 evidence)" in *"final decider: a person"*) ok "  ... the final decid
 setup "[$(E 1 escalated "$ESCALATED + {target: \"coordinator old-seat\"}")]" 10 ws
 ans 1 --outcome wait
 eq "--answer: decided_by is the entry's own target, not the run's current one" "coordinator old-seat" "$(f 1 decided_by)"
+# An entry recorded with no target falls back to the seat the run opened
+# with (REPORTS_TO, else a person), never to a reports-to row written since
+# (shirabe#2726): the same answer again still reads as the same.
+RT_ROW="deputy at deputy-lead" setup "[$(E 1 settled '{round: "1", outcome: "wait; reason: r", decided_by: "a person"}')]"
+ans 1 --outcome wait
+eq "--answer: an entry with no stored target doesn't fall back to a rewritten reports-to row" "settled|a person" "$(f 1 state)|$(f 1 decided_by)"
+case "$(f 1 evidence)" in *"answer for round 1 again: wait"*) ok "  ... the same answer again reads as the same" ;;
+    *) bad "  ... the same answer again reads as the same" "$(f 1 evidence)" ;; esac
+# An entry compacted by an earlier version has a blank target, so the seat is
+# its own decided_by, whatever seat the row or the run names.
+RT_ROW="lead at lead-addr" setup "[$(E 1 settled '{round: "1", outcome: "wait; reason: r", decided_by: "coordinator lead"}')]"
+ans 1 --outcome wait
+eq "--answer: a settled entry with its target blanked keeps the seat that decided it" "settled|coordinator lead" "$(f 1 state)|$(f 1 decided_by)"
+case "$(f 1 evidence)" in *"answer for round 1 again: wait"*) ok "  ... the same answer again doesn't reopen it" ;;
+    *) bad "  ... the same answer again doesn't reopen it" "$(f 1 evidence)" ;; esac
+# One settled through koto carries koto's decider, which isn't a seat, so
+# compaction keeps the target: it alone says where the entry went.
+setup "[$(E 1 settled '{round: "1", outcome: "wait; reason: r", decided_by: "person owner", target: "a person", verdict: "settle", reason: "r"}'), $(E 2 proposed)]"
+route "take 2" decision_take
+rd --take
+eq "compaction: a settled entry keeps its target, its other cells blanked" "settled|person owner|a person||" \
+    "$(f 1 state)|$(f 1 decided_by)|$(f 1 target)|$(f 1 verdict)|$(f 1 reason)"
+# One the coordinator settled itself has no seat to keep: an answer to it is
+# new evidence, as before.
+RT_ROW="lead at lead-addr" setup "[$(E 1 settled '{round: "1", outcome: "wait; reason: r", decided_by: "the coordinator"}')]"
+ans 1 --outcome wait
+eq "  ... and one the coordinator settled is reopened by an answer" "coordinator-verdict" "$(f 1 state)"
 setup "[$(E 1 escalated "$ESCALATED")]"
 to escalate_send
 log_evidence "$S" escalate_send '{"sent":"answered","decision":"1","round":"1"}'
@@ -558,6 +634,15 @@ grep -q "not koto's answer" "$T/err" && ok "  ... naming koto's answer" || bad "
 rd --answer; wrote "--answer: koto's closed question settles the entry"
 eq "--answer: outcome and decider from koto" "settled|SQLite; reason: one file is enough|session director" "$(f 1 state)|$(f 1 outcome)|$(f 1 decided_by)"
 case "$(f 1 evidence)" in *"koto answer director:000000000001: SQLite"*) ok "--answer: koto's answer is cited as evidence" ;; *) bad "--answer: koto's answer is cited as evidence" "$(f 1 evidence)" ;; esac
+setup "[$(E 1 escalated "$HELD_ESC")]"
+qready; answered "$QA" answered SQLite
+# The answer given through an app, in the exact form the koto release with
+# koto#1286 prints. koto shows the question closed by it only where it counts.
+cp "$HERE/../../../scripts/fixtures/app-answer/show.json" "$(KD show)/director_000000000001.json"
+route "unrecorded-answer 1 koto" decision_answer
+rd --answer; wrote "--answer: an answer given through an app settles the entry"
+case "$(f 1 evidence)" in *"koto answer director:000000000001 (given through an app, desk-app): SQLite"*) ok "  ... and its evidence names the app" ;; *) bad "  ... and its evidence names the app" "$(f 1 evidence)" ;; esac
+eq "  ... decided by the owner, through the app" "settled|person owner (given through an app, desk-app)" "$(f 1 state)|$(f 1 decided_by)"
 setup "[$(E 1 escalated "$HELD_ESC")]"
 qready; answered "$QA" withdrawn ""
 route "unrecorded-answer 1 koto" decision_answer
@@ -692,6 +777,25 @@ words '{}'
 eq "--open-from-report: an identity already held adds no entry" "1|2" "$(sec | jq -r '"\(.entries | length)|\(.next)"')"
 case "$(f 1 evidence)" in *"reported again"*) ok "  ... only a line saying it was reported again" ;; *) bad "  ... only a line saying it was reported again" "$(f 1 evidence)" ;; esac
 
+# The item for koto's questions that weren't read (report-questions.sh).
+UITEM='{"index":1,"kind":"question","unread":true,"text":"Does worker w1 have a question open at this run?","options":["none open -- a","open -- b"],"source":"self","addressed":false,"cite":null}'
+setup "[]" 1
+listed "[$UITEM]"
+words '{"1":{"question":"in other words","options":["a -- b"]}}'
+eq "--open-from-report: a wording for the unread item is refused" 65 "$RC"
+words '{}'
+eq "--open-from-report: the unread item opens a proposed entry in its own words, Source self" \
+    "proposed|self [$RUN report $RSEQ.1]|Does worker w1 have a question open at this run?" "$(f 1 state)|$(f 1 source)|$(f 1 question)"
+# Beside a question of the report's own, which the coordinator words.
+setup "[]" 1
+listed "[$UITEM,{\"index\":2,\"kind\":\"question\",\"text\":\"ship it?\",\"source\":\"worker w1\",\"addressed\":false,\"cite\":null}]"
+words '{}'
+eq "--open-from-report: beside the unread item, the text's question still needs its wording" 65 "$RC"
+words '{"2":{"question":"Ship now?","options":["ship -- a","hold -- b"]}}'
+eq "--open-from-report: the unread item and a worded question open together, each with its own source" \
+    "0 2|self [$RUN report $RSEQ.1]|Does worker w1 have a question open at this run?|worker w1 [$RUN report $RSEQ.2]|Ship now?" \
+    "$RC $(sec | jq -r '.entries | length')|$(f 1 source)|$(f 1 question)|$(f 2 source)|$(f 2 question)"
+
 # A withdrawal naming a question identity reaches the entry held by it.
 setup "[$(E 1 escalated "$HELD_ESC")]" 2
 listed "[{\"index\":1,\"kind\":\"withdrawal\",\"text\":\"Withdrawn: decision 4 round 1.\",\"identity\":\"$QA\",\"source\":\"coordinator rr #4 round 1\",\"addressed\":false,\"cite\":null,\"n\":4,\"round\":1}]"
@@ -750,6 +854,14 @@ answered "$QA" answered SQLite
 refused "--settle: an --outcome other than koto's answer is refused" --settle --outcome Postgres --reason r
 rd --settle; wrote "--settle: once koto shows the question closed, the entry settles"
 eq "  ... with koto's answer, reason and decider" "settled|SQLite; reason: one file is enough|session director" "$(f 1 state)|$(f 1 outcome)|$(f 1 decided_by)"
+# The same settle on an answer given through an app: the record names the app.
+setup "[$(E 1 coordinator-verdict "$HELD_A")]"
+qready
+route "verdict 1" decision_verdict
+answered "$QA" answered SQLite
+cp "$HERE/../../../scripts/fixtures/app-answer/show.json" "$(KD show)/director_000000000001.json"
+rd --settle; wrote "--settle: an answer given through an app settles the entry"
+eq "  ... decided by the owner, through the app" "settled|person owner (given through an app, desk-app)" "$(f 1 state)|$(f 1 decided_by)"
 
 # A reserved ground keeps a decision for the owner: the coordinator passes it up.
 setup "[$(E 1 coordinator-verdict '{grounds: "changes-scope"}')]"
@@ -830,6 +942,47 @@ eq "  ... each with its raiser and an age in minutes" "w2|yes" "$(printf '%s' "$
 : > "$KOTO_STORE/decisions/open-fail"
 oq
 eq "--open-questions: a koto read that fails is exit 2, never none open" "2|" "$RC|$OUT"
+rm -f "$KOTO_STORE/decisions/open-fail"
+for blank in '' $' \n'; do
+    koto_open "$blank"
+    oq
+    eq "--open-questions: an empty answer ('$(printf '%q' "$blank")') is exit 2, never none open" "2|" "$RC|$OUT"
+    grep -q "koto gave an empty answer to: koto decisions open --at $S" "$T/err" && ok "  ... and says so" || bad "  ... and says so" "$(cat "$T/err")"
+done
+koto_open "{\"at\":\"$S\",\"questions\":[],\"v\":1}"
+oq
+eq "--open-questions: a list with no questions is none open, exit 0" '0 {"questions":[],"unhandled":[]}' "$RC $OUT"
+# empty_read <label> <koto call> <verdict> <fixture dir/file> <args...>: the
+# write whose read koto answers with nothing, or white space alone, is a
+# failed read that leaves entry 1 awaiting its verdict.
+empty_read() {
+    local label=$1 call=$2 state=$3 file=$4 blank
+    shift 4
+    for blank in '' ' \n'; do
+        setup "[$(E 1 coordinator-verdict "$HELD_A")]"
+        qready
+        [ "$state" = open ] || answered "$QA" answered SQLite
+        printf "$blank" > "$KOTO_STORE/decisions/$file"
+        route "verdict 1" decision_verdict
+        rd "$@"
+        eq "$label on an empty answer ('$blank') for $call: exit 2, the entry as it was" "2 coordinator-verdict" "$RC $(f 1 state)"
+        grep -q "koto gave an empty answer to: koto $call" "$T/err" && ok "  ... and says so" || bad "  ... and says so" "$(cat "$T/err")"
+    done
+}
+empty_read --settle "decisions history" closed "history/$(qkey "$QA").json" --settle
+empty_read --settle "decisions show" closed show/director_000000000001.json --settle
+empty_read --escalate "decisions history" open "history/$(qkey "$QA").json" --escalate "${ESC_ARGS[@]}"
+empty_read --escalate "decisions attempts" open "attempts/$S.json" --escalate "${ESC_ARGS[@]}"
+# The release of a queued escalation reads the attempt behind it too.
+setup "[$(E 1 escalated "$ESCALATED"), $(E 2 coordinator-verdict "$QUEUED_HELD")]"
+qb_ready
+: > "$KOTO_STORE/decisions/attempts/$S.json"
+arrive decision_answer '{"event":"answer","decision":"1","round":"1"}'
+rd --answer --outcome wait
+eq "--answer: an empty answer for the attempt behind a queued escalation is exit 2, neither entry changed" \
+    "2 escalated coordinator-verdict" "$RC $(f 1 state) $(f 2 state)"
+grep -q "koto gave an empty answer to: koto decisions attempts" "$T/err" && ok "  ... and says so" || bad "  ... and says so" "$(cat "$T/err")"
+eq "  ... and nothing is passed up" "" "$(shirabe_calls pass-up)"
 
 echo "== compaction =="
 setup "[$(E 1 settled '{outcome: "wait; reason: r", decided_by: "a person", verdict: "settle", evidence: "2026-09-26T07:40Z dispatcher [20260926T070000Z wait 3]: mixed"}'), $(E 2 proposed)]"

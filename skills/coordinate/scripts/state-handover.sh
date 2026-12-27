@@ -192,7 +192,8 @@
 # below the run that no decision in its run cites yet, as `shirabe question
 # pending --in <the run's session>` lists them under `unseen` (RS_SESSION
 # under the test flags), each {identity, question, label, text, session, id,
-# answer, reading, time}: identity names the question it answers, answer is
+# answer, reading, time}, plus program, the app's name, for an answer given
+# through an app: identity names the question it answers, answer is
 # the <session>:<id> to mark seen with `shirabe question seen`. The key is
 # printed only when there is one, so a run with none reads as it did before
 # the field existed. A listing that fails, or prints no `unseen` array, gives
@@ -372,7 +373,8 @@ US=${RS_SESSION:-$SESSION}
 if [ "$CHECK" = 0 ] && [ -n "$US" ]; then
     if "${SHIRABE_BIN:-shirabe}" question pending --in "$US" < /dev/null > "$WD/pending.json" 2> "$WD/pending.err"; then
         jq -c 'if (.unseen | type) == "array"
-               then [.unseen[] | {identity, question, label, text, session, id, answer, reading, time}]
+               then [.unseen[] | {identity, question, label, text, session, id, answer, reading, time}
+                   + (if (.program | type) == "string" then {program} else {} end)]
                else error("no unseen list") end' "$WD/pending.json" > "$WD/unseen.json" 2> "$WD/unseen.err" || {
             echo null > "$WD/unseen.json"
             UERR="shirabe question pending printed no unseen list: $(head -n 1 "$WD/unseen.err" | lib_scrub)"
@@ -500,7 +502,7 @@ jq -c -L "$HERE" --slurpfile cited "$WD/cited.json" --slurpfile fin "$WD/finishe
         (if .cap == null then {gap: "no-cap", fix: "state-stored-set.sh --run cap <n> --by <who set it>"} else empty end),
         (if .coordinator == null then {gap: "no-coordinator", fix: (if $me == "" then "state-stored-set.sh --run coordinator <your address> --by <you>"
                                                                else "state-stored-set.sh --run coordinator \($me | if test("^[A-Za-z0-9._-]+$") then . else @sh end) --by <you> (your address, this session'"'"'s name)" end)} else empty end),
-        (if .reports_to == null then {gap: "no-reports-to", fix: "state-stored-set.sh --run reports-to \"<name>[ at <address>]\" --by <who>"} else empty end),
+        (if .reports_to == null then {gap: "no-reports-to", fix: "state-stored-set.sh --run reports-to \"<name>[ at <address>]\" --by <who> (<name> is the --reports-to topic in a run opened with one)"} else empty end),
         (unsourced_superior($rows; [$dby[0][] | ltrimstr("koto/links/dispatched-by/")]) as $a
          | if $a == null then empty
            else {gap: "reports-to-unsourced", fix: "state-stored-set.sh --run reports-to \"\(.reports_to)\" --inferred \"Report to \($a): worked out from <where>, not given in the brief\" --by <you>; or, when \($a) dispatched this run, koto session link <this run> --dispatched-by \($a)"} end),

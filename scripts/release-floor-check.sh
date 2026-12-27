@@ -7,6 +7,13 @@
 # release's own read of it, declared as a release check in
 # .claude/shirabe-extensions/release.md.
 #
+# The floor run leaves some suite lists out, so a green floor says nothing
+# about those. They run on macOS in their own workflows, on the pushes to main
+# that touch their files and, for most of them, on ready pull requests.
+# NOT_DAILY in scripts/check-macos-floor-setup.sh names each one, when it runs
+# and why it's left out. This check neither reads nor waits for them, and
+# "every suite" below means every suite of the floor run.
+#
 # The commit is RELEASE_COMMIT when /release was given --commit, else HEAD,
 # the commit /release cuts the release from, by its full sha. The release
 # workflow's required-checks gate reads the floor jobs' results on that exact
@@ -33,8 +40,9 @@
 #
 #   a suite failed                          exit 1, naming each; no variable
 #                                           changes this
-#   every suite passed                      the run's floor job names go
-#                                           through skills/release/scripts/
+#   every suite passed                      the run's floor job names, as the
+#                                           verdict script's --jobs lists them,
+#                                           go through skills/release/scripts/
 #                                           required-checks.sh on the commit,
 #                                           the gate's own read: exit 0 when
 #                                           each one's newest result there is
@@ -181,20 +189,36 @@ RUN=""
 RUN_STATUS=""
 RUN_URL=""
 
-# find_run: the newest floor run recorded on the commit that tested it, into
-# RUN, RUN_STATUS and RUN_URL; RUN stays empty when there is none. A run's
+# find_run [all]: the newest floor run recorded on the commit that tested it,
+# into RUN, RUN_STATUS and RUN_URL; RUN stays empty when there is none. A run's
 # jobs record their check runs on its head_sha, so only a run whose head_sha
 # is the commit puts results on it. Of those, two kinds tested the commit
 # itself: a scheduled run, which checks out its head_sha, and a dispatch
 # titled for the commit's full sha, which checks out that sha. A dispatch
 # titled for another ref (main, or another sha) tested whatever that ref was
-# and never counts, even when its head_sha is the commit. Every run is listed
-# and the rule applied here, so it doesn't rest on a listing filter.
+# and never counts, even when its head_sha is the commit.
+#
+# GitHub is asked for the runs recorded on the commit, which is one page. With
+# "all" it is asked for the workflow's whole history, a page per hundred runs.
+# The rule is applied here either way, so the filter can only leave a run out,
+# never let one in, and look, below, reads the whole history before anything
+# rests on there being no run. An answer without a list of runs on every page
+# is a failed read, not a commit with no run.
+#
+# The optional filter goes through the positional parameters because bash 3.2,
+# macOS's, fails on an empty array under set -u.
 find_run() {
     local line
+    set -- "${1:-commit}"
+    [ "$1" = all ] || set -- "$1" -f head_sha="$SHA"
+    shift
     gh api --paginate -X GET "repos/$R/actions/workflows/$FLOOR_WORKFLOW/runs" \
-        -f per_page=100 --jq '.workflow_runs[]' >"$T/runs" \
+        -f per_page=100 "$@" --jq '{runs: .workflow_runs}' >"$T/pages" \
         || fail "could not list the $FLOOR_WORKFLOW runs"
+    jq -s -e 'length > 0 and all(.[]; .runs | type == "array")' "$T/pages" >/dev/null 2>&1 \
+        || fail "could not list the $FLOOR_WORKFLOW runs: the answer isn't a list of runs"
+    jq -c '.runs[]' "$T/pages" >"$T/runs" \
+        || fail "could not read the $FLOOR_WORKFLOW runs listed"
     line=$(jq -r -s --arg title "$TITLE" --arg sha "$SHA" '
         [.[] | select(.head_sha == $sha
                       and (.event == "schedule"
@@ -208,17 +232,12 @@ find_run() {
     case "$RUN" in ''|*[!0-9]*) fail "a listed run has no id: $line" ;; esac
 }
 
-# gh_retry <out> <err> <gh args...>: gh into <out>, its stderr into <err>.
-# GitHub's jobs listings fail with a 5xx now and then, on every form of the
-# call, so a 5xx is tried again after 2, 5 and 10 seconds (GH_RETRY_DELAYS
-# overrides the waits). Any other failure, a 4xx included, returns at once.
-gh_retry() {
-    local out=$1 err=$2 d; shift 2
-    for d in ${GH_RETRY_DELAYS:-2 5 10} last; do
-        gh "$@" >"$out" 2>"$err" && return 0
-        if [ "$d" = last ] || ! grep -qE 'HTTP 5[0-9][0-9]' "$err"; then return 1; fi
-        sleep "$d"
-    done
+# look: find_run, and when it finds none the whole history once. Every "no run"
+# the check acts on before its dispatch comes from here, and other_run reads
+# the listing this leaves.
+look() {
+    find_run
+    [ -n "$RUN" ] || find_run all
 }
 
 # clock: the time now, in seconds since the epoch, into NOW_S.
@@ -294,7 +313,7 @@ wait_for() {
 
 # other_run: an unfinished dispatched run titled for another full sha, as this
 # check's dispatch for an earlier commit is, into RUN, RUN_STATUS and RUN_URL
-# from the listing find_run left in $T/runs; RUN stays empty when there is none.
+# from the whole history look left in $T/runs; RUN stays empty when there is none.
 other_run() {
     local line
     line=$(jq -r -s --arg title "$TITLE" --arg prefix "$TITLE_PREFIX" --arg waited "$WAITED" '
@@ -363,14 +382,11 @@ CONFIRM_OUT=""
 # green check run, 1 when one isn't; a read that fails stops the check.
 confirm() {
     local names rc
-    # filter=all, since GitHub answers the default latest-attempt view with
-    # HTTP 502 often, and through gh_retry. Every attempt lists the
-    # run's job names, so each name is kept once; the gate reads each one's
-    # newest result itself.
-    gh_retry "$T/names" "$T/err" api --paginate -X GET "repos/$R/actions/runs/$RUN/jobs" -f filter=all -f per_page=100 \
-            --jq '.jobs[].name' \
-        || { cat "$T/err" >&2; fail "could not list the jobs of floor run $RUN"; }
-    names=$(grep '^macOS floor' "$T/names" | awk '!seen[$0]++' || true)
+    # The verdict script lists the names, so a job name an attempt left behind
+    # counts here exactly when it counts in the verdict. The gate reads each
+    # one's newest result itself.
+    names=$(bash "$VERDICT" --jobs "$RUN" </dev/null) \
+        || fail "could not list the jobs of floor run $RUN"
     [ -n "$names" ] || fail "floor run $RUN has no floor jobs to confirm"
     [ -f "$GATE" ] || die "skills/release/scripts/required-checks.sh is not in this repository"
     CONFIRM_OUT=$(printf '%s\n' "$names" | bash "$GATE" "$R" "$SHA" 2>&1)
@@ -386,7 +402,7 @@ confirm() {
 OTHER_TITLE=""
 WAITED="" # the runs waited for, which a listing may still show unfinished
 
-find_run
+look
 
 if [ "$DRY_RUN" = 1 ]; then
     if [ -z "$RUN" ]; then
@@ -425,7 +441,7 @@ while [ -z "$RUN" ]; do
     echo "Floor run $RUN_URL (\"$OTHER_TITLE\") is still $RUN_STATUS; waiting for it to finish before dispatching on $SHA."
     wait_for 1 "" other
     WAITED="$WAITED $RUN"
-    find_run
+    look
 done
 
 if [ -z "$RUN" ]; then
@@ -447,6 +463,9 @@ if [ -z "$RUN" ]; then
         [ -n "$RUN" ] && break
         clock
         if [ $((NOW_S - dispatched_at)) -ge "$MAX_WAIT" ]; then
+            # The last word on it is the whole history, not the filter.
+            find_run all
+            [ -n "$RUN" ] && break
             echo "release-floor-check: no floor run titled \"$TITLE\" on $SHA is listed $(span $((NOW_S - dispatched_at))) after the dispatch, the cap set by RELEASE_FLOOR_MAX_WAIT_SECONDS ($MAX_WAIT seconds)." >&2
             echo "If origin/main moved during the dispatch, the run recorded on the new head and never counts for $SHA." >&2
             echo "To go on, look for the run on the $FLOOR_WORKFLOW page and run the check again: it waits for that run once it is listed, and dispatches again only when none is." >&2

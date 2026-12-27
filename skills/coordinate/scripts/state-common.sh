@@ -45,6 +45,13 @@ RE_SHA='^[0-9a-f]{40}$'
 KOTO=${KOTO_BIN:-koto}
 OVERRIDE=0
 ROADMAP=
+# What one process has already read: lib_run_found's yes, and the id
+# lib_caller's answer was read for. Emptied here, so nothing in the
+# environment can answer for a read.
+LIB_RUN_FOUND= LIB_CALLER_FOR=
+# LIB_DRIVER_COPY: a file lib_driver_check leaves the record/meta it read in,
+# for a caller that asks (state-entry.sh). Empty: none is left.
+LIB_DRIVER_COPY=
 # Only a write script (lib_write_guard) reads SKIP_CHECKS, and each of those
 # sets it from --skip-session-checks; every other script leaves it off.
 : "${SKIP_CHECKS:=0}"
@@ -191,11 +198,13 @@ LIB_COORD_ROW_JQ='.run = ([(.run // [])[] | select(.key != "coordinator" and .ke
 # LIB_CALLER_NAME is the name its job state file gives it under
 # DC_CLAUDE_HOME (default $HOME/.claude), its messaging address, read through
 # dispatch-common.sh's dc_claude_name in a subshell, empty when it can't be
-# read. coordinate-open.sh reads its caller the same way.
+# read. coordinate-open.sh reads its caller the same way. The name is looked up
+# once a process, since the lookup reads the jobs' state files one by one.
 lib_caller() {
     LIB_CALLER_ID=${CLAUDE_CODE_SESSION_ID:-}
     [[ $LIB_CALLER_ID =~ $RE_CLAUDE_ID ]] || LIB_CALLER_ID=
-    LIB_CALLER_NAME=
+    if [ -n "$LIB_CALLER_ID" ] && [ "$LIB_CALLER_FOR" = "$LIB_CALLER_ID" ]; then return 0; fi
+    LIB_CALLER_NAME= LIB_CALLER_FOR=$LIB_CALLER_ID
     [ -n "$LIB_CALLER_ID" ] || return 0
     # shellcheck source=dispatch-common.sh
     LIB_CALLER_NAME=$( . "$HERE/dispatch-common.sh" > /dev/null 2>&1 \
@@ -225,15 +234,16 @@ lib_carrier_row() {
 # check). It reads record/meta and the Run coordinator row of the session
 # --session names, from this koto store, and decides in this order:
 #   (a) no record/meta at all passes: a fresh seed;
-#   (b) a record/meta that can't be read, or a `driver` key holding anything
-#       but a Claude session id, refuses;
+#   (b) a record/meta that can't be read or isn't exactly one JSON document, or
+#       a `driver` key holding anything but a Claude session id, refuses;
 #   (c) no caller id (CLAUDE_CODE_SESSION_ID unset or not of an id's shape)
 #       passes;
 #   (d) a recorded driver must be the caller, or the write is refused;
-#   (e) with no driver, the coordinator row is read (a row that can't be read
-#       refuses as (b)), and the write is refused only when the row names
-#       someone and the caller's name reads and differs from it, the opener's
-#       own test of whose run it is.
+#   (e) with no driver, the coordinator row is read (a row that can't be read,
+#       or a record/run that isn't exactly one JSON document, refuses as (b)),
+#       and the write is refused only when the row names someone and the
+#       caller's name reads and differs from it, the opener's own test of whose
+#       run it is.
 # lib_write_guard runs it last; state-entry.sh runs it before it posts. A
 # refusal ends "nothing was written", or LIB_DRIVER_TAIL when the caller set
 # it: state-stored-set.sh does, for the entries it posts after its write.
@@ -243,10 +253,12 @@ lib_driver_check() {
     d=$(mktemp -d "${TMPDIR:-/tmp}/state-driver.XXXXXX") || _lib_driver_unread "$s" "no scratch directory"
     rs_key "$s" record/meta "$d/meta"
     case $? in
-        0) ;;
+        0) [ -z "$LIB_DRIVER_COPY" ] || cp "$d/meta" "$LIB_DRIVER_COPY" 2> /dev/null ;;
         1) rm -rf "$d"; return 0 ;;
         *) _lib_driver_unread "$s" "its record/meta couldn't be read: $(lib_scrub < "$d/meta.err" | tr -s '\n\t' '  ')" "$d" ;;
     esac
+    # An empty key would read as no driver below, and pass.
+    jq -es 'length == 1' "$d/meta" > /dev/null 2>&1 || _lib_driver_unread "$s" "its record/meta isn't exactly one JSON document" "$d"
     drv=$(jq -r --arg re "$RE_CLAUDE_ID" 'if type != "object" then error("not an object")
         elif has("driver") | not then ""
         elif (.driver | type) == "string" and (.driver | test($re)) then .driver
@@ -262,7 +274,8 @@ lib_driver_check() {
     fi
     rs_key "$s" record/run "$d/run"
     case $? in
-        0) row=$(jq -r 'if type != "array" then error("not an array")
+        0) jq -es 'length == 1' "$d/run" > /dev/null 2>&1 || _lib_driver_unread "$s" "its record/run isn't exactly one JSON document" "$d"
+           row=$(jq -r 'if type != "array" then error("not an array")
                 else ([.[] | select(.key == "coordinator") | .value][0] // "")
                     | if type == "string" then . else error("not a string") end end' "$d/run" 2> /dev/null) \
                || _lib_driver_unread "$s" "its coordinator row isn't readable" "$d" ;;
@@ -271,6 +284,8 @@ lib_driver_check() {
     esac
     rm -rf "$d"
     [ -n "$row" ] && [ -n "$LIB_CALLER_NAME" ] && [ "$row" != "$LIB_CALLER_NAME" ] || return 0
+    # The refusal quotes the row, and stays one line whatever that holds.
+    row=$(printf '%s' "$row" | tr '[:cntrl:]' ' ' | lib_scrub)
     echo "$PROG: refused: driver: $s has no driver and its coordinator row names $row, not this Claude session ($LIB_CALLER_NAME, $LIB_CALLER_ID); ${LIB_DRIVER_TAIL:-nothing was written}. When this session should drive the run, take it over: run coordinate-open.sh again with the same invocation, from a new args file" >&2
     exit 10
 }
@@ -301,6 +316,41 @@ lib_drop_disposed() {
 
 lib_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
+# lib_row_seat <row>: the seat a Run reports-to row names, into ROW_SEAT:
+# `coordinator <name>` for `<name> at <address>`, empty for a bare `<name>`
+# (a person, or the REPORTS_TO fallback lib_escalation_target takes). Returns
+# 1, ROW_SEAT empty, for a name the target can't hold. state-stored-set.sh
+# compares two rows' seats with it, so the target and the write guard read a
+# row the same way.
+lib_row_seat() {
+    local name
+    ROW_SEAT=
+    case "$1" in
+        *" at "*)
+            name=${1% at *}
+            [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9._-]*(\ [A-Za-z0-9._-]+)*$ ]] || return 1
+            ROW_SEAT="coordinator $name" ;;
+    esac
+    return 0
+}
+
+# LIB_ENTRY_SEAT_JQ defines entry_seat, the seat a Decisions entry went to:
+# its target or, where an earlier compact_settled blanked that, the seat that
+# decided it. Empty for an entry with neither, one the coordinator settled
+# itself among them.
+LIB_ENTRY_SEAT_JQ='def entry_seat: if (.target // "") != "" then .target
+    elif .state == "settled" and ((.decided_by // "") | . == "a person" or startswith("coordinator ")) then .decided_by
+    else "" end;'
+
+# lib_open_target [<session>]: the seat the run opened with, into OPEN_TARGET:
+# `coordinator <REPORTS_TO>`, or `a person` when the variable is empty. The
+# session is SESSION unless one is given.
+lib_open_target() {
+    local rt
+    rt=$(bash "$HERE/coord-log.sh" vars --session "${1:-$SESSION}" | jq -r '.REPORTS_TO // ""') || lib_die2 "cannot read the session's variables"
+    if [ -n "$rt" ]; then OPEN_TARGET="coordinator $rt"; else OPEN_TARGET="a person"; fi
+}
+
 # lib_escalation_target: the seat this run's escalations go to, into TARGET:
 # `coordinator <name>` or `a person` (state-schema.jq's decisions.target). The
 # record's Run reports-to row names it (shirabe#1742): `<name> at <address>`
@@ -311,14 +361,25 @@ lib_now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 # --reports-to carries, and to `a person` without one. A row's name and a
 # dispatch topic are different namespaces that both read `coordinator <x>`:
 # a run's target switching between them stops matching entries already
-# escalated under the other. A read that fails, or
-# a name the target can't hold, is an error (exit 2).
+# escalated under the other. A read that fails, an empty answer for the row's
+# key included, or a name the target can't hold, is an error (exit 2).
+#
+# The row is read live, so the seat it names must not move on the
+# coordinator's word alone (shirabe#2726): state-stored-set.sh refuses a
+# rewrite naming another seat without --intervention dispatcher|person, a
+# change from above that its entry records. OPEN_TARGET is the seat from the
+# REPORTS_TO variable alone, fixed when the run opened: an entry with no
+# target of its own, and no seat in its decided_by (entry_seat), falls back to
+# it, never to a row written since.
 lib_escalation_target() {
-    local d row name rt
+    local d row
     d=$(mktemp -d "${TMPDIR:-/tmp}/state-target.XXXXXX") || lib_die2 "no scratch directory"
     rs_key "$SESSION" record/run "$d/run"
     case $? in
-        0) row=$(jq -r 'if type != "array" then error("not an array")
+        0) # Read as no row, an empty answer would send the escalation to the
+           # seat the run opened with instead of the one the row names.
+           ! lib_answer_empty "$d/run" || { rm -rf "$d"; lib_die2 "cannot read the record's Run section: koto gave an empty answer"; }
+           row=$(jq -r 'if type != "array" then error("not an array")
                 else ([.[] | select(.key == "reports-to") | .value][0] // "")
                     | if type == "string" then . else error("not a string") end end' "$d/run" 2> /dev/null) \
                || { rm -rf "$d"; lib_die2 "cannot read the record's reports-to row"; } ;;
@@ -326,15 +387,9 @@ lib_escalation_target() {
         *) rm -rf "$d"; lib_die2 "cannot read the record's Run section" ;;
     esac
     rm -rf "$d"
-    case "$row" in
-        *" at "*)
-            name=${row% at *}
-            [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9._-]*(\ [A-Za-z0-9._-]+)*$ ]] \
-                || lib_die2 "the reports-to row's name ($name) isn't words of letters, digits, \`.\`, \`_\` and \`-\`"
-            TARGET="coordinator $name"; return 0 ;;
-    esac
-    rt=$(bash "$HERE/coord-log.sh" vars --session "$SESSION" | jq -r '.REPORTS_TO // ""') || lib_die2 "cannot read the session's variables"
-    if [ -n "$rt" ]; then TARGET="coordinator $rt"; else TARGET="a person"; fi
+    lib_row_seat "$row" || lib_die2 "the reports-to row's name (${row% at *}) isn't words of letters, digits, \`.\`, \`_\` and \`-\`, starting with a letter or digit; correct it with state-stored-set.sh --run reports-to \"<name> at <address>\" --by <who> --intervention dispatcher|person --reason \"<why>\""
+    lib_open_target
+    if [ -n "$ROW_SEAT" ]; then TARGET=$ROW_SEAT; else TARGET=$OPEN_TARGET; fi
 }
 
 # ---- reads run together ------------------------------------------------------
@@ -392,6 +447,22 @@ lib_run_stamp() {
     [[ $RUN =~ ^[0-9]{8}T[0-9]{6}Z$ ]] || lib_die2 "the session's name carries no run stamp: $SESSION"
 }
 
+# lib_content_incomplete <file>: whether <file>, what a failed `koto decisions
+# content read` printed, is koto's refusal of a question whose stored content
+# is incomplete. Read from its code and reason, never its message; any other
+# failure is koto not answering.
+lib_content_incomplete() {
+    [ "$(jq -r '.code == "invalid_decision" and .reason == "content_mismatch"' "$1")" = true ]
+}
+
+# lib_answer_empty <file>: whether <file>, what a koto read that exited 0
+# printed, is empty or white space alone. Where koto always answers in JSON, an
+# empty answer counts as a failed read: with nothing to list koto still prints
+# its JSON.
+lib_answer_empty() {
+    ! grep -q '[^[:space:]]' "$1"
+}
+
 # lib_log_readable: the session's log is there and in a schema coord-log.sh
 # knows. A check calls it before its first GitHub read, so a run whose log
 # can't be read reads nothing; every event it needs comes through coord-log.sh.
@@ -436,11 +507,12 @@ lib_unit() {
 # lib_run_found: 0 when the run has a found record, its find's sealed token
 # (coord-log.sh run-facts), or when the facts came from the test override
 # flags. Returns 1 when the run has no found record; exits 2 on a read failure.
+# A yes is kept for the process; a no is read again.
 lib_run_found() {
-    [ "$OVERRIDE" = 1 ] && return 0
+    if [ "$OVERRIDE" = 1 ] || [ "$LIB_RUN_FOUND" = 1 ]; then return 0; fi
     bash "$HERE/coord-log.sh" run-facts --session "$SESSION" > /dev/null 2>&1
     case $? in
-        0) return 0 ;;
+        0) LIB_RUN_FOUND=1; return 0 ;;
         1) return 1 ;;
         *) lib_die2 "cannot read the run's facts" ;;
     esac
@@ -901,15 +973,22 @@ lib_pr_link() {
 }
 
 # lib_pr_ref <ref>: split a pull request as a report names it, its URL
-# `https://github.com/o/r/pull/n` (one trailing `/` allowed) or `o/r#n`, into
-# LINK_REPO and LINK_NUM. Returns 1 on any other shape.
+# `https://github.com/o/r/pull/n` (one trailing `/` allowed), `o/r#n`, or a
+# Markdown link to that URL, into LINK_REPO and LINK_NUM. Returns 1 on any
+# other shape, and on a link whose whole text is `#n` or `o/r#n` with another
+# number than its URL: one of the two is a slip, and which can't be told.
 lib_pr_ref() {
+    local md='^\[([^][]*)\]\((https://[^()[:space:]]+)\)$' num='^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#([0-9]+)$'
+    local ref=$1 label=
     local url='^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)/?$'
     local short='^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([1-9][0-9]*)$'
     LINK_REPO= LINK_NUM=
-    [[ $1 =~ $url ]] || [[ $1 =~ $short ]] || return 1
+    if [[ $ref =~ $md ]]; then label=${BASH_REMATCH[1]} ref=${BASH_REMATCH[2]}; fi
+    [[ $ref =~ $url ]] || [[ $ref =~ $short ]] || return 1
     LINK_REPO=${BASH_REMATCH[1]}
     LINK_NUM=${BASH_REMATCH[2]}
+    [[ $label =~ $num ]] || return 0
+    [ "${BASH_REMATCH[2]}" = "$LINK_NUM" ] || { LINK_REPO= LINK_NUM=; return 1; }
 }
 
 # lib_report_pr: set REPORT_PR to the pull request the run's latest report
@@ -929,6 +1008,7 @@ lib_report_pr() {
         req=${leg%%:*}
         leg=${leg#*:}
         out=$("$KOTO" request get "$req" < /dev/null 2> /dev/null) || lib_die2 "cannot read request $req"
+        case "$out" in *[![:space:]]*) ;; *) lib_die2 "cannot read request $req: koto gave an empty answer" ;; esac
         REPORT_PR=$(printf '%s' "$out" | jq -r --arg l "$leg" '
             (.request // .) | .legs[$l] // empty
             | select(.disposition == "resolved" and .result_source == "promoted")

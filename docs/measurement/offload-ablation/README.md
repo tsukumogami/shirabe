@@ -249,10 +249,12 @@ the list in CI from a repository secret; the workflow runs without one today.
 
 The check isn't only the harness's. The `static-checks` job of
 `.github/workflows/ci-static.yml` runs it on every pull request, as the
-`shipped-paths` entries of `scripts/ci/static-checks.list`, over the lines added under the paths the plugin
+`shipped-paths` entry of `scripts/ci/static-checks.list`, over the lines added under the paths the plugin
 ships (`docs/`, `skills/`, `references/`, `.claude/`, `.claude-plugin/` and
-the top-level Markdown files) and over the body, so a docs-only change is
-checked as well as one that touches the harness.
+the top-level Markdown files), so a docs-only change is checked as well as
+one that touches the harness. The `public-text` job of
+`.github/workflows/validate-pr-body.yml` runs it over the body, and over the
+same lines, on every push and on every edit to the pull request's text.
 
 ## Regenerating the figures
 

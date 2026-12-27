@@ -15,7 +15,7 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
 use std::path::PathBuf;
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::question_guard::QUESTION_TOOL;
 
@@ -219,15 +219,142 @@ fn each_question(path: &std::path::Path, mut f: impl FnMut(&str, usize, &Value))
     Some(())
 }
 
+/// Whether question-tool call `call` puts another question with the text of
+/// the one at `position` (1-based). The harness records replies by the text,
+/// so the two share one and it can't be told whose it is. `None` when the
+/// record can't be read or holds no such question.
+pub fn shares_text(path: &std::path::Path, call: &str, position: usize) -> Option<bool> {
+    let mut texts: Vec<(usize, Option<String>)> = Vec::new();
+    each_question(path, |id, pos, q| {
+        if id == call {
+            let text = q.get("question").and_then(Value::as_str);
+            texts.push((pos, text.map(str::to_string)));
+        }
+    })?;
+    let (_, asked) = texts.iter().find(|(pos, _)| *pos == position)?;
+    Some(texts.iter().any(|(pos, t)| *pos != position && t == asked))
+}
+
+/// The header question-tool call `call` showed at `position` (1-based), which
+/// names the question the prompt was for. `None` when the record can't be read
+/// or holds no such question, or the question has no header.
+pub fn header_at(path: &std::path::Path, call: &str, position: usize) -> Option<String> {
+    let mut found = None;
+    each_question(path, |id, pos, q| {
+        if id == call && pos == position {
+            found = q.get("header").and_then(Value::as_str).map(str::to_string);
+        }
+    })?;
+    found
+}
+
+/// Whether question-tool call `call` put a question at `position` (1-based)
+/// with `question` as its text and exactly `labels` as its option labels, in
+/// order: koto's `question-text` and `options` checks, which koto makes only
+/// after others. `None` when the record can't be read or holds no such
+/// question.
+pub fn put_as(
+    path: &std::path::Path,
+    call: &str,
+    position: usize,
+    question: &str,
+    labels: &[&str],
+) -> Option<bool> {
+    let mut same = None;
+    each_question(path, |id, pos, q| {
+        if id != call || pos != position {
+            return;
+        }
+        let got: Option<Vec<&str>> = q.get("options").and_then(Value::as_array).and_then(|o| {
+            o.iter()
+                .map(|o| o.get("label").and_then(Value::as_str))
+                .collect()
+        });
+        let own = q.get("question").and_then(Value::as_str) == Some(question)
+            && got.as_deref() == Some(labels);
+        same = Some(own && same != Some(false));
+    })?;
+    same
+}
+
+/// Whether the result of question-tool call `call` shows the question at
+/// `position` (1-based) as the call put it. The harness writes the same
+/// questions on both, so a difference means the person may have seen another
+/// question than the call holds, as after a hook that rewrote it. `None` when
+/// the record can't be read, or the call or a result of it isn't there with a
+/// question at that place.
+pub fn result_agrees(path: &std::path::Path, call: &str, position: usize) -> Option<bool> {
+    let mut asked = Vec::new();
+    each_question(path, |id, pos, q| {
+        if id == call && pos == position {
+            asked.push(as_shown(q));
+        }
+    })?;
+    let at = position.checked_sub(1)?;
+    let mut answered = Vec::new();
+    each_result(path, call, |result| {
+        answered.push(result.pointer(&format!("/questions/{at}")).map(as_shown));
+    })?;
+    let answered: Vec<Value> = answered.into_iter().collect::<Option<_>>()?;
+    let first = asked.first()?;
+    (!answered.is_empty()).then(|| asked.iter().chain(&answered).all(|q| q == first))
+}
+
+/// What a question put to a person, in the fields a call and its result both
+/// hold: the text, the header, the option labels in order, and whether more
+/// than one can be picked, which is `false` when left out. Anything else, such
+/// as an option's preview or the result's `annotations`, can stand on one side
+/// alone.
+fn as_shown(q: &Value) -> Value {
+    let labels: Option<Vec<&Value>> = q["options"]
+        .as_array()
+        .map(|o| o.iter().map(|o| &o["label"]).collect());
+    let multi = match &q["multiSelect"] {
+        Value::Null => json!(false),
+        given => given.clone(),
+    };
+    json!([q["question"], q["header"], labels, multi])
+}
+
 /// The person's reply to the question at `position` (1-based) of
 /// question-tool call `call`: the answer the harness recorded for that
 /// question's text in the call's result. `None` when the record holds no
-/// result for the call. Read only to refuse a reply that carries a secret's
-/// shape; never printed.
+/// result for the call, or none for this question, or one another question with
+/// the same text shares ([`shares_text`]). Read to refuse a reply that carries
+/// a secret's shape, to tell whether it is the answer already in effect, and to
+/// print a pick that isn't recorded. It takes the question's text from the
+/// result alone: [`result_agrees`] says whether that is the call's.
 pub fn reply_text(path: &std::path::Path, call: &str, position: usize) -> Option<String> {
+    let mut reply = None;
+    each_result(path, call, |result| {
+        let asked: Vec<&Value> = result
+            .get("questions")
+            .and_then(Value::as_array)
+            .map(|qs| qs.iter().map(|q| &q["question"]).collect())
+            .unwrap_or_default();
+        let question = position
+            .checked_sub(1)
+            .and_then(|i| asked.get(i))
+            .filter(|q| asked.iter().filter(|o| o == q).count() == 1)
+            .and_then(|q| q.as_str());
+        if let Some(a) = question.and_then(|q| {
+            result
+                .get("answers")
+                .and_then(|a| a.get(q))
+                .and_then(Value::as_str)
+        }) {
+            reply = Some(a.to_string());
+        }
+    })?;
+    reply
+}
+
+/// Call `f` with the `toolUseResult` of each result of question-tool call
+/// `call` in the record, in record order. `None` when the record can't be read
+/// or holds a line past koto's bound.
+fn each_result(path: &std::path::Path, call: &str, mut f: impl FnMut(&Value)) -> Option<()> {
     let file = File::open(path).ok()?;
     let mut reader = BufReader::new(file);
-    let mut reply = None;
     let mut line = Vec::new();
     loop {
         line.clear();
@@ -259,79 +386,11 @@ pub fn reply_text(path: &std::path::Path, call: &str, position: usize) -> Option
         if !answers_call {
             continue;
         }
-        let Some(result) = entry.get("toolUseResult") else {
-            continue;
-        };
-        let question = result
-            .get("questions")
-            .and_then(Value::as_array)
-            .and_then(|qs| qs.get(position.checked_sub(1)?))
-            .and_then(|q| q.get("question"))
-            .and_then(Value::as_str);
-        if let Some(a) = question.and_then(|q| {
-            result
-                .get("answers")
-                .and_then(|a| a.get(q))
-                .and_then(Value::as_str)
-        }) {
-            reply = Some(a.to_string());
+        if let Some(result) = entry.get("toolUseResult") {
+            f(result);
         }
     }
-    reply
-}
-
-/// The turn question-tool call `call` sits in: the `turnPromptId` (or,
-/// without one, `promptId`) of the user entry that holds the call's result,
-/// outside a subagent's sidechain. The harness writes no turn id on the
-/// assistant entry that makes the call, so the result's entry is where the
-/// record places it. `None` when the record holds no such entry, a line is
-/// longer than koto reads, or the record can't be read.
-pub fn call_prompt_id(path: &std::path::Path, call: &str) -> Option<String> {
-    let file = File::open(path).ok()?;
-    let mut reader = BufReader::new(file);
-    let mut found = None;
-    let mut line = Vec::new();
-    loop {
-        line.clear();
-        let n = (&mut reader)
-            .take(MAX_LINE + 1)
-            .read_until(b'\n', &mut line)
-            .ok()?;
-        if n == 0 {
-            break;
-        }
-        if n as u64 > MAX_LINE {
-            return None;
-        }
-        let Ok(entry) = serde_json::from_slice::<Value>(&line) else {
-            continue;
-        };
-        if entry.get("type").and_then(Value::as_str) != Some("user")
-            || entry.get("isSidechain") == Some(&Value::Bool(true))
-        {
-            continue;
-        }
-        let answers_call = entry
-            .pointer("/message/content")
-            .and_then(Value::as_array)
-            .is_some_and(|parts| {
-                parts.iter().any(|p| {
-                    p.get("type").and_then(Value::as_str) == Some("tool_result")
-                        && p.get("tool_use_id").and_then(Value::as_str) == Some(call)
-                })
-            });
-        if !answers_call {
-            continue;
-        }
-        let pid = entry
-            .get("turnPromptId")
-            .and_then(Value::as_str)
-            .or_else(|| entry.get("promptId").and_then(Value::as_str));
-        if let Some(p) = pid.filter(|p| !p.is_empty()) {
-            found = Some(p.to_string());
-        }
-    }
-    found
+    Some(())
 }
 
 #[cfg(test)]
@@ -396,6 +455,27 @@ mod tests {
         assert_eq!(reply_text(&path, "call1", 3), None);
         assert_eq!(reply_text(&path, "call2", 1), None);
         assert_eq!(reply_text(&path, "call1", 0), None);
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn a_text_is_shared_only_with_another_question_of_the_same_call() {
+        let path = scratch(&[
+            r##"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"c1","name":"AskUserQuestion","input":{"questions":[{"question":"Q"},{"question":"R"},{"question":"Q"}]}}]}}"##,
+            r##"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"c2","name":"AskUserQuestion","input":{"questions":[{"question":"Q"}]}}]}}"##,
+            r##"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"c2","name":"AskUserQuestion","input":{"questions":[{"question":"Q"}]}}]}}"##,
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"c1"}]},"toolUseResult":{"questions":[{"question":"Q"},{"question":"R"},{"question":"Q"}],"answers":{"Q":"SQLite","R":"Postgres"}}}"#,
+        ]);
+        assert_eq!(reply_text(&path, "c1", 1), None);
+        assert_eq!(reply_text(&path, "c1", 2).as_deref(), Some("Postgres"));
+        assert_eq!(reply_text(&path, "c1", 3), None);
+        assert_eq!(shares_text(&path, "c1", 1), Some(true));
+        assert_eq!(shares_text(&path, "c1", 2), Some(false));
+        assert_eq!(shares_text(&path, "c1", 3), Some(true));
+        // c2 is written twice, as the same question.
+        assert_eq!(shares_text(&path, "c2", 1), Some(false));
+        assert_eq!(shares_text(&path, "c1", 4), None);
+        assert_eq!(shares_text(&path, "c3", 1), None);
         std::fs::remove_file(&path).unwrap();
     }
 }

@@ -59,12 +59,18 @@
 #   park.sh check <run> --plan <PLAN>
 #       decide_first's waiting_steps gate. Exits 1 with a finding when the open
 #       question raised for this arrival names in `waiting` a step the PLAN
-#       does not hold; 0 otherwise, including when no question is raised yet
+#       does not hold, or when koto refuses that question's content as
+#       incomplete; 0 otherwise, including when no question is raised yet
 #       (attempt_recorded says what is missing then); 2 when unreadable.
 #
 # A question's `waiting` list is read from the content `shirabe question
 # raise` stored with it (`koto decisions content read`); this script trusts
-# that content as koto returns it and does not re-check its packet hash.
+# that content as koto returns it and does not re-check its packet hash. A
+# question whose content koto refuses as incomplete has no list to read:
+# `check` gives a finding asking for it to be withdrawn and raised again, and
+# `mark --own` parks every step, as for a question that names none. An empty
+# answer from koto for a question's content counts as a failed read: both
+# exit 2.
 #
 # Exit codes: 0 done, 1 refused (a finding or a message says why), 2 koto,
 # jq or the PLAN could not be read, 64 usage.
@@ -100,10 +106,11 @@ RUN="${2:-}"
 [ -n "$CMD" ] && [ -n "$RUN" ] || usage
 shift 2
 
-# waiting_of <identity>: the question's `waiting` list, one step a line.
+# waiting_of <identity>: the question's `waiting` list, one step a line. 3
+# when its stored content is incomplete, 2 when koto could not answer.
 waiting_of() {
     local c
-    c=$(koto decisions content read -- "$1") || return 2
+    c=$(pk_content "$1") || return $?
     printf '%s\n' "$c" | jq -r '.waiting[]?'
 }
 
@@ -114,7 +121,7 @@ own_question() {
     local arrival all qs q h
     arrival=$(pk_ctx "$RUN" decide_arrival) || return 2
     [ -n "$arrival" ] || return 0
-    all=$(koto decisions attempts --in="$RUN") || return 2
+    all=$(pk_json decisions attempts --in="$RUN") || return 2
     qs=$(printf '%s\n' "$all" | jq -r --arg s "$RUN" --arg a "$arrival" \
         '.attempts[]? | select(.session == $s and .status == "in-effect" and .state == $a and .result == "undecided") | .questions[]?') || return 2
     for q in $qs; do
@@ -144,7 +151,12 @@ mark)
             echo none
             exit 0
         fi
-        steps=$(waiting_of "$q") || unreadable "could not read the content of $q"
+        steps=$(waiting_of "$q"); rc=$?
+        case "$rc" in
+            0) ;;
+            3) steps=; echo "park.sh: the stored content of $q is incomplete, so the steps it names can't be read: parking every step" >&2 ;;
+            *) unreadable "could not read the content of $q" ;;
+        esac
         [ -n "$steps" ] || steps=$(printf '%s\n' "$TASKS" | jq -r '.name')
         for s in $steps; do
             printf '%s\n' "$TASKS" | jq -e --arg s "$s" 'select(.name == $s)' > /dev/null \
@@ -159,12 +171,12 @@ mark)
     --child)
         child="${2:-}"
         [ -n "$child" ] || usage
-        list=$(koto workflows --children "$RUN") || unreadable "koto workflows --children $RUN failed"
+        list=$(pk_json workflows --children "$RUN") || unreadable "koto workflows --children $RUN failed"
         listed=$(printf '%s\n' "$list" | jq -r --arg c "$child" 'any(.[]; .name == $c)') \
             || unreadable "could not read the children of $RUN"
         [ "$listed" = true ] || refuse "$child is not a child of $RUN that koto lists"
         step=$(pk_label "$RUN" "$list" "$child") || unreadable "could not read the children of $RUN"
-        st=$(koto status "$child") || unreadable "koto status $child failed"
+        st=$(pk_json status "$child") || unreadable "koto status $child failed"
         state=$(printf '%s\n' "$st" | jq -r '.current_state') || unreadable "could not read the status of $child"
         [ "$state" = done_waiting ] || refuse "$child stands at $state, not done_waiting: only a child waiting on a question is parked"
         q=$(pk_child_question "$child") || unreadable "could not read the result of $child"
@@ -215,7 +227,7 @@ clear)
     holders="$RUN"
     if [ "$cited" -ne 0 ]; then
         # A step the run's own question parked may have no child yet.
-        list=$(koto workflows --children "$RUN") || unreadable "koto workflows --children $RUN failed"
+        list=$(pk_json workflows --children "$RUN") || unreadable "koto workflows --children $RUN failed"
         child=$(pk_child_of "$RUN" "$list" "$step") || unreadable "could not read the children of $RUN"
         if [ -n "$child" ]; then
             holders="$RUN or $child"
@@ -291,7 +303,12 @@ check)
     plan_arg "$@"
     q=$(own_question) || unreadable "could not read the run's question for this arrival"
     [ -n "$q" ] || exit 0
-    steps=$(waiting_of "$q") || unreadable "could not read the content of $q"
+    steps=$(waiting_of "$q"); rc=$?
+    case "$rc" in
+        0) ;;
+        3) finding "the question $q is incomplete: its stored content does not hash to its packet. Withdraw it and raise it again" ;;
+        *) unreadable "could not read the content of $q" ;;
+    esac
     for s in $steps; do
         printf '%s\n' "$TASKS" | jq -e --arg s "$s" 'select(.name == $s)' > /dev/null \
             || finding "the question $q names $s in waiting, which is not a step of the PLAN ($(printf '%s\n' "$TASKS" | jq -r '.name' | tr '\n' ' ')): withdraw it and raise it again naming the steps it holds"

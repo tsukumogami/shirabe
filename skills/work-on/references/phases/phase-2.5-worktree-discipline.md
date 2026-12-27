@@ -96,8 +96,8 @@ token-stripping prefix such as `env -u GH_TOKEN`.
 `informational` routes forward to `spawn_and_await`. `intent-changing` routes
 to `escalate_upstream_drift` → `done_blocked` carrying the rationale as the
 actionable failure reason -- **inside the same `koto next` call**, because
-`escalate_upstream_drift` declares required evidence but exits to
-`done_blocked` unconditionally, so koto chains straight through it. That is
+`escalate_upstream_drift` declares required evidence but its edge to
+`done_blocked` asks for none, so koto chains straight through it. That is
 why the tick above carries `--no-cleanup`: without it, the `intent-changing`
 tick disposes of the orchestrator's session and destroys the record of why the
 chain was stopped.

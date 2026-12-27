@@ -13,7 +13,9 @@
 #
 # It reads these context keys of the session:
 #   result_route    `done` or `already_complete`, written by the edge that
-#                   sent the run to result_report
+#                   sent the run to its end: into closing_check, in front of
+#                   result_report, or straight into result_report on a run
+#                   opened before closing_check existed
 #   result_outcome  `pr_ready` (route done) or `already_complete` (route
 #                   already_complete)
 #   result_step     1 to 120 characters
@@ -115,7 +117,7 @@ case "$ROUTE" in
             finding outcome-route "outcome is [$OUTCOME]; a run that found the issue already complete reports already_complete"
         ;;
     *)
-        finding route-unknown "result_route is [$ROUTE]; only the edges into result_report write it"
+        finding route-unknown "result_route is [$ROUTE]; only the edges that send a run to its end write it, \`done\` or \`already_complete\`"
         ;;
 esac
 

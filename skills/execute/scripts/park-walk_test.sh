@@ -69,6 +69,7 @@
 
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+. "$(dirname "$0")/../../../scripts/lib/unit-ended-fixture.sh" || exit 1
 unset KOTO_RUN_MODE CLAUDE_CODE_SESSION_ATTENDED CLAUDE_CONFIG_DIR CLAUDE_CODE_SESSION_ID
 unset KOTO_DECIDER KOTO_DECIDER_API_KEY KOTO_DECIDER_ENDPOINT
 
@@ -195,6 +196,8 @@ EOF
         printf '\n## %s\n\nThe %s state.\n' "$s" "$s"
     done
 } > "$T/execute.md"
+# The cut-out states name unit_ended: its shipped declarations.
+unit_ended_fixture "$EXEC_MD" "$T/execute.md" || { fail "the walk's execute.md"; finish; }
 
 # The child: work-on.md's decide_first, waiting_record and resume_waiting as
 # committed, with the edges to states this child lacks taken out and the
@@ -209,7 +212,7 @@ for s in decide_first waiting_record resume_waiting; do
 done
 # Keep, of each transition list, the edges whose target the child holds.
 awk '
-    /^      - target: / { keep = ($3 == "implementation" || $3 == "waiting_record" || $3 == "done_waiting" || $3 == "decide_first") }
+    /^      - target: / { keep = ($3 == "implementation" || $3 == "waiting_record" || $3 == "done_waiting" || $3 == "decide_first" || $3 == "unit_ended") }
     /^  [a-z_]+:$/ { keep = 1 }
     /^    [a-z_]+:/ { keep = 1 }
     keep
@@ -268,6 +271,8 @@ EOF
         printf '\n## %s\n\nThe %s state.\n' "$s" "$s"
     done
 } | sed "s|{{PLUGIN_ROOT}}|$P|g" > "$T/child.md"
+# The cut-out states name unit_ended: its shipped declarations.
+unit_ended_fixture "$WORKON_MD" "$T/child.md" || { fail "the walk's child.md"; finish; }
 for t in execute.md child.md; do
     koto template compile "$T/$t" > /dev/null 2> "$T/compile.err" \
         || { fail "the walk's $t does not compile: $(cat "$T/compile.err")"; finish; }
@@ -380,8 +385,8 @@ koto init stranger --template "$T/desk.md" > "$T/init.out" 2> "$T/init.err" || {
 # wd_template <execute.md> <out>: its states from worktree_discipline_check up
 # to pr_finalization, as committed, children on child.md, the states it
 # leaves to as terminal stand-ins. A first state, facts, gates on the two keys
-# worktree_discipline_check's decider reads, as drift_facts does in the
-# template, which koto requires of a decider's inputs.
+# worktree_discipline_check is answered from, as drift_facts does in the
+# template.
 wd_template() {
     cut_states "$1" worktree_discipline_check pr_finalization \
         | sed 's|default_template: ../../work-on/koto-templates/work-on.md|default_template: child.md|' > "$2.states"
@@ -423,6 +428,8 @@ if [ -n "$PRE_WHY" ]; then
 else
     wd_template "$T/execute-pre.md" "$T/wd-pre.md"
     wd_template "$EXEC_MD" "$T/wd-head.md"
+    # The cut-out states name unit_ended: its shipped declarations.
+    unit_ended_fixture "$EXEC_MD" "$T/wd-head.md" || fail "wd-head.md"
     for t in wd-pre.md wd-head.md; do
         koto template compile "$T/$t" > /dev/null 2> "$T/compile.err" || fail "$t does not compile: $(cat "$T/compile.err")"
     done

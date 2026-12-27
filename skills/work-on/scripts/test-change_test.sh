@@ -286,6 +286,33 @@ has "a deletion: held as due" "held: tests/other_test.sh due: no panel has judge
 has "the hold prints finding test-change/held" '"rule_id":"test-change/held"' "$OUT"
 eq "a hold leaves counted_head where the last pass put it" "$CLS_COUNTED" "$(cat "$STORE/$S/counted_head" 2>/dev/null)"
 
+# A test the run itself added, changed after a panel recorded: `added` against
+# the base whatever happens to it, so it is compared with what was judged.
+S=own
+start "$S"
+printf '#!/bin/sh\n[ 1 -eq 1 ]\n[ 2 -eq 2 ]\n' > tests/own_test.sh
+printf '#!/bin/sh\n[ 3 -eq 3 ]\n' > tests/gone_test.sh
+git add tests/own_test.sh tests/gone_test.sh && git commit -q -m "test: add two"
+jq -n --arg h "$(git rev-parse HEAD)" '{seats: {"scrutiny/completeness": {judged_at: $h}}}' > "$STORE/$S/verdict_ledger.json"
+run classify "$S"
+has "an own test as it was judged is added" "added	tests/own_test.sh	" "$OUT"
+printf '[ 4 -eq 4 ]\n' >> tests/own_test.sh
+git commit -q -am "test: only gains a line"
+run classify "$S"
+has "an own test that only gained a line since is added" "added	tests/own_test.sh	" "$OUT"
+printf '#!/bin/sh\n[ 1 -eq 1 ]\n' > tests/own_test.sh
+git rm -q tests/gone_test.sh
+git commit -q -am "test: lose lines"
+run classify "$S"
+has "an own test that lost a line since is edited" "edited	tests/own_test.sh	$(git rev-parse HEAD:tests/own_test.sh)" "$OUT"
+has "an own test deleted since is edited" "edited	tests/gone_test.sh	deleted" "$OUT"
+run status "$S"
+eq "an own test that lost a line: status exits 1" 1 "$RC"
+has "an own test that lost a line: held as due" "held: tests/own_test.sh due for scrutiny" "$OUT"
+jq -n --arg h "$(git rev-parse HEAD)" '{seats: {"scrutiny/completeness": {judged_at: $h}}}' > "$STORE/$S/verdict_ledger.json"
+run classify "$S"
+has "judged as it is now, it is added again" "added	tests/own_test.sh	" "$OUT"
+
 S=ren
 start "$S"
 git mv tests/greet_test.sh tests/hello_test.sh
@@ -1041,7 +1068,7 @@ judge "$S" "$R" "tests/new name_test.sh"
 judge "$S" "$R" "tests/gone name_test.sh" deleted
 run status "$S"
 eq "unusual names: with one left unjudged status holds" 1 "$RC"
-eq "unusual names: one is held" 1 "$(printf '%s\n' "$OUT" | grep -c '^held: ')"
+eq "unusual names: one is held" 1 "$(printf '%s\n' "$OUT" | grep '^held: ' | grep -vc "^held: can't be judged in place: ")"
 has "unusual names: it is the unjudged one" "held: tests/bin name_test.sh due for scrutiny" "$OUT"
 judge "$S" "$R" "tests/bin name_test.sh"
 run status "$S"
@@ -1139,8 +1166,10 @@ eq "every test due: 228 edited tests start as many programs as 20" "$DUE_20" "$D
 echo "--- a git call that fails never counts, drops or relabels a test"
 # A git stand-in that fails its GIT_FAIL_AT-th call, for each call in turn.
 # Whichever call it is, the answer is the full one, one that holds at least as
-# much, or no answer (exit 2 or 66). The stand-in counts the log's lines with
-# the shell's own read, so it starts nothing but the real git.
+# much, or no answer (exit 2 or 66). The line saying why one judgment in place
+# isn't open names the first reason met, so a failure may change its words.
+# The stand-in counts the log's lines with the shell's own read, so it starts
+# nothing but the real git.
 FAIL_BIN="$W/failbin"
 mkdir -p "$FAIL_BIN"
 export GIT_CALLS="$W/gitcalls"
@@ -1180,7 +1209,7 @@ every_git_call() {
         while IFS= read -r line; do
             grep -qxF -- "$line" <<< "$OUT" \
                 || wrong="$wrong; call $k ($(sed -n "${k}p" "$GIT_CALLS")) lost [$line]"
-        done <<< "$(printf '%s\n' "$good" | grep -v '^::koto-finding::')"
+        done <<< "$(printf '%s\n' "$good" | grep -v -e '^::koto-finding::' -e "^held: can't be judged in place: ")"
     done
     [ "$total" -gt 0 ] && [ "$undecided" -gt 0 ] || wrong="$wrong; $total calls, $undecided undecided"
     [ -z "$wrong" ] && ok "$name: none of its $total git calls, failing, changes the answer" \

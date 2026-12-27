@@ -3,8 +3,8 @@ schema: prd/v1
 status: Done
 problem: |
   One push to shirabe or koto creates more CI jobs than the organization's 20
-  concurrent hosted-runner slots (5 macOS) can start, and superseded runs keep
-  their slots. Contributors wait many times longer for a verdict than the checks
+  concurrent hosted-runner slots (5 macOS at the time) can start, and
+  superseded runs keep their slots. Contributors wait many times longer for a verdict than the checks
   take to run, and activity in one repository stalls the other.
 goals: |
   One pull-request push fits inside the account's slots: at most 16 Linux jobs in
@@ -74,9 +74,13 @@ each of those.
 
 A contributor who pushes to a pull request in shirabe or koto waits far longer
 for CI than the checks take to run. The time goes to queueing. The
-organization's repositories run on GitHub-hosted runners under the free plan,
-which allows 20 concurrent jobs across the account, 5 of them macOS. One push
+organization's repositories ran on GitHub-hosted runners under the free plan,
+which allowed 20 concurrent jobs across the account, 5 of them macOS. One push
 creates more jobs than that.
+
+The macOS limit has risen since. On 2026-12-24, 47 to 49 macOS jobs ran at
+once, which suggests a limit of about 50. Where this document counts against
+5 macOS slots, it means the earlier limit.
 
 Measurements from the Actions API on 2026-11-30:
 
@@ -484,9 +488,9 @@ Required checks and contracts (R12, R13, R14, R15, R16, R22, R23, R24):
   many suites turn out to need exclusive use of the runner, a group has to
   split, and R1's ceilings leave room for only a few such splits.
 - A ready pull request can start 16 Linux jobs, and in the first stage as
-  many macOS jobs as it starts today plus one, against 5 concurrent macOS
-  slots. The macOS queue this PRD set out to shorten is therefore not
-  shortened in the first stage; it gets one job longer. The design plans for
+  many macOS jobs as it starts today plus one, against the 5
+  concurrent macOS slots of the time. The macOS queue this PRD set out to
+  shorten is therefore not shortened in the first stage; it gets one job longer. The design plans for
   14 Linux jobs now, and for 4 macOS jobs only in the held second stage, at
   which point 16 and 4 would be the whole cap and a second push anywhere in
   the organization would wait for the first jobs to finish.
@@ -511,7 +515,8 @@ Required checks and contracts (R12, R13, R14, R15, R16, R22, R23, R24):
 - Job renames in koto change its dependency-cache keys, so the implementing
   pull request and pull requests opened before the first default-branch run
   after merge start with cold caches.
-- The 20-job and 5-macOS limits are listed by plan in GitHub's documentation.
+- The 20-job limit and the 5-macOS limit of the time are listed by plan in
+  GitHub's documentation.
   That they are shared across the organization's repositories is inferred
   from the measurements, not quoted.
 
@@ -540,7 +545,7 @@ spare for a suite that has to run alone or a group that has to split. A
 
 **macOS legs stay on ready pull requests; fewer jobs is a second stage.**
 None of 51 sampled macOS jobs failed in shirabe, and 27 macOS legs against a
-cap of 5 is the tightest queue in the system. Moving them to push-to-main
+cap of 5 was the tightest queue in the system. Moving them to push-to-main
 plus the existing daily floor run would remove that queue, at the cost of
 seeing a BSD-userland or bash 3.2 regression after merge instead of before.
 One shirabe workflow already works that way. This PRD does not adopt it: R4
@@ -591,8 +596,8 @@ suites reach the same resolution only through the shared koto test guard they
 source. offload-baseline's suite falls back from `sha256sum` to `shasum -a 256`,
 and only macOS takes that branch. The repository's owner accepted catching a
 break in these places on the scheduled and release floors rather than before
-merge, to shorten the macOS queue now: 27 legs against 5 macOS slots is the
-tightest queue in the system.
+merge, to shorten the macOS queue now: 27 legs against the 5 macOS slots of
+the time was the tightest queue in the system.
 
 **Run every suite, fail at the end.** Separate jobs don't stop each other
 today, so one push shows every failing suite. Stopping a merged job at its

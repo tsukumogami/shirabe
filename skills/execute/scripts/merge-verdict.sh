@@ -56,11 +56,12 @@
 #
 #   ^merged$
 #   ^pending:(checks|merge-state)$
+#   ^unjudged:head-moved$
 #   ^mergeable:(squash|merge|rebase):[0-9a-f]{40}$
 #   ^awaiting:(merge-not-requested|head-moved|no-checks|base-unprotected|review|workflow-change|merge-method-unresolved)$
 #   ^awaiting:merge-state:[A-Z_]+(:review=(REVIEW_REQUIRED|CHANGES_REQUESTED))?$
 #   ^error:execute:(pr-closed|ready|ci|ci-timeout|status-read)$
-#   ^not-merged:(merge-call-failed|merge-not-observed)$
+#   ^not-merged:(merge-call-failed|merge-not-observed|confirm-unreadable)$
 #
 # This script prints every one of those except `not-merged:merge-call-failed`,
 # which belongs to merge-exec.sh and is listed so callers have one grammar.
@@ -69,11 +70,17 @@
 #   1  state MERGED                                  merged
 #   2  state CLOSED                                  error:execute:pr-closed
 #   3  isDraft                                       error:execute:ready
+#   3a --judged-head given, and `none` or not        unjudged:head-moved
+#      headRefOid
 #   4  mergeStateStatus DIRTY                        awaiting:merge-state:DIRTY
 #   5  a check in the fail, cancel or unreadable     error:execute:ci
-#      bucket (a cancelled run a newer run of the
-#      same workflow and check replaced is dropped
-#      first: work-on's checks-superseded.jq)
+#      bucket (a cancelled check is dropped once a
+#      newer check of its name replaced it, or
+#      the newest later run of its workflow, for
+#      the same event, that wasn't skipped,
+#      passed its job; it reads pending while
+#      that run is still going:
+#      work-on's checks-superseded.sh)
 #   6  a check pending (any bucket but pass,         pending:checks, or
 #      skipping, fail, cancel, unreadable), a check  error:execute:ci-timeout
 #      the base's rules require not yet reported     once a pending check
@@ -102,7 +109,10 @@
 #   15 no allowed merge method readable              awaiting:merge-method-unresolved
 #   16 otherwise                                     mergeable:<method>:<headRefOid>
 #   17 --confirm, a read reports MERGED              merged
-#   19 --confirm, no MERGED within the window        not-merged:merge-not-observed
+#   19 --confirm, no MERGED within the window, and   not-merged:merge-not-observed
+#      at least one read said OPEN or CLOSED
+#   20 --confirm, no read in the window said         not-merged:confirm-unreadable
+#      MERGED, OPEN or CLOSED
 #
 # A read that fails on every attempt, or returns a value outside its expected
 # shape, is error:execute:status-read, except the two protection reads of rows
@@ -139,7 +149,13 @@
 #   only where GitHub refuses the check read lists the Actions jobs and the
 #   commit's statuses instead (its header has the reads), with a required
 #   check neither answers in the bucket `unreadable`, counted pending here:
-#     gh pr checks <pr> --repo <repo> --json name,bucket,startedAt,workflow
+#     gh pr checks <pr> --repo <repo> --json name,bucket,startedAt,workflow,link
+#   Runs at the head, only when a cancelled check is left that no newer check of
+#   its name answers and that links to a run, then the jobs of each newest later
+#   run that passed (work-on's checks-superseded.sh, which retries only a 5xx; a
+#   read that fails keeps the check cancelled):
+#     gh api repos/<repo>/actions/runs?head_sha=<headRefOid>&per_page=100 --paginate
+#     gh api repos/<repo>/actions/runs/<id>/jobs?filter=all&per_page=100 --paginate
 #   Base protection, only with --merge true (after row 5):
 #     gh api repos/<repo>/branches/<baseRefName>
 #     gh api repos/<repo>/rules/branches/<baseRefName> --paginate
@@ -157,7 +173,7 @@ set -uo pipefail
 
 PROG=merge-verdict
 PR_CHECKS="$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../work-on/scripts/pr-checks.sh"
-SUPERSEDED="$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../work-on/scripts/checks-superseded.jq"
+SUPERSEDED="$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../../work-on/scripts/checks-superseded.sh"
 
 RE_REPO='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$'
 RE_PR='^[1-9][0-9]*$'
@@ -193,10 +209,11 @@ HAVE_REPO=0
 HAVE_PR=0
 HAVE_MERGE=0
 HAVE_EXPECTED=0
+JUDGED=""
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --repo|--pr|--merge|--expected-head)
+        --repo|--pr|--merge|--expected-head|--judged-head)
             FLAG="$1"
             [ $# -ge 2 ] || usage_error "$FLAG needs a value"
             VALUE="$2"
@@ -221,6 +238,12 @@ while [ $# -gt 0 ]; do
                     [ "$HAVE_EXPECTED" -eq 0 ] || usage_error "--expected-head given more than once"
                     HAVE_EXPECTED=1
                     EXPECTED="$VALUE"
+                    ;;
+                --judged-head)
+                    [ -z "$JUDGED" ] || usage_error "--judged-head given more than once"
+                    [ "$VALUE" = none ] || [[ $VALUE =~ $RE_SHA ]] \
+                        || usage_error "--judged-head [$VALUE] is not a 40-character lowercase sha or none"
+                    JUDGED="$VALUE"
                     ;;
             esac
             ;;
@@ -359,17 +382,19 @@ is_json_array() {
 }
 
 # ---------------------------------------------------------------------------
-# Confirm mode (rows 17 and 19)
+# Confirm mode (rows 17, 19 and 20)
 # ---------------------------------------------------------------------------
 
 if [ "$CONFIRM" = true ]; then
     START=$SECONDS
+    ANSWERED=false
     while :; do
         STATE_OUT=$(gh pr view "$PR" --repo "$REPO" --json state </dev/null 2>"$TMPD/err")
         RC=$?
         if [ "$RC" -eq 0 ]; then
             CONFIRM_STATE=$(jq -r '.state // ""' <<<"$STATE_OUT")
             [ "$CONFIRM_STATE" = MERGED ] && verdict "merged"
+            case "$CONFIRM_STATE" in OPEN|CLOSED) ANSWERED=true ;; esac
             echo "$PROG: confirm poll reports state [$CONFIRM_STATE]" >&2
         else
             echo "$PROG: confirm poll failed (exit $RC)" >&2
@@ -378,6 +403,7 @@ if [ "$CONFIRM" = true ]; then
         [ $((SECONDS - START)) -ge "$CONFIRM_WINDOW" ] && break
         sleep 1
     done
+    [ "$ANSWERED" = true ] || verdict "not-merged:confirm-unreadable"
     verdict "not-merged:merge-not-observed"
 fi
 
@@ -410,6 +436,14 @@ case "$IS_DRAFT" in
     *) status_read "unexpected isDraft [$IS_DRAFT]" ;;
 esac
 
+# Before every row that reads the checks or the merge state, so a run never
+# waits on, or ends at, a head its caller hasn't judged.
+HEAD_OID=$(snap '.headRefOid // ""')
+if [ -n "$JUDGED" ] && [ "$JUDGED" != "$HEAD_OID" ]; then
+    [[ $HEAD_OID =~ $RE_SHA ]] || status_read "unexpected headRefOid [$HEAD_OID]"
+    verdict "unjudged:head-moved"
+fi
+
 MSS=$(snap '.mergeStateStatus // ""')
 [[ $MSS =~ $RE_UPPER ]] || status_read "unexpected mergeStateStatus [$MSS]"
 [ "$MSS" = DIRTY ] && verdict "awaiting:merge-state:DIRTY"
@@ -417,7 +451,6 @@ MSS=$(snap '.mergeStateStatus // ""')
 REVIEW=$(snap '.reviewDecision // ""')
 [[ $REVIEW =~ $RE_UPPER_OR_EMPTY ]] || status_read "unexpected reviewDecision [$REVIEW]"
 
-HEAD_OID=$(snap '.headRefOid // ""')
 [[ $HEAD_OID =~ $RE_SHA ]] || status_read "unexpected headRefOid [$HEAD_OID]"
 
 BASE=$(snap '.baseRefName // ""')
@@ -446,16 +479,17 @@ AGE=$(jq -n --arg d "$HEAD_DATE" '(now - ($d | fromdateiso8601)) | floor') \
 CHECKS=""
 ATTEMPT=1
 while :; do
-    CHECKS_OUT=$("$PR_CHECKS" "$PR" --repo "$REPO" --json name,bucket,startedAt,workflow </dev/null 2>"$TMPD/err")
+    CHECKS_OUT=$("$PR_CHECKS" "$PR" --repo "$REPO" --json name,bucket,startedAt,workflow,link </dev/null 2>"$TMPD/err")
     RC=$?
     if is_json_array "$CHECKS_OUT"; then
         jq -e 'all(type == "object")' >/dev/null <<<"$CHECKS_OUT" \
             || status_read "the PR's checks are not a list of objects"
-        # A cancelled run a newer run of its check replaced (an edit to the
-        # pull request's body starts one at the same head) is not the check's
-        # answer: checks-superseded.jq drops it, so the newest run decides.
-        CHECKS=$(jq -c -f "$SUPERSEDED" <<<"$CHECKS_OUT") \
+        # A cancelled check whose job a newer run answers (an edit to the pull
+        # request's body starts one at the same head) is not the check's
+        # answer: checks-superseded.sh drops it, so the newest run decides.
+        CHECKS=$("$SUPERSEDED" --repo "$REPO" --head "$HEAD_OID" <<<"$CHECKS_OUT" 2>"$TMPD/err") \
             || status_read "the PR's checks could not be reduced to each check's newest run"
+        relay_stderr
         break
     fi
     if [ "$RC" -ne 0 ] && grep -q 'no checks reported' "$TMPD/err"; then

@@ -9,8 +9,8 @@
 #   1 -- one or more cases failed
 #
 # No model, no network, no koto. Each case builds a throwaway tree under this
-# suite's own temporary directory holding a copy of check-evals-exist.sh in
-# scripts/ and fixture skills in skills/, and runs the copy, which reads the
+# suite's own temporary directory holding a copy of check-evals-exist.sh and
+# the runner it asks in scripts/ and fixture skills in skills/, and runs the copy, which reads the
 # skills beside it. Only that directory is removed at the end. The check runs
 # under this suite's own shell ($BASH), so running the suite with /bin/bash on
 # macOS checks the check on bash 3.2.
@@ -43,8 +43,9 @@ SCRIPT='{"grader": "script", "name": "handoff", "handoff": "b", "run": "scripts/
 new_tree() {
     N=$((N + 1))
     ROOT="$T/root.$N"
-    mkdir -p "$ROOT/scripts" "$ROOT/skills" || exit 1
+    mkdir -p "$ROOT/scripts/lib" "$ROOT/skills" || exit 1
     cp "$CHECK_SRC" "$ROOT/scripts/check-evals-exist.sh" || exit 1
+    cp "$SCRIPT_DIR/lib/script-cases.py" "$SCRIPT_DIR/lib/check-evals-shape.py" "$ROOT/scripts/lib/" || exit 1
 }
 
 # skill <name> <evals entries, comma-joined JSON objects> [exempt]
@@ -92,36 +93,50 @@ new_tree
 skill alpha "$SCRIPT,$DESCRIPTION"
 skill beta "$SCRIPT"
 run_check
-expect "every skill covered: a clean pass" 0 "every one has a script case"
-refute "a clean pass warns about nothing" "warning:"
+expect "every skill covered: a clean pass" 0 "every one has a script case or an exemption"
+refute "a clean pass names no uncovered skill" "UNCOVERED"
 
 new_tree
 skill alpha "$SCRIPT"
 skill gamma "$DESCRIPTION,$DESCRIPTION"
 run_check
-expect "a skill with only description cases warns by name and passes" 0 \
-    "warning: uncovered: gamma" "1 have no script case"
-refute "a covered skill beside it is not named" "warning: uncovered: alpha"
+expect "a skill with only description cases fails by name" 1 \
+    "UNCOVERED gamma: no script case and no exemption" "1 have neither a script case nor an accepted exemption"
+refute "a covered skill beside it is not named" "UNCOVERED alpha"
+
+printf '{"script_case_exemption": "It hands work to nothing.", "evals": [%s]}\n' "$DESCRIPTION" \
+    > "$ROOT/skills/gamma/evals/evals.json"
+run_check
+expect "an exempt skill passes, its reason printed" 0 "~ exempt: gamma: It hands work to nothing."
+echo 'Then invoke `/alpha <topic>`.' >> "$ROOT/skills/gamma/SKILL.md"
+run_check
+expect "an exemption on a skill that makes a hand-off is refused" 1 \
+    "UNCOVERED gamma: its exemption is refused: the skill hands work to another one" "skills/gamma/SKILL.md:4"
 
 skill gamma "$DESCRIPTION,$SCRIPT"
 run_check
-expect "a skill that gained a script case passes" 0 "every one has a script case"
-refute "a skill that gained a script case is no longer named" "warning: uncovered: gamma"
+expect "a skill that gained a script case passes" 0 "every one has a script case or an exemption"
+refute "a skill that gained a script case is no longer named" "UNCOVERED gamma"
 
 new_tree
 skill alpha "$SCRIPT"
 skill gamma '{"name": "no-grader", "prompt": "p", "expectations": ["e"]}'
 run_check
-expect "a case with no grader is not coverage" 0 "warning: uncovered: gamma"
+expect "a case with no grader is not coverage" 1 "UNCOVERED gamma"
+
+rm "$ROOT/scripts/lib/script-cases.py"
+skill gamma "$SCRIPT"
+run_check
+expect "with no runner to ask the check fails" 1 "script-cases.py"
 
 new_tree
 skill alpha "$SCRIPT"
 skill ref "$DESCRIPTION" exempt
 mkdir -p "$ROOT/skills/bare" && printf -- '---\nname: bare\ndisable-model-invocation: true\n---\n' > "$ROOT/skills/bare/SKILL.md"
 run_check
-expect "an exempt skill that keeps an evals.json is still named when uncovered" 0 \
-    "warning: uncovered: ref"
-refute "an exempt skill with no evals.json is not named" "warning: uncovered: bare"
+expect "a reference-only skill that keeps an evals.json still fails when uncovered" 1 \
+    "UNCOVERED ref"
+refute "a reference-only skill with no evals.json is not named" "UNCOVERED bare"
 
 new_tree
 skill alpha "$SCRIPT"
@@ -133,7 +148,7 @@ new_tree
 skill alpha ''
 run_check
 expect "an empty evals list still fails" 1 "! alpha -- needs skills/alpha/evals/evals.json"
-refute "an empty evals list is a failure, not a warning" "warning: uncovered: alpha"
+refute "an empty evals list is reported as missing, not as uncovered" "UNCOVERED alpha"
 
 printf '\n%d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]

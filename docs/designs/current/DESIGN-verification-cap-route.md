@@ -488,8 +488,8 @@ result can't be read (names each refusing job and the commit); 75 a job is
 pending, queued or absent, or GitHub refused a call because a quota is used
 up, and fewer than 120 minutes have passed since `taken_at`; 3 the same past
 120 minutes (names the pending jobs or the refusal, and the commit). Once
-every job has settled, a refusal's 120 minutes run from the first one in a
-row, not from `taken_at`. A read
+a read has filled every run id, a refusal's 120 minutes run from the first one
+in a row, not from `taken_at`. A read
 that ends in 75 saves its time, or the time before which GitHub takes no call,
 in `hosted_read_wait`; a tick before that waits without a call, and a saved
 read never passes or fails a job. It takes the repository and pull request
@@ -552,7 +552,12 @@ the record.
    `--start` removes a `hosted_of_record` key whose head isn't the new head
    before the map runs, so a clean pass at the new head goes through
    `pr_creation` and `ci_monitor` as today; if the new head times out again,
-   `--record` writes a fresh key that replaces any earlier one.
+   `--record` writes a fresh key that replaces any earlier one. When koto
+   refuses the removal, as it does in a shell without the run's session
+   store settings, `--start` exits 2 and prints the commands to run.
+   `skills/work-on/references/verification-map.md` has the other three cases:
+   a key at the same head whose result a new run replaces, no key visible in
+   another store, and a koto that can't answer.
 
 Under `/execute`, a shared-branch child reaches `pr_status: shared` with
 its record, which names its checks at its own head. The shared pull request

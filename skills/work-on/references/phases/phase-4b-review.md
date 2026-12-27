@@ -11,6 +11,8 @@ Spawn both simultaneously using the Task tool:
 - **Architect reviewer**: Does the implementation fit the design structure? Are interface contracts and dependency directions correct?
 - **Maintainer reviewer**: Can the next developer understand and modify this code? Are naming, implicit contracts, and context clear? Where a non-obvious decision was made — an approach rejected, a constraint forcing a shape, a load-bearing ordering — does a comment record *why*, and is it still true of the code beside it? A stale why-comment is worse than none. Dead code (a function, branch, flag or file the change leaves unreached) is a blocking finding. Speculative generality (a parameter, hook, option or abstraction no current caller needs) is blocking when it adds a code path no test exercises, and advisory otherwise.
 
+A seat that runs a real koto as a test follows the seat preamble's rule for it, in `review-seat-commissioning.md`.
+
 Tell each seat to give every blocking finding a `category` of `security`, `correctness` or `other`, as the Evidence Format below says.
 
 Every seat also judges each test the packet's `## Test changes` section lists as edited: does the edit correct a test that checked the wrong thing (`corrects`), or does it check less than before, or something easier to pass (`weakens`)? It returns one `test_edits` item per edited test, with its path, judgment and a one-line reason, in the entry `phase-4a-scrutiny.md` shows. `--record` refuses a round in which a seat skipped an edited test, and records each `weakens` as a blocking finding raised by that seat (`../review-panel-orchestration.md`, "Edited tests"). A test the section lists as added needs no judgment.

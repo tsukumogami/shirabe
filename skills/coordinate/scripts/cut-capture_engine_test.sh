@@ -52,9 +52,9 @@
 #      holds P:1: P:2 and the crash P:3 are sent under capture reap, the
 #      ledger gains both, the crash's line ending in ` crash`; a second reap
 #      sends nothing and leaves the ledger byte-identical.
-#  14. reap with P's transcript gone: one crash, P:2, breakdown false, and
+#  14. reaps with P's transcript gone: one crash, P:2, breakdown false, and
 #      the ledger gains `P:2 <cut.at> crash`.
-#  14b. Then a second reap, and a stale check from another run once P's old
+#  14b. Then another reap, and a stale check from another run once P's old
 #      transcript is back, send nothing and leave A's ledger byte-identical:
 #      the compaction cut P:2 the transcript gives is the three-field line's
 #      id, so it counts as sent, and the crash marker stops a second crash.
@@ -109,6 +109,11 @@
 #      isn't started past the deadline and counts none.
 #  30. The suite's own repeat, until_sent: a pass that overruns and one that
 #      sends nothing and counts no try don't end it, and every cut is sent.
+#
+# A healthy pass on a slow host can overrun a cut's bound and leave the cut
+# for the next pass. So where a case looks for a cut one pass of the
+# template's own gate should send, first_progress takes the send or a counted
+# try from that pass, and only then does the case repeat the capture itself.
 #
 # Then scripts/check-event-sender-names.sh still exits 0 on the tree.
 #
@@ -232,153 +237,15 @@ PROGRESS='{"event":"progress","unit":"feat-1","report":"Checkpoint 1 reached."}'
 want_fields() { jq -c -S 'del(."cut.lineage")' "$EXPECT"; }
 got_fields() { sent_record "$1" | jq -c -S 'del(."cut.lineage")'; }
 
-echo "== 1. a compaction first seen at pick_facts =="
-reset_case
-put_transcript
-if open_to_reconcile cut-pick; then
-    export CLAUDE_CODE_SESSION_ID=$SID
-    eq "1: reconcile goes on to pick through pick_facts" pick "$(at --with-data '{"reconciled":"reported"}')"
-    from_to pick_facts pick && ok "1: pick_facts took its pick transition" || bad "1: pick_facts took its pick transition"
-    eq "1: the sender received one record" 1 "$(sent_count)"
-    eq "1: it is a coordinator-cut / cut event" "event --scope coordinator-cut --kind cut" "$(sent_head 1)"
-    eq "1: its fields are the fixture's" "$(want_fields)" "$(got_fields 1)"
-    eq "1: its lineage is the run's koto id" "$(lineage)" "$(sent_record 1 | jq -r '."cut.lineage"')"
-    eq "1: the ledger holds its id and cut.at" "$SID:1 1795946700" "$(ledger)"
-    ledger >"$T/ledger-1"
-    eq "1: hold goes to wait" wait "$(at --with-data '{"choice":"hold"}')"
-    eq "1: resume goes back through pick_facts to pick" pick "$(at --with-data '{"event":"resume"}')"
-    eq "1: pick_facts entered twice" 2 "$(entered pick_facts)"
-    eq "1: hold goes to wait again" wait "$(at --with-data '{"choice":"hold"}')"
-    eq "1: progress goes through take_report and back to wait" wait "$(at --with-data "$PROGRESS")"
-    from_to take_report report_facts && ok "1: take_report took its report_facts transition" || bad "1: take_report took its report_facts transition"
-    eq "1: still one record after both states again" 1 "$(sent_count)"
-    ledger >"$T/ledger-1b"
-    cmp -s "$T/ledger-1" "$T/ledger-1b" && ok "1: the ledger is byte-identical" || bad "1: the ledger is byte-identical" "$(cat "$T/ledger-1b")"
-    got_fields 1 >"$T/record-1"
-else
-    bad "1: the run reaches reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
-fi
-
-echo "== 2. a compaction first seen at take_report =="
-reset_case
-put_transcript 5
-if open_to_reconcile cut-report; then
-    export CLAUDE_CODE_SESSION_ID=$SID
-    eq "2: reconcile goes on to pick through pick_facts" pick "$(at --with-data '{"reconciled":"reported"}')"
-    eq "2: nothing sent before the compaction" 0 "$(sent_count)"
-    has_ledger && bad "2: no ledger before the compaction" "$(ledger)" || ok "2: no ledger before the compaction"
-    eq "2: hold goes to wait" wait "$(at --with-data '{"choice":"hold"}')"
-    put_transcript
-    eq "2: progress goes through take_report and back to wait" wait "$(at --with-data "$PROGRESS")"
-    from_to take_report report_facts && ok "2: take_report took its report_facts transition" || bad "2: take_report took its report_facts transition"
-    eq "2: the sender received one record" 1 "$(sent_count)"
-    if [ -f "$T/record-1" ]; then
-        eq "2: its fields equal case 1's" "$(cat "$T/record-1")" "$(got_fields 1)"
-    else
-        eq "2: its fields are the fixture's" "$(want_fields)" "$(got_fields 1)"
-    fi
-    eq "2: its lineage is the run's koto id" "$(lineage)" "$(sent_record 1 | jq -r '."cut.lineage"')"
-    eq "2: the ledger holds that one cut" "$SID:1 1795946700" "$(ledger)"
-    ledger >"$T/ledger-2"
-    eq "2: resume goes through pick_facts to pick" pick "$(at --with-data '{"event":"resume"}')"
-    eq "2: hold goes to wait" wait "$(at --with-data '{"choice":"hold"}')"
-    eq "2: progress goes through take_report again" wait "$(at --with-data "$PROGRESS")"
-    eq "2: still one record" 1 "$(sent_count)"
-    ledger >"$T/ledger-2b"
-    cmp -s "$T/ledger-2" "$T/ledger-2b" && ok "2: the ledger is unchanged" || bad "2: the ledger is unchanged"
-else
-    bad "2: the run reaches reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
-fi
-
-echo "== 3. a caller that isn't the run's driver =="
-reset_case
-put_transcript
-if open_to_reconcile cut-foreign; then
-    # The run is driven to wait with no caller id, which the gate passes over;
-    # the foreign caller then passes each gate once.
-    eq "3: reconcile goes on to pick" pick "$(at --with-data '{"reconciled":"reported"}')"
-    eq "3: hold goes to wait" wait "$(at --with-data '{"choice":"hold"}')"
-    eq "3: no caller id sends nothing" 0 "$(sent_count)"
-    export CLAUDE_CODE_SESSION_ID=$OTHER
-    eq "3: resume goes through pick_facts to pick" pick "$(at --with-data '{"event":"resume"}')"
-    unset CLAUDE_CODE_SESSION_ID
-    eq "3: hold goes to wait" wait "$(at --with-data '{"choice":"hold"}')"
-    export CLAUDE_CODE_SESSION_ID=$OTHER
-    tick --with-data "$PROGRESS" >/dev/null
-    unset CLAUDE_CODE_SESSION_ID
-    from_to take_report report_facts && ok "3: take_report took its report_facts transition" || bad "3: take_report took its report_facts transition"
-    eq "3: the sender received nothing" 0 "$(sent_count)"
-    has_ledger && bad "3: no ledger" "$(ledger)" || ok "3: no ledger"
-else
-    bad "3: the run reaches reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
-fi
-
-echo "== 4. no transcript, the off switch, a failing sender =="
-reset_case
-if open_to_reconcile cut-off; then
-    export CLAUDE_CODE_SESSION_ID=$SID
-    eq "4: with no transcript, reconcile goes on to pick" pick "$(at --with-data '{"reconciled":"reported"}')"
-    eq "4: no transcript sends nothing" 0 "$(sent_count)"
-    eq "4: hold goes to wait" wait "$(at --with-data '{"choice":"hold"}')"
-    put_transcript
-    export "$OFF_VAR=off"
-    eq "4: under the off switch, resume goes through pick_facts to pick" pick "$(at --with-data '{"event":"resume"}')"
-    unset "$OFF_VAR"
-    eq "4: the off switch sends nothing" 0 "$(sent_count)"
-    has_ledger && bad "4: the off switch leaves no ledger" "$(ledger)" || ok "4: the off switch leaves no ledger"
-    eq "4: hold goes to wait" wait "$(at --with-data '{"choice":"hold"}')"
-    echo fail >"$HOME/sink.mode"
-    eq "4: with a failing sender, resume goes through pick_facts to pick" pick "$(at --with-data '{"event":"resume"}')"
-    eq "4: the pending cut reaches the sender" 1 "$(sent_count)"
-    eq "4: and is on the ledger" "$SID:1 1795946700" "$(ledger)"
-else
-    bad "4: the run reaches reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
-fi
-unset CLAUDE_CODE_SESSION_ID
-
-# ---- the session-end cut and the run chain (cases 5 to 8) --------------------
-# P is the predecessor's Claude session, S_ID the successor's, Q_ID a third
-# caller and F_ID a fresh run's caller with no transcript; each is a
-# fixture-style id, no 12-digit tail.
-P_ID=4e5f6071-aaaa-4bbb-8ccc-33333333
-S_ID=3d4e5f60-aaaa-4bbb-8ccc-22222222
-Q_ID=6f708192-aaaa-4bbb-8ccc-88888888
-F_ID=8a9b0c1d-aaaa-4bbb-8ccc-77777777
-FXH="$HERE/testdata/cuts/handover"
-FXF="$HERE/testdata/cuts/finish"
-NOTE="This run's cut ledger started empty when it was carried from an earlier run; cuts sent before then are not listed here."
-. "$HERE/testdata/takeover-flags.sh"
-
 # key_of <session> <key>: the key's content, or nothing when the run holds no
 # such key. `koto context get` prints its error for a missing key on stdout,
 # so absence is asked of `koto context exists` first.
 key_of() { (cd "$WD" && koto context exists "$1" "$2" >/dev/null 2>&1 && koto context get "$1" "$2" 2>/dev/null); }
 ledger_of() { key_of "$1" telemetry/cuts-sent; }                                          # ledger_of <session>
-note_of() { key_of "$1" telemetry/ledger-note; }                                          # note_of <session>
-tele_keys() { (cd "$WD" && koto context list "$1" --prefix telemetry/ 2>/dev/null) | jq -r 'join(" ")'; }
-meta_of() { (cd "$WD" && koto context get "$1" record/meta 2>/dev/null) | jq -cr "$2"; }   # meta_of <session> <jq>
-hdr_of() { head -n 1 "$(koto session dir "$1")/koto-$1.state.jsonl" | jq -r '.session_id // empty'; }
 ledger_ids() { jq -R -s -r 'split("\n") | map(select(length > 0) | split(" ")[0]) | join(" ")'; }
 put_key() { # put_key <session> <key> <content>
     printf '%s' "$3" >"$T/put-key"
     (cd "$WD" && koto context add "$1" "$2" --from-file "$T/put-key" >/dev/null 2>&1)
-}
-meta_edit() { # meta_edit <session> [jq args...] <jq>: rewrite the run's record/meta
-    local s=$1
-    shift
-    (cd "$WD" && koto context get "$s" record/meta 2>/dev/null) | jq -c "$@" >"$T/meta-edit.json" \
-        && (cd "$WD" && koto context add "$s" record/meta --from-file "$T/meta-edit.json" >/dev/null 2>&1)
-}
-# settle [koto next args...]: one advance, then up to 3 bare re-ticks while
-# the time-budgeted reconcile_pass holds the run; prints the state reached.
-settle() {
-    local st n=0
-    st=$(at "$@")
-    while [ "$st" = reconcile_pass ] && [ "$n" -lt 3 ]; do
-        n=$((n + 1))
-        st=$(at)
-    done
-    printf '%s' "$st"
 }
 # until_sent <session> <cut ids> [--out <file>] <command...>: <command>, one
 # capture pass, run until <session>'s ledger holds every id in <cut ids>, at
@@ -435,12 +302,19 @@ gate_to() { # gate_to <out> <caller> <session> [gate args...]: one such pass
     (cd "$WD" && CLAUDE_CODE_SESSION_ID=$c bash "$HERE/cut-capture.sh" gate --session "$s" "$@" >"$out" 2>&1)
 }
 retries_of() { key_of "$1" telemetry/cut-retries; }   # retries_of <session>
-# first_progress <label> <cut id> <session>: the pass just run sent <cut id>
-# first or counted a try for it on <session>'s retry record. A pass's first
-# compute always runs, so this holds at any speed, and it shows the pass ran
-# the capture before any repeat does.
+# first_progress <label> <cut id> <session> [<ids already sent>]: the pass
+# just run sent <cut id> before any other cut, or counted a try for it on
+# <session>'s retry record. A pass's first compute always runs, so this holds
+# at any speed, and it shows the pass ran the capture before any repeat does.
+# With <ids already sent>, the cuts earlier passes sent, <cut id> has to be
+# the one right after them, so an earlier cut never stands in for this pass's.
 first_progress() {
-    { [ "$(sent_ids | cut -d' ' -f1)" = "$2" ] || [ "$(retries_of "$3")" = "$2 1" ]; } \
+    local new
+    new=$(sent_ids)
+    if [ -n "${4-}" ]; then
+        case "$new" in "$4 "*) new=${new#"$4 "} ;; *) new="" ;; esac
+    fi
+    { [ "${new%% *}" = "$2" ] || [ "$(retries_of "$3")" = "$2 1" ]; } \
         && ok "$1" || bad "$1" "sent [$(sent_ids)]; retries [$(retries_of "$3")]"
 }
 sent_ids() { # the received cuts' ids, in order
@@ -451,6 +325,154 @@ sent_ids() { # the received cuts' ids, in order
         n=$((n + 1))
     done
     printf '%s' "$ids"
+}
+
+echo "== 1. a compaction first seen at pick_facts =="
+reset_case
+put_transcript
+if open_to_reconcile cut-pick; then
+    export CLAUDE_CODE_SESSION_ID=$SID
+    eq "1: reconcile goes on to pick through pick_facts" pick "$(at --with-data '{"reconciled":"reported"}')"
+    from_to pick_facts pick && ok "1: pick_facts took its pick transition" || bad "1: pick_facts took its pick transition"
+    first_progress "1: pick_facts's own gate sends the cut or counts a try for it" "$SID:1" "$S"
+    gate_again "$SID:1" "$T/again1.out" "$SID" "$S"
+    eq "1: the sender received one record" 1 "$(sent_count)"
+    eq "1: it is a coordinator-cut / cut event" "event --scope coordinator-cut --kind cut" "$(sent_head 1)"
+    eq "1: its fields are the fixture's" "$(want_fields)" "$(got_fields 1)"
+    eq "1: its lineage is the run's koto id" "$(lineage)" "$(sent_record 1 | jq -r '."cut.lineage"')"
+    eq "1: the ledger holds its id and cut.at" "$SID:1 1795946700" "$(ledger)"
+    ledger >"$T/ledger-1"
+    eq "1: hold goes to wait" wait "$(at --with-data '{"choice":"hold"}')"
+    eq "1: resume goes back through pick_facts to pick" pick "$(at --with-data '{"event":"resume"}')"
+    eq "1: pick_facts entered twice" 2 "$(entered pick_facts)"
+    eq "1: hold goes to wait again" wait "$(at --with-data '{"choice":"hold"}')"
+    eq "1: progress goes through take_report and back to wait" wait "$(at --with-data "$PROGRESS")"
+    from_to take_report report_facts && ok "1: take_report took its report_facts transition" || bad "1: take_report took its report_facts transition"
+    eq "1: still one record after both states again" 1 "$(sent_count)"
+    ledger >"$T/ledger-1b"
+    cmp -s "$T/ledger-1" "$T/ledger-1b" && ok "1: the ledger is byte-identical" || bad "1: the ledger is byte-identical" "$(cat "$T/ledger-1b")"
+    got_fields 1 >"$T/record-1"
+else
+    bad "1: the run reaches reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
+fi
+
+echo "== 2. a compaction first seen at take_report =="
+reset_case
+put_transcript 5
+if open_to_reconcile cut-report; then
+    export CLAUDE_CODE_SESSION_ID=$SID
+    eq "2: reconcile goes on to pick through pick_facts" pick "$(at --with-data '{"reconciled":"reported"}')"
+    eq "2: nothing sent before the compaction" 0 "$(sent_count)"
+    has_ledger && bad "2: no ledger before the compaction" "$(ledger)" || ok "2: no ledger before the compaction"
+    eq "2: hold goes to wait" wait "$(at --with-data '{"choice":"hold"}')"
+    put_transcript
+    eq "2: progress goes through take_report and back to wait" wait "$(at --with-data "$PROGRESS")"
+    from_to take_report report_facts && ok "2: take_report took its report_facts transition" || bad "2: take_report took its report_facts transition"
+    first_progress "2: take_report's own gate sends the cut or counts a try for it" "$SID:1" "$S"
+    gate_again "$SID:1" "$T/again2.out" "$SID" "$S"
+    eq "2: the sender received one record" 1 "$(sent_count)"
+    if [ -f "$T/record-1" ]; then
+        eq "2: its fields equal case 1's" "$(cat "$T/record-1")" "$(got_fields 1)"
+    else
+        eq "2: its fields are the fixture's" "$(want_fields)" "$(got_fields 1)"
+    fi
+    eq "2: its lineage is the run's koto id" "$(lineage)" "$(sent_record 1 | jq -r '."cut.lineage"')"
+    eq "2: the ledger holds that one cut" "$SID:1 1795946700" "$(ledger)"
+    ledger >"$T/ledger-2"
+    eq "2: resume goes through pick_facts to pick" pick "$(at --with-data '{"event":"resume"}')"
+    eq "2: hold goes to wait" wait "$(at --with-data '{"choice":"hold"}')"
+    eq "2: progress goes through take_report again" wait "$(at --with-data "$PROGRESS")"
+    eq "2: still one record" 1 "$(sent_count)"
+    ledger >"$T/ledger-2b"
+    cmp -s "$T/ledger-2" "$T/ledger-2b" && ok "2: the ledger is unchanged" || bad "2: the ledger is unchanged"
+else
+    bad "2: the run reaches reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
+fi
+
+echo "== 3. a caller that isn't the run's driver =="
+reset_case
+put_transcript
+if open_to_reconcile cut-foreign; then
+    # The run is driven to wait with no caller id, which the gate passes over;
+    # the foreign caller then passes each gate once.
+    eq "3: reconcile goes on to pick" pick "$(at --with-data '{"reconciled":"reported"}')"
+    eq "3: hold goes to wait" wait "$(at --with-data '{"choice":"hold"}')"
+    eq "3: no caller id sends nothing" 0 "$(sent_count)"
+    export CLAUDE_CODE_SESSION_ID=$OTHER
+    eq "3: resume goes through pick_facts to pick" pick "$(at --with-data '{"event":"resume"}')"
+    unset CLAUDE_CODE_SESSION_ID
+    eq "3: hold goes to wait" wait "$(at --with-data '{"choice":"hold"}')"
+    export CLAUDE_CODE_SESSION_ID=$OTHER
+    tick --with-data "$PROGRESS" >/dev/null
+    unset CLAUDE_CODE_SESSION_ID
+    from_to take_report report_facts && ok "3: take_report took its report_facts transition" || bad "3: take_report took its report_facts transition"
+    eq "3: the sender received nothing" 0 "$(sent_count)"
+    has_ledger && bad "3: no ledger" "$(ledger)" || ok "3: no ledger"
+else
+    bad "3: the run reaches reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
+fi
+
+echo "== 4. no transcript, the off switch, a failing sender =="
+reset_case
+if open_to_reconcile cut-off; then
+    export CLAUDE_CODE_SESSION_ID=$SID
+    eq "4: with no transcript, reconcile goes on to pick" pick "$(at --with-data '{"reconciled":"reported"}')"
+    eq "4: no transcript sends nothing" 0 "$(sent_count)"
+    eq "4: hold goes to wait" wait "$(at --with-data '{"choice":"hold"}')"
+    put_transcript
+    export "$OFF_VAR=off"
+    eq "4: under the off switch, resume goes through pick_facts to pick" pick "$(at --with-data '{"event":"resume"}')"
+    unset "$OFF_VAR"
+    eq "4: the off switch sends nothing" 0 "$(sent_count)"
+    has_ledger && bad "4: the off switch leaves no ledger" "$(ledger)" || ok "4: the off switch leaves no ledger"
+    eq "4: hold goes to wait" wait "$(at --with-data '{"choice":"hold"}')"
+    # A slow pass under the off switch can count a try of its own. Clear it, so
+    # that a try found after the next pass can only be that pass's.
+    put_key "$S" telemetry/cut-retries "" || bad "4: the retry record is cleared"
+    echo fail >"$HOME/sink.mode"
+    eq "4: with a failing sender, resume goes through pick_facts to pick" pick "$(at --with-data '{"event":"resume"}')"
+    first_progress "4: pick_facts's own gate reaches the sender or counts a try" "$SID:1" "$S"
+    gate_again "$SID:1" "$T/again4.out" "$SID" "$S"
+    eq "4: the pending cut reaches the sender" 1 "$(sent_count)"
+    eq "4: and is on the ledger" "$SID:1 1795946700" "$(ledger)"
+else
+    bad "4: the run reaches reconcile" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null | tail -5)"
+fi
+unset CLAUDE_CODE_SESSION_ID
+
+# ---- the session-end cut and the run chain (cases 5 to 8) --------------------
+# P is the predecessor's Claude session, S_ID the successor's, Q_ID a third
+# caller and F_ID a fresh run's caller with no transcript; each is a
+# fixture-style id, no 12-digit tail.
+P_ID=4e5f6071-aaaa-4bbb-8ccc-33333333
+S_ID=3d4e5f60-aaaa-4bbb-8ccc-22222222
+Q_ID=6f708192-aaaa-4bbb-8ccc-88888888
+F_ID=8a9b0c1d-aaaa-4bbb-8ccc-77777777
+FXH="$HERE/testdata/cuts/handover"
+FXF="$HERE/testdata/cuts/finish"
+NOTE="This run's cut ledger started empty when it was carried from an earlier run; cuts sent before then are not listed here."
+. "$HERE/testdata/takeover-flags.sh"
+
+note_of() { key_of "$1" telemetry/ledger-note; }                                          # note_of <session>
+tele_keys() { (cd "$WD" && koto context list "$1" --prefix telemetry/ 2>/dev/null) | jq -r 'join(" ")'; }
+meta_of() { (cd "$WD" && koto context get "$1" record/meta 2>/dev/null) | jq -cr "$2"; }   # meta_of <session> <jq>
+hdr_of() { head -n 1 "$(koto session dir "$1")/koto-$1.state.jsonl" | jq -r '.session_id // empty'; }
+meta_edit() { # meta_edit <session> [jq args...] <jq>: rewrite the run's record/meta
+    local s=$1
+    shift
+    (cd "$WD" && koto context get "$s" record/meta 2>/dev/null) | jq -c "$@" >"$T/meta-edit.json" \
+        && (cd "$WD" && koto context add "$s" record/meta --from-file "$T/meta-edit.json" >/dev/null 2>&1)
+}
+# settle [koto next args...]: one advance, then up to 3 bare re-ticks while
+# the time-budgeted reconcile_pass holds the run; prints the state reached.
+settle() {
+    local st n=0
+    st=$(at "$@")
+    while [ "$st" = reconcile_pass ] && [ "$n" -lt 3 ]; do
+        n=$((n + 1))
+        st=$(at)
+    done
+    printf '%s' "$st"
 }
 sent_by_id() { # sent_by_id <cut id>: that received cut's fields, keys sorted
     local n=1 c r
@@ -543,7 +565,9 @@ if needs_takeover "5: a handover sent at the successor's reconcile_pass"; then
             eq "5: hold goes to wait" wait "$(at --with-data '{"choice":"hold"}')"
             # B's own loop pass at pick_facts sends S's compaction from S's
             # transcript (the after file, which holds one) under S's id: the
-            # loop's cut, not the takeover's. The baseline is taken here.
+            # loop's cut, not the takeover's. The baseline is taken after it.
+            first_progress "5: pick_facts's own gate sends S:1 or counts a try for it" "$S_ID:1" "$B" "$P_ID:2 $P_ID:3"
+            gate_again "$S_ID:1" "$T/again5b.out" "$S_ID" "$B"
             eq "5: B's loop sent S's own compaction, S:1" "$P_ID:2 $P_ID:3 $S_ID:1" "$(sent_ids)"
             ledger_of "$B" >"$T/ledger-b5b"
             eq "5: moved goes back through reconcile_pass to reconcile" reconcile "$(settle --with-data '{"event":"moved"}')"
@@ -629,6 +653,8 @@ if [ "$R7" = reconcile ]; then
     eq "7: the loop's passes send P:1 and P:2" "$P_ID:1 $P_ID:2" "$(sent_ids)"
     eq "7: end goes to rotation_end" rotation_end "$(at --with-data '{"event":"end"}')"
     from_to resume_read rotation_end && ok "7: wait took its rotation_end transition, through resume_read" || bad "7: wait took its rotation_end transition, through resume_read"
+    first_progress "7: rotation_end's own gate sends P:3 or counts a try for it" "$P_ID:3" "$S" "$P_ID:1 $P_ID:2"
+    gate_again "$P_ID:3" "$T/again7b.out" "$P_ID" "$S" --capture close
     eq "7: the sender received one more record, P:3" "$P_ID:1 $P_ID:2 $P_ID:3" "$(sent_ids)"
     eq "7: P:3 is a finish captured at close, with no successor's context" "finish finish close none" \
         "$(sent_by_id "$P_ID:3" | jq -r '"\(."cut.cause") \(."cut.form") \(."cut.capture") \(."cut.context_after" // "none")"')"
@@ -910,8 +936,8 @@ if dead_open cut-reap-gone "$P_ID" "$P_ID:1 1795946403"$'\n'; then
     A=$S
     EX=$(exec_dir_of "$A")
     INST=${EX%/*}
-    reap_as "$P_ID" "$INST"
-    eq "14: reap exits 0 and prints nothing" "0 " "$? $(cat "$T/reap.out")"
+    until_sent "$A" "$P_ID:2" --out "$T/reap.out" reap_as "$P_ID" "$INST"
+    eq "14: every reap exits 0 and prints nothing" "0 " "$SETTLE_RC $(cat "$T/reap.out.all")"
     eq "14: the sender received one record, P:2" "$P_ID:2" "$(sent_ids)"
     R14=$(sent_by_id "$P_ID:2")
     eq "14: it is a crash at the end, captured at reap, breakdown false" "crash end reap false" \
@@ -928,7 +954,7 @@ if dead_open cut-reap-gone "$P_ID" "$P_ID:1 1795946403"$'\n'; then
     echo "== 14b. the crash is never sent again =="
     ledger_of "$A" >"$T/ledger-14"
     reap_as "$P_ID" "$INST"
-    eq "14b: a second reap sends nothing" "$P_ID:2" "$(sent_ids)"
+    eq "14b: another reap sends nothing" "$P_ID:2" "$(sent_ids)"
     ledger_of "$A" >"$T/ledger-14b"
     cmp -s "$T/ledger-14" "$T/ledger-14b" && ok "14b: and leaves A's ledger byte-identical" \
         || bad "14b: and leaves A's ledger byte-identical" "[$(cat "$T/ledger-14b")]"
@@ -1125,9 +1151,10 @@ if dead_open cut-gone-b "$Q_ID" && B=$S && dead_open cut-gone-c "$F_ID"; then
     gate_from "$WD" "$F_ID" "$C"
     eq "18b: a fresh log: the gate exits 0 and prints nothing" "0 " "$? $(cat "$T/gate.out")"
     eq "18b: a fresh log sends nothing for B" "0 []" "$(stale_sent) [$(ledger_of "$B")]"
-    stale_back "$C"
-    PATH="$T/later:$PATH" gate_from "$WD" "$F_ID" "$C"
-    eq "18b: a stale log: the gate exits 0 and prints nothing" "0 " "$? $(cat "$T/gate.out")"
+    # later_pass: one gate pass with the stale check due, its clock moved on.
+    later_pass() { stale_back "$C"; PATH="$T/later:$PATH" gate_from "$WD" "$F_ID" "$C"; }
+    until_sent "$B" "$Q_ID:1" --out "$T/gate.out" later_pass
+    eq "18b: a stale log: every gate pass exits 0 and prints nothing" "0 " "$SETTLE_RC $(cat "$T/gate.out.all")"
     eq "18b: the sender received B's crash Q:1 alone" "$Q_ID:1" "$(sent_ids)"
     eq "18b: it is a crash at the end, captured stale, breakdown false" "crash end stale false" \
         "$(sent_by_id "$Q_ID:1" | jq -r '"\(."cut.cause") \(."cut.form") \(."cut.capture") \(."cut.breakdown")"')"

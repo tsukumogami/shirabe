@@ -26,8 +26,8 @@
 # Usage:
 #   koto-open.sh <session> <template> <args-file>
 #                [--attach-live] [--replace-terminal]
-#                [--koto-leg <request-id>:<leg>] [--wording <file>]
-#                [--event-field <key>=<value>]...
+#                [--koto-leg <request-id>:<leg>] [--dispatched-by <session>]
+#                [--wording <file>] [--event-field <key>=<value>]...
 #   koto-open.sh --alloc-dir
 #
 # Arguments:
@@ -54,6 +54,10 @@
 #                       error and no koto call is made. Under this flag koto
 #                       records a refusal on the leg itself; this script never
 #                       writes to the request store.
+#   --dispatched-by <session>
+#                       passed through: the session koto records as the one
+#                       that dispatched this one. Checked against the session
+#                       grammar above; a malformed value is a usage error.
 #   --wording <file>    the caller's wording table (see Rendering).
 #   --event-field <key>=<value>
 #                       a field the caller adds to the session_opened event
@@ -256,7 +260,7 @@ remove_args_file() {
 usage_error() {
     printf 'error=usage\n'
     printf '%s: %s\n' "$PROG" "$1" >&2
-    printf 'usage: koto-open.sh <session> <template> <args-file> [--attach-live] [--replace-terminal] [--koto-leg <request-id>:<leg>] [--wording <file>] [--event-field <key>=<value>]...\n' >&2
+    printf 'usage: koto-open.sh <session> <template> <args-file> [--attach-live] [--replace-terminal] [--koto-leg <request-id>:<leg>] [--dispatched-by <session>] [--wording <file>] [--event-field <key>=<value>]...\n' >&2
     exit 64
 }
 
@@ -305,6 +309,8 @@ ATTACH_LIVE=0
 REPLACE_TERMINAL=0
 KOTO_LEG=""
 HAVE_LEG=0
+DISPATCHER=""
+HAVE_DISPATCHER=0
 WORDING=""
 EVENT_FIELDS=()
 BAD=""
@@ -318,6 +324,10 @@ while [ "$#" -gt 0 ]; do
             if [ "$#" -lt 2 ]; then BAD="--koto-leg needs <request-id>:<leg>"; shift; continue; fi
             KOTO_LEG="$2"; HAVE_LEG=1; shift ;;
         --koto-leg=*) KOTO_LEG="${1#--koto-leg=}"; HAVE_LEG=1 ;;
+        --dispatched-by)
+            if [ "$#" -lt 2 ]; then BAD="--dispatched-by needs a session name"; shift; continue; fi
+            DISPATCHER="$2"; HAVE_DISPATCHER=1; shift ;;
+        --dispatched-by=*) DISPATCHER="${1#--dispatched-by=}"; HAVE_DISPATCHER=1 ;;
         --wording)
             if [ "$#" -lt 2 ]; then BAD="--wording needs a file"; shift; continue; fi
             WORDING="$2"; shift ;;
@@ -357,6 +367,9 @@ if [ "$HAVE_LEG" -eq 1 ]; then
     LEG_NAME="${KOTO_LEG#*:}"
     [[ "$LEG_REQ" =~ $RE_REQ ]] || usage_error "--koto-leg request id must match $RE_REQ"
     [[ "$LEG_NAME" =~ $RE_LEG ]] || usage_error "--koto-leg leg name must match $RE_LEG"
+fi
+if [ "$HAVE_DISPATCHER" -eq 1 ]; then
+    [[ "$DISPATCHER" =~ $RE_SESSION ]] || usage_error "--dispatched-by must match $RE_SESSION"
 fi
 if [ -n "$WORDING" ] && [ ! -f "$WORDING" ]; then
     usage_error "wording table not found: $WORDING"
@@ -420,6 +433,7 @@ set -- init "$SESSION" --template "$TEMPLATE" --vars-file "$VARS_PATH"
 [ "$ATTACH_LIVE" -eq 1 ] && set -- "$@" --attach-live
 [ "$REPLACE_TERMINAL" -eq 1 ] && set -- "$@" --replace-terminal
 [ "$HAVE_LEG" -eq 1 ] && set -- "$@" --koto-leg "$KOTO_LEG"
+[ "$HAVE_DISPATCHER" -eq 1 ] && set -- "$@" --dispatched-by "$DISPATCHER"
 # The harness-only legacy-environment knob (#483; see Environment above). The
 # same on/off rule as scripts/lib/koto-legacy-env.sh; keep the two in step.
 case "${SHIRABE_KOTO_LEGACY_ENVIRONMENT:-}" in

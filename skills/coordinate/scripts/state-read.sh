@@ -162,9 +162,10 @@ RS_FIELDS_ALL="holdings deferrals side_effects reversals decisions holds run sta
 # How long a reader waits before re-reading a session record a write is part way
 # through, in seconds; tests set 0.
 RS_RETRY_PAUSE=${RS_RETRY_PAUSE:-1}
-# The age, in seconds, past which a record write lock is stale whatever its
-# holder (rs_write_locked).
-RS_LOCK_MAX_SECONDS=${RS_LOCK_MAX_SECONDS:-300}
+# How many seconds after a record write lock was taken a process may read as
+# started and still be its holder (rs_lock_live): `ps` and the lock both keep
+# whole seconds, and the host's clock can step.
+RS_LOCK_SLACK=5
 
 # The record's write lock (shirabe#2059). Every write that changes record/meta
 # or a section key (state-write-core.sh core_lock) holds it from its read of
@@ -181,19 +182,35 @@ rs_write_lock_path() {
     printf '%s/record-write.lock\n' "$d"
 }
 
-# rs_lock_live <lock path>: 0 when the lock is held by a live process younger
-# than RS_LOCK_MAX_SECONDS, or names no owner yet (its holder has made it and
-# not written it, for at most a moment); 1 when there is no lock, or its
-# holder is gone or older.
+# rs_pid_started <pid>: the epoch second the process started, from how long ps
+# says it has run ([[dd-]hh:]mm:ss). The clock is read before ps, so a slow ps
+# never makes a start read late. Returns 1 when ps can't say.
+rs_pid_started() {
+    local now e re='^(([0-9]+)-)?(([0-9]+):)?([0-9]+):([0-9]+)$'
+    now=$(date +%s)
+    e=$(ps -o etime= -p "$1" 2> /dev/null) || return 1
+    e=${e//[[:space:]]/}
+    [[ $e =~ $re ]] || return 1
+    echo $((now - (10#${BASH_REMATCH[2]:-0} * 86400 + 10#${BASH_REMATCH[4]:-0} * 3600 + 10#${BASH_REMATCH[5]} * 60 + 10#${BASH_REMATCH[6]})))
+}
+
+# rs_lock_live <lock path>: 0 when the lock is held by a live process, however
+# long it has held it, or names no owner yet (its holder has made it and not
+# written it, for at most a moment); 1 when there is no lock, or its holder is
+# gone: no process has its id, or the one that has it started after the lock
+# was taken, so the id was given out again. A start ps can't tell leaves the
+# lock held: taking a live writer's lock would mix two writes, and waiting
+# costs the caller a retry.
 rs_lock_live() {
-    local own pid at
+    local own pid at start
     [ -e "$1" ] || return 1
     own=$(cat -- "$1" 2> /dev/null) || own=
     [ -n "$own" ] || return 0
     pid=${own%% *} at=${own##* }
     case "$pid$at" in '' | *[!0-9]*) return 1 ;; esac
     kill -0 "$pid" 2> /dev/null || return 1
-    [ $(( $(date +%s) - at )) -le "$RS_LOCK_MAX_SECONDS" ]
+    start=$(rs_pid_started "$pid") || return 0
+    [ "$start" -le $((10#$at + RS_LOCK_SLACK)) ]
 }
 
 # rs_write_locked <session>: 0 when a writer holds the session's record write
@@ -249,9 +266,9 @@ rs_assemble() {
 # a writer that holds the record's write lock (rs_write_locked) or the two meta
 # reads differ: a write changes its sections between two meta writes. A
 # pending mark no live writer holds the lock for is a stopped writer's, read
-# past. Returns 0 assembled; 2 a read failed or a key isn't JSON; 4 the
-# session holds no record/meta (session-absent), the reason in <out>.err; 12
-# the record was still being written after three re-reads.
+# past. Returns 0 assembled; 2 a read failed or a key isn't one JSON document;
+# 4 the session holds no record/meta (session-absent), the reason in <out>.err;
+# 12 the record was still being written after three re-reads.
 #
 # <fields>, when given, is a space-separated list of state fields (holdings,
 # deferrals, ...): only those sections are read. Without it all nine are.
@@ -277,7 +294,10 @@ rs_session_state() {
                 *) cat "$out.m1.err" >> "$out.err"; return 2 ;;
             esac
         fi
-        jq -e 'type == "object" and (.written | type) == "string"' "$out.m1" > /dev/null 2>> "$out.err" || return 2
+        # -s, since jq without it runs nothing on an empty file and answers
+        # for the last of two documents.
+        jq -es 'if length != 1 then error("record/meta isn'"'"'t exactly one JSON document")
+            else .[0] | type == "object" and (.written | type) == "string" end' "$out.m1" > /dev/null 2>> "$out.err" || return 2
         # A pending mark is a write part way through while a writer holds
         # the lock; with none holding it, the mark is a stopped writer's, and
         # the sections are read as they stand, each key whole, so the next
@@ -305,7 +325,8 @@ rs_session_state() {
 # that one key (its prefix names no entry): not listed is an absent section,
 # listed is a failed read unless record/meta moved since <out>.m1, which a
 # write that removed the key since does. Returns 0 read; 1 record/meta moved,
-# so the caller reads again; 2 a read failed or a key isn't JSON.
+# so the caller reads again; 2 a read failed or a key isn't exactly one JSON
+# document.
 #
 # The gets don't depend on each other, so they run together, as background
 # jobs, and so do the listings of the ones that failed; each answer is then
@@ -345,11 +366,14 @@ rs_sections_direct() {
         field=${pair%%:*} key=${pair#*:}
         case "$rc " in *" $field:"*) ;; *) continue ;; esac
         case "$rc " in *" $field:0 "*)
-            jq -e . "$out.sec/$field" > /dev/null 2>> "$out.err" || return 2
+            jq -es --arg key "record/$key" 'if length == 1 then .[0] else error("\($key) isn'"'"'t exactly one JSON document") end' \
+                "$out.sec/$field" > /dev/null 2>> "$out.err" || return 2
             continue ;;
         esac
         case "$lrc " in *" $field:0 "*) ;; *) cat "$out.one.$field.err" >> "$out.err"; return 2 ;; esac
-        jq -e --arg key "record/$key" 'index($key) != null' "$out.one.$field" > /dev/null || continue
+        # Only jq's 1 says the key isn't listed; above that jq itself failed.
+        jq -e --arg key "record/$key" 'index($key) != null' "$out.one.$field" > /dev/null 2>> "$out.err"
+        case $? in 0) ;; 1) continue ;; *) return 2 ;; esac
         cat "$out.sec.err.$field" >> "$out.err"
         "$k" context get "$s" record/meta < /dev/null > "$out.m2" 2>> "$out.err" || return 2
         [ "$(jq -cS . "$out.m1")" = "$(jq -cS . "$out.m2")" ] && return 2

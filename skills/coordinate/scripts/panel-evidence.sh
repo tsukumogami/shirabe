@@ -12,14 +12,17 @@
 #
 # The input is one JSON object:
 #
-#   {"reviewed_head": "<40-hex sha>", "level": L,
+#   {"reviewed_head": "<40-hex sha>", "level": L, "unit": U,
 #    "seats": [{"seat": S, "model": M, "run": R, "verdict": V}, ...]}
 #
 # and each seat is read as a row of seat, model, run, verdict and the round's
 # reviewed head, then judged by the rules below. `level` is optional: a code
 # round's level (light, standard or full) or a document jury's
 # (`jury:<skill>`, one the jury table below names). A round without it is
-# read as before.
+# read as before. `unit` is optional too: the unit the round is of, as
+# {"repo": "<owner>/<repo>", "branch": B, "issue": "<owner>/<repo>#<n>"}, the
+# issue left out when none is known (review-round.sh writes it, and the land
+# step matches it with the pull request).
 #
 # The jury table. JURIES below is the one place a document jury's size and
 # documents are read from; this copy is for the reader, so change the two
@@ -50,15 +53,20 @@
 #   heads-differ  the seats name different reviewed heads
 #   level         `level` is there but isn't a string, or names neither a
 #                 code level nor a jury the table names (`jury:plan`, say)
+#   unit          `unit` is there (null included) but isn't an object with an
+#                 owner/repo `repo`, a `branch` that is a string with
+#                 characters in it and no control character, and an `issue`,
+#                 when it has one, that is owner/repo#<n>
 # Seats are checked in order, each against the per-seat rules in the order
 # above; heads-differ and the two repeats, which compare seats, run once every
-# seat passes, and the level once the seats pass. A repeated Seat or Run is a
+# seat passes, and the level, then the unit, once the seats pass. A repeated Seat or Run is a
 # panel claim whose seats can't be told apart.
 #
 # Output, one JSON object on stdout:
 #   {"status":"malformed","reason":R,"row":N}   N is the 1-based seat, or 0
 #   {"status":"ok","reviewed_head":S,"seats":[{seat,model,run,verdict}],
-#    "count":N,"passes":P[,"level":L]}          level only when the round has one
+#    "count":N,"passes":P[,"level":L][,"unit":U]}   level and unit only when the
+#                                               round has one
 #
 # Exit codes: 0 printed (--jury: the row printed); 1 --jury: no such jury;
 # 2 the input couldn't be read; 64 usage.
@@ -90,7 +98,13 @@ fi
 # record is there and says nothing the land step can use.
 jq -Rsc '
   def bad($r; $n): {status: "malformed", reason: $r, row: $n};
-  def judge($rows; $lv):
+  def unit_ok:
+    type == "object" and (.repo | type) == "string" and (.branch | type) == "string"
+    and (.repo | test("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"))
+    and .branch != "" and (.branch | explode | any(. < 32 or . == 127) | not)
+    and (if has("issue") then (.issue | type) == "string" and (.issue | test("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$")) else true end);
+  def judge($rows; $o):
+    $o.level as $lv |
     if ($rows | length) == 0 then bad("no-rows"; 0)
     else
       ([range(0; $rows | length) as $i | $rows[$i] as $r
@@ -105,11 +119,13 @@ jq -Rsc '
         elif ($rows | map(.[2]) | unique | length) != ($rows | length) then bad("run-repeated"; 0)
         elif ($rows | map(.[4]) | unique | length) != 1 then bad("heads-differ"; 0)
         elif $lv != null and (($lv | type) != "string" or ($lv | IN("light", "standard", "full") or ($j | has($lv)) | not)) then bad("level"; 0)
+        elif ($o | has("unit")) and ($o.unit | unit_ok | not) then bad("unit"; 0)
         else {status: "ok", reviewed_head: $rows[0][4],
               seats: [$rows[] | {seat: .[0], model: .[1], run: .[2], verdict: .[3]}],
               count: ($rows | length),
               passes: ([$rows[] | select(.[3] == "pass")] | length)}
              + (if $lv == null then {} else {level: $lv} end)
+             + (if $o | has("unit") then {unit: ($o.unit | {repo, branch} + (if has("issue") then {issue} else {} end))} else {} end)
         end
     end;
   (try fromjson catch null) as $o
@@ -118,5 +134,5 @@ jq -Rsc '
        or ($o.seats | type) != "array"
        or ($o.seats | map(type == "object" and ([.seat, .model, .run, .verdict] | map(type == "string") | all)) | all | not)
     then bad("shape"; 0)
-    else judge([$o.seats[] | [.seat, .model, .run, .verdict, $o.reviewed_head]]; $o.level)
+    else judge([$o.seats[] | [.seat, .model, .run, .verdict, $o.reviewed_head]]; $o)
     end' --argjson j "$JURIES" "$IN" || { echo "panel-evidence: the round couldn't be parsed" >&2; exit 2; }

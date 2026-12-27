@@ -8,8 +8,11 @@
 #   version            the version `koto version` reports (default 0.59.1, the minimum)
 #   fail               one line per call prefix that fails, e.g.
 #                      "decisions content write", optionally followed by
-#                      "|<code>|<error>" and "|<field>"; a matching call
-#                      prints a koto-shaped refusal and exits 2
+#                      "|<code>|<error>", "|<field>" and "|<reason>"; a
+#                      matching call prints a koto-shaped refusal and exits 2; the combined
+#                      read (`decisions open --at ... --format v1`) prints
+#                      koto's nested shape instead, without the field, and
+#                      exits 1
 #   fail-exit          the exit every refusal the stand-in prints gives
 #                      instead of 2 (koto itself refuses with 4)
 #   origin/<session>   the JSON `session origin <session>` prints
@@ -57,8 +60,11 @@
 #                      of <session>'s with no ground; koto prints an entry
 #                      it can't read with status unreadable, no decision
 #                      and exit 0)
-#   (`decisions settle-on-intent` prints a closing record numbered from the
-#   counter, in the session its --in names)
+#   (`decisions settle-on-intent` and `decisions moot` print a closing record
+#   numbered from the counter, in the session --in names, with koto's `counts`)
+#   counts             what `counts` is in that record instead of true:
+#                      "false", with koto's anomaly beside it, or "none" for
+#                      a record without the field
 #   readdress.json     the JSON `decisions readdress` prints; without it, a
 #                      pass-up numbered from the counter
 #   trust.json         the JSON `owner trust --list` prints (default: the
@@ -70,6 +76,15 @@
 #   slow               one line per call prefix that answers late,
 #                      "<prefix>|<seconds>": the call sleeps that long, then
 #                      answers as usual; the first matching line counts
+#   meet               one line per call prefix whose calls wait for each
+#                      other, "<prefix>|<n>": a call waits until <n> calls of
+#                      that prefix are running at once, and from then on every
+#                      call of that prefix answers as usual. Calls made one
+#                      after another never meet, whatever the machine's speed:
+#                      each hangs until its caller stops it, or fails after 60
+#                      seconds; the first matching line counts
+#   met-<line>         written by the stand-in: the line's calls have met
+#   met-<line>-<pid>   written by the stand-in: a call that waits, or did
 #   deadline-flag      present: the stand-in offers koto's read deadline
 #                      flag (`--deadline-secs <n>`, tsukumogami/koto#855).
 #                      `decisions <cmd> --help` lists it, and a call that
@@ -79,8 +94,11 @@
 #                      stderr. Absent: the help does not list it.
 #   typed-flag         present: `decisions answer --help` lists --typed, the
 #                      flag a person's typed reply is recorded with
+#   slow-help          seconds every `decisions <cmd> --help` takes to answer
 #   words-stdin        written by the stand-in: what `decisions answer
 #                      --words-file -` read on standard input
+#   context/<s>/<key>  a session's context key; `context add` writes it from
+#                      standard input
 # <key> is the identity with its "/" replaced by "_". A session's id is
 # "sid-<session name>".
 #
@@ -113,6 +131,7 @@ set -- ${words[@]+"${words[@]}"} ${pos[@]+"${pos[@]}"} ${opts[@]+"${opts[@]}"}
 printf '%s\n' "$*" >> "$D/log"
 
 if [ "${1:-}" = decisions ] && [ "${3:-}" = --help ]; then
+    if [ -f "$D/slow-help" ]; then sleep "$(cat "$D/slow-help")"; fi
     printf 'Usage: koto decisions %s [OPTIONS] [-- <ARGS>...]\n\nOptions:\n' "$2"
     if [ -f "$D/deadline-flag" ]; then
         printf '      --deadline-secs <SECS>  Stop the read after SECS seconds\n'
@@ -171,8 +190,38 @@ if [ -f "$D/slow" ]; then
     done < "$D/slow"
 fi
 
-refuse() { # refuse <code> <error> [field]
-    if [ -n "${3:-}" ]; then
+if [ -f "$D/meet" ]; then
+    n=0
+    while IFS= read -r line || [ -n "$line" ]; do
+        n=$((n + 1))
+        [ -n "$line" ] || continue
+        case "$*" in
+            "${line%%|*}"*)
+                : > "$D/met-$n-$$"
+                for ((i = 0; i < 1200; i++)); do
+                    if [ -f "$D/met-$n" ]; then break 2; fi
+                    running=0
+                    for f in "$D/met-$n-"*; do
+                        # A stopped call leaves its file behind; it's not running.
+                        if kill -0 "${f##*-}" 2>/dev/null; then running=$((running + 1)); fi
+                    done
+                    if [ "$running" -ge "${line#*|}" ]; then
+                        : > "$D/met-$n"
+                        break 2
+                    fi
+                    sleep 0.05
+                done
+                echo "koto-standin: no other call met this one: $*" >&2
+                exit 1
+                ;;
+        esac
+    done < "$D/meet"
+fi
+
+refuse() { # refuse <code> <error> [field] [reason]
+    if [ -n "${4:-}" ]; then
+        printf '{"code":"%s","command":"standin","error":"%s","field":"%s","reason":"%s"}\n' "$1" "$2" "$3" "$4"
+    elif [ -n "${3:-}" ]; then
         printf '{"code":"%s","command":"standin","error":"%s","field":"%s"}\n' "$1" "$2" "$3"
     else
         printf '{"code":"%s","command":"standin","error":"%s","field":null}\n' "$1" "$2"
@@ -188,6 +237,7 @@ if [ -f "$D/fail" ]; then
         code=standin_failure
         error="the stand-in fails $prefix"
         field=""
+        reason=""
         case "$line" in
             *"|"*)
                 rest="${line#*|}"
@@ -197,12 +247,28 @@ if [ -f "$D/fail" ]; then
                     *"|"*)
                         field="${error#*|}"
                         error="${error%%|*}"
+                        case "$field" in
+                            *"|"*)
+                                reason="${field#*|}"
+                                field="${field%%|*}"
+                                ;;
+                        esac
                         ;;
                 esac
                 ;;
         esac
         case "$*" in
-            "$prefix"*) refuse "$code" "$error" "$field" ;;
+            "$prefix"*)
+                # The combined read's refusal, in the shape koto prints it.
+                case "$*" in
+                    "decisions open --person owner --at "*)
+                        printf '{"error":{"code":"%s","message":"%s"},"v":1}\n' "$code" "$error"
+                        if [ -f "$D/fail-exit" ]; then exit "$(cat "$D/fail-exit")"; fi
+                        exit 1
+                        ;;
+                esac
+                refuse "$code" "$error" "$field" "$reason"
+                ;;
         esac
     done < "$D/fail"
 fi
@@ -358,17 +424,25 @@ case "${1:-} ${2:-}" in
                 ;;
         esac
         ;;
-    "decisions settle-on-intent")
+    "decisions settle-on-intent" | "decisions moot")
         # `decisions settle-on-intent <raiser> <id> --in <x> ...`: the
-        # closing record, at the counter's next id.
+        # closing record, at the counter's next id. koto stores it and exits
+        # 0 whether or not it counts it.
         id=$(next_id)
+        kind=settled-on-intent
+        [ "$2" = moot ] && kind=moot
         in=""
         rest=("$@")
         for ((i = 0; i < ${#rest[@]}; i++)); do
             [ "${rest[$i]}" = --in ] && in="${rest[$((i + 1))]}"
         done
-        printf '{"v":1,"id":"%s","session":"%s","question":"sid-%s/%s","status":"in-effect","outcome":"settled-on-intent"}\n' \
-            "$id" "$in" "$3" "$4"
+        counts=',"counts":true'
+        case "$(cat "$D/counts" 2>/dev/null)" in
+            false) counts=',"counts":false,"anomaly":{"writer":"'"$in"'","kind":"'"$kind"'","reason":"writer_not_allowed"}' ;;
+            none) counts="" ;;
+        esac
+        printf '{"v":1,"id":"%s","session":"%s","question":"sid-%s/%s","status":"in-effect","outcome":"%s"%s}\n' \
+            "$id" "$in" "$3" "$4" "$kind" "$counts"
         ;;
     "decisions list")
         if [ -f "$D/list/$3" ]; then cat "$D/list/$3"; else
@@ -415,6 +489,11 @@ case "${1:-} ${2:-}" in
             keys=$(cd "$D/context/$3" && find . -type f | sed 's|^\./||; s|.*|"&"|' | sort | paste -s -d, -)
         fi
         printf '[%s]\n' "$keys"
+        ;;
+    "context add")
+        # `context add -- <session> <key>`: the content on standard input.
+        mkdir -p "$(dirname "$D/context/$3/$4")"
+        cat > "$D/context/$3/$4"
         ;;
     "context get")
         # `context get -- <session> <key>`: context/<session>/<key> when

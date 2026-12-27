@@ -488,7 +488,11 @@ test_changes() {
     if koto context exists "$SESSION" red_first.json >/dev/null 2>&1; then
         koto context get "$SESSION" red_first.json > "$record" 2>/dev/null || : > "$record"
     fi
-    test_classify_unit "${UNFOLDED_BASE:-$BASE}" "$HEAD_SHA" "$rules" "$record" > "$WORK/testrows" 2>"$WORK/classify.err" || return 1
+    : > "$WORK/panels"
+    if koto context exists "$SESSION" verdict_ledger.json >/dev/null 2>&1; then
+        koto context get "$SESSION" verdict_ledger.json > "$WORK/panels" 2>/dev/null || : > "$WORK/panels"
+    fi
+    test_classify_unit "${UNFOLDED_BASE:-$BASE}" "$HEAD_SHA" "$rules" "$record" "$WORK/panels" > "$WORK/testrows" 2>"$WORK/classify.err" || return 1
     [ -s "$WORK/testrows" ] || return 0
     awk -F '\t' '$1 == "added" { print $2 }' "$WORK/testrows" > "$WORK/added"
     awk -F '\t' '$1 == "edited" { print $2 }' "$WORK/testrows" > "$WORK/edited"
@@ -517,23 +521,6 @@ load_notes() {
         | jq -Rr 'fromjson? | select(type == "object" and .event == "note"
                   and (.file | type) == "string" and (.reason | type) == "string")
                   | "\(.file)\t\(.reason | gsub("[\t\n\r]"; " "))"' > "$WORK/notes" 2>/dev/null || : > "$WORK/notes"
-}
-
-# fenced <file>: the file's text between two fences of backticks, each longer
-# than any backtick run the text holds, so the text can neither close its own
-# block nor start a heading of the packet's. Control characters other than
-# newline are dropped first.
-fenced() {
-    local n fence
-    LC_ALL=C tr -d '\000-\011\013-\037\177' < "$1" > "$1.vis"
-    n=$(LC_ALL=C awk '{ s = $0; while (match(s, /`+/)) { if (RLENGTH > m) m = RLENGTH; s = substr(s, RSTART + RLENGTH) } }
-                      END { print m + 0 }' "$1.vis")
-    [ "$n" -ge 3 ] || n=2
-    fence=$(printf '%*s' "$((n + 1))" '' | tr ' ' '`')
-    echo "${fence}text"
-    cat "$1.vis"
-    [ -z "$(tail -c 1 "$1.vis")" ] || echo
-    echo "$fence"
 }
 
 # edited_blocks <paths-file>: for each path, its `### Edited:` block: the
