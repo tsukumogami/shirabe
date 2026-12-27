@@ -944,9 +944,11 @@ chmod u+w "$HF"
 history_of "$QS" "$T/s.before"
 # held <words>: the run refused with those words last, and wrote nothing
 held() {
+    local last
     history_of "$QS" "$T/s.after"
-    [ "$RC" -eq 1 ] && tail -n 1 "$T/tq.out" | grep '; nothing was carried$' | grep -qF -- "$1" \
-        && ! grep -q '^carried ' "$T/tq.out" && [ ! -s "$T/links" ] && cmp -s "$T/s.before" "$T/s.after"
+    last=$(tail -n 1 "$T/tq.out")
+    case "$last" in *"$1"*"; nothing was carried") ;; *) return 1 ;; esac
+    [ "$RC" -eq 1 ] && ! grep -q '^carried ' "$T/tq.out" && [ ! -s "$T/links" ] && cmp -s "$T/s.before" "$T/s.after"
 }
 # lost <jq edit> <words the refusal holds>
 lost() {
