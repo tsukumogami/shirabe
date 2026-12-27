@@ -2399,7 +2399,7 @@ fn record_question_with(
             let (named, what, why) = if identity.is_empty() {
                 (
                     recorded_as(&rec, &id),
-                    "is not confirmed: its answer to the write names no question",
+                    "is not confirmed: koto's answer to the write names no question",
                     "koto's answer to the content write named no question",
                 )
             } else {

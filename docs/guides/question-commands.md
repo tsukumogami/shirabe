@@ -597,9 +597,9 @@ same way, and keeps the attempt its question rests on.
 
 Content that reads back different is withdrawn, with exit 5
 (`code: content_mismatch`). So is content koto refuses to print because it
-doesn't match, and content koto answers twice that it doesn't hold. The error's
-`withdrawn` is false when the withdrawal failed too, and the question may still
-be open.
+doesn't match, content koto answers twice that it doesn't hold, and content
+whose write koto answered without naming the question. The error's `withdrawn`
+is false when the withdrawal failed too, and the question may still be open.
 
 ## `shirabe question pending`
 
