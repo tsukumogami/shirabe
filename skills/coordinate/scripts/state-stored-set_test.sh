@@ -1423,4 +1423,68 @@ TMPDIR="$TD" bash "$RS" "${W[@]}" --standing answer --what-file "" --owner "the 
 eq "--what-file refuses a symlink, a directory, a file outside TMPDIR, --what beside it and an empty path" "64 64 64 64 64" "$rc"
 eq "  ... writing nothing" "$SNAP" "$(session_snapshot "$SR")"
 
+echo "== --covers when the open questions can't be read =="
+# The row holds a person's words, so it is stored whatever that read gives:
+# only the withdrawal waits. shirabe is a stand-in that logs its arguments.
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\necho "{\\"entry\\":\\"e\\"}"\n' "$T/shirabe.calls" > "$T/shirabe-stub"
+chmod +x "$T/shirabe-stub"
+CQ="$SR/000000000001"
+covers() { # covers <what>: a standing approval covering the run's question
+    : > "$T/shirabe.calls"
+    SHIRABE_BIN="$T/shirabe-stub" bash "$RS" --session "$SR" --standing approval --what "$1" --owner "the human" --covers "$CQ" >"$T/out" 2>"$T/err"
+}
+last_what() { live | jq -r '.standing[-1].what // ""'; }
+unread_case() { # unread_case <label> <what> <reason>
+    covers "$2"
+    eq "--covers, $1: the row is written, exit 14" "14 $2" "$? $(last_what)"
+    grep -qF "open questions couldn't be read ($3" "$T/err" && grep -qF "shirabe question withdraw $CQ --in $SR" "$T/err" \
+        && ok "  ... stderr says the read failed and how to finish" || bad "  ... stderr says the read failed and how to finish" "$(cat "$T/err")"
+    eq "  ... and nothing is withdrawn" "|" "$(cat "$T/shirabe.calls")|$(grep '^withdrawn=' "$T/out")"
+}
+seed "$TWO"
+found_session "$SR" "$(roadmap_vars plugin-system)"
+mkdir -p "$KOTO_STORE/decisions/open"
+OPENF="$KOTO_STORE/decisions/open/$SR.json"
+: > "$OPENF"
+unread_case "an empty answer" "ship the docs first" "koto gave an empty answer for the open questions"
+printf ' \n' > "$OPENF"
+unread_case "white space alone" "ship the loader next" "koto gave an empty answer for the open questions"
+printf 'not json\n' > "$OPENF"
+unread_case "an answer that isn't JSON" "ship the site next" "koto's open questions could not be parsed"
+: > "$KOTO_STORE/decisions/open-fail"
+unread_case "a read koto refuses" "ship the registry last" ""
+rm -f "$KOTO_STORE/decisions/open-fail"
+printf '{"at":"%s","questions":[],"v":1}\n' "$SR" > "$OPENF"
+SNAP=$(session_snapshot "$SR")
+covers "ship nothing"
+eq "--covers, a list with no questions: still refused (65)" 65 $?
+eq "  ... writing nothing" "$SNAP" "$(session_snapshot "$SR")"
+printf '{"at":"%s","questions":[{"identity":"%s","relation":"raised"}],"v":1}\n' "$SR" "$CQ" > "$OPENF"
+covers "ship it all"
+eq "--covers, a question the run raised: the row is written, exit 0" "0 ship it all" "$? $(last_what)"
+eq "  ... and the question withdrawn" "withdrawn=$CQ" "$(grep -o '^withdrawn=[^ ]*' "$T/out")"
+rm -rf "$KOTO_STORE/decisions"
+
+echo "== a row naming a unit, when pick's facts can't be read =="
+mkdir -p "$KOTO_STORE/context/$SR/coord"
+PICKF="$KOTO_STORE/context/$SR/coord/pick.json"
+pick_rows() { # pick_rows <label> <exit> <stderr>: a pause and a follow-up row on "Feature 9"
+    local before
+    before=$(session_snapshot "$SR")
+    bash "$RS" --session "$SR" --standing pause --on "Feature 9" --until lifted --what "hold it" --owner "the human" >/dev/null 2>"$T/err"
+    eq "a pause, $1: exit $2" "$2" $?
+    grep -qF "$3" "$T/err" && ok "  ... and says why" || bad "  ... and says why" "$(cat "$T/err")"
+    bash "$RS" --session "$SR" --work "Feature 9" --kind follow-up --who "the human" --next "look again" >/dev/null 2>"$T/err"
+    eq "a follow-up row, $1: exit $2" "$2" $?
+    grep -qF "$3" "$T/err" && ok "  ... and says why" || bad "  ... and says why" "$(cat "$T/err")"
+    eq "  ... and neither is written" "$before" "$(session_snapshot "$SR")"
+}
+: > "$PICKF"
+pick_rows "an empty answer for pick's facts" 2 "cannot read coord/pick.json: koto gave an empty answer"
+printf ' \n' > "$PICKF"
+pick_rows "white space alone for pick's facts" 2 "cannot read coord/pick.json: koto gave an empty answer"
+printf '{"units":[{"unit":"Feature 2"}]}' > "$PICKF"
+pick_rows "a unit pick doesn't list" 65 "is not a unit pick lists"
+rm -f "$PICKF"
+
 done_tests state-stored-set_test

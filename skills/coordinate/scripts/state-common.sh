@@ -415,6 +415,14 @@ lib_content_incomplete() {
     [ "$(jq -r '.code == "invalid_decision" and .reason == "content_mismatch"' "$1")" = true ]
 }
 
+# lib_answer_empty <file>: whether <file>, what a koto read that exited 0
+# printed, is empty or white space alone. Where koto always answers in JSON, an
+# empty answer counts as a failed read: with nothing to list koto still prints
+# its JSON.
+lib_answer_empty() {
+    ! grep -q '[^[:space:]]' "$1"
+}
+
 # lib_log_readable: the session's log is there and in a schema coord-log.sh
 # knows. A check calls it before its first GitHub read, so a run whose log
 # can't be read reads nothing; every event it needs comes through coord-log.sh.
@@ -953,6 +961,7 @@ lib_report_pr() {
         req=${leg%%:*}
         leg=${leg#*:}
         out=$("$KOTO" request get "$req" < /dev/null 2> /dev/null) || lib_die2 "cannot read request $req"
+        case "$out" in *[![:space:]]*) ;; *) lib_die2 "cannot read request $req: koto gave an empty answer" ;; esac
         REPORT_PR=$(printf '%s' "$out" | jq -r --arg l "$leg" '
             (.request // .) | .legs[$l] // empty
             | select(.disposition == "resolved" and .result_source == "promoted")
