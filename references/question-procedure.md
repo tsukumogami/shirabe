@@ -552,6 +552,19 @@ prompt got for another question isn't kept for this one either, nor is one to a
 prompt that put other wording or options than the question's, or whose call
 and result show different questions.
 
+koto records the owner's answer only on the machine where the asking session
+runs, and `answer` exits 4 when that isn't this one. Nothing is recorded or
+kept, the question stays open, and the error's `next` is the sentence for the
+owner. With code `session_elsewhere` the session runs on another machine: tell
+the owner that the answer isn't recorded and on which machine to give it
+(`machine`, null when koto doesn't know its name). Don't run the command again
+here, and don't record the answer from here another way. With
+`session_place_unread` koto couldn't tell where it runs, and `reason` says why.
+At `timeout`, `unreachable` or `throttled`, run the printed `retry_command`
+once more in the same turn; if it's refused again, tell the owner that the
+question is still open. At any other reason, waiting doesn't help: pass on
+koto's message.
+
 Exit 10 (`not_recorded`) from `answer` or `settle` means a koto read before
 the write ran out of time and nothing was written. The answer is owed, never
 done, and the question isn't answered until a retry exits 0. For `answer`, tell

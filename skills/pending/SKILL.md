@@ -445,13 +445,20 @@ refuses a typed reply with its `named` or `offered` check, ask again as the
 refusal's `next` says. Offer the prompt again only when they ask for it; otherwise a
 dismissal with no reply ends the pass, as above. Exit 4 means koto
 refused the answer: report koto's `error.code` and message as printed and go
-on to the next. When the refusal carries `kept`,
+on to the next. Two codes are about where the asking session runs, and the
+error's `next` is the sentence for the owner. At `session_elsewhere`, tell the
+owner that the answer isn't recorded and on which machine to give it. At
+`session_place_unread` with `timeout`, `unreachable` or `throttled`, run the
+same command once more in this turn; if it's refused again, tell the owner that
+the question is still open. At any other reason, pass on koto's message.
+Nothing is kept for either code, and nothing sends the answer on from here. When the refusal carries `kept`,
 the owner's answer is kept on this machine: tell the person it is held, it
 won't be asked of them again, and the session named in `root` closes it with
 the printed `relay_command`. Run that command now when this session is the
 root. A question whose answer is kept refuses a new answer (`field` is
 `kept`); never put it to the person again unless its relay failed as step 2
-says. With no `kept`, the question got no reply of its own: it stays open and
+says. When koto's prompt check refused the answer (`prompt_unverified`) and there is
+no `kept`, the question got no reply of its own: it stays open and
 nothing is kept. With `field` `same_text` (exit 1), the prompt held another question with
 the same wording: neither reply is recorded, and the two are asked one at a
 time. Leave both for a later pass and say so. Exit 10
