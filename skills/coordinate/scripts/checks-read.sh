@@ -116,8 +116,12 @@
 #     CR_DETAIL is `unreadable`, with return 2. A failure that was read comes
 #     first. A red check of another app that isn't required goes unseen, as it
 #     does to both other fallbacks;
+#   - the latest completion time is the latest among the jobs that were read
+#     and the statuses, so a failure's can be earlier than check runs give;
 #   - when the runs are refused too, the read is refused, as it was before
-#     there was a fallback, with the check runs' own detail.
+#     there was a fallback, with the check runs' own detail. Statuses or jobs
+#     refused beside readable runs are a refused read as well, since a token
+#     can be given both. The board reads on without the statuses instead.
 # What was read is kept for an hour (CR_KEEP) in one file per pull request,
 # checks-read/ in the host's shirabe state directory (wait-watch.sh's header
 # names it), which the watcher and checks_facts share: that check runs were
@@ -125,7 +129,10 @@
 # answer goes by the runs and statuses it was read from, each run with its
 # attempt, status, conclusion and time of change, so a re-run, a new run or a
 # new status is read afresh. A file that can't be written or read costs
-# calls, never an answer.
+# calls, never an answer. What nothing in that list shows is seen only once
+# the hour is over: a required check added to the base branch or dropped from
+# it, and a token that can read check runs again. An hour bounds both, and the
+# board is read before any merge.
 # So an unfinished head costs three calls, and so does a finished one read
 # again. The read that finds the check runs refused costs one more, and the
 # first read of a finish adds a call for each run it needs, and two when
@@ -335,10 +342,12 @@ cr_join() {
 # into <dir>/cr.memo; {} when there is none, or it is over an hour old.
 cr_kept() {
     CR_MEMO="${SHIRABE_STATE_DIR:-${XDG_STATE_HOME:-${HOME:-}/.local/state}/shirabe}/checks-read/${1/\//#}#$2.json"
-    jq -c --arg pr "$1#$2" --argjson now "$(date +%s)" --argjson keep "$CR_KEEP" '
+    jq -c -s --arg pr "$1#$2" --argjson now "$(date +%s)" --argjson keep "$CR_KEEP" '
         def fresh: type == "number" and . <= $now and . > $now - $keep;
-        if type == "object" and .pr == $pr and (.refused_at | fresh)
-        then if .at | fresh then . else {pr, refused_at} end else {} end' "$CR_MEMO" > "$3/cr.memo" 2> /dev/null \
+        def answer: (.at | fresh) and (.key | type) == "string" and (.joined.row | type) == "string"
+            and (.joined.failed | type) == "array" and (.unreadable | type) == "array";
+        if length != 1 then {} else .[0] | if type == "object" and .pr == $pr and (.refused_at | fresh)
+        then if answer then . else {pr, refused_at} end else {} end end' "$CR_MEMO" > "$3/cr.memo" 2> /dev/null \
         && [ -s "$3/cr.memo" ] || echo '{}' > "$3/cr.memo"
 }
 
@@ -403,11 +412,13 @@ cr_judge() {
 # protection and rules together, into <dir>/cr.req as [{name, app}]. A plan
 # without rulesets answers the rules with a 403 that says so: none apply. A
 # rule that names no check (workflows, code_scanning) is one nothing answers.
-# Any other refusal leaves the set itself as the one check nobody can read.
+# Any other refusal leaves the set itself as the one check nobody can read, and
+# so does a base branch whose name isn't safe to put in a route.
 # pr-checks.sh and board-verdict.sh read the set by the same rules; keep the
 # three in step.
 cr_required() {
     local repo=$1 base=$2 dir=$3 rc
+    [[ $base =~ ^[A-Za-z0-9._/-]+$ ]] && [[ $base != *..* ]] || { cr_unknown "$base" "$dir"; return; }
     if ! "$CR_GH" "$dir/cr.branch" api --method GET "repos/$repo/branches/$base"; then
         cr_fail "$dir/cr.branch"; rc=$?
         [ "$rc" -eq 2 ] || return "$rc"
@@ -456,7 +467,7 @@ cr_unanswered() {
 cr_from_runs() {
     local repo=$1 num=$2 head=$3 dir=$4 was=$CR_DETAIL http=$CR_HTTP base key now stage rc
     base=$(jq -r '.base.ref | strings' "$dir/cr.pr" 2> /dev/null)
-    [[ $base =~ ^[A-Za-z0-9._/-]+$ ]] && [[ $base != *..* ]] || { CR_DETAIL=shape; return 1; }
+    [ -n "$base" ] || { CR_DETAIL=shape; return 1; }
     if ! "$CR_GH" "$dir/cr.flows" api --method GET --paginate "repos/$repo/actions/runs?head_sha=$head&per_page=100"; then
         cr_fail "$dir/cr.flows"; rc=$?
         [ "$rc" -ne 2 ] || [ -z "$was" ] || { CR_DETAIL=$was CR_HTTP=$http; }

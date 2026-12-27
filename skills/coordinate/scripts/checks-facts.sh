@@ -89,7 +89,8 @@
 # stops costing the manager a turn on every arming; the silence check or the
 # worker's next report brings the holding back. A required check this token
 # can't read is given up at once, under the head's refusal signature: another
-# read of the head would say the same. stale and closed append
+# read of the head would say the same, and a later refusal at that head isn't
+# asked about either. stale and closed append
 # nothing. Then the token is sealed to the latest entry into checks_facts
 # (captured as CHECKS). --no-seal (tests) prints the bare token and writes
 # nothing.

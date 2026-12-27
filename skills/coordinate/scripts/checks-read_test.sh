@@ -199,6 +199,11 @@ eq "a server error on the branch is a failed read" "1 gh-exit-1,http-502" "$(rd)
 green; required cla/external; jobs 1 build=failure
 eq "a failure comes before an unreadable check" "0 final failed build" "$(rd)"
 
+green; jq -c '.base.ref = "release+1"' "$F/pr.json" > "$T/k" && cp "$T/k" "$F/pr.json"
+eq "a base branch no route can name leaves the set unreadable" "2 unreadable the required checks of release+1" "$(rd) $(unread)"
+jobs 1 build=failure
+eq "  ... and a failure is still one" "0 final failed build" "$(rm -rf "$T/state"; rd)"
+
 echo "== the requests, and what is kept =="
 green
 rd > /dev/null
@@ -223,6 +228,10 @@ jq -c '.refused_at -= 3601' "$KEPT" > "$T/k" && cp "$T/k" "$KEPT"; rd > /dev/nul
 eq "a refusal over an hour old is asked about again" "pr checks runs status jobs-1 branch rules" "$(calls)"
 echo '{"pr": ' > "$KEPT"
 eq "a broken file is ignored" "0 final passed" "$(rd)"
+jq -c 'del(.joined)' "$KEPT" > "$T/k" && cp "$T/k" "$KEPT"
+eq "  ... and one with no result in it" "0 final passed" "$(rd)"
+cat "$KEPT" "$KEPT" > "$T/k" && cp "$T/k" "$KEPT"
+eq "  ... and one that holds two" "0 final passed" "$(rd)"
 rm -rf "$T/state"; : > "$T/state"
 eq "a file that can't be written costs requests, not the answer" "0 final passed" "$(rd 2> /dev/null)"
 green; fail jobs-1 'gh: Bad Gateway (HTTP 502)'
@@ -249,6 +258,10 @@ eq "the runs refused too is a refusal, with the check runs' detail" "2 gh-exit-1
 eq "  ... and nothing is kept" "none" "$([ -e "$KEPT" ] && echo kept || echo none)"
 green; fail runs 'gh: API rate limit exceeded for user (HTTP 403)'; rd > /dev/null
 eq "a rate limit on the runs is one" "1" "$CR_QUOTA"
+green; fail status "$DENIED"
+eq "statuses refused beside readable runs is a refusal" "2 gh-exit-1,http-403" "$(rd)"
+green; fail jobs-1 "$DENIED"
+eq "  ... and so are the jobs" "2 gh-exit-1,http-403" "$(rd)"
 green; fail pr "$DENIED"
 eq "a refused pull request is a refusal" "2 gh-exit-1,http-403" "$(rd)"
 
