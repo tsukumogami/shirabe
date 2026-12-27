@@ -298,11 +298,12 @@
 #       Exit 4 when the plan fits and that key says it replaced an out-of-date
 #       one at this very head and merge-base. Nothing is wrong then, but a
 #       tick shows a gate's output only on a non-zero exit, and the agent has
-#       to hear that a go it gave was not used. 3 and 4 name both commits on
-#       stderr. Exit 2 when it can't tell: usage, no HEAD or merge-base, a
-#       koto read that failed, or a record that is not one JSON object naming
-#       a head and a merge-base. That is never read as out of date: planning
-#       again might not cure it, and the run would loop.
+#       to hear that a go it gave was not used. Every later visit at the same
+#       commit exits 4 too, so the message has to stay true once a go was used.
+#       3 and 4 name both commits on stderr. Exit 2 when it can't tell: usage,
+#       no HEAD or merge-base, a koto read that failed, or a record that is not
+#       one JSON object naming a head and a merge-base. That is never read
+#       as out of date: planning again might not cure it, and the run would loop.
 #   --resolved --session <s> [--base-ref <ref>]
 #       Print `hosted-ci` when the session's `verification_plan` resolved to
 #       hosted-ci, placed no command local_only (one placed so ran here, so
@@ -3095,7 +3096,7 @@ if [ "$MODE" = --plan-fits ]; then
     OLD_PAIR=$(printf '%s' "$CTX_VALUE" | jq -r --arg h "$HEAD_SHA" --arg m "$MB" \
         'select(.current == {head: $h, merge_base: $m}) | "\(.plan.head) \(.plan.merge_base)"' 2>/dev/null) || exit 0
     [ -n "$OLD_PAIR" ] || exit 0
-    echo "the verification plan was out of date: $(moved_text "${OLD_PAIR%% *}" "${OLD_PAIR#* }"). The run planned again at the current commit, and a go given before that started nothing: give it again to start what the new plan runs here" >&2
+    echo "the verification plan was out of date: $(moved_text "${OLD_PAIR%% *}" "${OLD_PAIR#* }"). The run planned again at the current commit. A go given on the earlier plan started nothing: this state needs a go now to start what the new plan runs here" >&2
     exit 4
 fi
 
@@ -3980,7 +3981,9 @@ if [ -f "$RESULT" ]; then
 fi
 
 # 1b. A plan made for another commit (see the header). A re-run taken just now
-#     is the agent's own go at this head, so it goes on.
+#     is the agent's own go at this head, so it goes on. The cost: when only
+#     the merge-base moved since the plan, the whole selection starts, with
+#     step 5d's warning.
 if [ "$REQUIRE_FITTING" -eq 1 ] && [ "$RERUN_TAKEN" -eq 0 ]; then
     plan_fit
     case $? in

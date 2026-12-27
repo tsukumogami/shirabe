@@ -7276,13 +7276,15 @@ the branch on every tick here:
   plan was out of date and names both commits. It isn't a failure: read what the new
   plan runs here (`koto context get {{SESSION_NAME}} verification_plan`), check that
   the host's turn you took still covers it, and submit the go again. The one you gave
-  before was not used.
+  on the earlier plan was not used. A later visit at the same commit shows this message
+  too, and needs its own go like any other.
 - **exit 2**, or -1: the plan can't be read (stderr says why), so nothing tells
   whether it fits. A go holds here and starts nothing. Fix the cause and tick again;
   a go you already gave then counts. Otherwise submit `blocked`.
 
 When a plan was out of date, `verification_plan_outdated` in the run's context keeps
-both commits.
+both commits. A new plan that leaves nothing to run here doesn't stop at this state, so
+the key is then the only place that names them.
 
 If verification can't start here, submit `verification_go: blocked` with the reason
 in `detail`, and the run ends at `done_blocked`. Until you submit one or the other,
@@ -7291,7 +7293,9 @@ the run stays here: nothing verifies the change and nothing passes.
 You come back here whenever the run needs a new suite: after a fix round, after a
 review or QA round, and when the head moved with nothing running for it. A re-run
 you ask for at `verification` itself (`verification_status: rerun`) is its own go
-and doesn't come back here, so take the host's turn before you submit it.
+and doesn't come back here, so take the host's turn before you submit it. It isn't
+checked against the plan: if the merge-base moved since, every selected check starts,
+and the start's output warns.
 
 ## verification
 
