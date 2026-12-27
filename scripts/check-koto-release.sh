@@ -164,9 +164,10 @@ compile() {
 }
 
 # decider_refusal <output-file>: the first E-DECIDER-* error koto reported, its
-# own words, which name the state, the field and the answer. Nothing when it
-# reported none. koto prints the error inside a line of JSON, with its remedy
-# after an escaped line break; the remedy stays in the output below.
+# own words, which name the state, the field and, for a refused answer, the
+# answer. Nothing when it reported none. koto prints the error inside a line of
+# JSON, with its remedy after an escaped line break; the remedy stays in the
+# output below.
 decider_refusal() {
     sed 's/\\"/"/g' "$1" | sed -n 's/^.*\(E-DECIDER-[A-Z-]*: .*\)$/\1/p' | sed 's/\\n.*$//; s/"}$//' | head -n 1
 }
@@ -221,7 +222,7 @@ else
     else
         refusal=$(decider_refusal "$unmodified_log")
         if [ -n "$refusal" ]; then
-            failed "$PROOF_TEMPLATE, as it is in the checkout, holds an answer koto $MINIMUM refuses: $refusal"
+            failed "$PROOF_TEMPLATE, as it is in the checkout, declares a decider koto $MINIMUM refuses: $refusal"
         else
             failed "$PROOF_TEMPLATE, as it is in the checkout, does not compile on koto $MINIMUM:"
         fi

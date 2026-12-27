@@ -503,7 +503,7 @@ koto_check_problems() {
         echo "$KOTO_CHECK_WF: no such workflow"
         return
     fi
-    [ "$(yq '.on.push.branches // [] | contains(["main"])' "$wf" 2>/dev/null)" = true ] \
+    [ "$(yq -o=json -I0 '.on.push.branches' "$wf" 2>/dev/null)" = '["main"]' ] \
         || echo "$KOTO_CHECK_WF: doesn't run on a push to main"
     [ "$(yq '.on.push // {} | (has("paths") or has("paths-ignore"))' "$wf" 2>/dev/null)" = false ] \
         || echo "$KOTO_CHECK_WF: a path filter lets a push to main go without it"
@@ -517,10 +517,14 @@ koto_check_problems() {
         | jq -c --arg n "$KOTO_CHECK_JOB" 'to_entries[] | select((.value.name // .key) == $n) | .value')
     [ -n "$job" ] || { echo "$KOTO_CHECK_WF: no job named $KOTO_CHECK_JOB"; return; }
     cmd=$(koto_check_command)
+    # The step is the command and a name, nothing else: a shell of its own, for
+    # one, could drop the exit status.
     if [ -z "$cmd" ] || ! jq -e --arg c "$cmd" \
-            'any(.steps[]; (.run // "" | sub("\\s+$"; "")) == $c)' >/dev/null <<<"$job"; then
+            'any(.steps[]; del(.name) == {run: $c})' >/dev/null <<<"$job"; then
         echo "$KOTO_CHECK_JOB: no step runs the check as the pull requests do"
     fi
+    jq -e 'any(.steps[]; (.uses // "" | startswith("actions/checkout@")) and (has("with") | not))' >/dev/null <<<"$job" \
+        || echo "$KOTO_CHECK_JOB: doesn't check out the commit it reports on"
     jq -e 'any(.steps[]; .uses == "./.github/actions/setup-floor-koto")' >/dev/null <<<"$job" \
         || echo "$KOTO_CHECK_JOB: doesn't set up the lowest supported koto"
     jq -e '[., .steps[]] | all((has("if") or has("continue-on-error")) | not)' >/dev/null <<<"$job" \
@@ -671,6 +675,8 @@ $problems"
         "required-checks: the list doesn't name it"
     koto_mutant "the push trigger gone" "$KOTO_CHECK_WF" 'del(.on.push)' \
         "$KOTO_CHECK_WF: doesn't run on a push to main"
+    koto_mutant "a push to another branch" "$KOTO_CHECK_WF" '.on.push.branches = ["maintenance"]' \
+        "$KOTO_CHECK_WF: doesn't run on a push to main"
     koto_mutant "a path filter on the push" "$KOTO_CHECK_WF" '.on.push.paths = ["skills/**"]' \
         "$KOTO_CHECK_WF: a path filter lets a push to main go without it"
     koto_mutant "paths ignored on the push" "$KOTO_CHECK_WF" '.on.push.paths-ignore = ["docs/**"]' \
@@ -683,6 +689,12 @@ $problems"
     koto_mutant "the script's failure swallowed" "$KOTO_CHECK_WF" \
         '(.jobs[].steps[] | select(.run == "*check-koto-release.sh*") | .run) += " || true"' \
         "$KOTO_CHECK_JOB: no step runs the check as the pull requests do"
+    koto_mutant "the script's failure dropped by its shell" "$KOTO_CHECK_WF" \
+        '(.jobs[].steps[] | select(.run == "*check-koto-release.sh*") | .shell) = "bash {0} || true"' \
+        "$KOTO_CHECK_JOB: no step runs the check as the pull requests do"
+    koto_mutant "the checkout pinned to another commit" "$KOTO_CHECK_WF" \
+        '(.jobs[].steps[] | select(.uses == "actions/checkout*") | .with.ref) = "v0.1.0"' \
+        "$KOTO_CHECK_JOB: doesn't check out the commit it reports on"
     koto_mutant "the koto setup gone" "$KOTO_CHECK_WF" \
         'del(.jobs[].steps[] | select(.uses == "*setup-floor-koto"))' \
         "$KOTO_CHECK_JOB: doesn't set up the lowest supported koto"
