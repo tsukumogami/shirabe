@@ -20,12 +20,12 @@
 #   reviews, as research/phase6_reviewed-text.md. It also removes the records
 #   of an earlier round, so that a reviewer who returns nothing this time has
 #   no verdict instead of an old one. With --seat, for a seat that reviews
-#   again alone, it writes <dir>/phase6_<seat>-reviewed-text.md and leaves the
-#   round's records: that seat's verdict then counts for that text. Refused
-#   unless check asks for it, since an old verdict would count for a text its
-#   reviewer hasn't read. When the design changed since the round, it also
-#   writes the diff to <dir>/phase6_<seat>-change.md, and that seat's review
-#   then needs the `approach-changed:` line a re-read has (below). Either form
+#   again alone, it removes that seat's review and stores the text in the
+#   session itself, before the reviewer starts, so the review that follows
+#   always counts for that text. The other seat's records stay. Refused unless
+#   check asks for it. When the design changed since the round, it also writes
+#   the diff to <dir>/phase6_<seat>-change.md, and that seat's review then
+#   needs the `approach-changed:` line a re-read has (below). Either form
 #   removes the review files an earlier use left in <dir>.
 # check          decides whether the design can be Accepted, and changes
 #   nothing. It refuses, with what to do next, in this order:
@@ -68,7 +68,8 @@
 # Output: `accept-design: ...` lines on stdout for an answer, on stderr for an
 # error. Exit status: 0 done, or nothing stands in the way; 1 refused, the
 # output names the seat and what to do; 2 couldn't decide (usage, a missing
-# tool or design, a failed koto call), which never means Accepted.
+# tool or design, a design whose text can't be compared, a failed koto call),
+# which never means Accepted.
 #
 # Environment: KOTO_BIN, the koto to run (default `koto` on PATH).
 #
@@ -134,18 +135,22 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/accept-design.XXXXXX") || die "cannot create a
 trap 'rm -rf "$WORK"' EXIT
 trap 'exit 2' INT TERM HUP
 
-# Neither can be compared: the frontmatter wouldn't be found, and jq, which
-# keeps the texts, replaces bytes that aren't UTF-8.
-! head -n 1 "$DOC" | grep -q "$(printf '\r')" || die "$DOC has CRLF line endings; save it with LF ones"
+# None of these can be compared: jq, which keeps the texts, replaces bytes
+# that aren't UTF-8, and without the frontmatter's exact last line the whole
+# design would count as frontmatter and no edit would show.
+! LC_ALL=C grep -q "$(printf '\r')\$" "$DOC" || die "$DOC has CRLF line endings; save it with LF ones"
+awk 'NR == 1 { if ($0 != "---") exit; next } $0 == "---" { closed = 1; exit } END { exit !closed }' "$DOC" \
+    || die "$DOC has no frontmatter that can be read: its first and its last line have to be exactly ---"
 jq -jn --rawfile t "$DOC" '$t' 2>/dev/null | cmp -s - "$DOC" || die "$DOC isn't valid UTF-8; fix its encoding"
 
 # --- reading ------------------------------------------------------------------
 
 # awk: heading(line) says whether the line is a `## ` heading. It has to see
-# every line, since one inside a code fence is no heading.
+# every line, since one inside a code fence is no heading. A line that opens
+# with an inline ``` span is no fence.
 HEADING='function heading(l,   m) {
-    if (match(l, /^ *(```+|~~~+)/)) {
-        m = substr(l, 1, RLENGTH); sub(/^ +/, "", m)
+    if (match(l, /^ *([-*+] +|[0-9]+[.)] +)?(```+|~~~+)/) && substr(l, RLENGTH + 1) !~ /`/) {
+        m = substr(l, 1, RLENGTH); sub(/^[^`~]*/, "", m)
         if (fence == "") fence = m
         else if (substr(m, 1, 1) == substr(fence, 1, 1) && length(m) >= length(fence) && l ~ /^ *[`~]+[ \t]*$/) fence = ""
         return 0
@@ -153,13 +158,14 @@ HEADING='function heading(l,   m) {
     return fence == "" && l ~ /^## /
 }'
 
-# design_text: the design without its frontmatter and its status value.
+# design_text: the design without its frontmatter and its status value. Only
+# a line that is a status is left out, so no other text can go unseen there.
 design_text() {
     awk "$HEADING"'
          NR == 1 && $0 == "---" { front = 1; next }
          front { if ($0 == "---") front = 0; next }
          heading($0) { status = ($0 ~ /^## Status[ \t]*$/ && !seen); if (status) seen = 1; print; next }
-         status && NF { status = 0; next }
+         status && NF { status = 0; if ($0 ~ /^(Draft|Proposed|Accepted)[ \t]*$/) next }
          { print }' "$DOC"
 }
 
@@ -173,6 +179,13 @@ fetch() {
         1) return 1 ;;
         *) die "koto could not say whether $SESSION holds $1 (exit $rc)" ;;
     esac
+}
+
+# forget <key>: removes a key an earlier review left, or ends the run.
+forget() {
+    fetch "$1" "$WORK/old" || return 0
+    "$KOTO" context remove "$SESSION" "$1" >/dev/null 2>&1
+    ! fetch "$1" "$WORK/old" || die "koto could not remove the earlier $1"
 }
 
 # verdict_of <report> <failed-ids-out>: prints pass, fail or unreadable, and
@@ -213,8 +226,9 @@ touched() {
 # load: fills $WORK/text (the design now), $WORK/state, and per seat
 # $WORK/<seat>.first and $WORK/<seat>.last (the round's verdict and the seat's
 # last one) and $WORK/<seat>.failed (the ids the last one failed). FULL is why
-# a full round is due, empty when none is. MISSING holds the seats without a
-# verdict, and WHY what is wrong with each; the re-reads aren't loaded then.
+# a full round is due, empty when none is. MISSING holds the seats that have to
+# review again alone, for want of a verdict or of an `approach-changed:` line
+# they owe, and WHY what is wrong with each; the re-reads aren't loaded then.
 load() {
     local seat file verdict
     FULL="" MISSING="" WHY=""
@@ -335,7 +349,9 @@ reviewed-text)
             *" $SEAT "*) ;;
             *) say "refused: the $SEAT reviewer has a verdict on record, so it doesn't review again alone; run check for what is due"; exit 1 ;;
         esac
-        cp "$WORK/text" "$DIR/phase6_$SEAT-reviewed-text.md" || die "cannot write to $DIR"
+        forget "research/phase6_$SEAT-review.md"
+        "$KOTO" context add "$SESSION" "research/phase6_$SEAT-reviewed-text.md" --from-file "$WORK/text" >/dev/null 2>&1 \
+            || die "koto could not store the text in $SESSION; run this command again"
         rm -f "$DIR/phase6_$SEAT-review.md" "$DIR/phase6_$SEAT-change.md" || die "cannot clear $DIR"
         if ! cmp -s "$WORK/reviewed" "$WORK/text"; then
             diff -U 3 "$WORK/reviewed" "$WORK/text" | tail -n +3 > "$DIR/phase6_$SEAT-change.md"
@@ -347,9 +363,7 @@ reviewed-text)
         $(rv_seats_of design | cut -f2 | sed 's|^|research/|') \
         $(printf '%s\n' "$SEATS" | sed 's|.*|research/phase6_&-recheck.md research/phase6_&-reviewed-text.md research/phase6_&-change.md|'); do
         rm -f "$DIR/${key#research/}" || die "cannot clear $DIR"
-        fetch "$key" "$WORK/old" || continue
-        "$KOTO" context remove "$SESSION" "$key" >/dev/null 2>&1
-        ! fetch "$key" "$WORK/old" || die "koto could not remove the earlier round's $key"
+        forget "$key"
     done
     design_text > "$DIR/phase6_reviewed-text.md" || die "cannot write to $DIR"
     ;;

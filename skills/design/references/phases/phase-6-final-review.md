@@ -334,27 +334,29 @@ Exit 1: it names what is missing. Do what its `next:` lines say:
   finding first if 6.2 didn't.
 - **The text changed since it was last passed.** One reviewer reads the change,
   of the seat closest to it.
-- **One reviewer's verdict is missing or can't be read.** That reviewer
-  reviews the whole design again, alone:
+- **One reviewer's verdict is missing or can't be read**, or it doesn't say
+  whether later changes alter the approach. That reviewer reviews the whole
+  design again, alone:
   1. Allocate a new `<reviews-dir>` and run 6.1's `reviewed-text` call on it
      with `--seat <seat>` added. Without `--seat` the call starts a new round.
   2. Launch the reviewer with a new packet and its prompt from 6.1. When the
      call named a `phase6_<seat>-change.md`, the design changed since the
      round: give the reviewer that file and question 3 of the prompt below as
      well, and have it put the `approach-changed:` line in its review. A yes
-     means a full round.
+     means a full round. If the line isn't there when it returns, have it add
+     the line before the next step.
   3. Run only 6.2's `ingest` call; its two telemetry calls are for a round.
      Then run `check` again.
 - **A full round is due**, because a reviewer said the changes alter the approach
   or because the round's record can't be used. Record the decision `rerun` and
   reset as 6.2 does, then go back to 6.1.
 
+Exit 2: it couldn't decide. Fix what it names and ask again; never go on
+without an answer.
+
 Make each fix here as 6.2 does: commit it, then run 6.2's three calls that
 record it and check the draft. Look at 6.3 and 6.4 again for a section it
 touches.
-
-Exit 2: it couldn't decide. Fix what it names and ask again; never go on
-without an answer.
 
 **One read.** Allocate `<reread-dir>` with `skill-session.sh scratch`, and for
 each seat that has to read write its packet:

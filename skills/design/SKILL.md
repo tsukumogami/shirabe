@@ -212,7 +212,7 @@ stopped run leaves the work tree as it found it.
 | `research/phase5_security.md` | Phase 5 | the security analysis Phase 5 writes inline, ingested |
 | `research/phase6_<role>-review.md` | Phase 6 | the final-review jury's reports, ingested |
 | `research/phase6_reviewed-text.md` | Phase 6 | the design text that round read, ingested |
-| `research/phase6_<role>-reviewed-text.md` | Phase 6, step 6.4a | the text a reviewer read who reviewed again alone, ingested |
+| `research/phase6_<role>-reviewed-text.md` | Phase 6, step 6.4a | the text a reviewer reads who reviews again alone; written by `accept-design.sh` |
 | `research/phase6_<role>-change.md` | Phase 6, step 6.4a | what changed between the round and that review, ingested |
 | `research/phase6_<role>-recheck.md`, `research/phase6_rereads.json` | Phase 6, step 6.4a | a reviewer's last read of a fix, and the verdicts of all such reads; written by `accept-design.sh` |
 

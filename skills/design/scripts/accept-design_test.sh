@@ -233,7 +233,6 @@ alone() {
     shift 2
     rm -rf "$d"; mkdir -p "$d"
     run reviewed-text --topic t --seat "$seat" --dir "$d"
-    dct_put "$S" "research/phase6_$seat-reviewed-text.md" < "$d/phase6_$seat-reviewed-text.md"
     { [ "$approach" = - ] || printf 'approach-changed: %s\n' "$approach"; review "$@"; } | dct_put "$S" "research/phase6_$seat-review.md"
 }
 design alone
@@ -266,6 +265,21 @@ unread "  and has to say whether they alter the approach" "the security reviewer
 alone security yes rs-051:PASS rs-052:PASS
 unread "  and a yes is a full round" "the security reviewer said the changes since the round alter the approach"
 
+design alone-stopped
+round PASS PASS
+rm "$STUB_KOTO_DIR/s/$S/research_phase6_security-review.md"
+edit "The cache holds 100 entries" "There is no cache"
+D="$WORKDIR/stopped"; mkdir -p "$D"
+echo old > "$D/phase6_security-change.md"
+run reviewed-text --topic t --seat security --dir "$D"
+ok "  whose text is on record before the review is, so a stop between them loses no answer" \
+    eval 'dct_key "$S" research/phase6_security-reviewed-text.md | grep -qF "There is no cache"'
+review rs-051:PASS rs-052:PASS | dct_put "$S" "$SEC"
+edit "There is no cache" "The cache holds 100 entries"
+run reviewed-text --topic t --seat security --dir "$D"
+unread "  and whose old review never counts for the text it is asked to read next" "the security reviewer's verdict is missing" "the security reviewer alone"
+ok "  nor is an old diff left for it" [ ! -e "$D/phase6_security-change.md" ]
+
 design alone-unchanged
 round PASS PASS
 rm "$STUB_KOTO_DIR/s/$S/research_phase6_security-review.md"
@@ -292,8 +306,8 @@ design reused-alone
 round PASS PASS
 rm "$STUB_KOTO_DIR/s/$S/research_phase6_security-review.md"
 review rs-051:PASS > "$D/phase6_security-review.md"
-run reviewed-text --topic t --seat security --dir "$D"
-ok "  nor for a reviewer who reviews alone" eval '[ -f "$D/phase6_security-reviewed-text.md" ] && [ ! -e "$D/phase6_security-review.md" ]'
+run reviewed-text --topic t --seat security --dir "$D"; RC=$?
+ok "  nor for a reviewer who reviews alone" eval '[ "$RC" -eq 0 ] && [ ! -e "$D/phase6_security-review.md" ]'
 
 design not-alone
 round PASS FAIL
@@ -459,8 +473,18 @@ STUB
 chmod +x "$WORKDIR/failing-koto"
 ( cd "$REPO" && FAIL_ON=exists KOTO_BIN="$WORKDIR/failing-koto" "$SUT" accept --topic t ) > "$OUT" 2>&1; RC=$?
 ok "a koto that can't say whether a verdict is there: exit 2, not Accepted" eval '[ "$RC" -eq 2 ] && ! status_is Accepted && said "could not say"'
-edit 100 200
 D="$WORKDIR/undecided"; mkdir -p "$D"
+( cd "$REPO" && FAIL_ON=remove KOTO_BIN="$WORKDIR/failing-koto" "$SUT" reviewed-text --topic t --dir "$D" ) > "$OUT" 2>&1; RC=$?
+ok "an earlier round's record that can't be removed stops the new one" eval '[ "$RC" -eq 2 ] && said "could not remove" && [ -z "$(ls "$D")" ]'
+rm "$STUB_KOTO_DIR/s/$S/research_phase6_security-review.md"
+( cd "$REPO" && FAIL_ON=add KOTO_BIN="$WORKDIR/failing-koto" "$SUT" reviewed-text --topic t --seat security --dir "$D" ) > "$OUT" 2>&1; RC=$?
+ok "so does a text for one reviewer that can't be stored" eval '[ "$RC" -eq 2 ] && said "could not store the text"'
+round PASS PASS
+run record-reread --topic t --seat security --dir "$D"; RC=$?
+ok "a re-read nobody started can't be recorded" eval '[ "$RC" -eq 2 ] && said "start-reread writes it"'
+run start-reread --topic t --seat security --dir "$WORKDIR/no-such-dir"; RC=$?
+ok "a directory that isn't there is refused" eval '[ "$RC" -eq 2 ] && said "--dir is not a directory"'
+edit 100 200
 run start-reread --topic t --seat security --dir "$D"
 { echo "approach-changed: no"; review rs-052:PASS; } > "$D/phase6_security-recheck.md"
 ( cd "$REPO" && FAIL_ON=add KOTO_BIN="$WORKDIR/failing-koto" "$SUT" record-reread --topic t --seat security --dir "$D" ) > "$OUT" 2>&1; RC=$?
@@ -492,21 +516,42 @@ ok "accepting an Accepted design again changes nothing" eval '[ "$RC" -eq 0 ] &&
 # --- awkward designs ---------------------------------------------------------------------
 
 design fenced
-printf '\n```markdown\n## Status\n\nTokens are encrypted\n```\n' > "$WORKDIR/fence"
+printf '\n```koto next``` runs it.\n\n- ~~~~markdown\n  ~~~\n## Status\n\nTokens are encrypted\n  ~~~~\n' > "$WORKDIR/fence"
 sed "/^# DESIGN: t/r $WORKDIR/fence" "$REPO/$DOC" > "$REPO/$DOC.new" && mv "$REPO/$DOC.new" "$REPO/$DOC"
 printf '\n## Tab\there\n\nOne line.\n' >> "$REPO/$DOC"
 round PASS PASS
 edit "are encrypted" "are public"
 approve
 ok "a heading inside a code fence isn't the status section" eval '! status_is Accepted && said "in: (before the first section)"'
+edit "are public" "are encrypted"
+edit "in memory" "on disk"
+run check --topic t
+ok "  and the sections after the fence are still told apart" said "in: Security Considerations"
 edit "One line" "Another line"
 reread security no rs-051:PASS
 ok "  and a tab in a heading leaves the packet's sections as they are" eval 'grep -qx "Another line." "$WORKDIR/packet" && grep -qx "$(printf "## Tab\there")" "$WORKDIR/packet"'
+design not-a-status
+sed 's/^Proposed$/Tokens are encrypted/' "$REPO/$DOC" > "$REPO/$DOC.new" && mv "$REPO/$DOC.new" "$REPO/$DOC"
+round PASS PASS
+edit "are encrypted" "are public"
+run check --topic t; RC=$?
+ok "text under Status that isn't a status is compared too" eval '[ "$RC" -eq 1 ] && said "in: Status"'
 design crlf
 round PASS PASS
 sed "s/\$/$(printf '\r')/" "$REPO/$DOC" > "$REPO/$DOC.new" && mv "$REPO/$DOC.new" "$REPO/$DOC"
 run check --topic t; RC=$?
 ok "CRLF line endings are named as the problem" eval '[ "$RC" -eq 2 ] && said "CRLF"'
+design cr-late
+round PASS PASS
+awk -v cr="$(printf '\r')" '$0 == "---" && ++n == 2 { $0 = $0 cr } { print }' "$REPO/$DOC" > "$REPO/$DOC.new" && mv "$REPO/$DOC.new" "$REPO/$DOC"
+run check --topic t; RC=$?
+ok "  on any line" eval '[ "$RC" -eq 2 ] && said "CRLF"'
+design unclosed
+round PASS PASS
+awk '$0 == "---" && ++n == 2 { $0 = "--- " } { print }' "$REPO/$DOC" > "$REPO/$DOC.new" && mv "$REPO/$DOC.new" "$REPO/$DOC"
+edit "in memory" "on a public page"
+run check --topic t; RC=$?
+ok "frontmatter that never closes is refused, since no edit would show" eval '[ "$RC" -eq 2 ] && said "no frontmatter that can be read"'
 design latin1
 round PASS PASS
 printf 'caf\351\n' >> "$REPO/$DOC"
