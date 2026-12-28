@@ -11,7 +11,8 @@
 #            was; what it refuses, and that a failed make leaves nothing
 #   --list   what is left out, at any depth, and what only looks like it
 #   remove   a copy goes with its mark and record; every refusal, each leaving
-#            the folder whole
+#            the folder whole; and what it finishes after a removal was cut off
+#   SKILL.md the section that tells workers about the script
 #
 # Usage: scratch-copy_test.sh
 #
@@ -102,6 +103,36 @@ C=$(GIT_DIR="$W/none" GIT_INDEX_FILE="$W/none" "$SCRATCH" make HEAD)
 eq "make: a git hook's variables don't change the repository" new "$(cat "$C/file")"
 run remove "$C"
 
+C=$(GIT_LITERAL_PATHSPECS=1 "$SCRATCH" make HEAD)
+eq "make: a setting for how git reads paths doesn't empty the copy" "$(tracked HEAD)" "$(files "$C")"
+run remove "$C"
+printf '#!/bin/sh\ntouch "%s/hook-ran"\n' "$W" > .git/hooks/post-index-change
+chmod +x .git/hooks/post-index-change
+copy
+run remove "$C"
+rm .git/hooks/post-index-change
+if [ -e "$W/hook-ran" ]; then no "make: the repository's hooks don't run"; else ok "make: the repository's hooks don't run"; fi
+
+# Line endings follow the commit's .gitattributes, not the checked-out one.
+git init -q -b main "$W/endings"
+printf 'a\n' > "$W/endings/a.txt"
+echo '*.txt -text' > "$W/endings/.gitattributes"
+git -C "$W/endings" add .
+git -C "$W/endings" -c user.name=t -c user.email=t@example.com commit -q -m one
+echo '*.txt text eol=crlf' > "$W/endings/.gitattributes"
+git -C "$W/endings" -c user.name=t -c user.email=t@example.com commit -q -a -m two
+C=$("$SCRATCH" make --repo "$W/endings" HEAD~1)
+eq "make: an older commit's own line endings" 2 "$(wc -c < "$C/a.txt" | tr -d ' ')"
+run remove "$C"
+C=$("$SCRATCH" make --repo "$W/endings" HEAD a.txt)
+eq "make: the commit's line endings for a single file" 3 "$(wc -c < "$C/a.txt" | tr -d ' ')"
+run remove "$C"
+
+NOTHING=$(git commit-tree -m nothing "$(git mktree < /dev/null)")
+run make "$NOTHING"
+eq "make: a commit without files gives an empty copy" "0 " "$RC $(files "$OUT")"
+run remove "$OUT"
+
 ln -s "$TMPDIR" "$W/tmplink"
 C=$(TMPDIR="$W/tmplink/" "$SCRATCH" make HEAD)
 has "make: TMPDIR behind a link, as on macOS: the resolved path is printed" "$TMPDIR/shirabe-scratch-copy." "$C"
@@ -116,6 +147,11 @@ run make
 eq "make: no commit given" 64 "$RC"
 run
 eq "neither make nor remove" 64 "$RC"
+OUT=$(env -u HOME -u XDG_STATE_HOME "$SCRATCH" 2>&1); RC=$?
+eq "usage without a HOME" 64 "$RC"
+has "usage without a HOME: the text is there" "usage: scratch-copy.sh make" "$OUT"
+OUT=$(env -u HOME -u XDG_STATE_HOME "$SCRATCH" make HEAD 2>&1); RC=$?
+eq "make: without a HOME for the record it is refused" 2 "$RC"
 mkdir "$R/tmp-inside"
 OUT=$(TMPDIR="$R/tmp-inside" "$SCRATCH" make HEAD 2>&1); RC=$?
 eq "make: a TMPDIR inside a repository is refused" 2 "$RC"
@@ -148,6 +184,17 @@ eq "list: left out below a path too" "dir/claude/f dir/deep/a name dir/run.sh di
 run make --list "$SETTINGS" .claude
 eq "list: a path that is left out" 1 "$RC"
 has "list: and the way for a test that needs it" "git worktree add" "$OUT"
+ONLY=$(
+    export GIT_INDEX_FILE="$W/only-index"
+    blob=$(echo x | git hash-object -w --stdin)
+    git update-index --add --cacheinfo "100644,$blob,.claude/settings.json"
+    git commit-tree -m only "$(git write-tree)"
+)
+run make --list "$ONLY"
+eq "list: a commit with nothing else fails" 1 "$RC"
+has "list: and says what is left out" ".claude and .niwa are left out" "$OUT"
+OUT=$(env -u HOME -u XDG_STATE_HOME "$SCRATCH" make --list HEAD | sort)
+eq "list: works without a HOME" "$(tracked HEAD)" "$OUT"
 eq "list: leaves nothing" "" "$(left)"
 
 echo "--- remove refuses"
@@ -191,6 +238,9 @@ refused "a copy that was moved" "$W/moved/copy" "$W/moved" "no record"
 mv "$W/copied" "$BOX"
 refused "a copy of the copy, put in its place" "$C" "$BOX" "isn't the folder"
 mv "$BOX" "$W/copied" && mv "$W/moved" "$BOX"
+mv "$C" "$W/own" && mkdir "$C" && echo theirs > "$C/file"
+refused "somebody else's folder in the copy's place" "$C" "$BOX" "isn't the folder"
+mv "$C" "$W/theirs" && mv "$W/own" "$C"
 
 cp "$BOX/mark" "$W/mark"
 echo 0123456789abcdef0123456789abcdef > "$BOX/mark"
@@ -228,6 +278,67 @@ echo mine > "$C/added"
 run remove "$C"
 eq "with all of that put right the copy goes, files added since included" "0 removed=$C" "$RC $OUT"
 eq "and leaves nothing" "" "$(left)"
+
+echo "--- remove finishes"
+copy
+BOX=${C%/copy}
+cp "$BOX/mark" "$W/mark"
+rm -rf "$C"
+echo 0123456789abcdef0123456789abcdef > "$BOX/mark"
+refused "the copy gone, the mark somebody else's" "$C" "$BOX" "the mark"
+cp "$W/mark" "$BOX/mark"
+run remove "$C"
+eq "a removal cut off after the copy: the next one finishes it" "0 removed=$C" "$RC $OUT"
+eq "a removal cut off after the copy: nothing is left" "" "$(left)"
+copy
+BOX=${C%/copy}
+rm -rf "$C" "$BOX/mark"
+echo x > "$BOX/theirs"
+refused "copy and mark gone, something else left there" "$C" "$BOX" "$BOX/theirs"
+rm "$BOX/theirs"
+run remove "$C"
+eq "once that is gone the next removal finishes" "0 removed=$C" "$RC $OUT"
+copy
+rm -rf "$C" "${C%/copy}/mark"
+run remove "$C"
+eq "a removal cut off after the mark: the next one finishes it" "0 removed=$C" "$RC $OUT"
+eq "a removal cut off after the mark: nothing is left" "" "$(left)"
+copy
+rm -rf "${C%/copy}"
+run remove "$C"
+eq "the folder around the copy gone too: exit 0" 0 "$RC"
+has "the folder around the copy gone too: says so" "gone already; cleared the record" "$OUT"
+eq "the folder around the copy gone too: the record goes" "" "$(left)"
+if [ "$(id -u)" = 0 ]; then
+    echo "SKIP: a folder that can't be written to: root writes to every folder"
+else
+    copy
+    chmod 500 "$C/dir"
+    run remove "$C"
+    eq "a folder that can't be written to stops the removal" 1 "$RC"
+    has "a folder that can't be written to: says what to do" "run remove again" "$OUT"
+    chmod 700 "$C/dir"
+    run remove "$C"
+    eq "put right, the next removal finishes" "0 removed=$C" "$RC $OUT"
+fi
+copy
+"$SCRATCH" remove "$C" > "$W/first" 2>&1 & FIRST=$!
+"$SCRATCH" remove "$C" > "$W/second" 2>&1 & SECOND=$!
+wait "$FIRST"; FIRST=$?
+wait "$SECOND"; SECOND=$?
+if [ "$FIRST" = 0 ] || [ "$SECOND" = 0 ]; then
+    ok "two removals at once: one of them deletes the copy"
+else
+    no "two removals at once: one of them deletes the copy" "$FIRST $SECOND $(cat "$W/first" "$W/second")"
+fi
+eq "two removals at once: nothing is left" "" "$(left)"
+
+echo "--- the skill"
+SECTION=$(sed -n '/^### Scratch Copies/,/^### Scripts/p' "$HERE/../SKILL.md" | line)
+has "SKILL.md: the script to make a copy with" "scripts/scratch-copy.sh" "$SECTION"
+has "SKILL.md: a test that needs the settings folders" "git worktree add" "$SECTION"
+has "SKILL.md: a copy that can't be removed" "leave the folder and report the path" "$SECTION"
+has "SKILL.md: what a helper is given" "Give a helper you ask to make a copy" "$SECTION"
 
 echo
 echo "passed: $PASS, failed: $FAIL"
