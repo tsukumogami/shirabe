@@ -24,7 +24,7 @@ use shirabe::fault_report::access::{
 };
 use shirabe::fault_report::asks::{self, Runs, Starters};
 use shirabe::fault_report::check::{check, Draft, Published};
-use shirabe::fault_report::names::Names;
+use shirabe::fault_report::names::{root_of, Names};
 use shirabe::fault_report::places::Places;
 use shirabe::fault_report::record::{
     id_ok, missing, root_from, Certainty, Held, Origin, Place, Private, Record, Store,
@@ -859,10 +859,17 @@ fn check_file(plugin: Option<&Path>, file: &Path) -> Result<(), Fault> {
         file: Some(file.to_path_buf()),
         ..Places::of_session(&cwd, account_home(), harness_id(), FOLDERS_LIMIT)
     };
-    if places.repositories().is_empty() {
+    if places.reached.is_empty() && places.folders.iter().all(|f| root_of(f).is_none()) {
         say("this session worked in no repository, so the names and files of one aren't looked at");
     }
-    let names = Names::collect_in(&places.folders, NAMES_LIMIT);
+    if places.gone > 0 {
+        say(&format!(
+            "folders that this session's calls name and that are gone: {}; \
+             the names of a repository there aren't looked at",
+            places.gone
+        ));
+    }
+    let names = Names::of_places(&places, NAMES_LIMIT);
     let checked = check(&draft, &published, &names, &places, COPIES_LIMIT);
     let mut out = String::new();
     for f in &checked.found {

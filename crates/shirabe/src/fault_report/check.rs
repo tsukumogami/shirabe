@@ -15,9 +15,9 @@
 //! published message counts as shirabe's with them in place of its values.
 //!
 //! `exempt-words.txt` holds the words that may be used although something on
-//! the machine has that name. An entry there does two things: a name that is
-//! that word is never looked for, on anybody's machine, and an entry with a
-//! sign in it, such as `e.g.`, is no shape. So only words of the English
+//! the machine has that name. A name that is such a word, or that only stands
+//! inside one or across several of them, isn't reported, on anybody's machine,
+//! and an entry with a sign in it, such as `e.g.`, is no shape. So only words of the English
 //! language and of the tools shirabe works with belong there. First and last
 //! names, months that are one, companies, products and the words of a trade
 //! don't, however plain they look. Whoever reviews a change to the list asks
@@ -254,7 +254,7 @@ impl Published {
     }
 
     /// The parts of `text`, which is in small letters, between the invented
-    /// names in it.
+    /// names in it. The first or the last is empty when a name stands there.
     pub(super) fn between_invented(&self, text: &str) -> Vec<String> {
         const HERE: char = '\0';
         let mut line = text.to_string();
@@ -262,9 +262,7 @@ impl Published {
             line = replace_whole(&line, &entry.to_ascii_lowercase(), HERE);
         }
         line.split(HERE)
-            .map(str::trim)
-            .filter(|part| !part.is_empty())
-            .map(str::to_string)
+            .map(|part| part.trim().to_string())
             .collect()
     }
 
@@ -416,8 +414,9 @@ impl Checked {
     }
 }
 
-/// The whole check of `draft`: against the plugin in use, the `names` of this
-/// machine, and for copied lines against `places`, for `limit` at most.
+/// The whole check of `draft`: against the plugin in use, the `names` that
+/// [`Names::of_places`] finds for the same `places`, and for copied lines
+/// against `places`, for `limit` at most.
 pub fn check(
     draft: &Draft,
     published: &Published,

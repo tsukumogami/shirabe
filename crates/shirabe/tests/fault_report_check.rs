@@ -16,6 +16,7 @@ use shirabe::fault_report::check::{
     list_entries, KeySource, BEFORE_MISBEHAVIOR, KEYS, SECRET_WORDS,
 };
 use shirabe::fault_report::names::Names;
+use shirabe::fault_report::places::Places;
 
 const OPENING: &str = include_str!("../../../scripts/fault-report/opening-line.txt");
 const SESSION: &str = "5e55e55e-1111-4222-8333-444455556666";
@@ -75,6 +76,7 @@ impl Checked {
             "{\"type\":\"custom-title\",\"customTitle\":\"velvet-harbor\"}\n",
         );
         let c = Checked { w };
+        c.worked_in(&["orchard"]);
         c.git(&["init", "-q", "-b", "main"]);
         c.git(&["config", "user.name", "Pernilla Vossberg"]);
         c.git(&["config", "user.email", "pvoss@lumenforge.test"]);
@@ -472,9 +474,13 @@ fn every_source_of_names_is_looked_at() {
         "node_modules/juniper-press",
         "node_modules/@fernhollow/x",
         ".venv/site-packages/moonquill",
+        "cache/brindleford/hazelmere",
     ] {
         fs::create_dir_all(c.w.at(&format!("orchard/{dir}"))).unwrap();
     }
+    // A folder a tool keeps for itself: what's directly in it counts.
+    c.w.write("orchard/cache/CACHEDIR.TAG", "");
+    c.accepts(&report("The step stops at hazelmere", ""));
     let user = String::from_utf8(Command::new("id").arg("-un").output().unwrap().stdout).unwrap();
     let host = String::from_utf8(Command::new("uname").arg("-n").output().unwrap().stdout).unwrap();
     c.refuses_everywhere(
@@ -487,6 +493,7 @@ fn every_source_of_names_is_looked_at() {
             "juniper-press",
             "fernhollow",
             "moonquill",
+            "brindleford",
             "marigold",
             "lantern",
             "saffron-lantern",
@@ -717,6 +724,9 @@ fn outside_a_repository_it_says_that_a_repositorys_names_are_left_out() {
     let c = Checked::new();
     let clean = report("A step stops", "");
     assert!(!c.check(&clean).err.contains("no repository"));
+    let path = format!("account/.claude/projects/p/{SESSION}.jsonl");
+    c.w.write(&path, "");
+    c.worked_in(&["draft"]);
     let mut command = c.command(&clean);
     let said = run(command.current_dir(c.w.at("draft")), "");
     assert_eq!(said.code, 0, "{}", said.all());
@@ -746,16 +756,111 @@ fn the_names_and_files_of_every_repository_the_session_worked_in_count() {
         .arg(c.w.at("cinderpath/.git/config"))
         .status();
     assert!(made.unwrap().success());
-    let folders = [c.w.at("orchard"), c.w.at("cinderpath")];
-    let of = |folders| Names::collect_in(folders, Duration::from_secs(3)).missing;
-    assert!(!of(&folders[..1]).contains(&"the repository"));
-    assert!(of(&folders).contains(&"the repository"));
+    let of = |folders: &[&str]| {
+        let places = Places {
+            folders: folders.iter().map(|f| c.w.at(f)).collect(),
+            ..Places::default()
+        };
+        Names::of_places(&places, Duration::from_secs(3)).missing
+    };
+    assert!(!of(&["orchard"]).contains(&"the repository"));
+    assert!(of(&["orchard", "cinderpath"]).contains(&"the repository"));
     fs::remove_file(c.w.at("cinderpath/.git/config")).unwrap();
     // Also from a folder that's in none.
     let mut command = c.command(&by_name);
     let said = run(command.current_dir(c.w.at("draft")), "");
     c.found(&said, &by_name, "names", "cinderpath");
     assert!(!said.err.contains("no repository"), "{}", said.all());
+}
+
+#[test]
+fn the_names_of_a_repository_a_call_reached_by_a_full_path_count() {
+    let text = report("A step stops cinderpath", "");
+    let made = |c: &Checked| {
+        let done = Command::new("git")
+            .args(["init", "-q", "cinderpath"])
+            .current_dir(c.w.at(""))
+            .status();
+        assert!(done.unwrap().success());
+        c.w.write("cinderpath/src/a b/a.txt", "x\n");
+        c.w.at("cinderpath").display().to_string()
+    };
+    let calls = |c: &Checked, file: &str, input: serde_json::Value| {
+        let path = format!("account/.claude/projects/p/{file}");
+        let mut record = fs::read_to_string(c.w.at(&path)).unwrap_or_default();
+        let call = serde_json::json!({"type": "tool_use", "id": "t", "name": "x", "input": input});
+        let entry = serde_json::json!({
+            "type": "assistant", "cwd": c.w.at("orchard"),
+            "message": {"role": "assistant", "content": [call]},
+        });
+        record.push_str(&format!("{entry}\n"));
+        c.w.write(&path, &record);
+    };
+    let own = format!("{SESSION}.jsonl");
+    let helper = format!("{SESSION}/subagents/agent-a.jsonl");
+    let shell = |command: String| serde_json::json!({ "command": command });
+    type Input = fn(&str) -> serde_json::Value;
+    let inputs: [Input; 4] = [
+        |p| serde_json::json!({"file_path": format!("{p}/src/a b/a.txt")}),
+        |p| serde_json::json!({"file_path": format!("{p}/src/gone/a.txt")}),
+        |p| serde_json::json!({"notebook_path": format!("{p}/n.ipynb")}),
+        |p| serde_json::json!({"pattern": "x", "path": format!("{p}/src")}),
+    ];
+    for file in [&own, &helper] {
+        for input in inputs {
+            let c = Checked::new();
+            let p = made(&c);
+            c.accepts(&text);
+            calls(&c, file, input(&p));
+            c.refuses(&text, "names", "cinderpath");
+        }
+    }
+    let c = Checked::new();
+    let p = made(&c);
+    let before = fs::read_to_string(c.w.at(&format!("account/.claude/projects/p/{own}"))).unwrap();
+    for command in [
+        format!("cd {p} && make"),
+        format!("make; (cd -- '{p}/src/a b' && make)"),
+        format!("cd {p}/src/a\\ b"),
+        format!("cd \"{p}/src\"/../src"),
+        format!("x=$(git -C {p} status)"),
+        format!("git -c a.b=c --no-pager -C \"{p}\" log"),
+    ] {
+        c.w.write(&format!("account/.claude/projects/p/{own}"), &before);
+        calls(&c, &own, shell(command.clone()));
+        let said = c.check(&text);
+        assert_eq!(said.code, 1, "{command}: {}", said.all());
+        assert!(!said.err.contains("are gone"), "{command}: {}", said.all());
+    }
+    // Only its names: what was shown of its files is in the record.
+    let private = ["seven baskets", "of ledgers"].join(" ");
+    c.w.write("cinderpath/src/a.txt", &private);
+    c.accepts(&report("A step stops", &format!("Then {private}")));
+
+    // One that's gone is said by number, and isn't an error.
+    c.w.write(&format!("account/.claude/projects/p/{own}"), &before);
+    for name in ["marigold", "marigold", "thistledown"] {
+        calls(&c, &own, shell(format!("cd {}", c.w.at(name).display())));
+    }
+    calls(
+        &c,
+        &own,
+        shell("cd $HOME/x; cd ../y; cd \"$p\"".to_string()),
+    );
+    let said = c.check(&report("A step stops", ""));
+    assert_eq!(said.code, 0, "{}", said.all());
+    assert!(said.err.contains("are gone: 2;"), "{}", said.all());
+    assert!(!said.all().contains("marigold"), "{}", said.all());
+
+    // One that's there and can't be read is.
+    calls(&c, &own, shell(format!("cd {p}")));
+    let closed = c.w.at("cinderpath");
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read_dir(&closed).is_err() {
+        let said = c.check(&report("A step stops", ""));
+        assert_eq!(said.code, 5, "{}", said.all());
+    }
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 #[test]
@@ -771,6 +876,36 @@ fn a_bare_repository_is_one() {
     let mut command = c.command(&text);
     let said = run(command.current_dir(c.w.at("cinderpath.git")), "");
     c.found(&said, &text, "names", "cinderpath");
+    assert!(!said.err.contains("no repository"), "{}", said.all());
+}
+
+#[test]
+fn a_folder_in_a_torn_line_of_the_record_counts() {
+    let c = Checked::new();
+    let made = Command::new("git")
+        .args(["init", "-q", "cinderpath"])
+        .current_dir(c.w.at(""))
+        .status();
+    assert!(made.unwrap().success());
+    let path = format!("account/.claude/projects/p/{SESSION}.jsonl");
+    let whole = fs::read_to_string(c.w.at(&path)).unwrap();
+    let cwd = c.w.at("cinderpath");
+    let torn = format!("{{\"type\":\"user\",\"cwd\":{:?},\"mess\n", cwd);
+    c.w.write(&path, &format!("{torn}{whole}"));
+    let text = report("A step stops cinderpath", "");
+    c.found(&c.check(&text), &text, "names", "cinderpath");
+    c.w.write(&path, &format!("{{\"cwd\":\"/x/cin\n{whole}"));
+    assert_eq!(c.check(&report("A step stops", "")).code, 5);
+}
+
+#[test]
+fn a_record_that_tells_of_no_folder_is_no_pass() {
+    let c = Checked::new();
+    let path = format!("account/.claude/projects/p/{SESSION}.jsonl");
+    c.w.write(&path, "{\"type\": \"user\", \"folder\": \"/x\"}\n");
+    let said = c.check(&report("A step stops", ""));
+    assert_eq!(said.code, 5, "{}", said.all());
+    assert!(said.err.contains("a folder this session worked in"));
 }
 
 #[test]

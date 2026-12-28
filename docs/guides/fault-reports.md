@@ -70,8 +70,11 @@ line 1: names: the name of a branch or a part of it
 
 The session that wrote the text runs it. The harness's record of that session
 says which folders it and its helpers worked in, and the check takes the names
-and the files of every repository there, besides the one it runs in. When there
-is none at all, it says so and looks at the rest.
+and the files of every repository there, besides the one it runs in. Of a
+repository the session only reached by a full path, in `cd`, `git -C` or a file
+tool's path, the names count and the files aren't read. What a command showed of
+them is still in the record. When there is no repository at all, the check says
+so and looks at the rest.
 
 It looks for five things, in this order:
 
@@ -132,16 +135,20 @@ Two kinds of lines are allowed: those that shirabe publishes, where a message ca
 have invented names in place of its values, and those made only of invented names
 and names of shirabe's own. The file you check isn't compared with itself, nor
 with the call that wrote it. It is compared with whatever else the session said
-before, so run the check on a file the session wrote in one go.
+before. So write it with the harness's file tool, in one go, and not by a command.
 
 The check can't tell a private detail in ordinary words, or one in a copied line
 that's shorter than that. Something the session put into its own words is found
-only as a whole line when the record doesn't have what it came from. So read the
-text yourself too.
+only as a whole line when the record doesn't have what it came from. The check
+doesn't know what a command wrote straight into the file without showing it. It
+doesn't see a repository that a call reached by a relative path or by one with a
+variable in it, nor the names of folders deep inside a package or cache folder.
+So read the text yourself too.
 
 When the names, the files or the record can't all be read, the check says which
 are missing and ends with an error instead of a pass. So it does when a folder the
-session worked in is gone, or when a source takes too long. With large
+session worked in is gone, or when a source takes too long. For folders that are
+gone and that only a call names, it says how many there are and goes on. With large
 repositories it can run for a minute or more. In a terminal of your own there's no
 session and no record, so it never passes there.
 

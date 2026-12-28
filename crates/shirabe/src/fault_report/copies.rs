@@ -115,7 +115,9 @@ pub(super) fn copies(
             missing.push(label);
         }
         for hit in some {
-            hits.entry(hit).or_insert(what);
+            // Found in both, it's always said of the same one.
+            let of = hits.entry(hit).or_insert(what);
+            *of = what.min(*of);
         }
     }
     missing.extend(open);
@@ -165,12 +167,9 @@ fn fold(text: &str) -> String {
             '\u{1b}' => match chars.next() {
                 Some('[') => while chars.next().is_some_and(|c| !('@'..='~').contains(&c)) {},
                 Some(']') => {
-                    while let Some(c) = chars.next() {
+                    // One that isn't closed in its line wasn't such a code.
+                    while let Some(c) = chars.next_if(|c| *c != '\n') {
                         if c == '\u{7}' || (c == '\u{1b}' && chars.next_if_eq(&'\\').is_some()) {
-                            break;
-                        }
-                        // Not closed in its line, so it wasn't such a code.
-                        if chars.peek() == Some(&'\n') {
                             break;
                         }
                     }
@@ -182,6 +181,13 @@ fn fold(text: &str) -> String {
                 _ => {}
             },
             '`' | '*' => {}
+            // A mark at a word's end, a part of the name inside of one.
+            '_' if blank
+                || !out.ends_with(|c: char| c.is_alphanumeric() || c == '_')
+                || !chars
+                    .clone()
+                    .find(|c| *c != '_')
+                    .is_some_and(char::is_alphanumeric) => {}
             '~' if chars.peek() == Some(&'~') => {
                 chars.next();
             }
@@ -442,7 +448,11 @@ impl Wanted {
 
     fn look_folded(&self, text: &str, whose: Whose, hit: &mut impl FnMut(usize, &str)) {
         for line in text.split('\n').filter(|l| l.len() >= LEAST) {
-            let parts = [Some(bare(line))].into_iter().chain(unprefixed(line));
+            // Also without the sign a sentence ends with, or the brackets.
+            let whole = bare(line);
+            let inner = whole.trim_matches(['.', ',', ':', ';', '!', '?', '(', ')', '[', ']']);
+            let inner = (inner != whole).then_some(inner);
+            let parts = [Some(whole), inner].into_iter().chain(unprefixed(line));
             for part in parts.flatten() {
                 let Some(start) = part.as_bytes().first_chunk::<LEAST>() else {
                     continue;
@@ -552,12 +562,26 @@ impl Search {
         self.look_of(Whose::Other, text);
     }
 
+    /// Look through `text` as it stands and, when it has some, with its escapes
+    /// undone: a report quotes what a value says, not how JSON writes it.
     fn look_of(&self, whose: Whose, text: &str) {
-        self.wanted.look(text, whose, |no, shared| {
-            if let Ok(mut hits) = self.hits.lock() {
-                hits.insert((no, shared.to_string()));
+        let look = |text: &str| {
+            self.wanted.look(text, whose, |no, shared| {
+                if let Ok(mut hits) = self.hits.lock() {
+                    hits.insert((no, shared.to_string()));
+                }
+            })
+        };
+        look(text);
+        let escaped = |text: &str| ["\\\"", "\\n", "\\u"].iter().any(|e| text.contains(e));
+        if escaped(text) {
+            let once = loose(text);
+            look(&once);
+            // JSON in a text of JSON.
+            if escaped(&once) {
+                look(&loose(&once));
             }
-        });
+        }
     }
 
     /// Look through a file. With `all`, also when it doesn't look like text.
@@ -656,12 +680,22 @@ fn files(search: &Search) -> io::Result<()> {
         std::fs::read_dir(folder)?;
     }
     let mut all = Vec::new();
-    let mut last: Option<PathBuf> = None;
-    // In their order a work tree inside another one comes after it.
+    let mut roots = BTreeSet::new();
     for root in search.places.repositories() {
-        if !last.as_ref().is_some_and(|above| root.starts_with(above)) {
+        roots.insert(root.canonicalize()?);
+    }
+    // One inside another is looked through with that one, except where git
+    // keeps its own files, which `below` leaves out. In their order it comes
+    // after the one it's in.
+    let mut done: Vec<PathBuf> = Vec::new();
+    for root in roots {
+        let within = done.iter().any(|above| {
+            root.strip_prefix(above)
+                .is_ok_and(|rest| rest.iter().all(|part| part != ".git"))
+        });
+        if !within {
             below(&root, Links::Left, search.by, &mut all)?;
-            last = Some(root);
+            done.push(root);
         }
     }
     if let Some(folder) = &search.places.folder {
@@ -713,7 +747,15 @@ fn files(search: &Search) -> io::Result<()> {
 //   summary of a session that was compacted.
 // - `api-request-blob` has a message of either side once more.
 // - `queue-operation` and `attachment` have what came in between: messages,
-//   reminders of tasks, and a helper's answer in `<task-notification>`.
+//   reminders of tasks, and a helper's answer in `<task-notification>`. A file
+//   that was attached is named in `attachment.filename`.
+// - `model` is `<synthetic>` where the harness speaks in the session's place.
+// - `agentId` in a result names the helper whose record stands beside.
+// - A result that was too long is in a file of its own, which
+//   `persistedOutputPath` or a sentence with "saved to" names.
+//
+// `places.rs` reads `cwd`, the folder an entry was written in, and `names.rs`
+// the entries that hold a session's title.
 //
 // An entry or a part of another kind is compared as a whole.
 
@@ -771,17 +813,35 @@ struct Known {
     tasks: Vec<String>,
     /// Summaries made when the session was compacted.
     summaries: Vec<String>,
-    /// The lines that calls wrote into the checked file, at any time.
-    drafted: HashSet<String>,
-    /// The files that hold a call's long result, and the call.
-    kept: BTreeMap<PathBuf, Call>,
+    /// What calls wrote into files of the report, at any time.
+    writes: Vec<Written>,
+    /// The lines those files had by that, and when they had them first.
+    drafted: HashMap<String, i64>,
+    /// The files that hold a call's long result, the call, and when the result
+    /// came.
+    kept: BTreeMap<PathBuf, (Call, Option<i64>)>,
     /// The ids of the helpers.
     helpers: BTreeSet<String>,
 }
 
-/// One entry of a record, with the time it was written at.
+/// What one call wrote into a file of the report.
+struct Written {
+    at: i64,
+    change: Change,
+}
+
+enum Change {
+    /// Lines of its own.
+    Lines(String),
+    /// `new` in the place of `old`.
+    Part { old: String, new: String },
+}
+
+/// One entry of a record.
 struct Entry<'a> {
     value: &'a Value,
+    /// When it was written.
+    time: Option<i64>,
     /// Since the report was started.
     later: bool,
     /// In a helper's record.
@@ -804,6 +864,7 @@ fn record(search: &Search) -> io::Result<()> {
         }
     }
 
+    let mut empty: Vec<&Path> = Vec::new();
     let known = RefCell::new(Known::default());
     for (path, size, side) in &logs {
         let mut whole = 0;
@@ -821,12 +882,20 @@ fn record(search: &Search) -> io::Result<()> {
         if whole == 0 && (!side || *size > 0) {
             return Err(unread("a record without an entry"));
         }
+        if whole == 0 {
+            empty.push(path);
+        }
     }
     let mut known = known.into_inner();
+    known.drafted = drafted(std::mem::take(&mut known.writes));
     for id in &known.helpers {
         let name = format!("agent-{id}.jsonl");
-        let own = |p: &PathBuf| p.file_name().is_some_and(|n| n == name.as_str());
-        if !files.helpers.iter().any(own) {
+        let mut own = files.helpers.iter();
+        // An empty one is that of a helper that has only just started. One the
+        // record has heard of has written something.
+        if !own.any(|p| {
+            p.file_name().is_some_and(|n| n == name.as_str()) && !empty.contains(&p.as_path())
+        }) {
             return Err(unread("a helper's record is gone"));
         }
     }
@@ -855,19 +924,21 @@ fn record(search: &Search) -> io::Result<()> {
     // The record says that a long result is there, so not to find it is an
     // error.
     let mut others = BTreeMap::new();
-    for (path, call) in &known.kept {
-        others.insert(path.canonicalize()?, Some(*call));
+    for (path, from) in &known.kept {
+        others.insert(path.canonicalize()?, Some(*from));
     }
     for path in &files.others {
         others.entry(path.canonicalize()?).or_insert(None);
     }
-    for (path, call) in others {
+    for (path, from) in others {
         in_time(search.by)?;
         let read = || std::fs::read(&path).map(|b| String::from_utf8_lossy(&b).into_owned());
-        match call {
-            Some(Call::Report) => {}
-            Some(Call::Reads) => not_drafted(search, &read()?, &known),
-            Some(Call::Repeats | Call::Helper) => look_without(search, &read()?, &[&known.answers]),
+        match from {
+            Some((Call::Report, _)) => {}
+            Some((Call::Reads, time)) => not_drafted(search, &read()?, &known, time),
+            Some((Call::Repeats | Call::Helper, _)) => {
+                look_without(search, &read()?, &[&known.answers])
+            }
             None if path.extension().is_some_and(|e| e == "json") => {
                 let text = read()?;
                 match serde_json::from_str::<Value>(&text) {
@@ -906,6 +977,7 @@ fn entries(
                 let later = matches!((search.places.since, time), (Some(s), Some(t)) if t >= s);
                 each(&Entry {
                     value: &value,
+                    time,
                     later,
                     side,
                 });
@@ -918,14 +990,40 @@ fn entries(
     Ok(())
 }
 
-/// The text of JSON that doesn't parse, with the most common escapes undone.
-fn loose(json: &str) -> String {
-    json.replace("\\\\", "\u{1}")
-        .replace("\\n", "\n")
-        .replace("\\r", "\n")
-        .replace("\\t", " ")
-        .replace("\\\"", "\"")
-        .replace('\u{1}', "\\")
+/// `text` with the escapes of JSON undone, also when it's only a part of one.
+fn loose(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('\\') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at + 1..];
+        let Some(c) = rest.chars().next() else {
+            out.push('\\');
+            break;
+        };
+        let code = rest
+            .get(1..5)
+            .filter(|_| c == 'u')
+            .and_then(|hex| u32::from_str_radix(hex, 16).ok());
+        if let Some(code) = code {
+            // Half of a sign outside the basic plane: no letter of a word.
+            out.push(char::from_u32(code).unwrap_or('\u{fffd}'));
+            rest = &rest[5..];
+            continue;
+        }
+        match c {
+            'n' | 'r' => out.push('\n'),
+            't' => out.push(' '),
+            '"' | '\\' | '/' => out.push(c),
+            c => {
+                out.push('\\');
+                out.push(c);
+            }
+        }
+        rest = &rest[c.len_utf8()..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Give `each` every string in `value`, but no name of a key.
@@ -966,12 +1064,13 @@ fn learn(search: &Search, entry: &Entry, known: &mut Known) {
     let cwd = Path::new(text(e, "cwd"));
     let call_of = |known: &mut Known, id: &str, tool: &str, input: &Value| {
         let call = kind(search, tool, input, cwd);
-        if call == Call::Report {
-            strings(input, &mut |s| {
-                known.drafted.extend(fold(s).split('\n').map(as_drafted))
-            });
+        let again = known.calls.insert(id.to_string(), call).is_some();
+        if let (Call::Report, false, Some(at)) = (call, again, entry.time) {
+            let changes = changes(input).into_iter();
+            known
+                .writes
+                .extend(changes.map(|change| Written { at, change }));
         }
-        known.calls.insert(id.to_string(), call);
     };
     if text(e, "type") == "call-started" {
         call_of(known, text(e, "toolUseId"), text(e, "name"), &e["input"]);
@@ -1014,10 +1113,11 @@ fn learn(search: &Search, entry: &Entry, known: &mut Known) {
         let mut keep = |path: &str| {
             let path = PathBuf::from(path);
             // Two calls that name one file: nothing says whose it is.
-            let own = known.kept.entry(path).or_insert(call);
-            if *own != call {
-                *own = Call::Other;
+            let own = known.kept.entry(path).or_insert((call, entry.time));
+            if own.0 != call {
+                own.0 = Call::Other;
             }
+            own.1 = own.1.min(entry.time);
         };
         let path = e.pointer("/toolUseResult/persistedOutputPath");
         if let Some(path) = path.and_then(Value::as_str).filter(|p| !p.is_empty()) {
@@ -1034,7 +1134,8 @@ fn learn(search: &Search, entry: &Entry, known: &mut Known) {
 
 /// The file a result was put into because it was too long, by what stands in
 /// its place. A result that only quotes such a sentence names a file too; it
-/// counts when the file would be one of this session.
+/// counts when the file would be one of this session. A session that goes on
+/// from another one has results in the other one's folder.
 fn kept_elsewhere<'a>(result: &'a str, session: &str) -> Option<&'a str> {
     static SAVED: OnceLock<Regex> = OnceLock::new();
     let saved = SAVED.get_or_init(|| {
@@ -1043,7 +1144,8 @@ fn kept_elsewhere<'a>(result: &'a str, session: &str) -> Option<&'a str> {
         ))
         .expect("a pattern of this file")
     });
-    let marked = result.trim_start().starts_with("<persisted-output>");
+    let result = result.trim_start();
+    let marked = result.starts_with("<persisted-output>") || result.starts_with("Error: result (");
     let path = saved.captures(result)?.get(1)?.as_str();
     let path = path.trim_end_matches(['.', ',', ')', ':', ';']);
     let own = !session.is_empty() && path.contains(&format!("/{session}/{RESULTS}/"));
@@ -1157,7 +1259,7 @@ fn compare(search: &Search, entry: &Entry, known: &Known) {
             let input = known.inputs.get(id).map_or(&[][..], Vec::as_slice);
             match call {
                 Call::Report => {}
-                Call::Reads => strings(block, &mut |s| not_drafted(search, s, known)),
+                Call::Reads => strings(block, &mut |s| not_drafted(search, s, known, entry.time)),
                 Call::Repeats if entry.later => cleared(block, &[input]),
                 Call::Helper if entry.later => cleared(block, &[input, &known.answers]),
                 _ => look(block),
@@ -1188,8 +1290,16 @@ fn compare(search: &Search, entry: &Entry, known: &Known) {
         match key.as_str() {
             "message" => {}
             "toolUseResult" => match result {
-                Some(Call::Report) => {}
-                Some(Call::Reads) => strings(value, &mut |s| not_drafted(search, s, known)),
+                // What the checked file held before a call changed it.
+                Some(Call::Report) => {
+                    let of = search.of_report(Path::new(text(value, "filePath")));
+                    if of == Some(Own::Checked) {
+                        not_drafted(search, text(value, "originalFile"), known, entry.time);
+                    }
+                }
+                Some(Call::Reads) => {
+                    strings(value, &mut |s| not_drafted(search, s, known, entry.time))
+                }
                 Some(Call::Repeats) if entry.later => cleared(value, &[own]),
                 Some(Call::Helper) if entry.later => cleared(value, &[own, &known.answers]),
                 Some(Call::Writes) if entry.later => {
@@ -1207,7 +1317,7 @@ fn compare(search: &Search, entry: &Entry, known: &Known) {
             },
             "attachment" | "rendered" if kept == Some(Own::Kept) => {}
             "attachment" | "rendered" if kept == Some(Own::Checked) => {
-                strings(value, &mut |s| not_drafted(search, s, known))
+                strings(value, &mut |s| not_drafted(search, s, known, entry.time))
             }
             "attachment" | "rendered" if entry.later && REMINDERS.contains(&attachment) => {
                 cleared(value, &[&known.tasks])
@@ -1256,18 +1366,76 @@ fn look_patch(search: &Search, line: &str, own: &[String]) {
     search.look(&rest);
 }
 
-/// A folded line in the form the lines of the checked file are kept in.
-fn as_drafted(line: &str) -> String {
-    bare(line).to_string()
+/// What a call of the kind [`Call::Report`] writes. Only what's new: the text
+/// an edit takes away was there before, and nothing says who wrote it.
+fn changes(input: &Value) -> Vec<Change> {
+    let edits = input.get("edits").and_then(Value::as_array);
+    let edits = edits.into_iter().flatten().chain([input]);
+    let parts = edits.filter(|e| e.get("new_string").is_some());
+    let mut all: Vec<Change> = parts
+        .map(|e| Change::Part {
+            old: text(e, "old_string").to_string(),
+            new: text(e, "new_string").to_string(),
+        })
+        .collect();
+    for key in ["content", "new_source", "command"] {
+        let lines = text(input, key);
+        if !lines.is_empty() {
+            all.push(Change::Lines(lines.to_string()));
+        }
+    }
+    all
 }
 
-/// Compare the lines of `text`, which was read from the checked file, that no
-/// call wrote there.
-fn not_drafted(search: &Search, text: &str, known: &Known) {
+/// The lines the files of the report had by `writes` alone, each with the time
+/// it was there first. An edit of a part of a line makes a new line of two
+/// that were written, so the texts are kept and changed as the files were.
+fn drafted(mut writes: Vec<Written>) -> HashMap<String, i64> {
+    let mut lines = HashMap::new();
+    let mut note = |text: &str, at: i64| {
+        for line in fold(text).split('\n') {
+            lines.entry(bare(line).to_string()).or_insert(at);
+        }
+    };
+    let mut texts: Vec<String> = Vec::new();
+    writes.sort_by_key(|w| w.at);
+    for Written { at, change } in writes {
+        match change {
+            Change::Lines(text) => {
+                note(&text, at);
+                texts.push(text);
+            }
+            Change::Part { old, new } => {
+                note(&new, at);
+                let mut there = false;
+                for text in &mut texts {
+                    if !old.is_empty() && text.contains(&old) {
+                        *text = text.replace(&old, &new);
+                        note(text, at);
+                        there = true;
+                    }
+                }
+                if !there {
+                    texts.push(new);
+                }
+            }
+        }
+    }
+    lines
+}
+
+/// Compare the lines of `text`, which the checked file had at `time`, that no
+/// call had written there before. What a call writes later, or at a time that
+/// doesn't tell which came first, can be a copy of what the session read there.
+fn not_drafted(search: &Search, text: &str, known: &Known, time: Option<i64>) {
     let folded = fold(text);
+    let before = |line: &str| {
+        let at = known.drafted.get(line);
+        matches!((at, time), (Some(at), Some(time)) if *at < time)
+    };
     let drafted = |line: &str| {
         let ways = [Some(bare(line))].into_iter().chain(unprefixed(line));
-        ways.flatten().any(|l| known.drafted.contains(l))
+        ways.flatten().any(before)
     };
     let rest: Vec<&str> = folded.split('\n').filter(|l| !drafted(l)).collect();
     search.look(&rest.join("\n"));
@@ -1357,7 +1525,9 @@ fn ours<'a>(
             ours.insert(*text);
         } else {
             let parts = published.between_invented(text);
-            open.push((text, if parts == [*text] { Vec::new() } else { parts }));
+            let fixed: usize = parts.iter().map(|p| p.chars().count()).sum();
+            let known = parts.len() > 1 && fixed >= FIXED;
+            open.push((text, if known { parts } else { Vec::new() }));
         }
     }
     if open.is_empty() {
@@ -1400,17 +1570,45 @@ fn literals(source: &str) -> String {
     loose(&next.replace_all(source, ""))
 }
 
+/// How much of a quoted message has to be shirabe's own words, in characters.
+const FIXED: usize = 12;
+
+/// Whether `line`, a published one, is the message of which `parts` are the
+/// words around its values. An empty part at an end says that the message
+/// starts or ends with one. Only where the published line has a value of its
+/// own can the message have another: anything else was put in by somebody.
 fn in_order(line: &str, parts: &[String]) -> bool {
-    let mut rest = line;
-    parts
-        .iter()
-        .all(|part| match rest.split_once(part.as_str()) {
-            Some((_, after)) => {
-                rest = after;
-                true
-            }
-            None => false,
-        })
+    let value = |gap: &str| gap.contains(['$', '{', '}', '<', '>', '%']);
+    let apart = |start: usize, end: usize| {
+        let bytes = line.as_bytes();
+        let goes_on = |a: usize, b: usize| in_word(bytes[a]) && in_word(bytes[b]);
+        (start == 0 || !goes_on(start - 1, start)) && (end == line.len() || !goes_on(end - 1, end))
+    };
+    let mut fixed = parts.iter().filter(|p| !p.is_empty());
+    let Some(first) = fixed.next() else {
+        return false;
+    };
+    let starts = parts.first().is_some_and(String::is_empty);
+    let ends = parts.last().is_some_and(String::is_empty);
+    line.match_indices(first.as_str()).any(|(start, _)| {
+        let mut end = start + first.len();
+        let before = line[..start].trim_end().rsplit(' ').next().unwrap_or("");
+        if !apart(start, end) || (starts && !value(before)) {
+            return false;
+        }
+        for part in fixed.clone() {
+            let next = line[end..].match_indices(part.as_str()).find(|(at, _)| {
+                let from = end + at;
+                apart(from, from + part.len()) && value(&line[end..from])
+            });
+            let Some((at, _)) = next else {
+                return false;
+            };
+            end += at + part.len();
+        }
+        let after = line[end..].trim_start().split(' ').next().unwrap_or("");
+        !ends || value(after)
+    })
 }
 
 #[cfg(test)]
@@ -1423,6 +1621,8 @@ mod tests {
             fold("A \t b\r\n\u{1b}[31mred\u{1b}[0m \u{1b}(B \n c ~~d~~ Caf\u{e9} e\u{301}"),
             "a b\n\nred\nc d cafe e"
         );
+        assert_eq!(fold("a\u{1b}]\nb\u{1b}]0;x\u{7}c"), "a\nbc");
+        assert_eq!(fold("_a_ __b__ c_d e__f _ g"), "a b c_d e__f g");
         for marked in [
             "- the line",
             "12. the line",

@@ -1,14 +1,18 @@
 //! Where a detail of a report can come from: the folders a session worked in,
 //! the repositories they're in, and the harness's record of the session.
 //!
-//! What isn't there is no source. Whatever is there and can't be read is an
-//! error, never an empty source.
+//! Whatever is there and can't be read is an error, never an empty source. So
+//! is what the record tells of and isn't there any more, a record that tells
+//! of no folder, and a session without an id. Only a place nothing tells of is
+//! no source.
 
 use std::collections::BTreeSet;
 use std::io::{self, BufRead, BufReader};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+use regex::Regex;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -21,6 +25,12 @@ pub struct Places {
     /// The folders the session and its helpers worked in, with the one the
     /// check runs in.
     pub folders: Vec<PathBuf>,
+    /// The repositories its calls reached by a full path, whether or not it
+    /// worked in them. Only their names count: what was shown of their files
+    /// is in the record.
+    pub reached: Vec<PathBuf>,
+    /// How many of the folders the calls name aren't there any more.
+    pub gone: usize,
     /// What couldn't be found out about them.
     pub missing: Vec<&'static str>,
     /// The home the harness keeps its records under.
@@ -55,24 +65,35 @@ impl Places {
         let (tx, rx) = std::sync::mpsc::channel();
         let (of, id) = (home.clone(), session.clone());
         std::thread::spawn(move || {
-            let read = || -> io::Result<BTreeSet<PathBuf>> {
+            let read = || -> io::Result<(BTreeSet<PathBuf>, Reached)> {
                 let (Some(home), Some(id)) = (of, id) else {
                     return Err(io::Error::other("no session"));
                 };
-                let folders = worked_in(&Record::find(&home, &id, by)?, by)?;
+                let (folders, named) = worked_in(&Record::find(&home, &id, by)?, by)?;
                 for folder in &folders {
                     check_folder(folder)?;
                 }
-                Ok(folders)
+                let mut reached = Reached::default();
+                for path in &named {
+                    in_time(by)?;
+                    reached.add(path)?;
+                }
+                Ok((folders, reached))
             };
             let _ = tx.send(read());
         });
+        let mut reached = Reached::default();
         match rx.recv_timeout(limit + Duration::from_millis(100)) {
-            Ok(Ok(folders)) => all.extend(folders),
+            Ok(Ok((folders, others))) => {
+                all.extend(folders);
+                reached = others;
+            }
             _ => missing.push(FOLDERS),
         }
         Places {
             folders: all.into_iter().collect(),
+            reached: reached.repositories.into_iter().collect(),
+            gone: reached.gone.len(),
             missing,
             home,
             session,
@@ -88,6 +109,118 @@ impl Places {
             .filter_map(|f| super::settings::Repo::root_of(f))
             .collect();
         all.into_iter().collect()
+    }
+}
+
+/// What the full paths in a session's calls lead to.
+#[derive(Default)]
+struct Reached {
+    repositories: BTreeSet<PathBuf>,
+    gone: BTreeSet<PathBuf>,
+}
+
+impl Reached {
+    fn add(&mut self, named: &Named) -> io::Result<()> {
+        // What `..` leads to is up to the links before it.
+        let path = if named.path.components().any(|c| c == Component::ParentDir) {
+            named
+                .path
+                .canonicalize()
+                .unwrap_or_else(|_| named.path.clone())
+        } else {
+            named.path.clone()
+        };
+        let folder = match there(&path)? {
+            Some(m) if m.is_dir() => path.as_path(),
+            None if !named.file => path.as_path(),
+            _ => path.parent().unwrap_or(&path),
+        };
+        // The repository can be there when a folder in it isn't.
+        let mut nearest = folder;
+        while there(nearest)?.is_none() {
+            self.gone.insert(folder.to_path_buf());
+            let Some(above) = nearest.parent() else {
+                return Ok(());
+            };
+            nearest = above;
+        }
+        check_folder(nearest)?;
+        self.repositories.extend(super::names::root_of(nearest));
+        Ok(())
+    }
+}
+
+/// As [`stat`], for a path that somebody wrote: one that no file can have
+/// leads to nothing, and so does a link that leads nowhere.
+fn there(path: &Path) -> io::Result<Option<std::fs::Metadata>> {
+    match stat(path) {
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::NotFound
+                    | io::ErrorKind::InvalidInput
+                    | io::ErrorKind::InvalidFilename
+            ) =>
+        {
+            Ok(None)
+        }
+        other => other,
+    }
+}
+
+/// A full path in a call, and whether it's that of a file.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct Named {
+    path: PathBuf,
+    file: bool,
+}
+
+/// Add the full paths in the calls of one entry: those the file tools were
+/// given, and in a command those after `cd` and `git -C`. Nothing is run or
+/// filled in: a path with a variable in it isn't one written out in full.
+fn in_calls(entry: &Value, all: &mut BTreeSet<Named>) {
+    let input = match entry {
+        Value::Array(parts) => return parts.iter().for_each(|p| in_calls(p, all)),
+        Value::Object(o) if o.get("type").is_some_and(|t| t == "tool_use") => o.get("input"),
+        Value::Object(o) => return o.values().for_each(|p| in_calls(p, all)),
+        _ => return,
+    };
+    let text = |key: &str| input.and_then(|i| i.get(key)).and_then(Value::as_str);
+    for key in ["file_path", "notebook_path", "path"] {
+        if let Some(path) = text(key).filter(|p| p.starts_with('/')) {
+            all.insert(Named {
+                path: PathBuf::from(path),
+                file: key != "path",
+            });
+        }
+    }
+    static GOES: OnceLock<Regex> = OnceLock::new();
+    let goes = GOES.get_or_init(|| {
+        let before = r#"(?:^|[\s;&|(){}`"'])"#;
+        let git = r"git\s+(?:-c\s+\S+\s+|--?[a-zA-Z][^\s]*\s+)*?-C";
+        let word = r#"((?:"[^"]*"|'[^']*'|\\.|[^\s;&|()<>`"'\\])+)"#;
+        Regex::new(&format!(
+            r"{before}(?:(?:cd|pushd)(?:\s+-[-LP]+)?|{git})\s+{word}"
+        ))
+        .expect("a pattern of this file")
+    });
+    let command = text("command").unwrap_or("");
+    for found in goes.captures_iter(command) {
+        let mut path = String::new();
+        let mut chars = found[1].chars();
+        while let Some(c) = chars.next() {
+            match c {
+                '"' | '\'' => {}
+                '\\' => path.extend(chars.next()),
+                c => path.push(c),
+            }
+        }
+        if path.starts_with('/') && !path.contains(['$', '`', '*', '?']) {
+            all.insert(Named {
+                path: PathBuf::from(path),
+                file: false,
+            });
+        }
     }
 }
 
@@ -200,28 +333,62 @@ fn is_record(path: &Path) -> io::Result<bool> {
         && serde_json::from_slice::<Value>(&first).is_ok_and(|v| v.get("type").is_some()))
 }
 
-/// Every folder an entry of the record was written in.
-fn worked_in(record: &Record, by: Instant) -> io::Result<BTreeSet<PathBuf>> {
+/// The folder in a line that isn't whole. Without an end the line is the last
+/// one, which the harness may still be writing.
+fn in_torn(line: &[u8]) -> io::Result<Option<String>> {
+    const KEY: &str = "\"cwd\":";
+    let text = String::from_utf8_lossy(line);
+    let Some(at) = text.find(KEY) else {
+        return Ok(None);
+    };
+    let value = text[at + KEY.len()..].trim_start();
+    match serde_json::Deserializer::from_str(value).into_iter().next() {
+        Some(Ok(Value::String(cwd))) => Ok(Some(cwd)),
+        _ if line.ends_with(b"\n") => Err(io::Error::other("a torn folder")),
+        _ => Ok(None),
+    }
+}
+
+/// Every folder an entry of the record was written in, and the full paths in
+/// the calls.
+fn worked_in(record: &Record, by: Instant) -> io::Result<(BTreeSet<PathBuf>, BTreeSet<Named>)> {
     #[derive(Deserialize)]
     struct At {
         cwd: Option<String>,
     }
+    static CALL: OnceLock<regex::bytes::Regex> = OnceLock::new();
+    let call = || regex::bytes::Regex::new("\"tool_use\"").expect("a pattern of this file");
     let mut folders = BTreeSet::new();
+    let mut named = BTreeSet::new();
     for path in record.mains.iter().chain(&record.helpers) {
         let mut file = BufReader::with_capacity(1 << 16, std::fs::File::open(path)?);
         let mut line = Vec::new();
         while file.read_until(b'\n', &mut line)? > 0 {
             in_time(by)?;
-            // A torn line is the last one, or none of the harness's.
-            if let Ok(At { cwd: Some(cwd) }) = serde_json::from_slice(&line) {
-                if !cwd.is_empty() && !folders.contains(Path::new(&cwd)) {
+            let cwd = match serde_json::from_slice(&line) {
+                Ok(At { cwd }) => cwd,
+                Err(_) => in_torn(&line)?,
+            };
+            if let Some(cwd) = cwd.filter(|c| !c.is_empty()) {
+                if !folders.contains(Path::new(&cwd)) {
                     folders.insert(PathBuf::from(cwd));
+                }
+            }
+            // Few lines have a call, and only those are read as a whole.
+            if CALL.get_or_init(call).is_match(&line) {
+                if let Ok(entry) = serde_json::from_slice(&line) {
+                    in_calls(&entry, &mut named);
                 }
             }
             line.clear();
         }
     }
-    Ok(folders)
+    if folders.is_empty() {
+        // Every record the harness writes has some, so this one has another
+        // form than the one known here.
+        return Err(io::Error::other("no folder"));
+    }
+    Ok((folders, named))
 }
 
 /// What to do with a link to a folder.

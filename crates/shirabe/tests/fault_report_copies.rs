@@ -68,8 +68,9 @@ impl Scene {
             helper: Vec::new(),
             since: true,
         };
+        let cwd = at(s.w.at("repo"));
         s.entries.push(
-            json!({"type": "user", "timestamp": BEFORE, "message": {"role": "user", "content": "hello"}}),
+            json!({"type": "user", "timestamp": BEFORE, "cwd": cwd, "message": {"role": "user", "content": "hello"}}),
         );
         s
     }
@@ -87,6 +88,8 @@ impl Scene {
         }
         Places {
             folders: vec![self.w.at("repo")],
+            reached: Vec::new(),
+            gone: 0,
             missing: Vec::new(),
             home: Some(self.w.at("account")),
             session: Some(SESSION.to_string()),
@@ -833,8 +836,26 @@ fn each_part_of_the_record_that_can_not_be_read_is_missing() {
     );
     let places = s.places();
     assert_eq!(missing(&s, &places), record);
+    s.w.write(&beside("subagents/agent-a.jsonl"), "");
+    assert_eq!(missing(&s, &places), record);
     s.w.write(&beside("subagents/agent-a.jsonl"), "{\"type\":\"user\"}\n");
     assert!(missing(&s, &places).is_empty());
+
+    // So is one that another kind of tool gave, in whatever session's folder.
+    let other = "5e55e55e-9999-4222-8333-444455556666";
+    for session in [SESSION, other] {
+        let mut s = Scene::new();
+        let name = format!("account/.claude/projects/p/{session}/tool-results/m1.txt");
+        let kept = at(s.w.at(&name));
+        let said = json!(format!(
+            "Error: result (90,000 characters) is too long. Output has been saved to {kept}.\nRead it."
+        ));
+        s.calls(BEFORE, "mcp__demo__list", json!({"q": "x"}), said);
+        let places = s.places();
+        assert_eq!(missing(&s, &places), record, "{session}");
+        s.w.write(&name, &line(1));
+        s.refuses(&line(1));
+    }
 
     // A long result is named only in what stands in its place.
     let mut s = Scene::new();
@@ -1118,6 +1139,65 @@ fn a_message_of_shirabe_may_be_quoted_with_invented_values() {
 }
 
 #[test]
+fn a_private_sentence_about_invented_names_is_no_message() {
+    let mut s = Scene::new();
+    // The words stand in published lines, in their order, but with no value
+    // where the names are, or as parts of other words.
+    s.w.write(
+        "plugin/skills/plan/more.md",
+        "It will leave the run open with a note.\n\
+         The $step will leaven the $run without it.\n\
+         If $a will do, $b does.\n",
+    );
+    let private = [
+        "demo will leave acme with demo-run",
+        "acme will leave the demo without it",
+        "demo will do acme again and again",
+    ];
+    for said in private {
+        s.entries
+            .push(json!({"type": "user", "timestamp": BEFORE, "message": {"role": "user", "content": said}}));
+    }
+    for said in private {
+        s.refuses(said);
+    }
+}
+
+#[test]
+fn a_text_is_found_without_the_escapes_of_its_source() {
+    let plain = "row \"nine\" was locked by \"dusk\" caf\u{e9} clerk";
+    let escaped = plain.replace('"', "\\\"").replace('\u{e9}', "\\u00e9");
+    let mut s = Scene::new();
+    let shown = json!(format!("{{\"a\": 1, \"msg\":\"{escaped}\"}}"));
+    s.calls(BEFORE, "Bash", shell("make"), shown);
+    s.refuses(plain);
+    let s = Scene::new();
+    s.w.write("repo/a.json", &format!("{{\"msg\":\"x\\n{escaped}\"}}"));
+    s.refuses(plain);
+}
+
+#[test]
+fn a_work_tree_in_a_place_the_outer_one_leaves_out_is_compared() {
+    let s = Scene::new();
+    let mut places = s.places();
+    for (n, tree) in [
+        (1, "repo/.git/trees/meadow"),
+        (2, "meadow"),
+        (3, "repo/inner"),
+    ] {
+        s.w.write(&format!("{tree}/.git"), "gitdir: x\n");
+        s.w.write(&format!("{tree}/a.txt"), &line(n));
+    }
+    symlink(s.w.at("meadow"), s.w.at("repo/link")).unwrap();
+    for folder in ["repo/.git/trees/meadow", "repo/link", "repo/inner"] {
+        places.folders.push(s.w.at(folder));
+    }
+    for n in 1..=3 {
+        assert_eq!(s.look_in(&places, &line(n)).found.len(), 1, "{n}");
+    }
+}
+
+#[test]
 fn a_copy_is_found_under_its_marks() {
     let mut s = Scene::new();
     let l = line(1);
@@ -1130,15 +1210,28 @@ fn a_copy_is_found_under_its_marks() {
     for dressed in [
         l.replace("seven", "[seven](https://example.com)"),
         l.replace("seven", "~~seven~~"),
+        l.replace("seven", "_seven_"),
+        l.replace("seven", "__seven__"),
         line(2).replace("seven", "se\u{301}ven"),
         line(2),
     ] {
         s.refuses(&dressed);
     }
+    // The end of a sentence in the source isn't in the copy.
+    for ended in ["harvest seven ledgers now.", "(harvest seven ledgers now):"] {
+        let mut s = Scene::new();
+        s.calls(BEFORE, "Bash", shell("make"), json!(ended));
+        s.refuses("harvest seven ledgers now");
+    }
     // The marks can also stand in the source. The line is too short for a part
     // of it to be found without them.
     let short = "harvest seven ledgers now";
-    for marked in ["[seven](https://example.com)", "~~seven~~", "**seven**"] {
+    for marked in [
+        "[seven](https://example.com)",
+        "~~seven~~",
+        "**seven**",
+        "_seven_",
+    ] {
         let mut s = Scene::new();
         let said = json!(short.replace("seven", marked));
         s.calls(BEFORE, "Bash", shell("make"), said);
@@ -1207,7 +1300,7 @@ fn only_what_was_written_into_the_checked_file_is_left_out() {
     ] {
         s.entries.truncate(3);
         s.calls(
-            AFTER,
+            LATER,
             tool,
             input,
             json!({"shown": shown, "file": {"content": shown}}),
@@ -1216,6 +1309,103 @@ fn only_what_was_written_into_the_checked_file_is_left_out() {
         assert!(s.look_in(&places, &line(1)).found.is_empty(), "{tool}");
         assert_eq!(s.look_in(&places, &line(2)).found.len(), 1, "{tool}");
     }
+}
+
+/// A scene whose checked file is the report's own, with its path.
+fn of_the_checked_file() -> (Scene, Places, String) {
+    let s = Scene::new();
+    let mut places = s.places();
+    places.file = Some(s.w.at("report/draft.md"));
+    let file = at(s.w.at("report/draft.md"));
+    (s, places, file)
+}
+
+const LATER: &str = "2026-01-05T12:30:00.000Z";
+const LAST: &str = "2026-01-05T12:45:00.000Z";
+
+#[test]
+fn what_was_read_in_the_checked_file_before_a_call_wrote_it_is_compared() {
+    // A command put it there, and the session wrote it once more.
+    let read = |file: &str| json!({"file_path": file});
+    let writes = |file: &str| {
+        [
+            (
+                "Write",
+                json!({"file_path": file, "content": format!("# A step stops\n{}", line(1))}),
+            ),
+            (
+                "Edit",
+                json!({"file_path": file, "old_string": "x", "new_string": line(1)}),
+            ),
+            (
+                "Edit",
+                json!({"file_path": file, "old_string": line(1), "new_string": "x"}),
+            ),
+            (
+                "MultiEdit",
+                json!({"file_path": file, "edits": [{"old_string": "x", "new_string": line(1)}]}),
+            ),
+            (
+                "Bash",
+                shell(&format!("cat > {file} <<'EOF'\n{}\nEOF", line(1))),
+            ),
+        ]
+    };
+    // Times that are the same don't tell which came first.
+    for (n, then) in (0..5).flat_map(|n| [(n, LATER), (n, AFTER)]) {
+        let (mut s, places, file) = of_the_checked_file();
+        let shown = json!({"shown": line(1), "file": {"content": line(1)}});
+        s.calls(AFTER, "Read", read(&file), shown);
+        let (tool, input) = writes(&file)[n].clone();
+        s.calls(then, tool, input, json!("ok"));
+        s.places();
+        assert_eq!(s.look_in(&places, &line(1)).found.len(), 1, "{tool} {n}");
+    }
+}
+
+#[test]
+fn the_text_an_edit_takes_away_is_not_the_sessions() {
+    let (mut s, places, file) = of_the_checked_file();
+    let edit = json!({"file_path": file, "old_string": line(1), "new_string": "x"});
+    s.calls(AFTER, "Edit", edit, json!("ok"));
+    let shown = json!({"shown": line(1)});
+    s.calls(LATER, "Read", json!({"file_path": file}), shown);
+    s.places();
+    assert_eq!(s.look_in(&places, &line(1)).found.len(), 1);
+}
+
+#[test]
+fn what_the_checked_file_held_before_an_edit_is_compared() {
+    let (mut s, places, file) = of_the_checked_file();
+    let write = json!({"file_path": file, "content": line(1)});
+    s.calls(AFTER, "Write", write, json!("ok"));
+    // A command put the second line there, and nothing showed it.
+    let result = json!({
+        "filePath": file, "oldString": "x", "newString": "y",
+        "originalFile": format!("{}\n{}\n", line(1), line(2)),
+    });
+    let edit = json!({"file_path": file, "old_string": "x", "new_string": "y"});
+    s.calls(LATER, "Edit", edit, result);
+    s.places();
+    assert!(s.look_in(&places, &line(1)).found.is_empty());
+    assert_eq!(s.look_in(&places, &line(2)).found.len(), 1);
+}
+
+#[test]
+fn a_line_changed_in_parts_is_still_the_sessions() {
+    let (mut s, places, file) = of_the_checked_file();
+    let first = format!("It says {} and stops.", line(1));
+    let write = json!({"file_path": file, "content": format!("# A step\n{first}\n")});
+    s.calls(AFTER, "Write", write, json!("ok"));
+    let edit = json!({"file_path": file, "old_string": "and stops", "new_string": "and goes on"});
+    s.calls(LATER, "Edit", edit, json!("ok"));
+    let edit = json!({"file_path": file, "old_string": "It says", "new_string": "It prints"});
+    s.calls(LATER, "Edit", edit, json!("ok"));
+    let now = format!("It prints {} and goes on.", line(1));
+    let shown = json!({"shown": format!("1\u{2192}# A step\n2\u{2192}{now}\n")});
+    s.calls(LAST, "Read", json!({"file_path": file}), shown);
+    s.places();
+    assert!(s.look_in(&places, &now).found.is_empty());
 }
 
 #[test]

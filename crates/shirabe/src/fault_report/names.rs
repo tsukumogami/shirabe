@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use super::git::{asked, git, Unread};
-use super::places::stat;
+use super::places::{stat, Places};
 use super::settings::Repo;
 use crate::harness_record::{account_home, harness_id, newest_record};
 use crate::koto_store::{locate_store, KotoEnv, StoreError};
@@ -64,9 +64,20 @@ impl Names {
         }
     }
 
-    /// The names as they are now for a session that worked in `folders`,
-    /// collected within `limit`.
-    pub fn collect_in(folders: &[PathBuf], limit: Duration) -> Names {
+    /// The names as they are now for a session that worked in `places` or
+    /// reached them, collected within `limit`. These are the ones a text is
+    /// checked for.
+    pub fn of_places(places: &Places, limit: Duration) -> Names {
+        let all: Vec<PathBuf> = places
+            .folders
+            .iter()
+            .chain(&places.reached)
+            .cloned()
+            .collect();
+        Names::collect_in(&all, limit)
+    }
+
+    fn collect_in(folders: &[PathBuf], limit: Duration) -> Names {
         let mut names = Names::default();
         let mut sources: Vec<(&'static str, Source)> = Vec::new();
         let mut places = BTreeSet::new();
@@ -117,7 +128,7 @@ impl Names {
 
 /// The repository that holds `dir`: its work tree, or the repository itself
 /// when it's a bare one.
-fn root_of(dir: &Path) -> Option<PathBuf> {
+pub fn root_of(dir: &Path) -> Option<PathBuf> {
     Repo::root_of(dir).or_else(|| dir.ancestors().find(|d| is_bare(d)).map(Path::to_path_buf))
 }
 

@@ -1,6 +1,7 @@
-//! Git, asked about one folder and against a deadline. Whatever the
-//! environment says about another place is dropped, and no program of the
-//! repository's own choice runs.
+//! Git, asked about one folder and against a deadline. What the environment
+//! says about another repository is dropped, and the repository's file watcher
+//! isn't started. Its other settings hold: a filter it has for its files can
+//! run when git compares them, as with any `git diff` there.
 
 use std::io::{self, Read};
 use std::path::Path;
@@ -37,6 +38,10 @@ pub(super) fn asked(dir: &Path, args: &[&str], by: Instant) -> Result<Option<Str
         "GIT_COMMON_DIR",
         "GIT_INDEX_FILE",
         "GIT_NAMESPACE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        // One file in the place of all the settings.
+        "GIT_CONFIG",
     ] {
         command.env_remove(key);
     }
