@@ -400,7 +400,7 @@ _tc_main_dropped() {
 # nothing, and with no panel recorded the rows stay as they are. A test that
 # only gained lines stays `added`. Returns 1 on a failed read.
 _tc_since_judged() {
-    local base="$1" head="$2" rules="$3" ledger="$4" rows="$5" w="$5.d" panel at n rc tab path globs
+    local base="$1" head="$2" rules="$3" ledger="$4" rows="$5" w="$5.d" panel at n rc said tab path globs
     tab=$(printf '\t')
     [ -s "$ledger" ] || return 0
     mkdir "$w" || return 1
@@ -411,8 +411,11 @@ _tc_since_judged() {
         | "\(.p)\t\(.c)"' "$ledger" > "$w/recorded" 2>/dev/null || return 1
     while IFS="$tab" read -r panel at; do
         rc=0
-        git merge-base --is-ancestor "$at" "$head" 2>/dev/null || rc=$?
-        [ "$rc" != 1 ] || continue
+        said=$(git merge-base --is-ancestor "$at" "$head" 2>&1) || rc=$?
+        # Exit 1 with something on stderr isn't git's no: it couldn't read a commit on
+        # the way. ask_merge_base in default-merge.sh has the same rule; not every
+        # script that sources this file sources that one.
+        [ "$rc:$said" != 1: ] || continue
         # Neither yes nor no: a commit this clone doesn't hold is outside the
         # history too, and any other failure is no answer.
         if [ "$rc" != 0 ]; then

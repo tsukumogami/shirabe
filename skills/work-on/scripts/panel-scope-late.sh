@@ -173,7 +173,7 @@ late_held_read() {
         got=$(printf '%s^{commit}\n' "$at" | git cat-file --batch-check='%(objectname)') || return 2
         [ "$got" = "$at" ] || return 1
         rc=0
-        git merge-base --is-ancestor "$at" HEAD || rc=$?
+        ask_merge_base --is-ancestor "$at" HEAD || rc=$?
         case "$rc" in 0) ;; 1) return 1 ;; *) return 2 ;; esac
         # The renames of the whole difference and of each commit in it, a merge
         # against each of its parents. diff-tree reads no diff.renames, and -l0
@@ -511,7 +511,7 @@ late_since() {
     fold_default_merge "$at"
     if [ -z "$FOLDED_DEFAULT" ]; then
         mb=$(default_merge_base)
-        if [ -n "$mb" ] && ! git merge-base --is-ancestor "$mb" "$at" && ! git merge-base --is-ancestor HEAD "$mb"; then
+        if [ -n "$mb" ] && ! ask_merge_base --is-ancestor "$mb" "$at" && ! ask_merge_base --is-ancestor HEAD "$mb"; then
             # merge-tree names the tree, then each file the merge conflicts in.
             why=$(git merge-tree --write-tree --name-only --no-messages "$at" "$mb" 2>"$WORK/late.git" \
                 | LC_ALL=C awk 'NR > 1 && NF { printf "%s%s", sep, $0; sep = ", " }')
@@ -540,7 +540,7 @@ late_covered() {
     now=$(late_git rev-parse -q --verify "HEAD:$1") || return 1
     while IFS=$'\t' read -r item content at; do
         [ "$item" = "$1" ] && [ "$content" = "$now" ] || continue
-        is_commit "$at" && git merge-base --is-ancestor "$at" HEAD && return 0
+        is_commit "$at" && ask_merge_base --is-ancestor "$at" HEAD && return 0
     done < "$WORK/late.counted"
     # Also when the list can't be opened: what no row vouches for isn't covered.
     return 1
@@ -553,7 +553,7 @@ late_at() {
     LATE_AT=""
     recorded_commits "$p" > "$WORK/late.commits" || { late_doubt "the commits $p judged at could not be read"; return; }
     while IFS= read -r c; do
-        is_commit "$c" && git merge-base --is-ancestor "$c" HEAD \
+        is_commit "$c" && ask_merge_base --is-ancestor "$c" HEAD \
             || { late_no "a commit $p judged at is no longer in HEAD's history"; return; }
     done < "$WORK/late.commits" || { late_doubt "the commits $p judged at could not be read"; return; }
     LATE_AT=$(pick_commit newest < "$WORK/late.commits")
@@ -586,7 +586,7 @@ late_merge_since() {
         [ ! -s "$WORK/late.brought" ] || kind=other
         echo "$kind"; return 0
     fi
-    git merge-base --is-ancestor HEAD "$tip" || rc=$?
+    ask_merge_base --is-ancestor HEAD "$tip" || rc=$?
     case "$rc" in
         0)  late_brought "$at" > "$WORK/late.brought" || return 1
             [ ! -s "$WORK/late.brought" ] || kind=main
@@ -601,10 +601,10 @@ late_merge_since() {
         on="" off=0
         for c in ${line#* }; do
             rc=0
-            git merge-base --is-ancestor "$c" "$tip" || rc=$?
+            ask_merge_base --is-ancestor "$c" "$tip" || rc=$?
             case "$rc" in 0) on=1; continue ;; 1) ;; *) return 1 ;; esac
             rc=0
-            git merge-base --is-ancestor "$at" "$c" || rc=$?
+            ask_merge_base --is-ancestor "$at" "$c" || rc=$?
             case "$rc" in 0) ;; 1) off=$((off + 1)) ;; *) return 1 ;; esac
         done
         # With one parent on the default branch, the other is this side of the merge.
@@ -612,10 +612,10 @@ late_merge_since() {
         [ -z "$on" ] || kind=main
     done < "$WORK/late.merge_commits" || return 1
     # A merge base the commit doesn't have came in since, whatever brought it.
-    git merge-base --all HEAD "$tip" > "$WORK/late.bases" || return 1
+    ask_merge_base --all HEAD "$tip" > "$WORK/late.bases" || return 1
     while IFS= read -r c; do
         rc=0
-        git merge-base --is-ancestor "$c" "$at" || rc=$?
+        ask_merge_base --is-ancestor "$c" "$at" || rc=$?
         case "$rc" in 0) ;; 1) kind=main ;; *) return 1 ;; esac
     done < "$WORK/late.bases" || return 1
     echo "$kind"
@@ -631,17 +631,18 @@ late_brought() {
     while IFS= read -r line; do
         for c in ${line#* }; do
             rc=0
-            git merge-base --is-ancestor "$1" "$c" || rc=$?
+            ask_merge_base --is-ancestor "$1" "$c" || rc=$?
             case "$rc" in 0) ;; 1) printf '%s\n' "$c" || return 1 ;; *) return 1 ;; esac
         done
     done < "$WORK/late.parents" || return 1
 }
 
 # late_in_history <commit> <later>: 0 when the commit is the later one or in its
-# history, 1 when it isn't, which is git's exit 1 alone, and 2 when git could not say.
+# history, 1 when it isn't, and 2 when git could not say, as when it can't read a
+# commit between the two (ask_merge_base, default-merge.sh).
 late_in_history() {
     local rc=0
-    git merge-base --is-ancestor "$1" "$2" || rc=$?
+    ask_merge_base --is-ancestor "$1" "$2" || rc=$?
     [ "$rc" -le 1 ] || rc=2
     return "$rc"
 }
@@ -671,7 +672,7 @@ late_tip_silent() { [ -z "$1" ] || late_in_history HEAD "$1"; }
 # test git found, and says nothing.
 late_left_alone() {
     local base bases theirs judged entry found n=0 differs=""
-    bases=$(git merge-base --all "$1" "$2") && theirs=$(late_entry "$2" "$3") \
+    bases=$(ask_merge_base --all "$1" "$2") && theirs=$(late_entry "$2" "$3") \
         && judged=$(late_entry "$1" "$3") || return 1
     found=$theirs$judged
     for base in $bases; do
@@ -699,7 +700,7 @@ late_kept() {
     late_brought "$1" > "$WORK/late.brought" || { OWN_DIFF_WHY="what was merged can't be read"; return 2; }
     while IFS= read -r c; do
         if [ "${3:-}" != all ]; then
-            [ -z "${3:-}" ] || ! git merge-base --is-ancestor "$c" "$3" || continue
+            [ -z "${3:-}" ] || ! ask_merge_base --is-ancestor "$c" "$3" || continue
             ! late_left_alone "$1" "$c" "$2" || continue
         fi
         own_difference . "$1" "$HEAD" "$c" "$2"
@@ -796,7 +797,7 @@ late_touched() {
         cat "$WORK/late.brought" >> "$WORK/late.tips" || return 1
     fi
     while IFS= read -r c; do
-        from=$(git merge-base --all "$at" "$c") && to=$(git merge-base --all HEAD "$c") && [ -n "$from" ] \
+        from=$(ask_merge_base --all "$at" "$c") && to=$(ask_merge_base --all HEAD "$c") && [ -n "$from" ] \
             || { printf '%s\tall\t\n' "$at" || return 1; continue; }
         # With more than one base before, a file counts when it differs from any, and
         # late_merged decides. Two after are two lines, which diff-tree refuses.
@@ -855,16 +856,16 @@ late_own_gone() {
     local tip now at item kind was rc=0
     tip=$(default_branch_tip) || return 1
     [ -n "$tip" ] || return 0
-    git merge-base --is-ancestor HEAD "$tip" || rc=$?
+    ask_merge_base --is-ancestor HEAD "$tip" || rc=$?
     [ "$rc" -ne 0 ] || return 0
-    now=$(git merge-base HEAD "$tip") || return 1
+    now=$(ask_merge_base HEAD "$tip") || return 1
     jq -r '[((.judgments // {})[][] | "\(.judged_at)\t\(.item)"),
             ((.late_edits // [])[] | .head as $h | .items[] | "\($h)\t\(.item)")] | unique | .[]' \
         "$WORK/ledger.json" > "$WORK/late.once" || return 1
     while IFS=$'\t' read -r at item; do
-        [ "$item" != observation ] && is_commit "$at" && git merge-base --is-ancestor "$at" HEAD || continue
+        [ "$item" != observation ] && is_commit "$at" && ask_merge_base --is-ancestor "$at" HEAD || continue
         [ "$(late_entry "$now" "$item")" = "$(late_entry HEAD "$item")" ] || continue
-        kind=$(late_merge_since "$at") && was=$(git merge-base "$at" "$tip") || return 1
+        kind=$(late_merge_since "$at") && was=$(ask_merge_base "$at" "$tip") || return 1
         [ "$kind" != none ] && [ "$(late_entry "$was" "$item")" != "$(late_entry "$at" "$item")" ] || continue
         printf 'this branch has no change of its own in %s after the merge; the panels had judged one\n' "$item"
     done < "$WORK/late.once" | LC_ALL=C sort -u
@@ -1272,7 +1273,7 @@ EOF_MERGED
         [ "$rc" -le 1 ] || return 1
         if [ "$rc" -eq 0 ]; then
             printf 'These lines came in with a merge of %s; the change itself did not write them.\n' "$LATE_CAME_IN"
-            git merge-base --is-ancestor "$LATE_CAME_IN" "$(default_branch_tip)" 2>"$WORK/late.git" \
+            ask_merge_base --is-ancestor "$LATE_CAME_IN" "$(default_branch_tip)" 2>"$WORK/late.git" \
                 || echo "The default branch as this clone has it doesn't hold that commit, so it may be another branch's."
             printf 'Judge them as a change nobody has read.\n\n'
         fi

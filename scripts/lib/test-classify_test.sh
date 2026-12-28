@@ -375,6 +375,22 @@ if command -v jq >/dev/null 2>&1; then
     eq "with one: a lost line and a deletion are edits, a gained line isn't" \
         "added tests/grows_test.sh;edited tests/gone_test.sh;edited tests/own_test.sh;" "$(judged "$W/ledger.json")"
     eq "a recorded commit outside the history says nothing" "added tests/grows_test.sh;added tests/own_test.sh;" "$(judged "$W/ledger_outside.json")"
+    # A commit between the record and the head isn't in the object store, which git can
+    # answer with the exit of its plain no, though the record is still in the history.
+    # Another git may fail there, so exit 2 is right too.
+    git commit -q --allow-empty -m later
+    J_GONE=".git/objects/$(printf '%s' "$J_HEAD" | cut -c1-2)/$(printf '%s' "$J_HEAD" | cut -c3-)"
+    mv "$J_GONE" "$W/gone" || exit 1
+    GOT=$(test_classify_unit "$J_BASE" HEAD "$RULES" "" "$W/ledger.json" 2>/dev/null)
+    rc=$?
+    mv "$W/gone" "$J_GONE" || exit 1
+    if [ "$rc" = 2 ]; then
+        ok "a commit between the record and the head isn't there: exit 2"
+    else
+        eq "a commit between the record and the head isn't there: both edits stay" \
+            "added tests/grows_test.sh;edited tests/gone_test.sh;edited tests/own_test.sh;" \
+            "$(printf '%s\n' "$GOT" | cut -f 1,2 | LC_ALL=C sort | tr '\t\n' ' ;')"
+    fi
     # The default branch drops one test the unit never touched and renames
     # another; the unit deletes one it had added.
     git checkout -q main

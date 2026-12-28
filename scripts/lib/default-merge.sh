@@ -30,7 +30,8 @@
 # the panel round's size and the review packet all measure one change.
 #
 # Callers run under `set -u`; no function here exits the shell, and each always
-# returns 0, but for default_branch_tip, which returns 1 when git couldn't say.
+# returns 0, but for default_branch_tip, which returns 1 when git couldn't say, and
+# ask_merge_base, which returns what git does.
 
 FOLDED_BASE=""
 FOLDED_DEFAULT=""
@@ -72,6 +73,26 @@ fold_default_merge() {
     return 0
 }
 
+# ask_merge_base <arg>...: git merge-base with these arguments, for a caller that acts
+# on a `no`. Prints what git prints, and returns:
+#
+#   0       yes (--is-ancestor), or there is a merge base and it is printed
+#   1       no, and git had nothing else to say
+#   2       git could not say: it exited 1 with something on stderr
+#   other   git's own exit when it fails, 128 as a rule, which is no answer either
+#
+# When git can't read a commit on its way, it can say so on stderr and still exit 1,
+# the exit of its plain no. The words aren't looked at: a mere warning makes it 2 too,
+# which at worst asks once too often. What git wrote to stderr is passed on.
+ask_merge_base() {
+    local rc=0 said
+    { said=$(git merge-base "$@" 2>&1 >&3 3>&-); } 3>&1 || rc=$?
+    [ -n "$said" ] || return "$rc"
+    printf '%s\n' "$said" >&2
+    [ "$rc" -ne 1 ] || rc=2
+    return "$rc"
+}
+
 # default_branch_tip: prints the commit the default branch is at, read from the
 # same ref default_merge_base reads, or nothing. The two choose that ref alike and
 # have to change together. They differ where a tag or another branch has the same
@@ -87,7 +108,7 @@ default_branch_tip() {
         tip=$(printf '%s^{commit}\n' "$ref" | git cat-file --batch-check='%(objectname)' 2>/dev/null) || return 1
         case "$tip" in *' missing') continue ;; ''|*[!0-9a-f]*) return 1 ;; esac
         rc=0
-        git merge-base HEAD "$tip" >/dev/null 2>&1 || rc=$?
+        ask_merge_base HEAD "$tip" >/dev/null 2>&1 || rc=$?
         case "$rc" in 0) printf '%s\n' "$tip"; return 0 ;; 1) ;; *) return 1 ;; esac
     done
     return 0

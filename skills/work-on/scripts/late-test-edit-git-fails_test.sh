@@ -4,7 +4,8 @@
 # (references/red-first.md, A late edit, judged once in place), and never makes
 # test-change.sh status count a test whose change from the default branch a merge
 # dropped. Each git call of panel-scope.sh --late-open fails in turn, and so does each
-# one status makes where it decides on such a merge.
+# one status makes where it decides on such a merge. Last, a commit in the branch's
+# history is gone from the object store, which git can answer with its plain `no`.
 #
 # Usage: bash skills/work-on/scripts/late-test-edit-git-fails_test.sh
 #        LATE_EDIT_EVERY_GIT_CALL=1 bash ... fails every git call of those status runs,
@@ -144,7 +145,7 @@ none_passes() {
         k=$((k + 1))
         # edited_tests takes a lookup of impl_base that fails for no impl_base, and on a
         # branch the default one has already it then finds no edited test. That holds with
-        # no merge and no late edit too, so it isn't asked here.
+        # no merge and no late edit too, so it isn't asked here (shirabe#3643).
         case "$(cat "$NTH_TOP/$k/failed" 2>/dev/null)" in
             "") continue ;;
             " edited_tests "*"rev-parse --verify -q $BASE^{commit}]") continue ;;
@@ -229,6 +230,39 @@ LC_ALL=C awk '$0 != "# the second edit"' "$T" > "$W/t" && cat "$W/t" > "$T"
 git commit -q -am "merge main" || fixture_bad "the merge is committed" "$(cat "$W/out")"
 at_ci
 none_passes "the newest reader's judgment stands" late_read_at
+main_at "$BASE"
+
+# ------------------------------------------- a commit of the history is not there
+
+# not_passed <name> <commit>: with the commit's object gone, status neither counts the
+# test nor offers it to a reader. Which exit it takes is git's version to decide: one
+# says it couldn't read the commit where another answers a plain `no`. The object is
+# moved away, not made unreadable, since root reads any file.
+not_passed() {
+    local object
+    object=".git/objects/$(printf '%s' "$2" | cut -c1-2)/$(printf '%s' "$2" | cut -c3-)"
+    status "$S"
+    fixture_eq "with every commit there the test is sent to the panels" 3 "$RC"
+    mv "$object" "$W/object" || fixture_bad "the commit is an object of its own" "$object"
+    [ "$FIXTURE_BAD" -eq 0 ] || return
+    status "$S"
+    mv "$W/object" "$object"
+    if [ "$RC" != 0 ] && [[ $OUT != *--late-plan* ]]; then ok "$1"; else bad "$1" "exit $RC: [$OUT] $(cat "$W/err")"; fi
+}
+
+# The panels judged again after a first merge, and a second one dropped main's check. The
+# first commit they judged at, further back, says nothing about the newer judgment.
+case_of older_commit_gone
+on_main comment
+git merge -q --no-edit main >"$W/out" 2>&1 || fixture_bad "the first merge is clean" "$(cat "$W/out")"
+rejudged "$T"
+on_main add_check
+git merge -q --no-edit main >"$W/out" 2>&1
+git checkout -q --ours -- "$T" && git commit -q -am "merge main" || fixture_bad "the conflict is settled" "$(cat "$W/out")"
+at_pass_counting
+not_passed "older_commit_gone: a commit judged at before isn't there (pass_counting)" "$JUDGED"
+at_ci
+not_passed "older_commit_gone: a commit judged at before isn't there (ci)" "$JUDGED"
 main_at "$BASE"
 
 echo

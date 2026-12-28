@@ -90,6 +90,31 @@ for call in symbolic-ref cat-file merge-base; do
         bad "default_branch_tip: git $call failing gives no tip, and 1: exit $rc, tip [$tip]"
     fi
 done
+# asked <name> <exit> <printed> <arg>...: what ask_merge_base answers.
+asked() {
+    local name="$1" want="$2" printed="$3" got rc=0
+    shift 3
+    got=$(cd "$R" && ask_merge_base "$@" 2>/dev/null) || rc=$?
+    if [ "$rc" = "$want" ] && [ "$got" = "$printed" ]; then
+        ok "ask_merge_base: $name"
+    else
+        bad "ask_merge_base: $name: exit $rc, printed [$got], expected $want and [$printed]"
+    fi
+}
+# git_says <exit> <stderr line>: git, for the next questions, prints the line and exits so.
+git_says() { SAYS_RC=$1 SAYS=$2; git() { echo "$SAYS" >&2; echo "$BASE"; return "$SAYS_RC"; }; }
+asked "yes" 0 "" --is-ancestor HEAD~1 HEAD
+asked "no" 1 "" --is-ancestor HEAD HEAD~1
+asked "the merge base" 0 "$(git -C "$R" rev-parse HEAD~1)" HEAD HEAD~1
+git_says 1 "error: Could not read $BASE"
+asked "git's no with an error on stderr is no answer" 2 "$BASE" HEAD main
+git_says 1 "warning: anything at all"
+asked "and with a mere warning neither" 2 "$BASE" HEAD main
+git_says 0 "warning: anything at all"
+asked "a yes with one stays a yes" 0 "$BASE" HEAD main
+git_says 128 "fatal: Not a valid object name"
+asked "git's own failure stays one" 128 "$BASE" HEAD main
+unset -f git
 AHEAD=$(git -C "$R" commit-tree -m ahead -p HEAD~1 "HEAD^{tree}")
 git -C "$R" update-ref refs/remotes/origin/trunk "$AHEAD"
 tip_is "a default branch with a commit HEAD lacks" "$AHEAD" "$(git -C "$R" rev-parse HEAD~1)"
