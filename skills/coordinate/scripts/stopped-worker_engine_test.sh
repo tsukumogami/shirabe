@@ -12,6 +12,7 @@ set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 . "$HERE/../../../scripts/lib/koto-test-guard.sh" || exit 1
 . "$HERE/testdata/coordinate-engine-lib.sh"
+. "$HERE/testdata/test_cut.sh"
 
 # The Claude CLI is never the host's: its listing shows no pid, so a job's
 # state file alone says whether it finished.
@@ -26,7 +27,8 @@ cat > "$T/niwa-bin/niwa" <<EOF
 case "\$1 \${2-}" in
     "list --json") cat "$T/niwa-bin/sessions.json" ;;
     "dispatch --help") : ;;
-    dispatch*) shift; t=; while [ \$# -gt 0 ]; do [ "\$1" = --name ] && t=\$2; shift; done
+    dispatch*) [ ! -e "$T/niwa-bin/fail" ] || { echo "niwa: error: no instance could be made" >&2; exit 1; }
+        shift; t=; while [ \$# -gt 0 ]; do [ "\$1" = --name ] && t=\$2; shift; done
         echo "\$t" >> "$T/niwa-bin/launches"
         n="\$(printf '%s' "\$t" | tr '-' '_')-9a8b7c6d"
         jq -c --arg n "\$n" '. + [{name: "w", path: "/w", session_name: \$n}]' "$T/niwa-bin/sessions.json" > "$T/niwa-bin/s.tmp" && mv "$T/niwa-bin/s.tmp" "$T/niwa-bin/sessions.json"
@@ -53,19 +55,28 @@ states:
     accepts:
       finish:
         type: enum
-        values: [go]
+        values: [go, stop]
         required: true
     transitions:
       - target: done
         when:
           finish: go
+      - target: blocked
+        when:
+          finish: stop
   done:
     terminal: true
+  blocked:
+    terminal: true
+    failure: true
 ---
 ## building
 Stand-in.
 
 ## done
+Stand-in.
+
+## blocked
 Stand-in.
 EOF
 
@@ -79,20 +90,29 @@ job() {
     jq -n --arg n "$OLD_SESSION" --arg s "$1" '{name: $n, state: $s}' > "$HOME/.claude/jobs/$JOB/state.json"
 }
 
+# old_row <return path>: feat-1's row, with the branch and the last pushed head.
+old_row() {
+    holding feat-1 "$(jq -nc --arg r "$1" --arg p "$PUSHED" \
+        '{unit: "Feature 1", entry_point: "work-on", return_path: $r, branch: "feat/first", verified_head: $p, pull_request: ""}')"
+}
+
 # stopped_run <name>: a run at wait whose one holding, feat-1 on Feature 1, is
 # dispatched on a request leg its worker's run is bound to; the row keeps the
 # branch and the last pushed head, and the worker's identity is kept beside
 # it. niwa still lists the worker's instance. Sets REQ and CHILD.
 stopped_run() {
+    jq -nc --arg n "$OLD_SESSION" '[{name: ("w+" + $n), path: "/w", session_name: $n}]' > "$T/niwa-bin/sessions.json"
+    : > "$T/niwa-bin/launches"
+    to_pick "$1" "$(record_json roadmap "$1" | jq -c --argjson h "$(old_row message)" '.holdings = [$h]')" || return 1
+    # As dispatch-worker.sh opens it: this run requests the leg, so koto knows
+    # it as the dispatcher of the run that binds it.
     REQ=$(koto request create --role work-on --template work-on.md --inputs '{"ISSUE_NUMBER":"101"}' \
-        --requested-by coord --coordinator-of-record coordinate-feat-1 | jq -r .request_id)
+        --requested-by "$S" --coordinator-of-record coordinate-feat-1 | jq -r .request_id)
     CHILD="acme_widgets_issue_101_$1"
     (cd "$T/work" && koto init "$CHILD" --template "$T/tpl/work-on.md" --var ISSUE_NUMBER=101 \
         --koto-leg "$REQ:work-on" > /dev/null 2> "$T/child.err") || { cat "$T/child.err" >&2; return 1; }
-    jq -nc --arg n "$OLD_SESSION" '[{name: ("w+" + $n), path: "/w", session_name: $n}]' > "$T/niwa-bin/sessions.json"
-    : > "$T/niwa-bin/launches"
-    to_pick "$1" "$(record_json roadmap "$1" | jq -c --argjson h "$(holding feat-1 "$(jq -nc --arg r "leg $REQ:work-on" --arg p "$PUSHED" \
-        '{unit: "Feature 1", entry_point: "work-on", return_path: $r, branch: "feat/first", verified_head: $p, pull_request: ""}')")" '.holdings = [$h]')" || return 1
+    old_row "leg $REQ:work-on" > "$T/row.json"
+    write_as_agent state-holding.sh --topic feat-1 --row-file "$T/row.json" || { cat "$T/w.err" >&2; return 1; }
     keep_leg "$REQ" work-on
     jq -nc --arg n "$OLD_SESSION" '{session_name: $n}' > "$T/identity.json"
     write_as_agent state-holding.sh --topic feat-1 --identity "$T/identity.json" || { cat "$T/w.err" >&2; return 1; }
@@ -113,14 +133,27 @@ hand_on() {
     NEW=$(check .topic)
     dispatch_new
 }
-dispatch_new() {
-    dispatch_as_agent "$(brief "$NEW" "Feature 1: first" work-on 101 executing | jq -c --arg c "$(check '.continues // empty')" 'if $c == "" then . else .continues = $c end')"
+new_brief() { brief "$NEW" "Feature 1: first" work-on 101 executing | jq -c --arg c "$(check '.continues // empty')" 'if $c == "" then . else .continues = $c end'; }
+dispatch_new() { dispatch_as_agent "$(new_brief)"; }
+# exits <label> <code>: what dispatch-worker.sh exited with, with its stderr when wrong.
+exits() { [ "$DW_RC" = "$2" ] && ok "$1" || bad "$1" "want [$2], got [$DW_RC]: $(tail -c 700 "$T/dw.err")"; }
+# sent_on: submits sent and writes the row record waits for; prints where the
+# run stands then.
+sent_on() {
+    [ "$(at --with-data "$(jq -nc --arg t "$NEW" '{dispatched: "sent", topic: $t}')")" = record ] || { now_at; return; }
+    write_as_agent state-stored-set.sh --work "Feature 1: first" --kind holding --who "$NEW" --next "read its leg" || cat "$T/w.err" >&2
+    at
 }
 
 echo "== a stopped worker's unit is handed to one new worker =="
 job stopped
 if stopped_run handon; then
-    hand_on handon
+    snap_save wait
+    eq "handon: the redispatch tick reaches failure" failure "$(at --with-data '{"event":"redispatch","unit":"feat-1"}')"
+    eq "handon: move: redispatch reaches dispatch" dispatch "$(at --with-data '{"move":"redispatch"}')"
+    NEW=$(check .topic)
+    snap_save dispatch
+    dispatch_new
     eq "handon: dispatch-worker.sh exits 0" 0 "$DW_RC"
     eq "handon: one worker was launched" 1 "$(launches)"
     if grep -q '^session=' "$T/dw.out"; then ok "handon: it names the new worker's session"
@@ -132,9 +165,280 @@ if stopped_run handon; then
     case "$B" in *'`feat/first`'*"\`$PUSHED\`"*) ok "handon: the brief names the old branch and its last pushed head" ;;
         *) bad "handon: the brief names the old branch and its last pushed head" "$(printf '%s' "$B" | grep -i 'held by')" ;; esac
     eq "handon: the old run is left where it stood" building "$(koto status "$CHILD" 2> /dev/null | jq -r .current_state)"
+    eq "handon: sent is recorded, and the run goes on to pick" pick "$(sent_on)"
 else
     bad "handon: reach wait" "$(cat "$T/open.err" "$T/tick.err" 2> /dev/null)"
 fi
+
+# --- the same run again, from where the first one stood ------------------------
+#
+# Each case below starts from a copy of the first run, saved at wait or at
+# dispatch with nothing dispatched yet, and with a finished job for its worker.
+
+# from <wait|dispatch>: that copy, its niwa and its briefs as they were.
+from() {
+    snap_load "$1" || return 1
+    jq -nc --arg n "$OLD_SESSION" '[{name: ("w+" + $n), path: "/w", session_name: $n}]' > "$T/niwa-bin/sessions.json"
+    : > "$T/niwa-bin/launches"
+    rm -f "$T/niwa-bin/fail"
+    rm -rf "$T/work/.niwa/dispatch-briefs" "$HOME/.claude/jobs"
+    job stopped
+    export CLAUDE_AGENTS_MODE=
+    [ "$1" = wait ] || NEW=$(check '.topic // empty')
+}
+said() { case "$(cat "$T/dw.err")" in *"$2"*) ok "$1" ;; *) bad "$1" "want [$2] in: $(cat "$T/dw.err")" ;; esac; }
+entries() { (cd "$WD" && bash "$PS/state-entry.sh" --session "$S" --list) | jq -r '.[].text'; }
+# sent_logged <topic>: how many times the run's log holds `dispatched: sent` for it.
+sent_logged() { jq -s --arg t "$1" '[.[] | select(.type == "evidence_submitted") | .payload.fields // {} | select(.dispatched == "sent" and .topic == $t)] | length' "$(logf)"; }
+untouched() { # untouched <label>: the old holding and its leg stand as they were
+    eq "$1: nobody is launched" 0 "$(launches)"
+    eq "$1: the old row and its leg stand as they were" "feat-1:dispatched open|null" "$(unit_rows) $(leg_reads)"
+}
+one_worker() { # one_worker <label>: the end every completed handover has
+    eq "$1: one launch, one row for the unit" "1 $NEW:dispatched" "$(launches) $(unit_rows)"
+    eq "$1: the old leg is closed as superseded" "closed|superseded" "$(leg_reads)"
+}
+
+echo "== a worker that may still run is left alone =="
+if from dispatch; then
+    job working
+    dispatch_new
+    exits "running: exit 10" 10
+    untouched running
+    said "running: the message says to stop it and choose redispatch again" "the session of feat-1 still runs on this machine, or two sessions could be it. Stop it, or let it finish, then choose redispatch again"
+    ONCE=$(entries | grep -c '^nobody was launched: ')
+    dispatch_new
+    eq "running: the record says so once, however often it is run" "1 1" "$ONCE $(entries | grep -c '^nobody was launched: ')"
+    eq "running: paused goes back to wait" wait "$(at --with-data "$(jq -nc --arg t "$NEW" '{dispatched: "paused", topic: $t}')")"
+    eq "running: ... and the record shows no dispatch" 0 "$(sent_logged "$NEW")"
+    job stopped
+    hand_on "running, then stopped"
+    exits "running, then stopped: exit 0" 0
+    one_worker "running, then stopped"
+fi
+if from dispatch; then
+    export CLAUDE_AGENTS_MODE=fail
+    dispatch_new
+    exits "unreadable: exit 10 when the sessions can't be listed" 10
+    untouched unreadable
+    said "unreadable: the message says what to do" "can't be read on this machine. Choose redispatch again once claude agents --json --all answers"
+fi
+# No job of the worker here: its kept identity names a session of another
+# machine, or, with no identity, nothing says where it runs.
+for who in "another machine's session" "no session named"; do
+    from dispatch || continue
+    rm -rf "$HOME/.claude/jobs"
+    if [ "$who" = "no session named" ]; then
+        echo '{}' > "$T/identity.json"
+        write_as_agent state-holding.sh --topic feat-1 --identity "$T/identity.json" || bad "$who: clear the identity" "$(cat "$T/w.err")"
+    fi
+    dispatch_new
+    exits "$who: exit 10" 10
+    untouched "$who"
+    said "$who: the message says to stop it there first" "it may still run on another one. Stop it there first."
+    # The way on that the message names.
+    (cd "$WD" && koto request abandon-request "$REQ" --rationale superseded > /dev/null 2> "$T/w.err") \
+        && write_as_agent state-holding.sh --topic feat-1 --strand || bad "$who: the named way on" "$(cat "$T/w.err")"
+    eq "$who: paused goes back to wait" wait "$(at --with-data "$(jq -nc --arg t "$NEW" '{dispatched: "paused", topic: $t}')")"
+    hand_on "$who, stranded by hand"
+    one_worker "$who, stranded by hand"
+done
+
+echo "== what the old worker left =="
+if from dispatch; then
+    (cd "$T/work" && koto next "$CHILD" --with-data '{"finish":"go"}' --no-cleanup > /dev/null 2>&1)
+    dispatch_new
+    exits "a success on the leg: exit 10" 10
+    eq "a success on the leg: nobody is launched" 0 "$(launches)"
+    said "a success on the leg: the message says the wait takes it in" "holds a success: its worker's work is done"
+fi
+if from dispatch; then
+    (cd "$T/work" && koto next "$CHILD" --with-data '{"finish":"stop"}' --no-cleanup > /dev/null 2>&1)
+    dispatch_new
+    exits "a failure on the leg: exit 0" 0
+    eq "a failure on the leg: one launch, one row for the unit" "1 $NEW:dispatched" "$(launches) $(unit_rows)"
+fi
+if q_have; then
+    if from dispatch && q_session "$T/work" peer \
+        && q_raise "$T/work" "$CHILD" session:peer "Which night should the jobs move?" "Move night" "Sunday" "Monday"; then
+        dispatch_new
+        exits "an open question: exit 0" 0
+        one_worker "an open question"
+        eq "an open question: it is still open, and waits on this run" "true session:$S" \
+            "$(q_open "$T/work" "$QI") $(jq -r '"\(.addressee.kind):\(.addressee.name)"' "$T/q-history.json")"
+        grep -qF "$QI" "$T/work/.niwa/dispatch-briefs/$NEW.md" && ok "an open question: the brief names it" \
+            || bad "an open question: the brief names it" "$(grep -i question "$T/work/.niwa/dispatch-briefs/$NEW.md")"
+    else
+        bad "an open question: raise it" "$(cat "$T/q.err")"
+    fi
+    if from dispatch && q_raise "$T/work" "$CHILD" person:owner "Which budget pays for it?" "Budget" "This year's" "Next year's"; then
+        cp "$T/q-raise.json" "$T/q-first.json"
+        q_open "$T/work" "$QI" > /dev/null; cp "$T/q-history.json" "$T/q-before.json"
+        dispatch_new
+        exits "a question on a person: exit 10" 10
+        untouched "a question on a person"
+        said "a question on a person: the message names it" "$QI"
+        eq "a question on a person: it waits on them as before" true "$(q_open "$T/work" "$QI")"
+        cmp -s "$T/q-before.json" "$T/q-history.json" && ok "a question on a person: its history is unchanged" \
+            || bad "a question on a person: its history is unchanged" "$(cat "$T/q-history.json")"
+    else
+        bad "a question on a person: raise it" "$(cat "$T/q.err")"
+    fi
+else
+    echo "the two cases of a question the old worker left need a shirabe with the question commands (SHIRABE_BIN): $(cat "$T/q.err" 2> /dev/null)"
+fi
+
+echo "== a handover cut part way is run again, and ends with one worker =="
+# cut_dispatch <before|after> <glob>: dispatch_as_agent, killed at that call.
+cut_dispatch() {
+    (cd "$WD" && koto context add "$S" brief_input.json --from-file "$T/brief.json" > /dev/null)
+    : > "$T/work/.niwa/workspace.toml"
+    PATH="$T/niwa-bin:$PATH"
+    cd "$WD" || return 1
+    NIWA=niwa cut_run "$1" "$2" bash "$PS/dispatch-worker.sh" --session "$S"
+    cd "$HERE" || return 1
+    PATH=${PATH#"$T/niwa-bin:"}
+    rm -f "$T/work/.niwa/workspace.toml"
+}
+if q_have; then CUTS="koto decisions carry *"; else CUTS=""; fi
+while IFS= read -r glob; do
+    [ -n "$glob" ] || continue
+    from dispatch || continue
+    if q_have; then
+        q_session "$T/work" peer && q_raise "$T/work" "$CHILD" session:peer "Which night should the jobs move?" "Move night" "Sunday" "Monday" \
+            || bad "cut after $glob: raise the question" "$(cat "$T/q.err")"
+    fi
+    new_brief > "$T/brief.json"
+    cut_dispatch after "$glob"
+    cut_hit && ok "cut after \`$glob\`: it was cut there" || bad "cut after \`$glob\`: it was cut there" "$(cat "$T/cut/out" "$T/cut/err")"
+    dispatch_new
+    exits "cut after \`$glob\`: run again, exit 0" 0
+    one_worker "cut after \`$glob\`"
+    if q_have; then
+        eq "cut after \`$glob\`: the question is carried once" "true 1" \
+            "$(q_open "$T/work" "$QI") $(jq '[.entries[] | select(.entry == "carried")] | length' "$T/q-history.json")"
+    fi
+done <<EOF
+$CUTS
+koto request abandon-request $REQ *
+koto request create *
+niwa dispatch *--name*
+EOF
+for n in 1 2 3 4 5 6; do
+    from dispatch || continue
+    new_brief > "$T/brief.json"
+    CUT_NTH=$n cut_dispatch after "koto context add $S *"
+    cut_hit || break
+    dispatch_new
+    exits "cut after its record write $n: run again, exit 0" 0
+    one_worker "cut after its record write $n"
+done
+[ "$n" -gt 2 ] && ok "the run was cut at $((n - 1)) record writes or more" || bad "the run was cut at its record writes" "only $((n - 1))"
+
+echo "== a replacement that never started =="
+if from dispatch; then
+    : > "$T/niwa-bin/fail"
+    dispatch_new
+    eq "failed launch: exit 3 or 4" yes "$(case "$DW_RC" in 3 | 4) echo yes ;; *) echo "$DW_RC: $(cat "$T/dw.err")" ;; esac)"
+    FIRST=$NEW
+    eq "failed launch: failed goes to failure" failure "$(at --with-data "$(jq -nc --arg t "$NEW" '{dispatched: "failed", topic: $t}')")"
+    rm -f "$T/niwa-bin/fail"
+    eq "failed launch: redispatch goes to dispatch" dispatch "$(at --with-data '{"move":"redispatch"}')"
+    NEW=$(check .topic)
+    eq "failed launch: another new topic, continuing the first worker" "yes feat-1" "$([ "$NEW" != "$FIRST" ] && echo yes) $(check .continues)"
+    dispatch_new
+    exits "failed launch: exit 0" 0
+    eq "failed launch: one launch, and one row that counts" "1 $NEW:dispatched" \
+        "$(launches) $(live_body | jq -r '[.holdings[] | select(.dispatch_status != "dispatch-failed") | "\(.worker):\(.dispatch_status)"] | join(" ")')"
+fi
+
+echo "== a worker on the message path =="
+on_message() { # the saved run's holding moved to the message path
+    live_body | jq -c '.holdings[] | select(.worker == "feat-1") | .return_path = "message"' > "$T/row.json"
+    write_as_agent state-holding.sh --topic feat-1 --row-file "$T/row.json" || bad "message: move the row" "$(cat "$T/w.err")"
+}
+if from wait; then
+    on_message
+    hand_on message
+    eq "message: its topic stays, and dispatch-worker.sh says already-dispatched" "0 feat-1 1" "$DW_RC $NEW $(grep -c '^already-dispatched' "$T/dw.out")"
+    said "message: ... and that nobody was launched" "nobody was launched"
+    eq "message: nobody is" 0 "$(launches)"
+    eq "message: paused goes back to wait" wait "$(at --with-data '{"dispatched":"paused","topic":"feat-1"}')"
+    eq "message: the record shows no dispatch, and an entry that says so" "0 1" "$(sent_logged feat-1) $(entries | grep -c '^nobody was launched: feat-1 ')"
+    write_as_agent state-holding.sh --topic feat-1 --strand || bad "message: strand it" "$(cat "$T/w.err")"
+    hand_on "message, stranded"
+    eq "message, stranded: one launch, one row for the unit" "1 $NEW:dispatched" "$(launches) $(unit_rows)"
+    eq "message, stranded: the brief names the branch" 1 "$(grep -c '`feat/first`' "$T/work/.niwa/dispatch-briefs/$NEW.md")"
+fi
+
+echo "== a run opened before the plugin changed =="
+# koto keeps the template a run was opened from, and the run's scripts are the
+# plugin's as it is now. STOPPED_WORKER_OLD_PLUGIN names a copy of an earlier
+# version of this repository to open from; without it the earlier plugin is
+# this one with other texts in its template and a check that answers as the
+# earlier one did: the topic the redispatch named, whatever its row says.
+plugin_is() { rm -f "$T/plugin" && ln -s "$1" "$T/plugin"; }
+OLD=${STOPPED_WORKER_OLD_PLUGIN:-$T/old-plugin}
+if [ -z "${STOPPED_WORKER_OLD_PLUGIN:-}" ]; then
+    mkdir -p "$OLD"
+    (cd "$REPO_ROOT" && tar -cf - .claude-plugin references scripts skills) | (cd "$OLD" && tar -xf -)
+    sed 's/new topic/other topic/g' "$TPL" > "$T/tpl.md" && mv "$T/tpl.md" "$OLD/skills/coordinate/koto-templates/coordinate.md"
+    mv "$OLD/skills/coordinate/scripts/deferral-check.sh" "$OLD/skills/coordinate/scripts/check-as-now.sh"
+    cat > "$OLD/skills/coordinate/scripts/deferral-check.sh" <<'EOF'
+#!/usr/bin/env bash
+out=$(bash "$(dirname "$0")/check-as-now.sh" "$@") || exit $?
+case "$out" in "ok feat-1-"*) ;; *) printf '%s\n' "$out"; exit 0 ;; esac
+f=$(mktemp) || exit 2
+koto context get "$2" coord/dispatch_check.json | jq -c 'del(.continues, .held) | .topic = "feat-1" | .reason = ""' > "$f" \
+    && koto context add "$2" coord/dispatch_check.json --from-file "$f" > /dev/null || exit 2
+rm -f "$f"
+exec bash "$(dirname "$0")/coord-log.sh" seal --session "$2" --state dispatch_check --token "ok feat-1"
+EOF
+    chmod +x "$OLD/skills/coordinate/scripts/deferral-check.sh"
+fi
+OLD=$(cd "$OLD" && pwd -P)
+rm -rf "$HOME/.claude/jobs"; job stopped
+plugin_is "$OLD"
+if stopped_run oldtext; then
+    eq "opened before: it runs on another template than this plugin's" yes \
+        "$(cmp -s "$OLD/skills/coordinate/koto-templates/coordinate.md" "$REPO_ROOT/skills/coordinate/koto-templates/coordinate.md" || echo yes)"
+    eq "opened before: it stands at failure" failure "$(at --with-data '{"event":"redispatch","unit":"feat-1"}')"
+    # Saved and loaded under the plugin as it is now: that is what changes.
+    plugin_is "$REPO_ROOT"; snap_save oldfailure; plugin_is "$OLD"
+    eq "opened before: ... and goes to dispatch" dispatch "$(at --with-data '{"move":"redispatch"}')"
+    plugin_is "$REPO_ROOT"; snap_save olddispatch
+    if from oldfailure; then
+        eq "standing at failure: move: redispatch reaches dispatch" dispatch "$(at --with-data '{"move":"redispatch"}')"
+        # What an agent that reads only the earlier texts does: the topic it
+        # has always given.
+        NEW=feat-1
+        dispatch_as_agent "$(brief feat-1 "Feature 1: first" work-on 101 executing)"
+        eq "standing at failure: the old topic is refused" "2 0" "$DW_RC $(launches)"
+        said "standing at failure: ... with the topic it is now, and why" "clear to dispatch under the new topic feat-1-2, not feat-1: its worker was launched"
+        NEW=feat-1-2
+        dispatch_as_agent "$(brief feat-1-2 "Feature 1: first" work-on 101 executing)"
+        eq "standing at failure: that topic goes out, continues filled in" 0 "$DW_RC"
+        one_worker "standing at failure"
+        eq "standing at failure: sent is recorded, and the run goes on to pick" pick "$(sent_on)"
+    fi
+    if from olddispatch; then
+        eq "standing at dispatch: the check that let it through kept the old topic" feat-1 "$NEW"
+        dispatch_as_agent "$(brief feat-1 "Feature 1: first" work-on 101 executing)"
+        eq "standing at dispatch: nobody is launched, exit 3" "3 0" "$DW_RC $(launches)"
+        said "standing at dispatch: the message names the way on" "Submit dispatched: failed, then choose redispatch for feat-1 again"
+        eq "standing at dispatch: failed goes to failure" failure "$(at --with-data '{"dispatched":"failed","topic":"feat-1"}')"
+        eq "standing at dispatch: redispatch goes to dispatch" dispatch "$(at --with-data '{"move":"redispatch"}')"
+        NEW=$(check .topic)
+        [ "$NEW" != feat-1 ] && ok "standing at dispatch: under a new topic now" || bad "standing at dispatch: under a new topic now" "$NEW"
+        dispatch_new
+        exits "standing at dispatch: exit 0" 0
+        one_worker "standing at dispatch"
+        eq "standing at dispatch: sent is recorded, and the run goes on to pick" pick "$(sent_on)"
+    fi
+else
+    bad "opened before: reach wait" "$(cat "$T/open.err" "$T/tick.err" 2> /dev/null)"
+fi
+plugin_is "$REPO_ROOT"
 
 echo
 echo "stopped-worker_engine: $PASS passed, $FAIL failed"

@@ -838,10 +838,11 @@ read_inputs() {
     # or once a carried or imported run has taken over, it names the run that
     # rendered the new brief, whatever an older input said. A new leg's
     # --requested-by is read from the same field, so it names this run too.
-    # answered_question, fix_round and reasons_unpassed are this script's
-    # alone (rebrief_waiting, from koto, the /work-on re-leg, and
-    # resolve_reasons), so an input's own are deleted.
-    jq --arg a "$ADDRESS" --arg s "$SESSION" '.reports_to = $a | .dispatcher_session = $s | del(.answered_question, .fix_round, .reasons_unpassed)' "$INPUT" >"$WORK/in.json" \
+    # answered_question, open_questions, fix_round and reasons_unpassed are
+    # this script's alone (rebrief_waiting, from koto, a stopped worker's
+    # handover, the /work-on re-leg, and resolve_reasons), so an input's own
+    # are deleted.
+    jq --arg a "$ADDRESS" --arg s "$SESSION" '.reports_to = $a | .dispatcher_session = $s | del(.answered_question, .open_questions, .fix_round, .reasons_unpassed)' "$INPUT" >"$WORK/in.json" \
         && mv "$WORK/in.json" "$INPUT" || die 2 "jq failed"
     input_role
 }
@@ -3549,15 +3550,14 @@ if [ "$STRANDED" != '[]' ]; then
     fi
 fi
 if [ "$STRANDED" != '[]' ]; then
-    jq --argjson s "$STRANDED" --arg run "$HAND_CHILD" --arg qs "$HAND_QUESTIONS" '.decisions = ((.decisions // []) + [$s[]
+    jq --argjson s "$STRANDED" --arg run "$HAND_CHILD" --arg qs "$HAND_QUESTIONS" '(if $qs != "" then .open_questions = $qs else . end) | .decisions = ((.decisions // []) + [$s[]
         | ((.pushed_head // "") | if . == "" then null else . end) as $p
         | ((.verified_head // "") | if . == "" then null else . end) as $v
         | {decision: ("This unit was held by worker " + .worker + ", which was stranded: continue from its branch "
             + (if (.branch // "") == "" then "(it recorded none)" else "`" + .branch + "`" end)
             + (if ($p // $v) != null then ", last pushed head `" + ($p // $v) + "`" else ", with no pushed head recorded" end)
             + ", rather than starting over."
-            + (if $run != "" then " Its koto run `" + $run + "` stays as it is: don\u0027t attach to it, resume it or remove it. Where your skill lets you name your own run and that name is taken, use `" + $run + "_2`; where it doesn\u0027t, stop and report the refusal." else "" end)
-            + (if $qs != "" then " It left open questions, which wait on the dispatcher now: " + ($qs | split(" ") | map("`" + . + "`") | join(", ")) + ". Read each with `koto decisions history <identity>` before you settle the same matter." else "" end)),
+            + (if $run != "" then " Its koto run `" + $run + "` stays as it is: don\u0027t attach to it, resume it or remove it. Where your skill lets you name your own run and that name is taken, use `" + $run + "_2`; where it doesn\u0027t, stop and report the refusal." else "" end)),
            by: "the coordinator'"'"'s record"}])' "$INPUT" >"$WORK/in.json" && mv "$WORK/in.json" "$INPUT" ||
         die 2 "cannot add the stranded worker's branch to the brief input"
 fi

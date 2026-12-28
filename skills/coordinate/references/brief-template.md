@@ -96,6 +96,10 @@ even one on the same unit. A `continues` that isn't a valid topic, is the
 dispatch's own topic, or names no such holding of the unit is refused
 with nothing written.
 
+`open_questions` is never given by hand either: `dispatch-worker.sh` writes
+it when the worker it hands on from left questions open, and the Goal names
+them and says how to read each.
+
 `answered_question` is never given by hand. `dispatch-worker.sh --rebrief`
 writes it, from koto, when the unit's leg holds the worker's waiting result
 (its promoted payload names the question it raised, or several separated by

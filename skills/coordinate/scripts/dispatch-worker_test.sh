@@ -3457,6 +3457,62 @@ eq  "  ... and launches nothing" 0 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
 [ -f "$ST/rows/plugin-api.json" ] && ok "  ... and retires nothing" || bad "  ... and retires nothing" ""
 fi
 
+# --- a redispatch dispatch_check gave a new topic, and one it left alone (shirabe#3259) ------------------------
+
+if section "deliver" "what dispatch_check says of a redispatch"; then
+# checked <topic> <continues> <held>: dispatch_check's detail for a redispatch.
+checked() {
+    jq -nc --arg t "$1" --arg c "$2" --arg h "$3" '{verdict: "ok", open_deferrals: [], active: 0, parked: 0, cap: 3, parked_bound: 2,
+        choice: "redispatch", topic: $t, continues: (if $c == "" then null else $c end), held: (if $h == "" then null else $h end),
+        reason: (if $c == "" then "clear to dispatch" else "clear to dispatch under the new topic \($t), not \($c): its worker was launched" end)}' \
+        >"$ST/ctx/coord/dispatch_check.json"
+}
+old_row() { # old_row <Dispatch status>: the holding of plugin-api, on the message path
+    jq -nc --arg s "$1" '{unit: "Feature 2: the plugin API", entry_point: "deliver", mode: "--auto --no-merge", phase: "executing",
+        dispatch_status: $s, return_path: "message", worker: "plugin-api", repo: "acme/widgets", branch: "feat/plugin-api",
+        verified_head: "", dispatched: "2026-10-01", pull_request: "", pushed_head: ""}' >"$ST/rows/plugin-api.json"
+}
+nothing_out() { eq "  ... and launches nothing" 0 "$(grep -c '^niwa dispatch' "$ST/calls.log")"; }
+
+reset "$INPUT_DELIVER"
+old_row dispatched
+checked plugin-api "" dispatched
+OUT=$(run 2>"$T/rd.err"); RC=$?
+eq  "redispatch of a worker that stands: already-dispatched, exit 0" "0 already-dispatched" "$RC $OUT"
+has "  ... saying nobody was launched" "$(cat "$T/rd.err")" "nobody was launched: plugin-api was dispatched before this redispatch"
+has "  ... and what to submit" "$(cat "$T/rd.err")" "Submit dispatched: paused."
+nothing_out
+sealed plugin-api
+OUT=$(run 2>"$T/rd.err"); RC=$?
+eq  "the same on a visit no redispatch made: already-dispatched, exit 0" "0 already-dispatched" "$RC $OUT"
+has "  ... sent only for a launch of this visit" "$(cat "$T/rd.err")" "submit dispatched: sent only when an earlier run in this same visit launched it, else dispatched: paused"
+
+reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.topic = "relaunch"')" relaunch
+old_row stranded
+checked relaunch plugin-api stranded
+export NIWA_NAME=relaunch-1a2b3c4d
+OUT=$(run 2>"$T/rd.err"); RC=$?
+eq  "a brief that leaves continues out: dispatched" "0 session=relaunch-1a2b3c4d" "$RC $OUT"
+has "  ... continuing the holding dispatch_check named" "$(cat "$W/.niwa/dispatch-briefs/relaunch.md")" "This unit was held by worker plugin-api"
+
+reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.topic = "relaunch" | .continues = "plugin-docs"')" relaunch
+old_row stranded
+checked relaunch plugin-api stranded
+run >/dev/null 2>"$T/rd.err"
+eq  "a brief that continues another holding than dispatch_check named is exit 1" 1 "$?"
+has "  ... naming the one to continue" "$(cat "$T/rd.err")" "continues isn't [plugin-api]"
+nothing_out
+
+reset "$INPUT_DELIVER"
+old_row stranded
+checked relaunch plugin-api stranded
+run >/dev/null 2>"$T/rd.err"
+eq  "a brief under the old topic is exit 2" 2 "$?"
+has "  ... with the new topic and why" "$(cat "$T/rd.err")" \
+    "names topic [plugin-api], not [relaunch]: clear to dispatch under the new topic relaunch, not plugin-api: its worker was launched"
+nothing_out
+fi
+
 # --- --releg-imported: a worker that moved here with the session (PRD R15) ------------------------------------
 
 if section "deliver" "--releg-imported"; then

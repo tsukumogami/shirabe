@@ -1134,4 +1134,26 @@ ck
 [ "$RC" -eq 0 ] && carried_to "$QS" coord && grep -qxF "left $QP waiting on person:owner: $STAYS" "$T/tq.out" \
     && pass "without either flag the teardown carries and leaves as before" || fail "ck exited $RC: $(cat "$T/tq.out" "$T/tq.err")"
 
+# A run opened with no record of its dispatcher: koto refuses the carry until
+# the script links it. A link that names somebody else stays.
+mkdir -p "$T/solo" "$T/theirs"
+start solo
+start theirs --dispatched-by other
+for s in solo theirs; do
+    raise "$s" move "Which night should the jobs move?" --to session:peer || finish
+    QS=$QID
+    history_of "$QS" "$T/ck.before"
+    tq "$s"
+    if [ "$s" = solo ]; then
+        [ "$RC" -eq 0 ] && [ "$(cat "$T/links")" = solo ] && carried_to "$QS" coord \
+            && pass "a run nothing dispatched is linked to the dispatcher, and its question carried" \
+            || fail "solo exited $RC, links $(cat "$T/links"): $(cat "$T/tq.out" "$T/tq.err")"
+    else
+        [ "$RC" -eq 1 ] && [ ! -s "$T/links" ] && same "$QS" "$T/ck.before" \
+            && grep -qF "left $QS waiting on session:peer: koto refused the carry to session:coord: recipient_outside_tree" "$T/tq.out" \
+            && pass "a run somebody else dispatched keeps its link: refused, naming the question" \
+            || fail "theirs exited $RC, links $(cat "$T/links"): $(cat "$T/tq.out" "$T/tq.err")"
+    fi
+done
+
 finish

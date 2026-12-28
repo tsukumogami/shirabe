@@ -101,7 +101,10 @@
 #
 # A carry koto refuses stops the script there: the question's line names it
 # and koto's reason (koto exits 2 and writes nothing for a destination outside
-# the raiser's fleet tree, `recipient_outside_tree`), each question not yet
+# the raiser's fleet tree, `recipient_outside_tree`; when the run that asked
+# is the unit's and nothing dispatched it or the topmost run above it, the
+# script links that run to the dispatcher, as above, and carries once more; a
+# link that names somebody else stays, and the refusal stands), each question not yet
 # tried is named as left, and the last line says which were carried before
 # it. Those carries stand: the questions wait on the dispatcher, which is
 # where they would go anyway.
@@ -277,9 +280,11 @@ at_dispatcher() {
 # to_link <session> <identity>: the run to link so that koto lists the
 # session's question at the dispatcher, in RUN. 1 with the reason in WHY when
 # no link can do that.
+# RUN is set to that run and TOP to what stands above it: `none`, or
+# `run <dispatcher>` when it is linked there already.
 to_link() {
     local up seen=" "
-    RUN=$1
+    RUN=$1 TOP=""
     while :; do
         if ! "$KOTO" session origin -- "$RUN" >"$T/origin.json" 2>"$T/origin.err" \
             || ! up=$(jq -er 'if (.origin | type) != "object" then empty
@@ -291,7 +296,7 @@ to_link() {
         fi
         case "$up" in
             anchor) WHY="it was asked in the anchor $RUN"; break ;;
-            none|"run $TO") return 0 ;;
+            none|"run $TO") TOP=$up; return 0 ;;
         esac
         up=${up#run }
         case "$seen" in *" $up "*) WHY="the runs above $1 name each other as dispatcher"; break ;; esac
@@ -393,6 +398,34 @@ listed_whole() {
 }
 
 # The questions a person has answered and no run has used, to $T/answered.
+# link_run <session>: records $TO as its dispatcher. On 1, WHY says why koto
+# didn't.
+link_run() {
+    "$KOTO" session link "$1" --dispatched-by "$TO" >"$T/link.out" 2>"$T/link.err" && return 0
+    WHY="koto session link $1 --dispatched-by $TO failed: $(jq -r '(.error | strings) // .error.message // empty' "$T/link.out" 2>>"$T/jq.err")$(head -c 300 "$T/link.err" | tr '\n' ' ')"
+    return 1
+}
+
+# carry <raiser> <decision id>: one carry to $DEST, counted (0) or not.
+carry() {
+    "$KOTO" decisions carry --in "$TO" --to "$DEST" --reason "$REASON" --by=session -- "$1" "$2" \
+        >"$T/c.out" 2>"$T/c.err" && jq -e '.counts == true' "$T/c.out" >/dev/null 2>>"$T/jq.err"
+}
+
+# link_for_carry <raiser> <identity>: after a carry koto refused because $TO
+# is outside the raiser's tree, links the unit's run nothing dispatched. 1
+# when that wasn't the reason, or no link can help; LINK_WHY says why a link
+# that was tried failed.
+link_for_carry() {
+    LINK_WHY=""
+    [ "$(jq -r '.code // .error.code // empty' "$T/c.out" 2>>"$T/jq.err")" = recipient_outside_tree ] || return 1
+    grep -qxF -- "$1" "$T/sessions" || return 1
+    to_link "$1" "$2" && [ "$TOP" = none ] || return 1
+    link_run "$RUN" && return 0
+    LINK_WHY="; $WHY"
+    return 1
+}
+
 : >"$T/raised"
 for s in "$@"; do
     if ! "$KOTO" decisions raised "$s" >"$T/raised.json" 2>"$T/raised.err" || ! jq -e '.needs | arrays' "$T/raised.json" >/dev/null 2>>"$T/jq.err"; then
@@ -515,8 +548,8 @@ fi
 # The links, before any carry, since one that fails refuses.
 cut -d ' ' -f 1 "$T/links" | sort -u >"$T/runs"
 while IFS= read -r RUN; do
-    "$KOTO" session link "$RUN" --dispatched-by "$TO" >"$T/link.out" 2>"$T/link.err" \
-        || refused "koto session link $RUN --dispatched-by $TO failed: $(jq -r '(.error | strings) // .error.message // empty' "$T/link.out" 2>>"$T/jq.err")$(head -c 300 "$T/link.err" | tr '\n' ' '), so an answer to $(awk -v r="$RUN" '$1 == r { printf "%s%s", (n++ ? ", " : ""), $2 }' "$T/links") wouldn't show at $TO; nothing was carried"
+    link_run "$RUN" \
+        || refused "$WHY, so an answer to $(awk -v r="$RUN" '$1 == r { printf "%s%s", (n++ ? ", " : ""), $2 }' "$T/links") wouldn't show at $TO; nothing was carried"
 done <"$T/runs"
 while read -r RUN id; do
     at_dispatcher "$id"
@@ -566,8 +599,8 @@ while IFS= read -r q; do
         say "left $id waiting on $addr: it already waits on the dispatcher, so it needs no carry"
         continue
     fi
-    if "$KOTO" decisions carry --in "$TO" --to "$DEST" --reason "$REASON" --by=session -- "$raiser" "$did" \
-        >"$T/c.out" 2>"$T/c.err" && jq -e '.counts == true' "$T/c.out" >/dev/null 2>>"$T/jq.err"; then
+    LINK_WHY=""
+    if carry "$raiser" "$did" || { link_for_carry "$raiser" "$id" && carry "$raiser" "$did"; }; then
         say "carried $id to $DEST"
         N=$((N + 1))
         CARRIED="$CARRIED $id"
@@ -582,7 +615,7 @@ while IFS= read -r q; do
     if jq -e '.counts == false' "$T/c.out" >/dev/null 2>>"$T/jq.err"; then
         why="koto stored the carry in $TO without counting it ($(jq -r '.anomaly.reason // "no reason given"' "$T/c.out")), so it still waits on $addr"
     else
-        why="koto refused the carry to $DEST: $(jq -r '[.code // .error.code // empty, (.error | strings) // .error.message // empty] | map(select(. != "")) | join(": ")' "$T/c.out" 2>>"$T/jq.err")$(head -c 300 "$T/c.err" | tr '\n' ' ')"
+        why="koto refused the carry to $DEST: $(jq -r '[.code // .error.code // empty, (.error | strings) // .error.message // empty] | map(select(. != "")) | join(": ")' "$T/c.out" 2>>"$T/jq.err")$(head -c 300 "$T/c.err" | tr '\n' ' ')$LINK_WHY"
     fi
     say "left $id waiting on $addr: $why"
     FAILED=$id

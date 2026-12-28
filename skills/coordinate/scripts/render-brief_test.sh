@@ -1091,6 +1091,11 @@ refused "answered: a value that isn't an identity" "$(variant answered-bad '.ans
     'answered_question: question identities, <raiser session id>/<decision id>, separated by single spaces'
 AQ2=$(bash "$S" --input "$(variant answered-two '.answered_question = "'"$QID"' w2/3"')" --stdout)
 has "answered: two questions are both named" "$AQ2" "This invocation continues your waiting run: questions \`$QID\`, \`w2/3\`, which you raised, have been answered."
+# The questions a stopped worker left open (shirabe#3259).
+OQ=$(bash "$S" --input "$(variant left-open '.open_questions = "'"$QID"' w2/3"')" --return-path req_2:deliver --stdout)
+has "left open: the Goal names each question and how to read it" "$OQ" "left open questions, which wait on the dispatcher now: \`$QID\`, \`w2/3\`. Read each with \`koto decisions history <identity>\`"
+refused "left open: a value that isn't an identity" "$(variant left-open-bad '.open_questions = "q1"')" \
+    'open_questions: question identities, <raiser session id>/<decision id>, separated by single spaces'
 refused "answered: a UUID elsewhere is still refused" "$(variant answered-uuid '.answered_question = "'"$QID"'" | .goal = "see '"$QID"'"')" \
     'input: a value carries a UUID-shaped token'
 # A re-legged /work-on worker's brief names the fix round that binds the new
