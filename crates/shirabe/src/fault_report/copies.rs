@@ -136,6 +136,7 @@ pub(super) fn copies(
         .map(|((no, _), what)| Finding {
             rule: Rule::Copies,
             line: *no,
+            word: None,
             what,
         })
         .collect();

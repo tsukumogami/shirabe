@@ -65,8 +65,11 @@ kind of thing it is, but never the words themselves:
 
 ```text
 line 22: shapes: a time of day
-line 1: names: the name of a branch or a part of it
+line 1, word 7: names: the name of a branch or a part of it
 ```
+
+For a name it also says in which word of the line the name starts. Words are
+counted from 1 and end at white space, so the `-` of a list counts as one.
 
 The session that wrote the text runs it. The harness's record of that session
 says which folders it and its helpers worked in, and the check takes the names
@@ -122,7 +125,8 @@ For anything of yours, use an invented name from
 files at a release. If an invented name is also a real one on your machine, the
 check asks for another. Common words that are also the name of something, such as
 a folder `docs`, are listed in `scripts/fault-report/exempt-words.txt` and don't
-count as names.
+count as names. A word on that list is never found as a name, so if your project
+is called by one, look for it yourself.
 
 A copied line counts from 20 characters on, also when it stands inside a longer
 one. It can come from any text file of the repositories, those git ignores

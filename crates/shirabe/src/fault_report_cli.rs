@@ -873,7 +873,13 @@ fn check_file(plugin: Option<&Path>, file: &Path) -> Result<(), Fault> {
     let checked = check(&draft, &published, &names, &places, COPIES_LIMIT);
     let mut out = String::new();
     for f in &checked.found {
-        out.push_str(&format!("line {}: {}: {}\n", f.line, f.rule.name(), f.what));
+        let word = f.word.map_or(String::new(), |n| format!(", word {n}"));
+        out.push_str(&format!(
+            "line {}{word}: {}: {}\n",
+            f.line,
+            f.rule.name(),
+            f.what
+        ));
     }
     print(&out)?;
     if !checked.missing.is_empty() {

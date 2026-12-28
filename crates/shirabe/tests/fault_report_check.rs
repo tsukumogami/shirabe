@@ -174,8 +174,18 @@ impl Checked {
             .position(of_word)
             .or_else(|| text.lines().position(|l| l.contains(word)))
             .expect("the word is in the text");
+        // The word is said for a name alone, counted as a person would.
+        let first = word.split_whitespace().next().unwrap();
+        let mut words = text.lines().nth(line - 1).unwrap().split_whitespace();
+        let place = match rule {
+            "names" => format!(
+                ", word {}",
+                1 + words.position(|w| w.contains(first)).unwrap()
+            ),
+            _ => String::new(),
+        };
         assert!(
-            said.out.contains(&format!("line {line}: {rule}: ")),
+            said.out.contains(&format!("line {line}{place}: {rule}: ")),
             "{word} should be found by {rule} in line {line}: {}",
             said.all()
         );
@@ -528,7 +538,7 @@ fn every_source_of_names_is_looked_at() {
                 &format!("Then {name}"),
             ));
             assert_eq!(said.code, 1);
-            for line in ["line 1: names: ", "line 22: names: "] {
+            for line in ["line 1, word 4: names: ", "line 22, word 2: names: "] {
                 assert!(said.out.contains(line), "{}", said.all());
             }
         }
@@ -598,6 +608,87 @@ fn a_name_is_found_however_it_is_written_and_only_as_a_whole_word() {
 }
 
 #[test]
+fn the_word_in_which_a_name_starts_is_said_for_every_hit() {
+    let c = Checked::new();
+    let marks = "- a `/shirabe:plan` b, **quill**-feather or<br title=\"x y\">chard";
+    let lines = [
+        "The orchard stood by the tangerine and the orchard again.",
+        "Then skills/plan/SKILL.md, orchard: a \u{2014} quill-feather and",
+        "vossberg.",
+        marks,
+    ];
+    let text = report("A step stops at orchard", &lines.join("\n"));
+    let files = |c: &Checked| {
+        let all = Command::new("find")
+            .arg(c.w.at(""))
+            .args(["-type", "f"])
+            .output();
+        String::from_utf8(all.unwrap().stdout).unwrap()
+    };
+    let mut command = c.command(&text);
+    let before = files(&c);
+    let said = run(&mut command, "");
+    let after = files(&c);
+    let places: Vec<_> = said
+        .out
+        .lines()
+        .map(|l| l.split_once(": names: the ").map_or(l, |(place, _)| place))
+        .collect();
+    let expected = [
+        "line 1, word 5",
+        "line 22, word 2",
+        "line 22, word 6",
+        "line 22, word 9",
+        "line 23, word 3",
+        "line 23, word 6",
+        "line 24, word 1",
+        "line 25, word 5",
+        "line 25, word 6",
+    ];
+    assert_eq!(places, expected, "{}", said.all());
+    // Neither the names nor the repository that has them, and nothing is kept.
+    for private in [
+        "orchard",
+        "quill",
+        "feather",
+        "tangerine",
+        "vossberg",
+        "Vossberg",
+    ] {
+        assert!(!said.all().contains(private), "{private}");
+    }
+    assert_eq!(before, after);
+}
+
+#[test]
+fn an_exempt_word_is_free_as_a_name_and_not_in_a_copied_line() {
+    let c = Checked::new();
+    for folder in ["secret", "batch-notices", "billing", "ledger"] {
+        fs::create_dir_all(c.w.at("orchard").join(folder)).unwrap();
+    }
+    // In two parts, or it would stand in a file that shirabe publishes.
+    let said = [
+        "we watch the batch lifecycle",
+        "and prune the secret notices",
+    ]
+    .join(" ");
+    let text = report("A step stops", &format!("Then {said}"));
+    c.accepts(&text);
+    // A trade is no ordinary word.
+    c.refuses(&report("A step stops billing", ""), "names", "billing");
+    c.refuses(&report("A step stops the ledger", ""), "names", "ledger");
+    let path = format!("account/.claude/projects/p/{SESSION}.jsonl");
+    let mut record = fs::read_to_string(c.w.at(&path)).unwrap();
+    let entry = serde_json::json!({
+        "type": "user", "cwd": c.w.at("orchard"),
+        "message": {"role": "user", "content": said},
+    });
+    record.push_str(&format!("{entry}\n"));
+    c.w.write(&path, &record);
+    c.refuses(&text, "copies", &said);
+}
+
+#[test]
 fn an_invented_name_the_machine_has_too_is_refused() {
     let c = Checked::new();
     c.accepts(&report("A step stops", "It ran in acme/widgets."));
@@ -637,7 +728,7 @@ fn findings_come_by_rule_and_then_by_line() {
     );
     let line = |l: &str| -> usize {
         let l = l.strip_prefix("line ").unwrap();
-        l.split(':').next().unwrap().parse().unwrap()
+        l.split([':', ',']).next().unwrap().parse().unwrap()
     };
     let lines: Vec<usize> = said.out.lines().map(line).collect();
     assert!(lines[2] < lines[3] && lines[4] < lines[5], "{lines:?}");

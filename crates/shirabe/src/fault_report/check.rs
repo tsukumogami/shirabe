@@ -17,12 +17,12 @@
 //! `exempt-words.txt` holds the words that may be used although something on
 //! the machine has that name. A name that is such a word, or that only stands
 //! inside one or across several of them, isn't reported, on anybody's machine,
-//! and an entry with a sign in it, such as `e.g.`, is no shape. So only words of the English
-//! language and of the tools shirabe works with belong there. First and last
-//! names, months that are one, companies, products and the words of a trade
-//! don't, however plain they look. Whoever reviews a change to the list asks
-//! of each word whether a project, a branch or a person could be called that
-//! and whether it would tell something.
+//! and an entry with a sign in it, such as `e.g.`, is no shape. So only words
+//! of the English language and of the tools shirabe works with belong there.
+//! First and last names, months that are one, companies, products and the words
+//! of a trade don't, however plain they look. Whoever reviews a change to the
+//! list asks of each word whether somebody who reads it in a report learns
+//! anything from it about a person, a customer, a project or a trade.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -66,6 +66,9 @@ pub struct Finding {
     pub rule: Rule,
     /// The line of the file, counted from 1.
     pub line: usize,
+    /// For a name, the word of the line it starts in, counted from 1. Words are
+    /// what white space separates in the line as it's written.
+    pub word: Option<usize>,
     pub what: &'static str,
 }
 
@@ -452,6 +455,7 @@ fn by_its_words(draft: &Draft, published: &Published, names: &Names) -> Vec<Find
                 found.push(Finding {
                     rule: Rule::Shapes,
                     line: line.no,
+                    word: None,
                     what,
                 })
             });
@@ -486,6 +490,7 @@ fn characters(draft: &Draft, found: &mut Vec<Finding>) {
             found.push(Finding {
                 rule: Rule::Characters,
                 line: line.no,
+                word: None,
                 what,
             })
         };
@@ -582,6 +587,7 @@ fn form(draft: &Draft, published: &Published, found: &mut Vec<Finding>) -> HashS
     let mut fixed = HashSet::new();
     let mut add = |line, what| {
         found.push(Finding {
+            word: None,
             rule: Rule::Form,
             line,
             what,
@@ -838,6 +844,7 @@ fn keys(draft: &Draft, found: &mut Vec<Finding>) {
         found.push(Finding {
             rule: Rule::Shapes,
             line,
+            word: None,
             what: KEY,
         })
     };
@@ -887,12 +894,58 @@ fn random(text: &str) -> bool {
 /// A line as it stands and, when that's different, as GitHub shows it: without
 /// the marks of Markdown and the tags of HTML that can stand inside a word.
 pub(super) fn views(line: &str) -> Vec<String> {
-    let plain = alike(line);
-    let shown = pattern!(r"\\([[:punct:]])").replace_all(&plain, "$1");
-    let shown = pattern!(r"\]\([^)]*\)|\]\[[^\]]*\]|<[^<>]*>|\*+|`+|~~|[\[\]]")
-        .replace_all(&shown, "")
-        .into_owned();
-    if shown == plain {
+    placed_views(line).into_iter().map(|v| v.text).collect()
+}
+
+/// One form of a line, and for each of its characters the word of the line as
+/// it's written that has it, counted from 1.
+#[derive(Clone)]
+struct View {
+    text: String,
+    words: Vec<usize>,
+}
+
+impl View {
+    /// Without what `pattern` matches, or without its group 1 when it has one.
+    fn without(&self, pattern: &Regex) -> View {
+        let mut cuts = pattern
+            .captures_iter(&self.text)
+            .filter_map(|found| found.get(1).or(found.get(0)))
+            .map(|m| m.range())
+            .peekable();
+        let mut view = View {
+            text: String::with_capacity(self.text.len()),
+            words: Vec::with_capacity(self.words.len()),
+        };
+        for ((i, c), word) in self.text.char_indices().zip(&self.words) {
+            while cuts.next_if(|cut| cut.end <= i).is_some() {}
+            if cuts.peek().is_none_or(|cut| i < cut.start) {
+                view.text.push(c);
+                view.words.push(*word);
+            }
+        }
+        view
+    }
+}
+
+fn placed_views(line: &str) -> Vec<View> {
+    let mut number = 0;
+    let mut space = true;
+    let words = line.chars().map(|c| {
+        number += usize::from(space && !c.is_whitespace());
+        space = c.is_whitespace();
+        number
+    });
+    let plain = View {
+        words: words.collect(),
+        text: alike(line),
+    };
+    let shown = plain
+        .without(pattern!(r"(\\)[[:punct:]]"))
+        .without(pattern!(
+            r"\]\([^)]*\)|\]\[[^\]]*\]|<[^<>]*>|\*+|`+|~~|[\[\]]"
+        ));
+    if shown.text == plain.text {
         vec![plain]
     } else {
         vec![plain, shown]
@@ -1073,10 +1126,16 @@ fn chunks(line: &str) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
 /// `line` without the links that are allowed, the published files and the
 /// commands that start a skill.
 fn without_published(line: &str, published: &Published) -> String {
+    blank_published(line, published, |_| 1)
+}
+
+/// The same with `blanks` of a chunk's length in its place.
+fn blank_published(line: &str, published: &Published, blanks: fn(usize) -> usize) -> String {
     let mut out = line.to_string();
     for at in chunks(line).collect::<Vec<_>>().into_iter().rev() {
-        if own(&line[at.clone()], published) {
-            out.replace_range(at, " ");
+        let chunk = &line[at.clone()];
+        if own(chunk, published) {
+            out.replace_range(at, &" ".repeat(blanks(chunk.chars().count())));
         }
     }
     out
@@ -1143,6 +1202,8 @@ struct Atom {
     text: String,
     gap: Gap,
     line: usize,
+    /// The character of the line it starts with.
+    at: usize,
     /// The number of the word it's in, counted without the capitals.
     word: usize,
 }
@@ -1151,7 +1212,11 @@ fn atoms<'a>(lines: impl Iterator<Item = (usize, &'a str)>) -> Vec<Atom> {
     let mut out: Vec<Atom> = Vec::new();
     let mut word = 0;
     for (no, line) in lines {
-        let chars: Vec<char> = line.chars().filter(|c| !is_mark(*c)).collect();
+        let (places, chars): (Vec<usize>, Vec<char>) = line
+            .chars()
+            .enumerate()
+            .filter(|(_, c)| !is_mark(*c))
+            .unzip();
         let mut gap = Gap::Joined;
         // Whether the last character belongs to the last atom.
         let mut open = false;
@@ -1182,6 +1247,7 @@ fn atoms<'a>(lines: impl Iterator<Item = (usize, &'a str)>) -> Vec<Atom> {
                     text: plain,
                     gap: if open { Gap::Joined } else { gap },
                     line: no,
+                    at: places[i],
                     word,
                 });
                 gap = Gap::Joined;
@@ -1268,20 +1334,19 @@ fn listed_names(free: &[&Line], published: &Published, names: &Names, found: &mu
         .map(|(name, w)| (look_alike(name), w.what))
         .collect();
 
-    let mut views_of: BTreeMap<usize, Vec<(usize, String)>> = BTreeMap::new();
+    let mut views_of: BTreeMap<usize, BTreeMap<usize, View>> = BTreeMap::new();
     for line in free {
-        let views = views(&line.text);
+        let views = placed_views(&line.text);
         let last = views.last().expect("a line has a view").clone();
         for i in 0..2 {
-            let view = views.get(i).unwrap_or(&last);
-            views_of
-                .entry(i)
-                .or_default()
-                .push((line.no, without_published(view, published)));
+            let mut view = views.get(i).unwrap_or(&last).clone();
+            // Every character stays where it is.
+            view.text = blank_published(&view.text, published, |length| length);
+            views_of.entry(i).or_default().insert(line.no, view);
         }
     }
     for lines in views_of.values() {
-        let text = atoms(lines.iter().map(|(no, l)| (*no, l.as_str())));
+        let text = atoms(lines.iter().map(|(no, v)| (*no, v.text.as_str())));
         let mut words: HashMap<usize, String> = HashMap::new();
         for atom in &text {
             words.entry(atom.word).or_default().push_str(&atom.text);
@@ -1322,6 +1387,7 @@ fn listed_names(free: &[&Line], published: &Published, names: &Names, found: &mu
                 found.push(Finding {
                     rule: Rule::Names,
                     line: text[first].line,
+                    word: Some(lines[&text[first].line].words[text[first].at]),
                     what,
                 });
             }
