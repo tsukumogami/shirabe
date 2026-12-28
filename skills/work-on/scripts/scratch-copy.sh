@@ -16,8 +16,9 @@
 #           export-ignore is there too, and the repository's own index and
 #           work tree aren't touched. The copy isn't a git repository. A test
 #           that needs the folders left out, or work that needs the history,
-#           uses a tracked worktree (git worktree add) instead. --list prints
-#           the files the copy would hold and leaves nothing behind.
+#           uses a tracked worktree (git worktree add, or the way your
+#           workspace makes one) instead. --list prints the files the copy
+#           would hold and leaves nothing behind.
 #           A submodule becomes an empty folder.
 #           Names that differ only in letter case fail on a disk that ignores it.
 #           <dir> needs a work tree, so a bare repository is refused.
@@ -63,7 +64,8 @@ usage: $PROG make [--repo <dir>] [--list] <commit> [<path>...]
 make writes the commit's files, or only those under each <path> from the
 repository's root, into a new folder under \$TMPDIR (/tmp when unset) and prints
 the copy's path. It leaves out .claude and .niwa; a test that needs them uses a
-tracked worktree (git worktree add). --list prints the files and makes no copy.
+tracked worktree (git worktree add, or the way your workspace makes one).
+--list prints the files and makes no copy.
 remove deletes a copy, given the path make printed. It refuses a copy that holds
 a .claude, .niwa or .git by then, so don't run git init in one. If it refuses,
 leave the folder and report the path. A removal that was cut off can be run again.
@@ -120,7 +122,7 @@ selected() {
     done
     git -C "$top" ls-files -z -- "${specs[@]}"
 }
-LEFT_OUT=".claude and .niwa are left out, and a test that needs them uses a tracked worktree (git worktree add)"
+LEFT_OUT=".claude and .niwa are left out, and a test that needs them uses a tracked worktree (git worktree add, or the way your workspace makes one)"
 
 make_copy() {
     local repo=. list="" top gitdir commit tmp inside token box_id copy_id path
