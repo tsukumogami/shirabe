@@ -42,6 +42,18 @@
 #       2. A result for this head and merge-base already on disk: exit 0,
 #          unless it holds only what a hosted plan left here (step 5c) and the
 #          plan no longer leaves the rest to hosted jobs (result_stands).
+#       2b. With --require-fitting-plan, which the template's action passes:
+#          when the recorded plan was made for another head or merge-base
+#          (--plan-fits), start nothing, name both commits on stderr and exit
+#          0. The verdict then reads 6, and the run goes back through
+#          verification_ready to plan again. The gate there asked the same
+#          before the go, so this catches a branch that moved after it, while
+#          the start waited in the host's pool, say. A plan that can't be read
+#          is exit 2. A re-run request that step 1 took is the agent's own go
+#          at this head and goes on. Without the flag (a start by hand, or a
+#          run on a template older than the flag) such a plan's placements are
+#          dropped and the whole selection starts, with a WARNING naming both
+#          commits when the plan was a hosted one.
 #       3. Tracked files with uncommitted changes: write a `dirty-tree` result.
 #       4. Read the map at the merge-base
 #          (`git show <merge-base>:.claude/shirabe-extensions/verification-map.json`),
@@ -161,9 +173,10 @@
 #       it didn't get that far, so the verdict must not pass on it.
 #       The file lives in the head's own directory, so a new head starts at
 #       0; --start removes it once it has released a supervisor, and on every
-#       exit where none was needed (a result for the head stands, or a live
-#       supervisor holds its lock), so the count is of launch attempts in a
-#       row that launched nothing a run needed.
+#       exit where none was due (a result for the head stands, a live
+#       supervisor holds its lock, or the plan is out of date and has to be
+#       made again first), so the count is of launch attempts in a row that
+#       launched nothing a run needed.
 #   --launch-check --session <s> [--base-ref <ref>]
 #       The same cap, read only: exit 0 under it, 1 at it, 2 on an error.
 #       The verdict gate asks it to tell a launcher at its cap (7) from a
@@ -270,6 +283,29 @@
 #       Exit 5: `held`, the reason also on stderr; no edge leaves on it but a
 #       `plan_status: blocked` submission, so the run holds, and a tick at a
 #       head whose map and workflows agree decides again.
+#   --plan-fits --session <s> [--base-ref <ref>]
+#       The plan_fits gate of the work-on template's verification_ready state:
+#       was the recorded plan made for this head and merge-base? Starts
+#       nothing. Exit 0 when it was, or when the session has no plan
+#       (VERIFICATION=local). Exit 3 when it was made for another head or
+#       merge-base: the plan is out of date, and a go there plans again. It
+#       first records the move in the koto key `verification_plan_outdated`:
+#
+#         {"schema": "shirabe-verification-plan-outdated/v1",
+#          "plan": {"head", "merge_base"}, "current": {"head", "merge_base"},
+#          "found_at"}
+#
+#       A write that fails is only a warning: the exit doesn't depend on it.
+#       Exit 4 when the plan fits and that key says it replaced an out-of-date
+#       one at this very head and merge-base. Nothing is wrong then, but a
+#       tick shows a gate's output only on a non-zero exit, and the agent has
+#       to hear that this visit needs a go of its own. Every later visit at
+#       the same commit exits 4 too, so the message has to stay true whatever
+#       earlier goes started.
+#       3 and 4 name both commits on stderr. Exit 2 when it can't tell: usage,
+#       no HEAD or merge-base, a koto read that failed, or a record that is not
+#       one JSON object naming a head and a merge-base. That is never read
+#       as out of date: planning again might not cure it, and the run would loop.
 #   --resolved --session <s> [--base-ref <ref>]
 #       Print `hosted-ci` when the session's `verification_plan` resolved to
 #       hosted-ci, placed no command local_only (one placed so ran here, so
@@ -740,6 +776,9 @@ BUDGET_SECS=6900
 PLAN_KEY=verification_plan
 PLAN_SCHEMA=shirabe-verification-plan/v1
 GONE_KEY=verification_twin_gone
+# Written by --plan-fits alone: the last plan found out of date, and the commit
+# it was found at.
+OUTDATED_KEY=verification_plan_outdated
 HOSTED_REASON="hosted twins cover every selected command"
 # A repository with no map (or a map that selects nothing): the reason of its
 # hosted resolution, the reason a plan that could not decide defers with
@@ -786,7 +825,7 @@ FAILURE_LINE_RE='^[[:space:]]*(\x1b\[[0-9;]*m)?(FAIL|not ok)([^A-Za-z]|$)'
 
 usage() {
     cat >&2 <<'EOF'
-Usage: run-verification.sh --start --session <s> [--base-ref <ref>]
+Usage: run-verification.sh --start --session <s> [--require-fitting-plan] [--base-ref <ref>]
        run-verification.sh --hold --session <s> [--at-most <secs>] [--base-ref <ref>]
        run-verification.sh --archive --session <s> --reason <text> [--base-ref <ref>]
        run-verification.sh --locate --session <s> [--base-ref <ref>]
@@ -794,6 +833,7 @@ Usage: run-verification.sh --start --session <s> [--base-ref <ref>]
        run-verification.sh --launch --session <s> [--base-ref <ref>]
        run-verification.sh --launch-check --session <s> [--base-ref <ref>]
        run-verification.sh --plan --session <s> [--shared-branch <branch>] [--base-ref <ref>]
+       run-verification.sh --plan-fits --session <s> [--base-ref <ref>]
        run-verification.sh --resolved --session <s> [--base-ref <ref>]
        run-verification.sh --deferral --session <s> [--base-ref <ref>]
        run-verification.sh --zero-checks --session <s> [--base-ref <ref>]
@@ -1017,13 +1057,15 @@ now_iso() {
     date -u +%Y-%m-%dT%H:%M:%SZ
 }
 
-# start_settled: end --start with exit 0 when the head needs no new launch: a
-# result for it stands, or a live supervisor holds its lock. The launch count
+# start_settled: end --start with exit 0 when no launch is due: a result for
+# the head stands, a live supervisor holds its lock, or the plan is out of
+# date and the run has to plan again. The launch count
 # (--launch) bounds attempts that launched nothing; these launched nothing
-# because nothing was needed, so the count starts over here as well as on a
-# release. Without this, a head whose result is reused on each visit, or one
-# re-entered while its suite runs, builds up the count until --launch stops
-# a healthy run's next --start, a pending rerun request with it. An exit that
+# because nothing was needed, or because the plan has to be made again first,
+# so the count starts over here as well as on a release. Without this, a head
+# whose result is reused on each visit, or one re-entered while its suite runs,
+# builds up the count until --launch stops a healthy run's next --start, a
+# pending rerun request with it. An exit that
 # launched nothing and settled nothing, such as a lock that can't be created,
 # keeps the count.
 start_settled() {
@@ -1432,6 +1474,8 @@ consume_done() {
 }
 
 # consume_request: --start's step 1 (see the header). Never fails the start.
+# Sets RERUN_TAKEN to 1 when it archived an attempt for a re-run.
+RERUN_TAKEN=0
 consume_request() {
     local rc
     command -v koto >/dev/null 2>&1 || return 0
@@ -1469,7 +1513,7 @@ consume_request() {
     archive_attempt "$CTX_VALUE" >&2
     rc=$?
     case "$rc" in
-        0) ;;
+        0) RERUN_TAKEN=1 ;;
         3)
             echo "run-verification: could not read $LEDGER_KEY for session $SESSION; $REQUEST_KEY is kept and nothing is re-run" >&2
             consume_done
@@ -2084,7 +2128,7 @@ case "$MODE" in
     --await-removals)
         [ $# -eq 0 ] || { usage; exit 2; }
         await_removals_once ;;
-    --start|--hold|--locate|--in-flight|--launch|--launch-check|--archive|--plan|--resolved|--deferral|--zero-checks|--twins|--relevant) ;;
+    --start|--hold|--locate|--in-flight|--launch|--launch-check|--archive|--plan|--plan-fits|--resolved|--deferral|--zero-checks|--twins|--relevant) ;;
     -h|--help) usage; exit 0 ;;
     *) usage; exit 2 ;;
 esac
@@ -2098,6 +2142,7 @@ SHARED_SET=0
 AT_MOST=""
 CI_WAIT_ARG=${CI_WAIT:-}
 CI_WAIT_SET=0
+REQUIRE_FITTING=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --session)
@@ -2109,6 +2154,9 @@ while [ $# -gt 0 ]; do
         --reason)
             [ "$MODE" = --archive ] && [ $# -ge 2 ] && [ "$REASON_SET" -eq 0 ] || { usage; exit 2; }
             REASON=$2; REASON_SET=1; shift 2 ;;
+        --require-fitting-plan)
+            [ "$MODE" = --start ] && [ "$REQUIRE_FITTING" -eq 0 ] || { usage; exit 2; }
+            REQUIRE_FITTING=1; shift ;;
         --at-most)
             [ "$MODE" = --hold ] && [ $# -ge 2 ] && [ -z "$AT_MOST" ] || { usage; exit 2; }
             case "$2" in ''|0*|*[!0-9]*|?????*) usage; exit 2 ;; esac
@@ -3051,6 +3099,74 @@ if [ "$MODE" = --plan ]; then
     exit 1
 fi
 
+# plan_fit: was the recorded plan made for this head and merge-base? Returns 0
+# when it was or there is none, 1 when it was made for another commit, setting
+# FIT_HEAD and FIT_MB to that plan's, and 2, saying why on stderr, when that
+# can't be told. Leaves the record in CTX_VALUE.
+FIT_HEAD=""
+FIT_MB=""
+plan_fit() {
+    local pair
+    if ! command -v koto >/dev/null 2>&1; then
+        echo "run-verification: koto is not on PATH, so the verification plan can't be read" >&2
+        return 2
+    fi
+    if ! ctx_read "$PLAN_KEY"; then
+        echo "run-verification: could not read $PLAN_KEY for session $SESSION" >&2
+        return 2
+    fi
+    [ "$CTX_PRESENT" -eq 1 ] || return 0
+    if ctx_malformed; then
+        echo "run-verification: $PLAN_KEY for session $SESSION is not one JSON object" >&2
+        return 2
+    fi
+    pair=$(printf '%s' "$CTX_VALUE" | jq -r '[.head, .merge_base]
+        | if all(.[]; type == "string" and test("^[A-Za-z0-9]+$")) then join(" ") else empty end')
+    if [ -z "$pair" ]; then
+        echo "run-verification: $PLAN_KEY for session $SESSION doesn't name the head and merge-base it was made for" >&2
+        return 2
+    fi
+    FIT_HEAD=${pair%% *}
+    FIT_MB=${pair#* }
+    [ "$FIT_HEAD" = "$HEAD_SHA" ] && [ "$FIT_MB" = "$MB" ]
+}
+
+# moved_text <plan head> <plan merge-base>: the clause naming both commits.
+moved_text() {
+    printf 'it was made for %s (merge-base %s), and the branch is at %s (merge-base %s)' \
+        "$1" "$2" "$HEAD_SHA" "$MB"
+}
+
+if [ "$MODE" = --plan-fits ]; then
+    plan_fit
+    case $? in
+        0) ;;
+        1)
+            FIT_TMP=$(mktemp "${TMPDIR:-/tmp}/run-verification-fits.XXXXXX") || FIT_TMP=""
+            trap '[ -z "$FIT_TMP" ] || rm -f "$FIT_TMP"' EXIT
+            if [ -z "$FIT_TMP" ] || ! jq -n --arg ph "$FIT_HEAD" --arg pm "$FIT_MB" --arg h "$HEAD_SHA" \
+                    --arg m "$MB" --arg at "$(now_iso)" \
+                    '{schema: "shirabe-verification-plan-outdated/v1", plan: {head: $ph, merge_base: $pm},
+                      current: {head: $h, merge_base: $m}, found_at: $at}' > "$FIT_TMP" \
+                || ! koto context add "$SESSION" "$OUTDATED_KEY" --from-file "$FIT_TMP" >/dev/null; then
+                echo "run-verification: could not write $OUTDATED_KEY for session $SESSION" >&2
+            fi
+            echo "the verification plan is out of date: $(moved_text "$FIT_HEAD" "$FIT_MB"). A go starts no check from it: it makes the run plan again" >&2
+            exit 3
+            ;;
+        *) exit 2 ;;
+    esac
+    # The plan fits, or there is none. A key that can't be read or parsed here
+    # loses the notice and nothing else.
+    [ "$CTX_PRESENT" -eq 1 ] || exit 0
+    ctx_read "$OUTDATED_KEY" && [ "$CTX_PRESENT" -eq 1 ] || exit 0
+    OLD_PAIR=$(printf '%s' "$CTX_VALUE" | jq -r --arg h "$HEAD_SHA" --arg m "$MB" \
+        'select(.current == {head: $h, merge_base: $m}) | "\(.plan.head) \(.plan.merge_base)"' 2>/dev/null) || exit 0
+    [ -n "$OLD_PAIR" ] || exit 0
+    echo "the verification plan was out of date: $(moved_text "${OLD_PAIR%% *}" "${OLD_PAIR#* }"). The run planned again at the current commit. No earlier go carries over: this state needs a go now to start what the new plan runs here" >&2
+    exit 4
+fi
+
 # plan_hosted: true when this run's recorded resolution is hosted-ci and no
 # twin has gone since. Dies (exit 2) when koto can't answer.
 plan_hosted() {
@@ -3891,13 +4007,16 @@ prune
 consume_request
 
 # placed_here: set PLACED_HERE to the checks a hosted plan made for this head
-# and merge-base leaves to this host, [] when there is no such plan. Step 1 and
+# and merge-base leaves to this host, [] when there is no such plan, and
+# PLACED_PLAN to 1 when there is a hosted plan, whatever its commit. Step 1 and
 # step 5d both decide by it.
 placed_here() {
     local here
     PLACED_HERE="[]"
+    PLACED_PLAN=0
     command -v koto >/dev/null 2>&1 || return 0
     plan_hosted || return 0
+    PLACED_PLAN=1
     here=$(printf '%s' "$CTX_VALUE" | jq -c --arg head "$HEAD_SHA" --arg mb "$MB" '
         if .head == $head and .merge_base == $mb and (.placements | type) == "array"
         then [.placements[] | select(.place == "local_only") | .check] else [] end' 2>/dev/null) \
@@ -3926,6 +4045,21 @@ if [ -f "$RESULT" ]; then
     # releases its hold, but a lock naming this pid must never stop the start.
     lock_other "$HEAD_DIR/lock" && start_settled
     rm -f "$RESULT"
+fi
+
+# 1b. A plan made for another commit (see the header). A re-run taken just now
+#     is the agent's own go, for a result at this very head and merge-base
+#     (archive_attempt refuses any other), so it goes on.
+if [ "$REQUIRE_FITTING" -eq 1 ] && [ "$RERUN_TAKEN" -eq 0 ]; then
+    plan_fit
+    case $? in
+        0) ;;
+        1)
+            echo "run-verification: the verification plan is out of date: $(moved_text "$FIT_HEAD" "$FIT_MB"). No check was started; the run has to plan again" >&2
+            start_settled
+            ;;
+        *) exit 2 ;;
+    esac
 fi
 
 # 2. The paths selected on and the code tested must be the same commit.
@@ -4011,7 +4145,13 @@ start_placed() {
     local local_checks kept
     placed_here
     local_checks=$PLACED_HERE
-    [ "$(jq 'length' <<<"$local_checks")" -gt 0 ] || return 0
+    if [ "$(jq 'length' <<<"$local_checks")" -eq 0 ]; then
+        if [ "$PLACED_PLAN" -eq 1 ]; then
+            plan_fit
+            [ $? -ne 1 ] || echo "run-verification: WARNING: the verification plan is out of date: $(moved_text "$FIT_HEAD" "$FIT_MB"). Its placements aren't used, so the checks it left to hosted jobs start here too" >&2
+        fi
+        return 0
+    fi
     kept=$(jq -c --argjson local "$local_checks" \
         '[.[] | select(.carried != null or (.check as $c | $local | index([$c]) != null))]' <<<"$INVOCATIONS") \
         || die "could not apply the plan's placements"

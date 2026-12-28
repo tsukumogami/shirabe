@@ -3048,9 +3048,32 @@ states:
     # between the run deciding to verify here and the first check starting,
     # where the agent takes or waits for the host's turn. This is that point.
     #
-    # The state has no action and no gates, so entering it starts nothing,
-    # and no edge here is evidence-free, so it holds until the agent submits
-    # verification_go:
+    # The state has no action, so entering it starts nothing. Its one gate
+    # reads whether the plan still fits the branch:
+    #
+    #   plan_fits       run-verification.sh --plan-fits. It compares the
+    #                   recorded plan's head and merge-base with the current
+    #                   ones and starts nothing.
+    #     0  it fits, or the run has no plan (VERIFICATION=local)
+    #                                       waits for the go
+    #     3  it was made for another commit: a commit, or a merge of the
+    #        default branch, landed since. A go starts nothing: it goes back
+    #        to the plan, which decides again at the current commit
+    #                                       verification_plan, on a go
+    #        The edge needs the go because a tick that arrives here from
+    #        verification or ci_monitor and went on through the plan would
+    #        come back to this state, which koto refuses as a cycle. Such a
+    #        run stops here instead, and the message names both commits.
+    #     4  it fits, and it replaced one that was out of date: the message
+    #        names both commits. The go given before the new plan isn't
+    #        carried over                   waits for the go
+    #     2  the plan can't be read. Not out of date, so it never goes back
+    #        to the plan, where it could loop
+    #                                       holds (blocked ends it)
+    #    -1  koto could not run it          holds (blocked ends it)
+    #
+    # No edge here is evidence-free, so it holds until the agent submits
+    # verification_go. On 0 and 4:
     #   go       enter verification, whose action starts the suite on pool
     #            `suite` exactly as before: a host that sizes [pools.suite]
     #            still queues it after the go. Submitted on a tick that
@@ -3067,6 +3090,11 @@ states:
     # don't: a rerun submission is the agent's go. A run told to settle on
     # hosted CI instead has no exit of its own here: that exit belongs with
     # shirabe#2500's, and isn't built.
+    gates:
+      plan_fits:
+        type: command
+        command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" --plan-fits --session "{{SESSION_NAME}}"'
+        timeout: 120
     accepts:
       verification_go:
         type: enum
@@ -3081,13 +3109,59 @@ states:
         description: >-
           With blocked, why verification can't start here.
     transitions:
+      - target: verification_plan
+        when:
+          gates.plan_fits.exit_code: 3
+          verification_go: go
+          vars.UNIT_ENDED:
+            is_set: false
       - target: verification
         when:
+          gates.plan_fits.exit_code: 0
+          verification_go: go
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: verification
+        when:
+          gates.plan_fits.exit_code: 4
           verification_go: go
           vars.UNIT_ENDED:
             is_set: false
       - target: release_issue
         when:
+          gates.plan_fits.exit_code: 0
+          verification_go: blocked
+          vars.UNIT_ENDED:
+            is_set: false
+        context_assignments:
+          failure_reason: "verification not started: ${evidence.detail}"
+      - target: release_issue
+        when:
+          gates.plan_fits.exit_code: 3
+          verification_go: blocked
+          vars.UNIT_ENDED:
+            is_set: false
+        context_assignments:
+          failure_reason: "verification not started: ${evidence.detail}"
+      - target: release_issue
+        when:
+          gates.plan_fits.exit_code: 4
+          verification_go: blocked
+          vars.UNIT_ENDED:
+            is_set: false
+        context_assignments:
+          failure_reason: "verification not started: ${evidence.detail}"
+      - target: release_issue
+        when:
+          gates.plan_fits.exit_code: 2
+          verification_go: blocked
+          vars.UNIT_ENDED:
+            is_set: false
+        context_assignments:
+          failure_reason: "verification not started: ${evidence.detail}"
+      - target: release_issue
+        when:
+          gates.plan_fits.exit_code: -1
           verification_go: blocked
           vars.UNIT_ENDED:
             is_set: false
@@ -3216,9 +3290,12 @@ states:
     # the tick. The verdict asks run-verification.sh --in-flight instead and
     # exits 6, and the gate-only edge on 6 goes to verification_ready, since a
     # new suite for the current head is a new start and waits for the agent's
-    # go (shirabe#2485). The go re-enters this state as a new visit with no
-    # run of its own, so that tick runs the default action, --start for the
-    # current head, and stops on `__action__ running`. The edge can't spin:
+    # go (shirabe#2485). When the recorded plan is the older head's, that go
+    # starts nothing: it goes back to verification_plan, and the go after the
+    # new plan is the one that starts (plan_fits, at verification_ready). With
+    # a plan that fits, or none, the go re-enters this state as a new visit
+    # with no run of its own, so that tick runs the default action, --start for
+    # the current head, and stops on `__action__ running`. The edge can't spin:
     # verification_ready holds until the agent submits.
     #
     # Nor can it loop across ticks on a launcher that never starts. koto skips
@@ -3232,8 +3309,9 @@ states:
     # done_blocked. A plain 6 + blocked edge can't do this: koto compares gate
     # values by equality, so it would not be exclusive of the gate-only 6
     # edge. --start clears the count once it releases a supervisor, and when
-    # none is needed (a result for the head stands, or a live supervisor
-    # holds its lock), so visits that reuse a result never build it up.
+    # none is needed (a result for the head stands, a live supervisor holds
+    # its lock, or the plan is out of date and the run has to plan again), so
+    # visits that start nothing for a good reason never build it up.
     #
     # The 75 + rerun edge keeps the other order routable: run-verification.sh
     # --archive --reason at the hold first, then rerun. With the archived
@@ -3304,14 +3382,15 @@ states:
     # fields and runs the command inside the tick, where --hold does nothing:
     # the route this state had before them.
     default_action:
-      command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" --launch --session "{{SESSION_NAME}}"; case $? in 0) ;; 1) exit 0 ;; *) exit 2 ;; esac; "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" --start --session "{{SESSION_NAME}}" && "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" --hold --session "{{SESSION_NAME}}"'
+      command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" --launch --session "{{SESSION_NAME}}"; case $? in 0) ;; 1) exit 0 ;; *) exit 2 ;; esac; "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" --start --require-fitting-plan --session "{{SESSION_NAME}}" && "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" --hold --session "{{SESSION_NAME}}"'
       pool: suite
       background: true
       timeout_secs: 7200
       fallback: >-
         koto could not start the verification run. Read the command's own
         output above: run-verification.sh exits 2 when HEAD or the merge-base
-        with the default branch does not resolve, the state directory can't be
+        with the default branch does not resolve, the verification plan can't be
+        read, the state directory can't be
         created, or a tool it needs (git, jq) is missing, and the test -x guard
         exits 2 when PLUGIN_ROOT does not reach the plugin. Fix the cause and
         tick again -- the launcher re-runs on entry and on every tick until it
@@ -3371,7 +3450,8 @@ states:
           vars.UNIT_ENDED:
             is_set: false
       # No result and no run in flight for this head: back to the go point,
-      # whose go re-enters and starts --start for the current head.
+      # whose go re-enters and starts --start for the current head, or plans
+      # again first when the recorded plan is another commit's.
       - target: verification_ready
         when:
           gates.verification_verdict.exit_code: 6
@@ -7188,6 +7268,33 @@ The go enters `verification`, which starts the suite on the host's `suite` pool.
 A host that sizes that pool still queues the suite after your go, so the turn you
 took and the pool's queue both apply.
 
+A go counts only for a plan made at the current commit. The `plan_fits` gate
+(`run-verification.sh --plan-fits`) compares the commit the plan was made for with
+the branch on every tick here:
+
+- **exit 3**: the plan is out of date. A commit, or a merge of the default branch,
+  landed since it was made, and the gate's message names both commits. A go starts
+  nothing: it takes the run back to `verification_plan` in the same tick. The new
+  plan brings the run back here at exit 4, or takes it past this state when it leaves
+  nothing to run here, or holds at `verification_plan`, whose directive says what to
+  do. Planning needs no turn on the host, so submit the go as soon as you see this
+  exit.
+- **exit 4**: the run has just planned again. The gate's message says the earlier
+  plan was out of date and names both commits. It isn't a failure: read what the new
+  plan runs here (`koto context get {{SESSION_NAME}} verification_plan`), check that
+  the host's turn you took still covers it, and submit the go again. No earlier go
+  carries over to the new plan. A later visit at the same commit shows this message
+  too, and needs its own go like any other.
+- **exit 2**, or -1: the plan can't be read (stderr says why), so nothing tells
+  whether it fits. A go holds here and starts nothing. Fix the cause and tick again;
+  a go you already gave then counts. Don't remove the `verification_plan` key to get
+  past this: a run with no plan counts as one that never had any, and a go would start
+  every selected check. When the record itself is broken, submit `blocked`.
+
+When a plan was out of date, `verification_plan_outdated` in the run's context keeps
+both commits. A new plan that leaves nothing to run here doesn't stop at this state, so
+the key is then the only lasting record of them.
+
 If verification can't start here, submit `verification_go: blocked` with the reason
 in `detail`, and the run ends at `done_blocked`. Until you submit one or the other,
 the run stays here: nothing verifies the change and nothing passes.
@@ -7275,17 +7382,23 @@ The first tick after the suite ends reads the verdict:
   four values, described below. A failed check beside a timed-out one is exit 1,
   never 5, and can be re-run from `implementation` like any failure.
 - **exit 6**: no result for this head and no run in flight for it, as when the head
-  moved while an older head's finished run sat unread. The run goes back to
+  moved while an older head's finished run sat unread, or when it moved after your
+  go and the start found the plan out of date. The run goes back to
   `verification_ready`: starting a suite for the current head is a new start and
-  waits for your go there, like the first.
+  waits for your go there, like the first. When the plan is another commit's, that
+  first go plans again.
 - **exit 7**: the same as 6, but the last three tries in a row launched no
   supervisor: the launcher is failing (stderr says so), and trying again would fail
   again. The state holds and starts nothing, and ticking again changes nothing: the
-  count is per head and clears only when a supervisor launches or the head needs
-  none (its result stands, or a live run holds it). Find the cause in
+  count is per head and clears only when a supervisor launches or none is due (the
+  head's result stands, a live run holds it, or the plan has to be made again first).
+  Find the cause in
   the action's output. A commit that fixes it gives a new head, whose count starts
-  at 0, and the next tick tries again, so take the host's turn before that tick;
-  otherwise submit
+  at 0. With no plan, the next tick tries again, so take the host's turn before that
+  tick. With a plan, which is now the older head's, the launcher starts no check and
+  the run goes back to `verification_ready`, on that tick or the next, where a go
+  plans again first. If the plan can't be read, the start fails again. Without such a
+  commit, submit
   `verification_status: blocked` with the reason in `detail`, and the run ends at
   `done_blocked`.
 - **exit 75**: no result for this head yet, its run in flight. The gate is pending: koto re-checks it

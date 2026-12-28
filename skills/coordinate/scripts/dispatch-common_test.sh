@@ -770,12 +770,24 @@ unset STW_RC
 # with one. $SS/ctx/<key> is the run's context.
 cat >"$SS/koto" <<'EOF'
 #!/usr/bin/env bash
+printf '%s\n' "$*" >>"$SS/koto.calls"
 case "$1 $2" in
+    # Every key with its value, through the filter in $SS/dash.jq when a case
+    # wrote one; $SS/dash-fail makes it fail.
+    "dashboard "*)
+        [ ! -e "$SS/dash-fail" ] || exit 3
+        (cd "$SS/ctx" && find . -type f | sed "s,^./,," | LC_ALL=C sort | while IFS= read -r k; do
+            printf '%s\0' "$k"; cat "$k"; printf '\0'
+        done) | jq -Rsc '(split("\u0000") | .[:-1]) as $f | {name: "coord", unlistedKeys: 0,
+            keys: [range(0; $f | length; 2) as $i | $f[$i + 1] as $v | {key: $f[$i], locality: "local", stale: false,
+                content: {type: "text", excerpt: $v[0:4096], truncated: ($v | length > 4096)}}]}' |
+            if [ -f "$SS/dash.jq" ]; then jq -cf "$SS/dash.jq"; else cat; fi ;;
     "context exists") [ ! -e "$SS/ctx-fail" ] || exit 3; [ -f "$SS/ctx/$4" ] ;;
-    "context get") cat "$SS/ctx/$4" ;;
+    "context get") [ ! -e "$SS/get-fail" ] || exit 3; cat "$SS/ctx/$4" ;;
     "context add") [ ! -e "$SS/ctx-fail" ] || exit 3; mkdir -p "$SS/ctx/${4%/*}" && cat >"$SS/ctx/$4" ;;
     "context remove") rm "$SS/ctx/$4" ;;
-    "context list") (cd "$SS/ctx" && find . -type f | sed "s,^./,," | jq -Rn --arg p "$5" "[inputs | select(startswith(\$p))]") ;;
+    # Sorted, as koto lists them: find's own order differs between file systems.
+    "context list") [ ! -e "$SS/list-fail" ] || exit 3; (cd "$SS/ctx" && find . -type f | sed "s,^./,," | LC_ALL=C sort | jq -Rn --arg p "$5" "[inputs | select(startswith(\$p))]") ;;
     *) exit 64 ;;
 esac
 EOF
@@ -827,6 +839,101 @@ for v in '{"topic":"w"}{"topic":"x"}' '{} {"topic":"w"}' '' '[]' '{"topic":'; do
     eq  "leg get: [$v] returns 2 and says which key" "2 legs/req-1/work-on isn't exactly one JSON object" \
         "$(out=$(kdc dc_leg_get coord req-1 work-on 2>&1); echo "$? ${out##*$NL}")"
 done
+# --- dc_rebriefed_leg: the leg a re-brief moved a worker off ---------------------
+# leg_key <request> <topic> [<json>]: a leg key as a run keeps it, the fields
+# in <json> added.
+leg_key() {
+    local x=${3:-}
+    [ -n "$x" ] || x='{}'
+    mkdir -p "$SS/ctx/legs/$1"
+    jq -nc --arg r "$1" --arg t "$2" --argjson x "$x" \
+        '{request: $r, leg: "work-on", topic: $t, state: "taken", templates: ["work-on.md"], inputs: {}} + $x' >"$SS/ctx/legs/$1/work-on"
+}
+STAMP='{"child":"issue_1","rebriefed":"2026-09-26T10:00:00Z","opened":"2026-09-26T08:00:00Z"}'
+# legs_of <count>: that many legs of other workers, then worker w's stamped one.
+legs_of() {
+    local i=0
+    rm -rf "$SS/ctx" "$SS/dash.jq" "$SS/dash-fail" "$SS/get-fail" "$SS/list-fail"
+    while [ "$i" -lt "$1" ]; do i=$((i + 1)); leg_key "req-a$i" "other-$i" "$STAMP"; done
+    leg_key req-w w "$STAMP"
+}
+# scan: worker w's answer, as its exit status, the request of the key printed
+# and the last line on stderr.
+scan() {
+    local out rc
+    : >"$SS/koto.calls"
+    out=$(kdc dc_rebriefed_leg coord w '{"dispatched":"2026-09-26"}' 2>"$SS/scan.err")
+    rc=$?
+    echo "$rc $(jq -r '.request' <<<"$out") $(tail -n 1 "$SS/scan.err")"
+}
+calls_made() { wc -l <"$SS/koto.calls" | tr -d ' '; }
+legs_of 2
+eq  "rebriefed leg: the topic's stamped key is found" "0 req-w " "$(scan)"
+eq  "rebriefed leg: and printed as it is stored" "$(cat "$SS/ctx/legs/req-w/work-on")" "$(kdc dc_rebriefed_leg coord w '{"dispatched":"2026-09-26"}')"
+FEW=$(scan >/dev/null; calls_made)
+legs_of 15
+eq  "rebriefed leg: the same with fifteen old legs" "0 req-w " "$(scan)"
+eq  "rebriefed leg: ... with no koto call for each old leg" "$FEW" "$(calls_made)"
+rm -r "$SS/ctx/legs/req-w"
+eq  "rebriefed leg: no key of the topic among fifteen returns 1" "1  " "$(scan)"
+MANY=$(calls_made)
+legs_of 2; rm -r "$SS/ctx/legs/req-w"
+eq  "rebriefed leg: ... with no koto call for each old leg either" "$(scan >/dev/null; calls_made)" "$MANY"
+if [ "$FEW" -le 4 ] && [ "$MANY" -le 4 ]; then ok "rebriefed leg: a handful of calls either way"; else bad "rebriefed leg: a handful of calls either way" "$FEW $MANY"; fi
+rm -rf "$SS/ctx/legs"
+eq  "rebriefed leg: a run with no leg returns 1" "1  " "$(scan)"
+# A key an older version wrote: no opened, no ids.
+legs_of 2; leg_key req-w w '{"child":"issue_1","rebriefed":"2026-09-26T10:00:00Z"}'
+eq  "rebriefed leg: a key without the later fields is found" "0 req-w " "$(scan)"
+legs_of 2; leg_key req-z w '{"opened":"2026-09-26T11:00:00Z"}'
+eq  "rebriefed leg: a later leg of the topic supersedes the stamp" "1  " "$(scan)"
+# Only a local, not stale, whole value that is one JSON object is taken from the
+# view; every other key is read by itself. The view here holds another worker's
+# value, and the answer is the stored one.
+legs_of 2
+OTHER='.content.excerpt = "{\"topic\":\"someone-else\"}"'
+for how in "stale|$OTHER | .stale = true" "not local|$OTHER | .locality = \"remote-only\"" \
+    "not whole|$OTHER | .content.truncated = true" "without a value|del(.content) | .contentOmitted = \"key-limit\"" \
+    "not text|.content = {type: \"binary\"}" 'escaped|.content.excerpt = "{\"topic\":\"\\\\u{5C}\"}"'; do
+    printf '.keys |= map(if .key == "legs/req-w/work-on" then %s else . end)' "${how#*|}" >"$SS/dash.jq"
+    eq  "rebriefed leg: a key whose value in the view is ${how%%|*} is read by itself" "0 req-w " "$(scan)"
+done
+printf '.keys |= map(.stale = true)' >"$SS/dash.jq"
+eq  "rebriefed leg: ... and so is every one" "0 req-w " "$(scan)"
+: >"$SS/get-fail"
+eq  "rebriefed leg: ... a failed read of one returns 2, never no leg" "2  dispatch-common: the leg key legs/req-a1/work-on couldn't be read" "$(scan)"
+# The view is only a first look; the answer is checked with one read of the key.
+rm "$SS/dash.jq"
+eq  "rebriefed leg: the key's own read fails: returns 2" \
+    "2  dispatch-common: the leg key legs/req-w/work-on couldn't be read" "$(scan)"
+rm -r "$SS/ctx/legs/req-w"
+eq  "rebriefed leg: ... and so does the first key's with none of the topic" "2  dispatch-common: the leg key legs/req-a1/work-on couldn't be read" "$(scan)"
+legs_of 2
+printf '.keys |= map(if .key == "legs/req-w/work-on" then .content.excerpt |= sub("issue_1"; "issue_9") else . end)' >"$SS/dash.jq"
+eq  "rebriefed leg: the key's own read gives another value: returns 2" "2  dispatch-common: the leg key legs/req-w/work-on changed while it was read" "$(scan)"
+# The names come from the listing alone: a key the view leaves out is read by
+# itself, and a listing that fails returns 2 whatever the view holds.
+for how in fails "migrated|{name, migrated: {to: \"elsewhere\"}}" "empty|empty" "no keys|.keys = []" \
+    "one key short|.keys |= map(select(.key != \"legs/req-w/work-on\"))"; do
+    legs_of 2
+    if [ "$how" = fails ]; then : >"$SS/dash-fail"; else printf '%s' "${how#*|}" >"$SS/dash.jq"; fi
+    eq  "rebriefed leg: with a view that is ${how%%|*} the answer is the same" "0 req-w " "$(scan)"
+    : >"$SS/list-fail"
+    eq  "rebriefed leg: ... and a listing that fails returns 2" "2  dispatch-common: coord's leg keys couldn't be listed" "$(scan)"
+done
+legs_of 2; : >"$SS/list-fail"
+eq  "rebriefed leg: a listing that fails returns 2 with every key in the view" "2  dispatch-common: coord's leg keys couldn't be listed" "$(scan)"
+# A key that isn't one JSON object fails whoever it belongs to; a field of the
+# wrong type fails on the topic's own keys alone.
+for v in '{"topic":"other-1"}{}' '' '[]' '{"topic":'; do
+    legs_of 2; printf '%s' "$v" >"$SS/ctx/legs/req-a1/work-on"
+    eq  "rebriefed leg: another worker's key [$v] returns 2" "2  dispatch-common: the leg key legs/req-a1/work-on couldn't be read" "$(scan)"
+done
+legs_of 2; leg_key req-a1 other-1 '{"child":5}'
+eq  "rebriefed leg: a malformed field of another worker's key is not read" "0 req-w " "$(scan)"
+legs_of 2; leg_key req-w w '{"child":5}'
+eq  "rebriefed leg: ... of the topic's own returns 2" "2  dispatch-common: the leg key legs/req-w/work-on is malformed" "$(scan)"
+rm -rf "$SS/ctx"
 # A successor that is late but not known to be gone.
 rm -rf "$SS/ctx"; mkdir -p "$SS/ctx/coord"; printf 'the-id' >"$SS/ctx/coord/successor_id"; printf 'succ-one' >"$SS/ctx/coord/successor"; printf '9' >"$SS/ctx/coord/handover_by"
 kdc dc_successor_late coord; eq "late: exits 0" 0 $?

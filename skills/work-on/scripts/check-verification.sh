@@ -24,7 +24,8 @@
 # on nothing until the poll cap. So with no result, `run-verification.sh
 # --in-flight` decides: a live supervisor of this head is 75, none is 6, and
 # on 6 the run goes back to verification_ready, whose go enters the state
-# again and starts --start for the current head in that tick. A launcher
+# again and starts --start for the current head in that tick, or plans again
+# first when the recorded plan is another commit's. A launcher
 # that never starts would loop: koto
 # starts a failed action again on the next tick without reading the gates. So
 # the action counts its attempts per head (run-verification.sh --launch) and,
@@ -34,7 +35,8 @@
 # Exit status:
 #   75  no result for this head yet, and its run is in flight; the gate waits
 #   6   no result for this head and no run in flight; the run goes back to
-#       verification_ready, whose go starts one
+#       verification_ready, whose go starts one, or plans again first when
+#       the recorded plan is another commit's
 #   7   the same, with the head's launch attempts at their cap of 3 and none
 #       of them releasing a supervisor (run-verification.sh --launch-check):
 #       the launcher is failing, so the state holds for
@@ -497,7 +499,8 @@ RESULT=$(printf '%s\n' "$LOC" | sed -n 3p)
 # ended, and the gate reads it on its next poll (75), never 6.
 #
 # Before a 6, --launch-check reads the head's launch count, which the action's
-# --launch writes and only a released supervisor clears. At its cap the answer
+# --launch writes and --start clears when it releases a supervisor or none is
+# due (run-verification.sh, start_settled). At its cap the answer
 # is 7 instead: the launcher is failing, and sending the state round again
 # would only fail again. 7 is not the pending code, so the poll stops, and no
 # edge takes 7 by itself, so the state holds until
