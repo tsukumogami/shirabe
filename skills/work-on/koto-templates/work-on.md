@@ -36,7 +36,10 @@ review_vocabulary:
 # and release (take_issue, release_issue) ask scripts/held-setting.sh whether
 # held pull requests are on, and that script reads SHIRABE_HELD_PR; without
 # the name here every run would read the setting as off.
-pass_env: [SHIRABE_HELD_PR]
+# SHIRABE_CHECKS_WAIT_LIMIT ends ci_passing's wait for a check or a run that
+# isn't listed (scripts/checks-newest.sh); without the name here the gate would
+# always wait the default.
+pass_env: [SHIRABE_HELD_PR, SHIRABE_CHECKS_WAIT_LIMIT]
 
 variables:
   ISSUE_NUMBER:
@@ -5250,7 +5253,8 @@ states:
       # a row, one pass of them took about 28 s on a loaded host, and the
       # not-green path can make up to three (the filter's read, then each
       # fallback script's own). 180 s covers three with the newest runs read too,
-      # about 118 s. With
+      # about 118 s on a pull request that was never a draft; one marked ready
+      # reads its workflow files as well. With
       # always_required in the map, ci-relevant.sh first fetches the default
       # branch, reads its workflows and reads the runs and jobs at the head,
       # usually a few seconds; GitHub errors tried again can take that past
@@ -8415,7 +8419,8 @@ check is green, submit `ci_outcome: failing_unresolvable` naming the
 unreadable check, since a person who can see it, or a token that can read
 checks, is what settles it. Never strip or swap the token to read checks.
 
-A check counts only from the newest run of its workflow. When waiting can't
+A check from a workflow run counts only when that run is its workflow's newest.
+When waiting can't
 settle one (the wait for its run ran out, that run ended without it, a
 workflow file's triggers can't be told, or GitHub refuses a read this needs),
 koto ends the run at `done_blocked` without asking you, and a line on stderr

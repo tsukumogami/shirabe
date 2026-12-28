@@ -61,7 +61,10 @@ initial_state: write_set_record
 # SHIRABE_HELD_PR is the held pull request setting (scripts/held-setting.sh):
 # the owned-PR gates run held/held-own.sh, which reads it, and without the
 # name here every gate would read the setting as off.
-pass_env: [SHIRABE_BIN, SHIRABE_HELD_PR]
+# SHIRABE_CHECKS_WAIT_LIMIT ends owned_ci_passing's wait for a check or a run
+# that isn't listed (skills/work-on/scripts/checks-newest.sh); without the name
+# here the gate would always wait the default.
+pass_env: [SHIRABE_BIN, SHIRABE_HELD_PR, SHIRABE_CHECKS_WAIT_LIMIT]
 
 variables:
   PLAN_DOC:
@@ -1379,7 +1382,9 @@ states:
       # fallback, one pass of which took about 28 s on a loaded host, plus
       # held-own.sh's lookups and the fallback scripts' own reads don't fit,
       # and a command koto kills reads exit -1, which no edge matches. 180 s
-      # covers three fallback reads with the newest runs read too, about 118 s.
+      # covers three fallback reads with the newest runs read too, about 118 s on
+      # a pull request that was never a draft; one marked ready reads its workflow
+      # files as well.
       #   test: skills/work-on/scripts/ci-passing-timeout_test.sh
       #
       # owned_ci_passing is 4 when waiting can't settle a check

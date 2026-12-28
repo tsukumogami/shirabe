@@ -20,27 +20,45 @@
 #   - Runs are keyed by workflow and event, and the newest is the one created
 #     last, then the one with the highest id. A run GitHub ties only to other
 #     pull requests doesn't count; one it ties to none does.
+#   - A run that skipped every job doesn't replace the earlier run of its
+#     workflow and event: the newest one that didn't is judged. Neither does a
+#     run from before the ready event answer for one from after it. So a failure
+#     stays until a new push, even when what it complained of is gone.
+#   - Beside checks whose links name runs, one whose link names none, as one a
+#     job writes through the API, is from its workflow's only run at the head, in
+#     its first attempt. When there is no such run, a pass or a skip doesn't
+#     count.
 #   - A result from the newest run stands. One from an older run is pending
 #     while the newest is going, and so is a pass or a skip from before that
 #     run's latest attempt started. Once that has ended, its own job of the same
 #     name decides for a passed or skipped check. A plain name the newest run
 #     skipped answers for its matrix names, as skipped. A passed check the
 #     newest run doesn't list hasn't passed, and a skipped one is dropped. A
-#     failed or cancelled check stays: checks-superseded.sh decides whether a
-#     newer run answers for it. It also stays where waiting can't settle
-#     another answer, since it can still be fixed.
+#     failed check stays, and so does a cancelled one: merge-verdict.sh and
+#     /coordinate's roadmap-held.sh then ask checks-superseded.sh whether a newer
+#     run answers for it. Both also stay where waiting can't settle another
+#     answer, since they can still be fixed.
 #   - A repeat lists the jobs it keeps under its own attempt. So once a run's
 #     latest attempt has ended, a job only an earlier one lists isn't part of
 #     it: a pass doesn't count, and a skip is dropped, or hasn't passed when
 #     the run ended badly.
-#   - A newest run still going always leaves a pending entry. One that ended
-#     badly with nothing to show for it leaves an entry that hasn't passed.
+#   - Where a listed check links to a run of a workflow, that workflow's newest
+#     run leaves a pending entry while it is going, and an entry that hasn't
+#     passed when it ended badly with nothing to show for it.
 #   - A check skipped before the pull request was marked ready doesn't count
-#     when its workflow's file has an `if:` that reads `.draft`, or it is a job
-#     of a called workflow in this repository whose file has one. A condition
-#     in another repository's workflow, or one that a job's output or an `env:`
-#     carries, isn't seen. A skipped job of a called workflow is named on stderr
+#     when its workflow's file has an `if:` with `draft` anywhere in its value,
+#     or one that can't be read for certain, or it is a job of a called workflow
+#     in this repository whose file has one. A condition in another repository's
+#     workflow, or one carried by a job's output or an `env:` whose name doesn't
+#     say so, isn't seen. A skipped job of a called workflow is named on stderr
 #     when the skip counts and its workflow calls another repository's.
+#   - Such a check skipped by a run created in the first 60 seconds after the
+#     ready event may still have seen the draft. When another run from after the
+#     event didn't skip it, that run decides. When all of them did, it counts if
+#     the run the event started is known to be there: a run from before the
+#     event, a second one after it, or `types` with ready_for_review alone.
+#     Otherwise a second run is waited for, or the check doesn't count when the
+#     event doesn't start the workflow.
 #   - A commit status stands as it is: it belongs to no run.
 #   - Once the pull request is marked ready, a workflow whose `types` name
 #     ready_for_review is judged by a run created from that moment on. A run
@@ -55,7 +73,8 @@
 #     seconds have passed since the head's first run. A workflow isn't waited
 #     for either when GitHub's list of workflows gives it a state that starts
 #     `disabled_`; one that list doesn't name is waited for, and a list that
-#     can't be read fails the read.
+#     can't be read fails the read. A disabled workflow that has a run at the
+#     head is judged by it like any other.
 #   - The wait for something that isn't listed ends after
 #     SHIRABE_CHECKS_WAIT_LIMIT seconds (7200), counted from the later of the
 #     ready event and the newest run's start. A job listed as queued or running

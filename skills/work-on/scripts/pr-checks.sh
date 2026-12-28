@@ -130,17 +130,18 @@
 # the change edits): any check whose workflow is that line's display name.
 # Under --relevant, a check of the file that is not reported at all is listed
 # as pending (state EXPECTED, workflow its first display name), so a check
-# that hasn't started yet never reads as absent. When its workflow's newest run
-# says more (it never came, it can't be told whether it will, or it ended
-# without the check), the entry says so, and so does a line on stderr. For a
+# that hasn't started yet never reads as absent. That goes for each event: a
+# check a push's run lists is still pending for the pull request's own. When its
+# workflow's newest run says more (it never came, it can't be told whether it
+# will, or it ended without the check), or the wait for a run of it is over, the
+# entry says so, and so does a line on stderr. For a
 # `*` line with no check of its workflow reported, that entry is named `*`. An
 # empty file keeps nothing, which no gate reads as green. Blank lines are
 # ignored; a line without three non-empty tab-separated fields is a usage error.
 #
 # With either flag the list is read in full before it is filtered: gh pr
-# checks is run with the selector, --repo, and --json carrying name and
-# workflow besides the fields asked for (name,bucket,workflow,link without
-# --json), never with --jq or any other flag, and its pending exit (8) with
+# checks is run with the selector, --repo, and --json carrying every field this
+# script knows, never with --jq or any other flag, and its pending exit (8) with
 # a JSON list on stdout is a list like any other. Then the filter, the
 # fields asked for and --jq are applied here; without --json the lines are
 # the fallback's tab-separated ones. A refused read takes the fallback, whose
@@ -531,24 +532,28 @@ if [ -n "$REL_MODE" ] || [ "$HAVE_JSON" = 1 ]; then judge "$TMP/list.json"; fi
 if [ -n "$REL_MODE" ]; then
     jq -c --arg mode "$REL_MODE" --slurpfile rel "$TMP/rel.json" --slurpfile wf "$TMP/workflows.json" '
         $rel[0] as $R
-        # What the newest run of its workflow says of a check nothing lists. An
-        # edited workflow (`*`) needs it only where no run is there to read, and
-        # is then named by its display name, so no reader takes it for a
-        # workflow that does not run here.
-        | def said($g): [ $wf[0][] | select((.path == $g.workflow or .path == "*") and ($g.job != "*" or .listed == false)) ]
-              | sort_by(.bucket != "pending")[0] // null;
+        # What the newest run of its workflow says of a check nothing lists, or
+        # that only runs of other events list ($have). An edited workflow (`*`)
+        # needs it only where no run is there to read, and is then named by its
+        # display name, so no reader takes it for a workflow that does not run
+        # here. The row without a path is for a workflow with no row of its own.
+        | def said($g; $have): ([ $wf[0][] | select((.path == $g.workflow or .path == "*") and ($g.job != "*" or .listed == false))
+                  | select(($have | length) == 0 or (.event != null and (.event as $e | $have | index([$e]) == null and index([""]) == null))) ]
+              | sort_by(.bucket != "pending")[0])
+              // first($wf[0][] | select(.path == null and $g.job != "*" and ($have | length) == 0)) // null;
           def hit($c): any($R[]; (.job == "*" or .job == $c.name) and .display == ($c.workflow // ""));
           ([ .[] | select(hit(.)) ]) as $kept
         | if $mode == "outside" then [ .[] | select(hit(.) | not) ]
           else $kept
             + [ $R | map({workflow, job}) | unique | .[] | . as $g
                 | [ $R[] | select(.workflow == $g.workflow and .job == $g.job) | .display ] as $names
-                | select(any($kept[]; ($g.job == "*" or .name == $g.job) and ((.workflow // "") as $w | $names | index([$w]) != null)) | not)
+                | [ $kept[] | select(($g.job == "*" or .name == $g.job) and ((.workflow // "") as $w | $names | index([$w]) != null)) | .event // "" ] as $have
+                | said($g; $have) as $s
+                | select(($have | length) == 0 or $s != null)
                 | {name: $g.job, workflow: $names[0], link: "", state: "EXPECTED", bucket: "pending",
                    description: (if $g.job == "*" then "every check of \($g.workflow), which this change edits, and none reported yet"
                                  else "relevant to this change (\($g.workflow)), and not reported yet" end),
-                   event: "", startedAt: "", completedAt: ""}
-                | said($g) as $s
+                   event: ($s.event // ""), startedAt: "", completedAt: ""}
                 | if $s == null then . else . + {state: $s.state, bucket: $s.bucket, startedAt: $s.startedAt, note: $s.note}
                     | if .name == "*" then .name = $names[0] else . end end ]
           end' "$TMP/list.json" >"$TMP/filtered.json" \
