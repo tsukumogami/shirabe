@@ -387,9 +387,10 @@
 #       It sets a TERM trap and toggles `set -m` in the shell that runs it,
 #       so it runs in a subshell of its own, as dc_with_deadline's command
 #       does, never in a caller's shell.
-#       What bash prints itself while it starts the command, such as a line
-#       about its job control, goes nowhere. What the command prints arrives
-#       whole.
+#       What bash prints itself before the command has its own stderr, such as
+#       a line about its job control or a failed fork, goes nowhere. What the
+#       command prints arrives whole, and so do bash's "command not found" and
+#       its notice that a signal killed the command.
 #
 #   dc_job_finished <claude-home> <job-id> <listing-row-json>
 #       0 when the Claude Code background job is finished, by evidence that
