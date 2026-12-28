@@ -309,6 +309,8 @@ fn each_result(path: &std::path::Path, call: &str, mut f: impl FnMut(&Value)) ->
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
 
     fn scratch(rows: &[&str]) -> PathBuf {
