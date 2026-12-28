@@ -13,17 +13,18 @@ decision: |
   that pass, looks for what is now missing and holds it against the acceptance
   criteria. That holds up to 200 changed lines, at most 40 of them in
   sensitive files; above that, the full group reads. Two heads record what
-  was read, and the land step counts for itself from GitHub. One pull request
-  in ten also gets the full group, and misses recorded in the repository turn
-  the single reader off.
+  was read, and the land step counts for itself from GitHub. At first, one
+  pull request in ten also gets the full group, and misses with a total weight
+  of two turn the single reader off.
 rationale: |
   Starting every read at the full pass needs no chain of reads and no check
   for gaps, and small fixes can't add up unseen. The land step never relies on
   the worker's figures, and the draw and the misses rest on facts both sides
   can see. Where a comparison can't tell, the full group reads. A read by
-  nobody below some size, a second counting rule at land and a person deciding
-  from a report were rejected, because each leaves something unread or depends
-  on somebody's memory.
+  nobody below some size was rejected because a small change can matter more
+  than a large one, a person deciding from a report because it depends on
+  somebody remembering, and GitHub's comparison API because it shortens large
+  differences and would need a second counting rule at land.
 ---
 
 # DESIGN: One reader after a full pass
