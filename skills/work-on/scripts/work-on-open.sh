@@ -594,6 +594,8 @@ for v in ${VARS[@]+"${VARS[@]}"}; do
         ISSUE_REPO=*) CLAIM_REPO=${v#ISSUE_REPO=} ;;
     esac
 done
+# gh reads 007 as 7, so it is asked about as 7 too.
+while [ "${CLAIM_NUM#0}" != "$CLAIM_NUM" ]; do CLAIM_NUM=${CLAIM_NUM#0}; done
 # refuse_unaccepted <issue>: status 1, with the refusal printed, when the issue
 # is a fault report nobody accepted. The caller cleans up and stops.
 refuse_unaccepted() {

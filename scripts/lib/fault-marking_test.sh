@@ -295,6 +295,8 @@ for other in "Fault report accepted: issue 8, SHA-256 $sum" "Fault report accept
     may 0 "no verdict on it, handed on: $other" fault_for_work "$T/plain" 7 "$T/comments"
     check "the program isn't asked for it" "$(cat "$T/asked")" [ ! -s "$T/asked" ]
 done
+holds 'A title' "$T/bare" "Fault report accepted: issue 7, SHA-256 $sum"
+VERDICT=1 may 1 "a number with a zero in front names the same issue" fault_for_work "$T/bare" acme/widgets#007 "$T/comments"
 VERDICT=0
 holds 'A title' "$T/bad"
 

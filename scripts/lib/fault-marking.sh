@@ -157,6 +157,8 @@ fault_mark_text() {
 fault_has_verdict() {
     local id=${1##*[!0-9]} what=issue
     case "$1" in *'#issuecomment-'*) what=comment ;; esac
+    # gh reads 007 as 7, and a verdict names 7.
+    while [ "${id#0}" != "$id" ]; do id=${id#0}; done
     [ -n "$id" ] || return 2
     case "$(jq --arg what "$what $id" 'if (.comments | type) != "array" then error else
         any(.comments[]; .body | tostring | test("\\AFault report (accepted|turned down): " + $what

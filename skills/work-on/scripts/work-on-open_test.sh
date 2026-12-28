@@ -977,6 +977,9 @@ claim_open
 eq "a judged fault report without its opening line starts no work" "2|refused=not-accepted|" "$RC|$(sed -n 1p <<<"$OUT")|$KOTO_CALLS"
 case "$(cat "$WORK/stderr")$OUT" in *REPORT-T*) fail "the refusal prints the report" ;;
     *) pass "the refusal prints nothing of the report" ;; esac
+gh_issue_report "$CLAIM_GH" 7 1
+claim_open --var ISSUE_NUMBER=007 --var ARTIFACT_PREFIX=issue_7
+eq "a zero in front of the number doesn't pass the check by" "2|refused=not-accepted|" "$RC|$(sed -n 1p <<<"$OUT")|$KOTO_CALLS"
 gh_issue_text_fail "$CLAIM_GH" 7
 claim_open
 eq "an issue that can't be read starts no work" "2|refused=not-accepted|" "$RC|$(sed -n 1p <<<"$OUT")|$KOTO_CALLS"
