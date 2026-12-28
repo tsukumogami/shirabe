@@ -1158,7 +1158,7 @@ are done (so always on a later turn than the cut, since the reader can return
 the pre-cut figure on the first turn after one), and before each report up.
 The report carries the reader's lines and the check's status lines. An
 `advice:` line under `status: continue` isn't a stop: compactions come fast,
-but they aren't all known to leave the session above that limit, so a
+but they aren't all known to leave the session above half its window, so a
 replacement might not gain enough room to be worth the handover. Do large
 reads through local agents that return short answers, and go on; the line
 goes away once the stretch is over. Exit 2 with no status isn't a stop
