@@ -12,7 +12,8 @@
 #   - the coordination declaration, the quoted block that opens
 #     `> This is a **coordination PR**`, up to the end of that quote;
 #   - the `## PR Index` and `## Merge Order` sections, from the heading to the
-#     next `## ` heading or the end of the body.
+#     next `## ` heading or the end of the body. A heading inside a ``` fence is
+#     text like any other: it neither starts nor ends a section.
 #
 # Trailing blank lines are dropped, and a run of blank lines the removal left
 # is closed up to one. Nothing else in the body changes: a line keeps its
@@ -42,7 +43,8 @@ function tool_line(l) {
         inquote = 0
     }
     if (l ~ /^> This is a \*\*coordination PR\*\*/) { inquote = 1; dropped = 1; next }
-    if (l ~ /^## /) {
+    if (l ~ /^[ \t]*```/) fence = !fence
+    if (!fence && l ~ /^## /) {
         insection = (l ~ /^## (PR Index|Merge Order)[ \t]*$/)
         if (insection) { dropped = 1; next }
     }
