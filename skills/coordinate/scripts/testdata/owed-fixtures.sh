@@ -9,7 +9,9 @@
 # closable, 720 skipped as edited, 721 another opener's), then re-keys every
 # one but 721 so the coordinator session OF_SESSION opened it: the record's
 # opener becomes the first 16 hex of the sha256 of OF_SESSION, each audit
-# comment's body digest is recomputed, and an edited issue stays edited.
+# comment's body digest is recomputed, and an edited issue stays edited. Read
+# by OF_SESSION, 710 and 711 are then judge-owed: the run recorded them, so its
+# own judgment comes before a person's.
 #
 # It puts a gh, a koto and an `owed` first on PATH:
 #   gh    `gh api <path>` and `gh api graphql` (misbehavior.sh's reads) from the
@@ -21,7 +23,8 @@
 # OF_SESSION is a found roadmap run on acme/owed (docs/roadmaps/ROADMAP-owed.md,
 # every milestone Done on the default branch) whose record holds the Run rows
 # the handover gate asks for and one Standing rule row, s1, the rule 702's
-# and 703's stopgaps name. The clock is MISBEHAVIOR_NOW=2026-12-10T12:00Z.
+# and 703's stopgaps name. Its koto id is its own name. The clock is
+# MISBEHAVIOR_NOW=2026-12-10T12:00Z.
 #
 # of_only <numbers...>: both searches find only those issues, so a test reads
 # a chosen set; of_only with no number lists them all again.
@@ -109,6 +112,7 @@ EOF
     of_db
     found_session "$OF_SESSION" "$(jq -nc --arg p "$PLUGIN_ROOT_REAL" --arg r "$OF_ROADMAP" \
         '{SCOPE: "roadmap", ROADMAP: $r, DISCIPLINE: "", HOST_REPO: "acme/owed", PLUGIN_ROOT: $p}')"
+    printf '%s' "$OF_SESSION" > "$KOTO_STORE/sessions/$OF_SESSION/.session_id"
     seed_session "$OF_SESSION" "$(record_json roadmap owed | jq -c --arg w "$OF_RULE" \
         '.run = ([{key: "arguments", value: "--roadmap docs/roadmaps/ROADMAP-owed.md"}, {key: "cap", value: "2"},
                  {key: "reports-to", value: "the human"}, {key: "coordinator", value: "coord-owed"},

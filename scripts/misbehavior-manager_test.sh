@@ -243,7 +243,7 @@ touch "$KFX/unreadable.$NEXT"
 is "a failed read of what a run continues ends the read" "exit 2" "$(owed "$N" "$NEXT")"
 exits "a failed read of what a run continues ends the judgment" 2 judge "$N" none "$NEXT"
 rm "$KFX/unreadable.$NEXT"
-for list in lineage.tmp queue.txt more.txt lineage.tsv pask.json; do
+for list in lineage.tmp queue.txt more.txt lineage.tsv pask.json questions.json; do
     is "a list that can't be written counts as a failed read: $list" "exit 2" "$(IN_THE_WAY=$list owed "$N" "$NEXT")"
 done
 
@@ -377,7 +377,7 @@ kept_open "a history with a part koto couldn't read" 2 "$N"
 question 000000000004 open 'del(.open)'
 kept_open "a history that doesn't say whether the question is open" 2 "$N"
 question 000000000004 open
-for list in questions.json runs.txt unlisted.txt deny.txt; do
+for list in runs.txt unlisted.txt deny.txt; do
     IN_THE_WAY=$list kept_open "a list that can't be written counts as a failed read: $list" 2 "$N"
 done
 
