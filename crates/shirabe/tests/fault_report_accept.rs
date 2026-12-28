@@ -37,6 +37,7 @@ if [ "$method" = POST ]; then
 fi
 path=${path%%\?*}
 case "$q" in *is:issue*) path=$path-issue ;; *is:pr*) path=$path-pr ;; esac
+case "$q" in *SHA-256*) path=$path-verdicts ;; esac
 f=$GH_ANSWERS/$(printf %s "$path" | tr '/{}' '___')
 if [ -f "$f.status" ]; then
     echo "gh: failed (HTTP $(cat "$f.status"))" >&2
@@ -252,6 +253,125 @@ fn what_is_no_report_needs_no_verdict() {
     assert_eq!(t.is_accepted(ISSUE), 0);
 }
 
+/// What an edit makes of the text of a report: without the opening line, or
+/// with that line altered.
+const EDITED: [&str; 4] = ["The gate stops.", "", " {}", "x{}"];
+
+fn edited(form: &str) -> String {
+    form.replace("{}", &report("The gate stops."))
+}
+
+#[test]
+fn a_judged_text_stays_a_report_without_the_opening_line() {
+    for verb in ["accept", "turn-down"] {
+        for form in EDITED {
+            let mut t = Tracker::new();
+            let said = t.verdict(verb, ISSUE);
+            t.comment(80, "maya", "MEMBER", &said);
+            t.issue(&edited(form));
+            assert_eq!(t.is_accepted(ISSUE), 1, "{verb} {form:?}");
+            // Judged again as it reads now.
+            let shown = t.run(&["accept", ISSUE]);
+            assert_eq!(shown.code, 0, "{}", shown.all());
+            assert!(shown.out.contains("nobody has read this text yet"));
+            let yes = t.verdict("accept", ISSUE);
+            t.comment(81, "maya", "MEMBER", &yes);
+            let said = t.run(&["is-accepted", ISSUE]);
+            assert_eq!(
+                (said.code, &*said.out),
+                (0, "accepted\n"),
+                "{verb} {form:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_judged_comment_stays_a_report_without_the_opening_line() {
+    for verb in ["accept", "turn-down"] {
+        for form in EDITED {
+            let mut t = Tracker::new();
+            t.comment(70, "stranger", "NONE", &report("The gate stops."));
+            let said = t.verdict(verb, COMMENT);
+            t.comment(80, "maya", "MEMBER", &said);
+            t.comments[0]["body"] = json!(edited(form));
+            t.say_all();
+            assert_eq!(t.is_accepted(COMMENT), 1, "{verb} {form:?}");
+            // The issue, which nobody judged, is none of it.
+            t.issue("The gate stops.");
+            assert_eq!(t.is_accepted(ISSUE), 0, "{verb} {form:?}");
+            let yes = t.verdict("accept", COMMENT);
+            t.comment(81, "maya", "MEMBER", &yes);
+            assert_eq!(t.is_accepted(COMMENT), 0, "{verb} {form:?}");
+        }
+    }
+}
+
+#[test]
+fn only_a_verdict_that_counts_makes_an_ordinary_text_a_report() {
+    let form = Tracker::new().verdict("accept", ISSUE);
+    let other = form.replace("issue 7", "issue 8");
+    for (login, body) in [
+        ("stranger", form.clone()),
+        ("maya", other),
+        ("maya", form.replace("issue 7", "comment 7")),
+        ("maya", format!("{form}\n")),
+        ("maya", format!("> {form}")),
+        ("maya", form[..form.len() - 1].to_string()),
+        ("maya", form.replace("accepted", "Accepted")),
+    ] {
+        let mut t = Tracker::new();
+        t.issue("The gate stops.");
+        t.comment(80, login, "NONE", &body);
+        let said = t.run(&["is-accepted", ISSUE]);
+        assert_eq!(
+            (said.code, &*said.out),
+            (0, "no report\n"),
+            "{login} {body}"
+        );
+        assert_eq!(t.run(&["accept", ISSUE]).code, 1, "{login} {body}");
+    }
+    // Whether its author may write can't be told.
+    let mut t = Tracker::new();
+    t.issue("The gate stops.");
+    t.comment(80, "noor", "MEMBER", &form);
+    t.fails(&format!("repos/{REPO}/collaborators/noor/permission"), 502);
+    assert_eq!(t.is_accepted(ISSUE), 2);
+    assert_eq!(t.run(&["accept", ISSUE]).code, 4);
+    // A stranger's beside it changes nothing about one that counts.
+    t.comment(79, "maya", "MEMBER", &form);
+    assert_eq!(t.is_accepted(ISSUE), 1);
+}
+
+#[test]
+fn an_ordinary_issue_without_comments_costs_one_call() {
+    let t = Tracker::new();
+    let mut plain = issue(7, "A gate stops", "The gate stops.");
+    let calls = || {
+        fs::read_to_string(t.w.at("gh/calls"))
+            .unwrap()
+            .lines()
+            .count()
+    };
+    for (comments, more) in [(0, 1), (2, 2)] {
+        plain["comments"] = json!(comments);
+        t.answer(&format!("repos/{REPO}/issues/7"), plain.clone());
+        let before = calls();
+        assert_eq!(t.is_accepted(ISSUE), 0);
+        assert_eq!(calls() - before, more, "{comments} comments");
+    }
+}
+
+#[test]
+fn the_shown_text_says_how_many_lines_it_has() {
+    let t = Tracker::new();
+    let said = t.run(&["accept", ISSUE]);
+    let lines = said.out.lines().filter(|l| l.starts_with("| ")).count();
+    assert_eq!(lines, 5);
+    let count = "The raw text is the 5 lines below that start with \"| \"";
+    assert!(said.out.contains(count), "{}", said.out);
+}
+
 #[test]
 fn a_verdict_counts_for_the_very_text_it_names() {
     let mut t = Tracker::new();
@@ -383,7 +503,8 @@ fn a_text_handed_in_is_judged_as_it_is() {
     let code = |stdin: &str| t.run_with(&["is-accepted", ISSUE, "--text"], stdin).code;
     assert_eq!(code(&text(&report("The gate stops."))), 0);
     assert_eq!(code(&text(&report("The gate stops!"))), 1);
-    assert_eq!(code(&text("The gate stops!")), 0);
+    // Judged once, so it needs a verdict without the opening line too.
+    assert_eq!(code(&text("The gate stops!")), 1);
     assert_eq!(code("no json"), 2);
     assert_eq!(code(r#"{"title": "A gate stops"}"#), 2);
 }
@@ -430,6 +551,7 @@ fn unread_lists_links_of_all_that_nobody_has_read() {
     let accepted = form(&u, "accept", 3, &report("three"));
     let refused = form(&u, "turn-down", 4, &report("four"));
     let before = form(&u, "accept", 5, &report("five"));
+    let gone = form(&u, "accept", 9, &report("nine"));
     put(1, &report("one"), json!([]));
     put(
         2,
@@ -471,9 +593,35 @@ fn unread_lists_links_of_all_that_nobody_has_read() {
     );
     t.w.write("gh/search_issues-issue", &pages);
     t.answer("search/issues-pr", page(vec![]));
+    // Judged once and edited since: only the search for verdicts knows of
+    // number 9, and only the newest comments know of number 10.
+    put(
+        9,
+        "nine without its first line",
+        json!([comment(90, "maya", "MEMBER", &gone)]),
+    );
+    let mut late = comment(100, "maya", "MEMBER", &gone.replace("issue 9", "issue 10"));
+    late["issue_url"] = json!(format!("https://api.github.com/{issues}/10"));
+    put(10, "ten without its first line", json!([late.clone()]));
+    // A stranger's verdict makes no report of an ordinary issue.
+    put(
+        11,
+        "An ordinary issue.",
+        json!([comment(
+            110,
+            "stranger",
+            "NONE",
+            &gone.replace("issue 9", "issue 11")
+        )]),
+    );
+    t.answer(
+        "search/issues-issue-verdicts",
+        page(vec![item(3), item(9), item(11)]),
+    );
+    t.answer("search/issues-pr-verdicts", page(vec![]));
     // The search doesn't show number 6 yet, the newest issues do.
     t.answer(issues, json!([issue(6, "zebra title", &report("six"))]));
-    t.answer(&format!("{issues}/comments"), json!([]));
+    t.answer(&format!("{issues}/comments"), json!([late]));
 
     let said = t.run(&["unread"]);
     assert_eq!(said.code, 0, "{}", said.all());
@@ -483,7 +631,17 @@ fn unread_lists_links_of_all_that_nobody_has_read() {
         .filter(|w| w.starts_with("https://"))
         .collect();
     let at = |n: &str| format!("https://github.com/{REPO}/issues/{n}");
-    assert_eq!(links, [at("1"), at("7#issuecomment-20"), at("5"), at("6")]);
+    assert_eq!(
+        links,
+        [
+            at("1"),
+            at("7#issuecomment-20"),
+            at("5"),
+            at("6"),
+            at("9"),
+            at("10")
+        ]
+    );
     assert!(!said.all().contains("zebra") && !said.all().contains("five"));
 
     // Half a list says so.

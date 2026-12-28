@@ -6,6 +6,9 @@
 //! edit takes it back by itself. The words of a verdict inside any other text
 //! count for nothing, whoever wrote it.
 //!
+//! A text that has such a verdict stays a report when an edit takes the
+//! opening line away or alters it: see [`Tracker::is_report`].
+//!
 //! What can't be read is never taken for a yes: see [`State::CantTell`].
 
 use std::collections::HashMap;
@@ -110,6 +113,8 @@ fn repo_ok(s: &str) -> bool {
 pub struct Reading {
     pub title: Option<String>,
     pub body: String,
+    /// GitHub's count of an issue's comments, when it came with the text.
+    comments: Option<u64>,
 }
 
 impl Reading {
@@ -134,6 +139,7 @@ impl Reading {
         Ok(Reading {
             title,
             body: body.to_string(),
+            comments: v["comments"].as_u64(),
         })
     }
 
@@ -172,6 +178,20 @@ fn verdict(word: Word, what: &str, sum: &str) -> String {
         Word::TurnedDown => "turned down",
     };
     format!("Fault report {word}: {what}, SHA-256 {sum}")
+}
+
+/// Whether a comment is a verdict, on `what` or, without one, on anything.
+fn is_verdict(body: &str, what: Option<&str>) -> bool {
+    let Some((before, sum)) = body.split_once(", SHA-256 ") else {
+        return false;
+    };
+    let named = ["Fault report accepted: ", "Fault report turned down: "]
+        .iter()
+        .find_map(|start| before.strip_prefix(start));
+    let hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
+    sum.len() == 64
+        && sum.bytes().all(hex)
+        && named.is_some_and(|n| what.is_none_or(|what| n == what))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -315,6 +335,46 @@ impl Tracker {
         may
     }
 
+    /// Whether a text is a report: it starts with the opening line, or a
+    /// verdict in `comments`, those of its issue, names it, whatever its sum,
+    /// by an account that may write now. So an edit that takes the line away
+    /// doesn't turn a judged report into an ordinary text. `None` when GitHub
+    /// doesn't say who may write.
+    fn known(&mut self, comments: &[Value], what: &Reference, body: &str) -> Option<bool> {
+        if is_report(body) {
+            return Some(true);
+        }
+        let name = what.name();
+        let mut all_told = true;
+        for c in comments {
+            if !c["body"]
+                .as_str()
+                .is_some_and(|b| is_verdict(b, Some(&name)))
+            {
+                continue;
+            }
+            match self.may_write(c["user"]["login"].as_str().unwrap_or("")) {
+                Some(true) => return Some(true),
+                Some(false) => {}
+                None => all_told = false,
+            }
+        }
+        all_told.then_some(false)
+    }
+
+    /// The same, with the comments read only when they can matter.
+    pub fn is_report(&mut self, what: &Reference, reading: &Reading) -> Result<bool, Fault> {
+        if is_report(&reading.body) {
+            return Ok(true);
+        }
+        if reading.comments == Some(0) {
+            return Ok(false);
+        }
+        let comments = self.comments(what.issue)?;
+        self.known(&comments, what, &reading.body)
+            .ok_or_else(|| unread_from("the permission of a verdict's author"))
+    }
+
     /// What `comments`, those of its issue, say about a text.
     fn weigh(&mut self, comments: &[Value], what: &Reference, sum: &str) -> State {
         let accepted = verdict(Word::Accepted, &what.name(), sum);
@@ -388,9 +448,9 @@ pub struct Listed {
     pub whole: bool,
 }
 
-/// All issues and comments of shirabe's tracker that start with the opening
-/// line and that nobody accepted or turned down as they read now. `since` is
-/// the time from which the newest are read besides, as the search lags.
+/// All reports among the issues and comments of shirabe's tracker that nobody
+/// accepted or turned down as they read now. `since` is the time from which
+/// the newest are read besides, as the search lags.
 pub fn unread(since: &str) -> Result<Listed, Fault> {
     let mut tracker = Tracker {
         host: Some("github.com".into()),
@@ -399,11 +459,16 @@ pub fn unread(since: &str) -> Result<Listed, Fault> {
     };
     let mut whole = true;
     let mut issues = std::collections::BTreeSet::new();
-    for kind in ["is:issue", "is:pr"] {
-        let query = format!(
-            "q=repo:{TRACKER} {kind} in:body,comments \"{}\"",
-            OPENING.trim_end()
-        );
+    let opening = format!("in:body,comments \"{}\"", OPENING.trim_end());
+    // An edit may have taken the opening line away since a verdict.
+    let judged = "in:comments \"Fault report\" \"SHA-256\"".to_string();
+    for (kind, words) in [
+        ("is:issue", &opening),
+        ("is:pr", &opening),
+        ("is:issue", &judged),
+        ("is:pr", &judged),
+    ] {
+        let query = format!("q=repo:{TRACKER} {kind} {words}");
         let pages = tracker
             .call(
                 &[
@@ -435,7 +500,8 @@ pub fn unread(since: &str) -> Result<Listed, Fault> {
     }
     for c in tracker.list(&format!("{base}/issues/comments?{query}"))? {
         let at = c["issue_url"].as_str().and_then(|u| u.rsplit('/').next());
-        issues.extend(at.and_then(number).filter(|_| starts(&c)));
+        let judges = c["body"].as_str().is_some_and(|b| is_verdict(b, None));
+        issues.extend(at.and_then(number).filter(|_| judges || starts(&c)));
     }
 
     let mut links = Vec::new();
@@ -454,11 +520,13 @@ pub fn unread(since: &str) -> Result<Listed, Fault> {
             texts.push((c["id"].as_u64(), Reading::of(c, false)?, link));
         }
         for (comment, reading, link) in texts {
-            if !is_report(&reading.body) {
-                continue;
-            }
             what.comment = comment;
-            match tracker.weigh(&comments, &what, &reading.sum()) {
+            let state = match tracker.known(&comments, &what, &reading.body) {
+                Some(false) => continue,
+                Some(true) => tracker.weigh(&comments, &what, &reading.sum()),
+                None => State::CantTell,
+            };
+            match state {
                 State::Accepted | State::TurnedDown => {}
                 state => links.push((link, state)),
             }
