@@ -333,6 +333,7 @@ this clone's default branch is behind what was merged, or already has HEAD, it c
 answer for what came in, and `own_difference` is asked about each merged commit
 instead. A test only the merge changed is still due then, since nobody can tell whose
 lines those are. One reader settles it, from a packet that names the merged commit.
+After two merges that each changed the test, the panels do.
 With a default branch that is behind, `git fetch` and another look clear it as well.
 
 The opposite is no hold. When a merge leaves a judged test with no change of the

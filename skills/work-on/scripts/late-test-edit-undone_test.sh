@@ -201,6 +201,16 @@ fi
 gone "has_head_never_own: and nothing is named" ""
 main_at "$BASE"
 
+# own_difference doesn't say `same` for the older of two such merges.
+case_of behind_twice_never_own
+on_main "another wording" reword "$U"
+merged
+on_main "another line" comment "$U"
+merged
+main_at "$BASE"
+at_both sent_back "behind_twice_never_own: today two merges that each changed a test send it to the panels while this clone's main is behind" "it has the text the merge brought in, which no panel has judged"
+at_both sent_back "behind_twice_never_own: and the way out is named" "if this clone's default branch is behind what was merged, run git fetch, then this step again"
+
 # What the reader may settle there is only text that came in: not a dropped line of
 # main's, and not a change of the branch's own that the merge took out.
 case_of behind_strategy_ours
