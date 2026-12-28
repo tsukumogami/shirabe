@@ -384,9 +384,9 @@ wf_run() { # <id> <workflow id> <event> <status> <conclusion|null> <created> [st
 # checks, the runs GitHub lists at the head, and the job of run 72.
 matrix_case() {
     new_case "$1"; shift
-    fixture checks '[{"name":"build","workflow":"CI","bucket":"pass"},
-        {"name":"gate","workflow":"Gate","bucket":"cancel","startedAt":"2026-12-23T06:33:31Z","link":"https://github.com/o/r/actions/runs/71/job/710"},
-        {"name":"gate (ubuntu-latest)","workflow":"Gate","bucket":"pass","startedAt":"2026-12-23T06:33:20Z","link":"https://github.com/o/r/actions/runs/72/job/720"}]'
+    fixture checks '[{"name":"build","bucket":"pass"},
+        {"name":"gate","workflow":"Gate","state":"CANCELLED","bucket":"cancel","startedAt":"2026-12-23T06:33:31Z","link":"https://github.com/o/r/actions/runs/71/job/710"},
+        {"name":"gate (ubuntu-latest)","workflow":"Gate","state":"SUCCESS","bucket":"pass","startedAt":"2026-12-23T06:33:20Z","link":"https://github.com/o/r/actions/runs/72/job/720"}]'
     fixture runs "$(printf '%s\n' "$@" | jq -sc '{total_count: length, workflow_runs: .}')"
     fixture jobs '{"total_count":1,"jobs":[{"id":720,"name":"gate (ubuntu-latest)","status":"completed","conclusion":"success","run_attempt":1}]}'
     # Run 73, where a case has it, failed before it listed a job.
@@ -439,7 +439,7 @@ job_case() {
         | {id: (720 + $i), name: .[$i], status: "completed", conclusion: .[$i + 1], run_attempt: 1} ]
         | {total_count: length, jobs: .}' --args "${@:3}")"
     fixture checks "$(jq -c --arg c "$2" '
-        [ {name: "build", workflow: "CI", bucket: "pass"},
+        [ {name: "build", bucket: "pass"},
           {name: $c, workflow: "Gate", bucket: "cancel", startedAt: "2026-12-23T06:33:31Z", link: "https://github.com/o/r/actions/runs/71/job/710"},
           (.jobs[] | select(.name != $c)
            | {name, workflow: "Gate", startedAt: "2026-12-23T06:33:20Z", link: "https://github.com/o/r/actions/runs/72/job/\(.id)",
@@ -569,7 +569,7 @@ refused_case() { # <name> <attempt 1's conclusion> <its steps>
     new_case "$1"; failing checks 'GraphQL: Resource not accessible by personal access token (repository.pullRequest)'
     view '.url = "https://github.com/o/r/pull/7" | .headRefName = "fix/x"'
     fixture commit '{"total_count":0,"state":"pending","statuses":[]}'
-    fixture runs "$(wf_run 72 9 pull_request completed success 2026-12-23T06:33:13Z | jq -c '.run_attempt = 3 | .name = "CI" | {total_count: 1, workflow_runs: [.]}')"
+    fixture runs "$(wf_run 72 9 pull_request completed success 2026-12-23T06:33:13Z | jq -c '.run_attempt = 3 | .name = "CI" | .html_url = "https://github.com/o/r/actions/runs/72" | {total_count: 1, workflow_runs: [.]}')"
     fixture jobs "$(jq -nc --arg c "$2" --argjson s "$3" '
         def job($id; $n; $a; $c; $s): {id: $id, name: $n, status: "completed", conclusion: $c, run_attempt: $a, steps: $s,
             started_at: "2026-12-23T06:33:20Z", html_url: "https://github.com/o/r/actions/runs/72/job/\($id)"};

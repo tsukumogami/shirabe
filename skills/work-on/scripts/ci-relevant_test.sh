@@ -436,16 +436,20 @@ checks() { jq -sc '.' <<<"$*" > "$FIX/checks.json"; : > "$FIX/gh.log"; }
 ck() { jq -nc --arg n "$1" --arg w "$2" --arg b "$3" --arg l "${4:-https://ci.example.com/job/$RANDOM}" \
     '{name: $n, workflow: $w, bucket: $b, link: $l}'; }
 comments() { [ -f "$FIX/comments" ] || { echo 0; return; }; grep -c '^----$' "$FIX/comments"; }
-# newest_run <id> <workflow id> <file> <seconds ago> <conclusion>: one ended
-# run at the head. newest_runs: the rows on stdin become the runs GitHub lists.
+# newest_run <id> <workflow id> <file> <seconds ago> <conclusion> [name]: one
+# ended run at the head. newest_runs: the rows on stdin become the runs GitHub
+# lists, with one run for each workflow whose checks below carry no run link.
 newest_run() {
-    jq -n --argjson id "$1" --argjson w "$2" --arg p ".github/workflows/$3" --argjson ago "$4" --arg c "$5" '
+    jq -n --argjson id "$1" --argjson w "$2" --arg p ".github/workflows/$3" --argjson ago "$4" --arg c "$5" --arg n "${6:-.github/workflows/$3}" '
         (now - $ago | floor | todateiso8601) as $at
-        | {id: $id, name: $p, workflow_id: $w, event: "pull_request", status: "completed", conclusion: $c, run_attempt: 1,
+        | {id: $id, name: $n, workflow_id: $w, event: "pull_request", status: "completed", conclusion: $c, run_attempt: 1,
            created_at: $at, run_started_at: $at, updated_at: $at, path: $p, pull_requests: [],
            html_url: "https://github.com/acme/widgets/actions/runs/\($id)"}'
 }
-newest_runs() { jq -s . > "$FIX/newest-runs.json"; }
+newest_runs() {
+    { newest_run 21 130 lint.yml 600 success Lint; newest_run 22 122 gate.yml 600 success "Check skill gate"; newest_run 23 123 scan.yml 600 success; } > "$FIX/own-runs"
+    jq -s --slurpfile own "$FIX/own-runs" '. as $r | . + [$own[] | select(.workflow_id as $w | all($r[]; .workflow_id != $w))]' > "$FIX/newest-runs.json"
+}
 # The two runs the cases below link checks to, each its workflow's only one.
 linked_runs() { { newest_run 9 109 evil.yml 600 failure; newest_run 20 120 slow.yml 600 cancelled; } | newest_runs; }
 linked_runs
@@ -713,7 +717,8 @@ both 1 "a relevant check the newest run failed without is exit 1"
 job lint > "$FIX/newest-jobs-31.json"
 both 0 "the newest run's own pass of the check is green"
 rerun success
-checks "$C_LINT_PASS" "$C_SCAN_PASS" "$C_GATE_PASS" "$(ck other-check "Other" pass "$RUNS_URL/30/job/301")"
+job lint > "$FIX/newest-jobs-31.json"
+checks "$(ck lint Lint pass "$RUNS_URL/31/job/310")" "$C_SCAN_PASS" "$C_GATE_PASS" "$(ck other-check "Other" pass "$RUNS_URL/30/job/301")"
 both 0 "a check outside the set that waiting can't settle doesn't hold"
 rm -f "$FIX/newest-jobs-31.json"
 linked_runs
