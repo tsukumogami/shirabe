@@ -426,7 +426,7 @@ mkfifo "$WORKDIR/silent" || exit 2
 # when that sleep was cut short too. A clock that can't be read would leave a
 # hang without a limit, so a sleep that succeeded then counts as slept. After one
 # that failed, the timer waits a second on a pipe nobody writes to, so that it
-# doesn't run without a pause.
+# doesn't run without a pause, and without a clock that second counts too.
 stop_after() {
     set -m
     (
@@ -440,6 +440,7 @@ stop_after() {
                 slept=$step
             else
                 read -r -t 1 _ <>"$WORKDIR/silent"
+                slept=1000
             fi
             now=$(now_ms)
             [ -n "$now" ] || now=$((last + slept))
@@ -2674,14 +2675,15 @@ esac
 settle s-earlysleep
 # timer_case <label> <ms> [<limit ms> [unreadable]]: a process that would run for
 # 20 seconds is stopped by a timer with that limit, 2000 if none is given, and
-# not in its first two seconds, on a clock that moves by <ms> once the timer runs.
-# With `unreadable`, the timer's clock prints nothing.
+# not in its first two seconds, on a clock that moves by <ms> once the timer runs:
+# the timer is given a start that lies <ms> further back. With `unreadable`, the
+# timer's clock prints nothing.
 NOW_MS=$(declare -f now_ms)
 timer_case() {
     local t0 ms rc limit=${3:-2000}
     rm -f "$WORKDIR/hung"
     set -m
-    (exec sleep 20) &
+    (exec sleep 20) & # exec, for the real sleep under early_sleep too
     START_PID=$!
     set +m
     t0=$(now_ms)
@@ -2708,6 +2710,7 @@ N=$(grep -c '' "$WORKDIR/sleeps")
     || fail "a sleep that ends early: the timer slept $N times in two seconds"
 # The hour counts as one sleep of five seconds, and the sixth is still waited for.
 timer_case "a clock set forward an hour, and a sleep that ends early" 3600000 6000
+timer_case "a clock that can't be read, and a sleep that ends early" 0 2000 unreadable
 unset -f sleep
 timer_case "a clock set back an hour" -3600000
 timer_case "a clock that can't be read" 0 2000 unreadable
