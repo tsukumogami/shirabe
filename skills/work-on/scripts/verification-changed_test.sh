@@ -58,7 +58,9 @@ case "$1 ${2-}" in
         mkdir -p "$KOTO_STUB_STORE/$3"
         if [ "${5-}" = --from-file ]; then cp "$6" "$KOTO_STUB_STORE/$3/$4"; else cat > "$KOTO_STUB_STORE/$3/$4"; fi ;;
     "context exists") [ -f "$KOTO_STUB_STORE/$3/$4" ] ;;
-    "context get") [ -f "$KOTO_STUB_STORE/$3/$4" ] || exit 1; cat "$KOTO_STUB_STORE/$3/$4" ;;
+    "context get")
+        [ -f "$KOTO_STUB_STORE/$3/$4" ] && [ "$4" != "${UNREADABLE_KEY:-}" ] || exit 1
+        cat "$KOTO_STUB_STORE/$3/$4" ;;
     "context remove") rm -f "$KOTO_STUB_STORE/$3/$4" ;;
     "session list") echo '[]' ;;
     *) exit 9 ;;
@@ -403,10 +405,11 @@ changed_env() {
     is "$1: the runner reported alpha changed at the first head" '$r.alpha.outcome == "definition-changed"'
 }
 
-# follow <session> <session it follows>: make <session> a fix round at HEAD.
+# follow <session> <original run> [<jq object merged in>]: make <session> a fix
+# round at HEAD, the first unless the object says otherwise.
 follow() {
     mkdir -p "$KOTO_STUB_STORE/$1"
-    jq -cn --arg from "$2" --arg base "$(git rev-parse HEAD)" '{from: $from, round: 1, base: $base}' \
+    jq -cn --arg from "$2" --arg base "$(git rev-parse HEAD)" "{from: \$from, round: 1, base: \$base} + ${3:-null}" \
         > "$KOTO_STUB_STORE/$1/fix_round.json"
 }
 
@@ -435,6 +438,57 @@ is "a fix round: the unit doesn't end as an ordinary pass" \
     '$r.alpha.outcome == "definition-changed" and $r.alpha.local_ci.record == null'
 is "a fix round: the other units pass in the working tree as before" '$r.beta.outcome == "passed" and $r.gamma.outcome == "passed"'
 rc_is "a fix round" 1
+
+echo "--- a fix round that carries nothing, by SHIRABE_VERIFY_FULL=1 or fresh: true"
+changed_env full
+follow s-full-fix-1 s-full
+commit
+no_answer
+export SHIRABE_VERIFY_FULL=1
+verify s-full-fix-1
+is "SHIRABE_VERIFY_FULL=1: the unit doesn't end as an ordinary pass" '$r.alpha.outcome == "definition-changed"'
+is "SHIRABE_VERIFY_FULL=1: the other units pass in the working tree as before" '$r.beta.outcome == "passed" and $r.gamma.outcome == "passed"'
+commit
+export UNREADABLE_KEY=fix_round.json
+verify s-full-fix-1
+is "SHIRABE_VERIFY_FULL=1, and the round can't be read: every unit runs, and none ends as an ordinary pass" \
+    'all($r[]; .outcome == "definition-changed" and .local_ci.fallback != null)'
+unset SHIRABE_VERIFY_FULL
+commit
+if SHIRABE_LOCAL_CI_RUNNER="$WORKDIR/bin/runner" "$START" --start --session s-full-fix-1 > "$WORKDIR/start.out" 2>&1; then
+    fail "the round can't be read, without SHIRABE_VERIFY_FULL: the start went on"
+else pass "the round can't be read, without SHIRABE_VERIFY_FULL: the start stops, as before"; fi
+unset UNREADABLE_KEY
+changed_env fresh
+follow s-fresh-fix-1 s-fresh '{fresh: true}'
+commit
+no_answer
+verify s-fresh-fix-1
+is "fresh: true: the unit doesn't end as an ordinary pass" '$r.alpha.outcome == "definition-changed"'
+
+echo "--- a second fix round: the original recorded the unit changed, and the first round left nothing"
+changed_env second
+follow s-second-fix-1 s-second
+commit
+follow s-second-fix-2 s-second '{round: 2}'
+printf '%s\n' '{"round": 1, "session": "s-second-fix-1"}' '{"round": 2, "session": "s-second-fix-2"}' \
+    > "$KOTO_STUB_STORE/s-second/fix_rounds.jsonl"
+commit
+no_answer
+verify s-second-fix-2
+is "a second fix round: the unit doesn't end as an ordinary pass" '$r.alpha.outcome == "definition-changed"'
+is "a second fix round: the other units pass in the working tree as before" '$r.beta.outcome == "passed" and $r.gamma.outcome == "passed"'
+
+echo "--- the result that recorded the unit changed was moved aside: the attempt's note still says it"
+changed_env aside
+mv "$RESULT" "$WORKDIR/aside.json"
+no_answer
+verify s-aside
+is "the result moved aside: the unit doesn't end as an ordinary pass" '$r.alpha.outcome == "definition-changed"'
+rc_is "the result moved aside" 1
+if grep -qF 'alpha ran and passed here, but the local runner gave no answer' "$WORKDIR/verdict.err"; then
+    pass "the result moved aside: the verdict names the way out"
+else fail "the result moved aside: the verdict says [$(cat "$WORKDIR/verdict.err")]"; fi
 
 echo "--- a fix round takes the change back: the runner's answer is the way out"
 changed_env back

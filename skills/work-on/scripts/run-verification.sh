@@ -534,8 +534,11 @@
 # when the base or no parent result at or before it can be read; each but
 # the first says so on stderr. koto runs this launcher in a cleared
 # environment, so SHIRABE_VERIFY_FULL=1 takes effect on a --start run by
-# hand. A koto failure reading the keys is exit 2, as in step 0. None of this
-# runs a result already at this head again: move it aside for that.
+# hand. A koto failure reading the keys is exit 2, as in step 0. With `fresh`
+# or SHIRABE_VERIFY_FULL=1 a key that exists and can't be read doesn't stop the
+# start: every check runs, and changed_before treats every unit as one an
+# earlier attempt found changed. None of this runs a result already at this
+# head again: move it aside for that.
 #
 # When a result is reused, and when a run goes on with no hosted checks. Where
 # the answer isn't clear, the checks run here.
@@ -688,12 +691,13 @@
 #     (changed_before): the runner had found a change, in the unit's `env` say,
 #     that the entry's command doesn't show, and the run here has the
 #     merge-base's definition. The attempt may be one at this head, at another
-#     head of this session, or of the run a fix round follows. Its record is
-#     definition-changed too, with exit_status null and `local_ci` {fallback,
-#     outcome, reason, record: null}. So is that of a unit whose newest record
-#     can't be read. A failure or a timed-out run is recorded as for any other
-#     command. The runner's own pass ends it, also when a later commit took the
-#     change back: nothing here can tell that it did.
+#     head of this session, or, in a fix round, of the original run or an
+#     earlier round. The unit's record is definition-changed too, with
+#     exit_status null and `local_ci` {fallback, outcome, reason, record:
+#     null}. So is that of a unit whose newest record can't be read. A failure
+#     or a timed-out run is recorded as for any other command. The runner's own pass ends it, also when a later commit took the
+#     change back, since a run here can't show that it did. So does another
+#     merge-base. A unit the runner reports not run here gets no pass from it.
 # A unit that runs here after falling back has no GitHub sign-in, as it would
 # have none under the runner, so a test that reaches the real gh doesn't spend
 # the account's hourly quota. The variables gh takes a token from are unset, and
@@ -2372,10 +2376,13 @@ note() {
 # pass the local runner gave says it isn't, and one that can't be read says it is
 # for every unit. A run in the working tree, a carry and a failure say nothing.
 # The files are the results and notes of every head this session has a folder
-# for, and of the run a fix round follows (CARRY_FROM).
+# for, and in a fix round of the runs before it (EARLIER_RUNS). When those
+# couldn't be read (EARLIER_UNREAD), every unit counts as changed.
 changed_before() {
     local s h f rows="" row files=()
-    for s in "$SESSION_DIR" ${CARRY_FROM:+"${SESSION_DIR%/*}/$CARRY_FROM"}; do
+    [ -z "$EARLIER_UNREAD" ] || { printf '%s\n' "$1"; return 0; }
+    while IFS= read -r s; do
+        s="${SESSION_DIR%/*}/$s"
         for h in "$s"/*; do
             case "${h##*/}" in ''|*[!0-9a-f]*) continue ;; esac
             for f in "$h"/result.json "$h"/attempts/*/result.json "$h"/attempts/*/units.json; do
@@ -2383,7 +2390,8 @@ changed_before() {
                 files+=("$f")
             done
         done
-    done
+    done <<<"${SESSION_DIR##*/}${EARLIER_RUNS:+
+$EARLIER_RUNS}"
     [ "${#files[@]}" -gt 0 ] || { echo '[]'; return 0; }
     # ls -t sorts by modification time, newest first.
     while IFS= read -r f; do
@@ -2468,6 +2476,16 @@ carry_history() {
     done <<<"$why"
 }
 
+# carry_unread <why>: a key of the round can't be read. The start stops, unless
+# nothing would be carried anyway ($off, carry's reason): then every check runs.
+carry_unread() {
+    [ -n "$off" ] || die "$1"
+    EARLIER_UNREAD=1
+    note "$1. $off, and a unit that passes only in the working tree counts as definition-changed"
+}
+
+# carry: set what a fix round carries in INVOCATIONS, and the runs before it in
+# EARLIER_RUNS, one a line: the original and the rounds since.
 carry() {
     local rc fr from round fresh base prev rounds sdir cbase d h parent_result round_changed round_sel round_checks shared out off=""
     if ! command -v koto >/dev/null 2>&1; then
@@ -2481,7 +2499,9 @@ carry() {
         1) return 0 ;;
         *) die "koto context exists $SESSION fix_round.json exited $rc" ;;
     esac
-    fr=$(koto context get "$SESSION" fix_round.json) || die "could not read the fix_round.json key of $SESSION"
+    [ "${SHIRABE_VERIFY_FULL:-}" != 1 ] || off="SHIRABE_VERIFY_FULL=1, so nothing is carried; every selected check runs"
+    fr=$(koto context get "$SESSION" fix_round.json) \
+        || { carry_unread "could not read the fix_round.json key of $SESSION"; return 0; }
     # One line per field, each empty when the key doesn't hold it as expected.
     out=$(printf '%s' "$fr" | jq -r 'if type == "object" then . else {} end
         | (.from | if type == "string" then . else "" end),
@@ -2490,26 +2510,29 @@ carry() {
           (if .fresh == true then "true" else "false" end)') || out=""
     from=$(sed -n 1p <<<"$out"); round=$(sed -n 2p <<<"$out")
     base=$(sed -n 3p <<<"$out"); fresh=$(sed -n 4p <<<"$out")
-    if [ "${SHIRABE_VERIFY_FULL:-}" = 1 ]; then
-        off="SHIRABE_VERIFY_FULL=1, so nothing is carried; every selected check runs"
-    elif [ "$fresh" = true ]; then
+    if [ -z "$off" ] && [ "$fresh" = true ]; then
         off="fix_round.json has fresh: true, so nothing is carried; every selected check runs"
     fi
     if ! grep -Eq '^[A-Za-z0-9._][A-Za-z0-9._-]*$' <<<"$from" || [ -z "$round" ] \
         || ! grep -Eq '^[0-9a-f]{40}([0-9a-f]{24})?$' <<<"$base"; then
         note "${off:-fix_round.json of $SESSION names no run, round or base head, so nothing is carried; every selected check runs}"
+        # Which runs came before isn't known then.
+        EARLIER_UNREAD=1
         return 0
     fi
 
     # The run this round follows: the previous round, else the original.
+    # changed_before reads the results of every run before this one, also when
+    # nothing is carried.
     prev=$from
+    EARLIER_RUNS=$from
     if [ "$round" -gt 1 ]; then
         koto context exists "$from" fix_rounds.jsonl
         rc=$?
         case "$rc" in
             0)
                 rounds=$(koto context get "$from" fix_rounds.jsonl) \
-                    || die "could not read the fix_rounds.jsonl key of $from"
+                    || { carry_unread "could not read the fix_rounds.jsonl key of $from"; return 0; }
                 prev=$(printf '%s' "$rounds" | jq -rs --arg s "$SESSION" --argjson r "$round" --arg from "$from" '
                     map(select(type == "object")) as $l
                     | ($l | map(.session) | index($s)) as $i
@@ -2517,14 +2540,18 @@ carry() {
                       elif $i > 0 then ($l[$i - 1].session // $from)
                       else $from end
                     | if type == "string" then . else $from end') || prev=$from
+                EARLIER_RUNS=$(printf '%s' "$rounds" | jq -rs --arg s "$SESSION" --arg from "$from" '
+                    [.[] | objects | .session | strings] as $l
+                    | [$from] + $l[0:($l | index($s))] | unique | .[]
+                    | select(test("^[A-Za-z0-9._][A-Za-z0-9._-]*$"))') \
+                    || { EARLIER_RUNS=$from; EARLIER_UNREAD=1
+                         note "could not read which rounds follow $from, so a unit that passes only in the working tree counts as definition-changed"; }
                 ;;
             1) ;;
-            *) die "koto context exists $from fix_rounds.jsonl exited $rc" ;;
+            *) carry_unread "koto context exists $from fix_rounds.jsonl exited $rc"; return 0 ;;
         esac
         grep -Eq '^[A-Za-z0-9._][A-Za-z0-9._-]*$' <<<"$prev" || prev=$from
     fi
-    # changed_before reads that run's results too, also when nothing is carried.
-    CARRY_FROM=$prev
     [ -z "$off" ] || { note "$off"; return 0; }
 
     if ! git -C "$ROOT" rev-parse --verify -q "${base}^{commit}" >/dev/null; then
@@ -4320,7 +4347,8 @@ fi
 #     applies.
 INVOCATIONS=$(printf '%s' "$SELECTION" | jq -c '.invocations') || die "could not read the selection"
 
-CARRY_FROM=""
+EARLIER_RUNS=""
+EARLIER_UNREAD=""
 carry
 
 # 5c. Coverage units (see the header): a plain row whose id is a unit of the
