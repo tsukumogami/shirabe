@@ -252,7 +252,7 @@ def on_drafts:
     def passed_over($d): if $d.over == null or (.bucket | IN("pass", "skipping")) then .
         else .note = (.note // "\(.name) (\(.workflow)): \(.state | ascii_downcase) in run \($d.run.id)")
              + "; the later run \($d.over) skipped every job, so run \($d.run.id) still decides"
-             + (if $d.run | going then "" else ", and a new push gives a new result" end) end;
+             + (if $d.run | going then "" else "; repeat that run, or push again, for a new result" end) end;
 
     [ $list[] | . as $c | from_run as $id
       | if $id == null then

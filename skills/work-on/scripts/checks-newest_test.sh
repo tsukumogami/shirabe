@@ -643,7 +643,7 @@ expect_list "a later run skipped every job, and the earlier one is going: pendin
 expect_wait "a later run skipped every job, and the earlier one is going: /work-on waits" 1
 skipped_after completed failure failure
 expect_list "a later run skipped every job, and the earlier one failed: it fails" 'any(.[]; .name == "one" and .bucket == "fail")'
-expect_says "a later run skipped every job: the message names both runs and the way on" "one (one): failure in run 100; the later run 101 skipped every job, so run 100 still decides, and a new push gives a new result"
+expect_says "a later run skipped every job: the message names both runs and the way on" "one (one): failure in run 100; the later run 101 skipped every job, so run 100 still decides; repeat that run, or push again, for a new result"
 expect_verdict "a later run skipped every job, and the earlier one failed: the merge verdict stops" "error:execute:ci"
 skipped_after completed success success
 expect_list "a later run skipped every job, and the earlier one passed: green, from the earlier one" "$GREEN and .[0].bucket == \"pass\""
@@ -654,6 +654,26 @@ for c in action_required startup_failure; do
     skipped_after completed "$c"
     expect_list "a later run skipped every job, and the earlier one ended as $c: not passed" 'any(.[]; .state == "MISSING")'
 done
+# repeated <status> <conclusion> <bucket>: run 100 failed, run 101 skipped every
+# job, and then run 100 was repeated, which GitHub lists.
+repeated() {
+    skipped_after "$1" "$2"; echo '[]' > "$FIX/checks.json"; check one one.yml 100 "$3" 21
+    jq -c --arg at "$(at 20)" 'if .id == 100 then .run_attempt = 2 | .run_started_at = $at else . end' "$FIX/runs.list" > "$FIX/edit" && mv "$FIX/edit" "$FIX/runs.list"
+    job_ 100 one completed failure 1 -190; job_ 100 one "$1" "$2" 2 21
+}
+repeated in_progress null pending
+expect_list "a later run skipped every job, and the failed one is being repeated: pending" "$HELD"
+expect_wait "a later run skipped every job, and the failed one is being repeated: /work-on waits" 1
+repeated completed success pass
+expect_list "a later run skipped every job, and the failed one was repeated and passed: green" "$GREEN and .[0].bucket == \"pass\""
+expect_wait "a later run skipped every job, and the failed one was repeated and passed: /work-on goes on" 0
+repeated completed failure fail
+expect_list "a later run skipped every job, and the failed one failed again: it fails" 'any(.[]; .name == "one" and .bucket == "fail")'
+# GitHub still lists the later run's skip.
+repeated in_progress null pending; echo '[]' > "$FIX/checks.json"; check one one.yml 101 skipping 3
+expect_list "the same, listed by its skip, and the repeat is going: pending" "$HELD"
+repeated completed success pass; echo '[]' > "$FIX/checks.json"; check one one.yml 101 skipping 3
+expect_list "the same, listed by its skip, and the repeat passed: green" "$GREEN and .[0].bucket == \"pass\""
 skipped_after completed skipped
 expect_list "both runs skipped every job: the newest is judged" "$GREEN"
 skipped_after completed failure failure; run_ 102 one.yml 4 completed success; job_ 102 one completed success; run_ 103 one.yml 5 completed skipped

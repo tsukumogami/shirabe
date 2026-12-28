@@ -21,9 +21,10 @@
 #     last, then the one with the highest id. A run GitHub ties only to other
 #     pull requests doesn't count; one it ties to none does.
 #   - A run that skipped every job doesn't replace the earlier run of its
-#     workflow and event: the newest one that didn't is judged. Neither does a
-#     run from before the ready event answer for one from after it. So a failure
-#     stays until a new push, even when what it complained of is gone.
+#     workflow and event: below, the newest run is the newest one that didn't.
+#     When every run did, or every run since the ready event, the newest of them
+#     decides. So a failure stays until that run is repeated and passes, or until
+#     a new push, even when what it complained of is gone.
 #   - Beside checks whose links name runs, one whose link names none, as one a
 #     job writes through the API, is from its workflow's only run at the head, in
 #     its first attempt. When there is no such run, a pass or a skip doesn't
@@ -42,9 +43,10 @@
 #     latest attempt has ended, a job only an earlier one lists isn't part of
 #     it: a pass doesn't count, and a skip is dropped, or hasn't passed when
 #     the run ended badly.
-#   - Where a listed check links to a run of a workflow, that workflow's newest
-#     run leaves a pending entry while it is going, and an entry that hasn't
-#     passed when it ended badly with nothing to show for it.
+#   - Where a listed check links to a run of a workflow, the newest run of that
+#     workflow that didn't skip every job leaves a pending entry while it is
+#     going, and an entry that hasn't passed when it ended badly with nothing to
+#     show for it.
 #   - A check skipped before the pull request was marked ready doesn't count
 #     when its workflow's file has an `if:` with `draft` anywhere in its value,
 #     or one that can't be read for certain, or it is a job of a called workflow
