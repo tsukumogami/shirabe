@@ -56,9 +56,11 @@ gone() {
 
 # recorded_ids <file> <count>: prints the <count> process ids a command wrote
 # to <file> as one line. Returns 1, printing nothing, while the line isn't
-# whole: no file yet, no newline at its end, or not exactly that many ids. A
-# partly written id can be another process's, so nothing here signals an id it
-# hasn't read through this.
+# whole: no file yet, no newline at its end, anything but digits and spaces,
+# or not exactly that many ids. A partly written id can be another process's,
+# so no id read from a file is signalled unless it came through this. 1 and an
+# id starting with 0 are refused too: to kill, 0 is the caller's own group and
+# -1 is every process.
 recorded_ids() {
     local line id n=0
     [ -f "$1" ] || return 1
@@ -217,10 +219,12 @@ if read -r line; then echo "read a line"; else echo "stdin at end of file"; fi
 exit "$1"
 EOF
 # The deadline case: a parent that starts a child, records both pids, and
-# sleeps past any limit this suite gives it.
+# sleeps past any limit this suite gives it. It writes the time to <file>.at
+# before the ids, so once the ids are there, the time is too.
 cat > "$BIN/family.sh" <<'EOF'
 #!/usr/bin/env bash
 sleep 300 &
+date +%s > "$1.at"
 echo "$$ $!" > "$1"
 wait
 EOF
@@ -283,8 +287,10 @@ LOG="$WORKDIR/family.log"
 # ids, and then there's nothing to look for afterwards (shirabe#3566). So the
 # deadline doesn't count until they're there: the library reads its clock with
 # date, and this one stands still until the ids are whole, then runs on from
-# that moment. It stands still for HOLD_MAX seconds at most, so a command that
-# never writes them is still stopped, and fails the case.
+# the time the command wrote them, not from the library's next look: time the
+# library loses after that still counts. It stands still for HOLD_MAX seconds
+# at most, so a command that never writes them is still stopped, and fails the
+# case.
 HOLD_MAX=60
 HOLD_FROM=$(date +%s)
 HOLD_END="$WORKDIR/hold.end"
@@ -294,11 +300,14 @@ date() {
     now=$(command date +%s)
     # The library calls this in subshells, so the end of the hold is a file.
     if [ ! -s "$HOLD_END" ]; then
-        if recorded_ids "$PIDS" 2 >/dev/null || [ $((now - HOLD_FROM)) -ge "$HOLD_MAX" ]; then
+        if recorded_ids "$PIDS" 2 >/dev/null; then
+            cat "$PIDS.at" > "$HOLD_END"
+        elif [ $((now - HOLD_FROM)) -ge "$HOLD_MAX" ]; then
             echo "$now" > "$HOLD_END"
+        else
+            echo "$HOLD_FROM"
+            return
         fi
-        echo "$HOLD_FROM"
-        return
     fi
     read -r end < "$HOLD_END"
     echo $((HOLD_FROM + now - end))
@@ -317,7 +326,7 @@ if [ "$RC" -eq 124 ] && [ "$VL_TIMED_OUT" = true ] && [ "$VL_RUNAWAY" = false ] 
 else
     fail "past the deadline: rc $RC, timed_out [$VL_TIMED_OUT], status [$VL_STATUS]"
 fi
-if [ -z "$T0" ]; then fail "the library never read the clock this case holds, so its deadline didn't wait for the ids"
+if [ -z "$T0" ]; then fail "the hold on the clock never ended: the command exited before writing its ids, or the library no longer reads its clock with date: [$(cat "$LOG")]"
 elif [ $((T1 - T0)) -le 8 ]; then pass "the deadline returns within a few seconds ($((T1 - T0))s)"
 else fail "the deadline took $((T1 - T0)) seconds"; fi
 if [ -z "$PARENT" ]; then
