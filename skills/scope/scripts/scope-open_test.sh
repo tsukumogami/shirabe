@@ -854,7 +854,7 @@ LOGGIT
     held_open on '["t-hib","--issue=acme/widgets#1"]'
     eq "a judged fault report without its opening line: exit 2" "2" "$RC"
     if no_session t-hib; then ok "a judged fault report without its opening line: no session"; else bad "a judged fault report without its opening line: no session"; fi
-    printf '#!/bin/sh\nexit 0\n' >"$LOGBIN/shirabe"
+    printf '#!/bin/sh\necho accepted\n' >"$LOGBIN/shirabe"
     held_open on '["t-hia","--issue=acme/widgets#1"]'
     eq "an accepted fault report: the open succeeds" "0" "$RC"
     rm -f "$T/issue.json" "$LOGBIN/shirabe"

@@ -221,8 +221,10 @@ fault_gh_issue() {
 fault_accepted() {
     local rc=0
     FAULT_SAID=$(shirabe fault-report is-accepted "$1" --text <"$2" 2>/dev/null) || rc=$?
-    case "$rc" in
-        0 | 1) return "$rc" ;;
+    # An exit 0 counts only with its word.
+    case "$rc:$FAULT_SAID" in
+        0:accepted | '0:no report') return 0 ;;
+        1:*) return 1 ;;
         *) return 2 ;;
     esac
 }

@@ -133,7 +133,7 @@ case "$*" in
 esac
 SHIM
 # shirabe: whether a fault report is accepted; VERDICT is its exit status
-printf '#!/bin/sh\ncat >/dev/null\nexit "${VERDICT:-0}"\n' > "$BIN/shirabe"
+printf '#!/bin/sh\ncat >/dev/null\n[ "${VERDICT:-0}" != 0 ] || echo accepted\nexit "${VERDICT:-0}"\n' > "$BIN/shirabe"
 chmod +x "$BIN/koto" "$BIN/gh" "$BIN/shirabe"
 export SHIM_STORE="$STORE"
 

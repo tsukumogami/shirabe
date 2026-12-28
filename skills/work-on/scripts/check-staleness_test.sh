@@ -100,7 +100,7 @@ case "$1 $2" in
 esac
 STUB
 # Whether a fault report is accepted; STUB_VERDICT is the exit status.
-printf '#!/bin/sh\ncat >/dev/null\nexit "${STUB_VERDICT:-0}"\n' > "$STUB_DIR/shirabe"
+printf '#!/bin/sh\ncat >/dev/null\n[ "${STUB_VERDICT:-0}" != 0 ] || echo accepted\nexit "${STUB_VERDICT:-0}"\n' > "$STUB_DIR/shirabe"
 chmod +x "$STUB_DIR/gh" "$STUB_DIR/shirabe"
 
 # A git wrapper that logs its arguments and runs the real git, so a case can

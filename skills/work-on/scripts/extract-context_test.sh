@@ -178,7 +178,7 @@ chmod +x "$STUBS/gh-log" "$STUBS/koto-store"
 mkdir -p "$WORKDIR/ghbin"
 ln -sf "$STUBS/gh-log" "$WORKDIR/ghbin/gh"
 # Whether a fault report is accepted; VERDICT is the exit status.
-printf '#!/bin/sh\ncat >/dev/null\nexit "${VERDICT:-0}"\n' > "$WORKDIR/ghbin/shirabe"
+printf '#!/bin/sh\ncat >/dev/null\n[ "${VERDICT:-0}" != 0 ] || echo accepted\nexit "${VERDICT:-0}"\n' > "$WORKDIR/ghbin/shirabe"
 chmod +x "$WORKDIR/ghbin/shirabe"
 
 # run_xrepo <arg>...: run the script on issue 123 with the given arguments

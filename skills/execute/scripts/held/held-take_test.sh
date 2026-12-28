@@ -417,7 +417,7 @@ check "take: a second take reuses the held pull request and opens nothing" eval 
 # A fault report opens no held pull request until it is accepted: 1 not
 # accepted, 2 the verdict can't be read, 127 no shirabe program.
 REPORT=$(cat "$HERE/../../../../scripts/fault-report/opening-line.txt")
-printf '#!/bin/sh\nexit "${VERDICT:-0}"\n' >"$BIN/shirabe"
+printf '#!/bin/sh\n[ "${VERDICT:-0}" != 0 ] || echo accepted\nexit "${VERDICT:-0}"\n' >"$BIN/shirabe"
 chmod +x "$BIN/shirabe"
 for VERDICT in 1 2 127; do
     export VERDICT

@@ -296,6 +296,9 @@ for other in "Fault report accepted: issue 8, SHA-256 $sum" "Fault report accept
     check "the program isn't asked for it" "$(cat "$T/asked")" [ ! -s "$T/asked" ]
 done
 holds 'A title' "$T/bare" "Fault report accepted: issue 7, SHA-256 $sum"
+for word in '' ok; do
+    WORD=$word VERDICT=0 may 2 "a program that exits 0 and says [$word] accepts nothing" fault_for_work "$T/bare" 7 "$T/comments"
+done
 VERDICT=1 may 1 "a number with a zero in front names the same issue" fault_for_work "$T/bare" acme/widgets#007 "$T/comments"
 VERDICT=0
 holds 'A title' "$T/bad"

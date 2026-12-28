@@ -296,7 +296,7 @@ REPORT-TEXT"
         verdict="Fault report accepted: issue $2, SHA-256 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
     fi
     gh_issue_text "$1" "$2" REPORT-TITLE "$text" "$verdict" || return 1
-    printf '#!/bin/sh\nexit %s\n' "$3" > "$1/shirabe" && chmod +x "$1/shirabe"
+    printf '#!/bin/sh\n[ %s != 0 ] || echo accepted\nexit %s\n' "$3" "$3" > "$1/shirabe" && chmod +x "$1/shirabe"
 }
 
 gh_issue_text_fail() {

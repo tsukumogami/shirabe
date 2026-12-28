@@ -778,7 +778,7 @@ jq -n --arg c "Fault report accepted: issue 5, SHA-256 0123456789abcdef012345678
 printf '#!/bin/sh\nexit 1\n' >"$LOGBIN/shirabe"
 held_open on '["t-hib","--issue=o/r#5"]'
 eq "a judged fault report without its opening line: exit 2, no session" "2 none" "$RC $(state_of t-hib)"
-printf '#!/bin/sh\nexit 0\n' >"$LOGBIN/shirabe"
+printf '#!/bin/sh\necho accepted\n' >"$LOGBIN/shirabe"
 held_open on '["t-hia","--issue=o/r#5"]'
 eq "an accepted fault report: exit 0" 0 "$RC"
 rm -f "$T/issue.json" "$LOGBIN/shirabe"

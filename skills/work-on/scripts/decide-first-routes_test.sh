@@ -875,6 +875,16 @@ else
         && pass "under a leg, a different dispatcher is refused with nothing rewound" \
         || fail "--continue-waiting under a leg --dispatched-by scratch exited $RC: $(cat "$WORKDIR/cont.out" "$WORKDIR/cont.err")"
 
+    # The issue became a fault report while the run waited.
+    cp "$WORKDIR/issues/2.json" "$WORKDIR/issue-2.json"
+    jq --rawfile line "$PLUGIN_ROOT/scripts/fault-report/opening-line.txt" '.body = $line + .body' "$WORKDIR/issue-2.json" > "$WORKDIR/issues/2.json"
+    cont_leg "$S" "$R2" manager
+    cp "$WORKDIR/issue-2.json" "$WORKDIR/issues/2.json"
+    [ "$RC" = 2 ] && grep -qx refused=not-accepted "$WORKDIR/cont.out" && [ "$(cur "$S")" = done_waiting ] \
+        && [ "$(legof "$R2" '"\(.disposition)|\(.bound_child)"')" = "open|null" ] \
+        && pass "under a leg, an issue that is a fault report is refused with nothing rewound or attached" \
+        || fail "--continue-waiting under a leg on a fault report exited $RC: $(cat "$WORKDIR/cont.out" "$WORKDIR/cont.err")"
+
     # The first request is still open, so the session still answers a live
     # leg and koto refuses the attach; the session goes back to done_waiting.
     cont_leg "$S" "$R2" manager

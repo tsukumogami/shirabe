@@ -86,7 +86,7 @@ esac
 jq -n --rawfile b "$body" '{title: "a title", body: ($b | rtrimstr("\n")), comments: [env.GH_COMMENT // empty | {body: .}]}'
 EOF
 # Whether a fault report is accepted; VERDICT is the exit status.
-printf '#!/bin/sh\ncat >/dev/null\nexit "${VERDICT:-0}"\n' > "$STUBS/shirabe"
+printf '#!/bin/sh\ncat >/dev/null\n[ "${VERDICT:-0}" != 0 ] || echo accepted\nexit "${VERDICT:-0}"\n' > "$STUBS/shirabe"
 chmod +x "$STUBS/koto" "$STUBS/gh" "$STUBS/shirabe"
 
 # A repository with one commit on main and two on a feature branch.

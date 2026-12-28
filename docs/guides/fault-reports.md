@@ -220,11 +220,14 @@ newest first.
 
 A text that somebody with that permission has decided on stays a report, even
 when its first line is changed or removed afterwards. Like any other edit, that
-makes it unread again.
+makes it unread again. A transferred issue gets a new number, so judge a report
+again after moving it.
 
 GitHub may show an account's write permission only to those who have it
 themselves. Without it you may not be able to tell whether a report was
-accepted, and then shirabe treats it as not accepted.
+accepted, and then shirabe treats it as not accepted. A comment that only looks
+like a verdict can cause that on an ordinary issue too; somebody with write
+permission can delete it.
 
 ## When it doesn't work
 
