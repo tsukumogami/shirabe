@@ -521,7 +521,8 @@ The drift check holds such a unit to the list instead of to a step of its own:
   leave out `pr`, and a flag other than `alone` and `ready-only` are findings naming the unit.
 - **Its paths** (rule 6) are the entry's globs with each run of `*` written `**`, then the
   list file, then the runner's own files (`SUITE_RUN_PROTECTED` in `scripts/lib/suite-run.sh`,
-  then `.github/actions/**` and `.github/workflows/**`), each once. The list runner matches a
+  then each directory of its `SUITE_RUN_PROTECTED_DIRS` with `**`: `.github/actions/**` and
+  `.github/workflows/**`), each once. The list runner matches a
   glob with `case`, where `*` crosses `/`, and runs every entry when one of those files
   changes; a unit's `*` stops at `/`, so these are the globs that select the unit for every
   change the hosted job runs the entry for. An entry whose paths are `*` always runs, and its
@@ -623,15 +624,20 @@ lap: `--start` finds no result to archive, drops the key and starts the next att
 The verdict reads 75 only while a supervisor of this head holds its lock
 (`run-verification.sh --in-flight`). With no result and nothing in flight it reads 6,
 and the run goes back to `verification_ready`, so a head that moved while an older
-head's finished run sat unread gets its own run on the agent's go instead of a wait
-on nothing.
+head's finished run sat unread isn't left waiting on nothing. With a plan that fits, or none,
+the agent's go there starts the head's own run. When the recorded plan was made for
+another commit, that go plans again instead, and a go after the new plan starts what it
+leaves here, if anything. When the plan can't be read, the go holds. The start
+leaves no result either when it finds the plan out of date itself, because the branch
+moved after the go, so that run comes back the same way.
 
 A launcher that never starts can't loop on this. koto skips a state's gates when its
 action fails and starts the action again on the next tick, with no limit, so the
 action bounds itself: before `--start` it runs `run-verification.sh --launch`, which
 counts the attempt per head, and `--start` clears the count once it has released a
-supervisor, or when none was needed: a result for the head stands, or a live
-supervisor holds its lock. After three attempts that launched nothing a run needed,
+supervisor, or when none was due: a result for the head stands, a live
+supervisor holds its lock, or the plan is out of date and has to be made again first.
+After three attempts that launched nothing a run needed,
 `--launch` exits 1 and the
 action exits 0 without starting anything, so the gates run, and the verdict, reading
 the same count (`--launch-check`), reads 7: the launcher is failing, the state holds
@@ -983,7 +989,10 @@ from the default branch commit the runner used to the head merged into it.
 The hosted job tests the head merged into the pull request's base, so the base counts too.
 `--read` and `--settled` each ask GitHub for it: it has to be the default branch the runner
 compared with, and it can't have changed since the job's run was created. A base that can't be
-read, or a base changed after the run, settles nothing; a new commit starts a new run. The
+read, or a base changed after the run, settles nothing. A new commit starts a new run, and so
+does closing and reopening the pull request, at the same head, when the workflow's
+`pull_request` trigger has the type `reopened`. It does by default; one that lists its own
+`types` has to name it. The
 route for a timed-out check doesn't ask this.
 
 It also takes that every other check passed, was carried, or was skipped with nothing held,
@@ -1015,7 +1024,7 @@ for the current head. A settled result is also recorded in koto context as
 | Exit | Meaning | `rule_id` |
 |------|---------|-----------|
 | 75 | no result for this head yet, and its run is in flight; the gate waits | none |
-| 6 | no result for this head and no run in flight; the run goes back to `verification_ready`, whose go starts one | `verification_go` there |
+| 6 | no result for this head and no run in flight; the run goes back to `verification_ready`, whose go starts one, or plans again first when the recorded plan is another commit's | `verification_go` there |
 | 7 | as 6, but the third try in a row launched no supervisor; the state holds for `verification_status: blocked` | none |
 | 0 | every selected command ran and passed, or was carried, or was skipped as `skipped-no-signoff` with no earlier attempt that last ran it without passing | none |
 | 1 | a check failed (`outcome: failed`), including a stop at its limit with a failure before it; or a skipped check failed when last run at this head and merge-base, and the hosted-of-record route is closed | `verification/command-failed` |
@@ -1239,8 +1248,9 @@ A job runs a unit's `run` when a step runs that argv, or when the unit is an ent
 suite list (`scripts/run-suites.sh --list <file> --only <entry>`) and a step runs that
 list, `scripts/run-suites.sh --list <file>`, with nothing selecting a slice, and a pull
 request starts the entry: its events name `pr`, its flags don't say `ready-only`, and its
-paths are `*` or match a changed path as the runner matches them. That is how a command
-that the map gives `units` is found on the job that runs its suite list.
+paths are `*` or match a changed path as the runner matches them, or the change touches a
+path that makes the runner skip nothing (the inferred twin's rule, below). That is how a
+command that the map gives `units` is found on the job that runs its suite list.
 
 A declared twin is checked against the workflows at the head, for a unit and a hosted
 command alike: its workflow must be there, with a job its `job` names, by id or name, or,
@@ -1303,8 +1313,16 @@ step `<id>` runs `scripts/signoff-decide.sh` on that same list with no working d
 and neither that step nor the list step sets `SUITE_EVENT` or `SUITE_READY` of its own, so
 both select entries for the job's event: that step skips the list
 only when a local run signed off, at the head, every entry the runner would start, so
-each skipped entry ran and passed there. A step that runs a command rather than a list
-gets no such leave. A macOS job counts as a Linux one does:
+each skipped entry ran and passed there. The entry has to be one the runner starts for the
+change: a changed path matches its paths, or the change touches a path that makes the runner
+skip nothing, which is the list itself, the runner's own files, `.github/actions/` or
+`.github/workflows/`. So a commit that only widens a check's paths, in the map and in the
+list, finds the job. Those paths count only when the tree's `scripts/lib/suite-run.sh` skips
+by the same text as the one the lookup reads. A changed path that git prints in quotes, one
+with a non-ASCII character say, neither matches an entry's paths nor counts as one of those,
+since the runner reads it quoted.
+A step that runs a command rather than a list gets no leave for a sign-off `if`. A macOS job
+counts as a Linux one does:
 hosted CI is what the merge rests on, so a job covers a command, or a unit, on whichever OS
 the pull request runs it. A job a pull request skips does not, whatever it
 runs on the default branch: a job whose `if` is anything else, `always()` included, is no
@@ -1342,7 +1360,11 @@ malformed resolves the run `local`, naming the row.
   placed `local_only`. The run goes to verification, where `--start` starts only those;
   hosted CI runs the rest. The reason names the local-only checks, and `--resolved` reads
   `local`, since the run verified here too. That result covers only those commands: when the
-  run later has to verify everything here, `--start` runs the whole selection again;
+  run later has to verify everything here, `--start` runs the whole selection again.
+  The placements hold only for the head and merge-base they were decided at. When the
+  branch has moved, `verification_ready`'s `plan_fits` gate makes a go send the run back
+  to decide again, and the action's `--start --require-fitting-plan` starts nothing. A `--start`
+  by hand without the flag warns and runs the whole selection;
 - to **`local`** otherwise: no started command placed on a hosted job (the reason reads
   `no hosted twin, declared or inferred, for: <checks>`, a check whose row names a job
   followed by why it isn't left to it), a path in one of those classes

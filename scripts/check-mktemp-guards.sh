@@ -22,11 +22,11 @@
 # `X=$(umask 077 && mktemp ...)`, or the backtick form), with no `||` straight
 # after it (no `;`, `&` or `|` in between, so `X=$(mktemp); a || b` is
 # refused) on the same logical line, and not the condition of an `if`, `while` or
-# `until`, when the same file also passes $X to `cd`, `pushd` or `git -C`, or
-# names a path under or built from it (`"$X/f"`, `"$X".*`, `${X}.tmp`) in an
-# `rm`, `rmdir` or `mv`, a redirection (`>`, `>>`, `2>`), or a `mkdir`, `cp`,
-# `touch`, `tee`, `ln` or `install`. A plain `rm -rf "$X"` is not a use: on
-# an empty value it removes nothing.
+# `until`, indented or not, when the same file also passes $X to `cd`, `pushd`
+# or `git -C`, or names a path under or built from it (`"$X/f"`, `"$X".*`,
+# `${X}.tmp`) in an `rm`, `rmdir` or `mv`, a redirection (`>`, `>>`, `2>`), or
+# a `mkdir`, `cp`, `touch`, `tee`, `ln` or `install`. A plain `rm -rf "$X"` is
+# not a use: on an empty value it removes nothing.
 #
 # An assignment in a file that sets errexit (`set -e`, `set -euo pipefail`,
 # `set -o errexit`) passes, since a failing mktemp then stops the script,
@@ -141,7 +141,7 @@ SITES=$(printf '%s\n' "$LIST" | tr '\n' '\0' | xargs -0 awk '
       amasked[na] = (pre ~ /(local|export|readonly|declare([ \t]+-[A-Za-z]+)*)[ \t]+$/)
       # Checked by a || that follows the substitution with no ;, & or single
       # | before it: `T=$(mktemp); a || b` is not a check on the mktemp.
-      achecked[na] = (after ~ /^[^;&|]*[|][|]/ || pre ~ /(^|[;&|({!][ \t]*)(if|while|until)[ \t]+(![ \t]+)?$/)
+      achecked[na] = (after ~ /^[^;&|]*[|][|]/ || pre ~ /(^|[;&|({!])[ \t]*(if|while|until)[ \t]+(![ \t]+)?$/)
     }
   }
   END { if (file != "") flush() }')

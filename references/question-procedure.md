@@ -552,19 +552,34 @@ prompt got for another question isn't kept for this one either, nor is one to a
 prompt that put other wording or options than the question's, or whose call
 and result show different questions.
 
+koto records the owner's answer only on the machine where the asking session
+runs, and `answer` exits 4 when that isn't this one. Nothing is recorded or
+kept, the question stays open, and the error's `next` is the sentence for the
+owner. With code `session_elsewhere` the session runs on another machine: tell
+the owner that the answer isn't recorded and on which machine to give it
+(`machine`, null when koto doesn't know its name). Don't run the command again
+here, and don't record the answer from here another way. With
+`session_place_unread` koto couldn't tell where it runs, and `reason` says why.
+At `timeout`, `unreachable` or `throttled`, run the printed `retry_command`
+once more in the same turn; if it's refused again, tell the owner that the
+question is still open. At any other reason, waiting doesn't help: pass on
+koto's message.
+
 Exit 10 (`not_recorded`) from `answer` or `settle` means a koto read before
 the write ran out of time and nothing was written. The answer is owed, never
 done, and the question isn't answered until a retry exits 0. For `answer`, tell
 the person it isn't recorded yet and run the printed `retry_command` once, at
 once, from the same session, allowing the call the seconds its message names
 (up to 590, or more when the first run gave each koto call more than 10). That
-retry gives koto longer by itself, so run it as printed. If that doesn't record
-a pick either, keep the command and run it again from this session in a later
-turn; don't put the question to them again meanwhile, since a new prompt for it
+retry gives koto longer by itself, so run it as printed. If it exits 4 with
+`session_elsewhere` or `session_place_unread`, do what the paragraph above says
+for that code, and keep nothing. If it doesn't record a pick for another
+reason, keep the command and run it again from this session in a later turn;
+don't put the question to them again meanwhile, since a new prompt for it
 replaces the pick. A reply they typed
 (`--typed`) can't be recorded once its turn ends: if the retry doesn't record
-it, tell them the question has to be asked again, and present it again in a
-later turn. An `answer` refused with exit 1 and field `key` because the raising
+it for another reason, tell them the question has to be asked again, and
+present it again in a later turn. An `answer` refused with exit 1 and field `key` because the raising
 machine can't be told (koto left part of its tree unread, say) carries a
 `retry_command` for a pick: run it once that read works, allowing the seconds
 the message names. For a typed reply it carries none: ask again. For `settle`, keep the command and run it once koto answers, with

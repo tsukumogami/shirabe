@@ -106,7 +106,14 @@ the agent submits `go` at once, which costs one tick.
 never submits either stays at `verification_ready`. Nothing verifies the change
 there, and nothing passes. The run comes back to `verification_ready` for each new
 suite: after a fix round, after a review or QA round, and when the head moved with
-nothing running for it. A re-run asked for at `verification` itself
+nothing running for it. A go counts only for a plan made at the current commit: when
+a commit or a merge of the default branch landed since, the `plan_fits` gate
+(`run-verification.sh --plan-fits`) says so, and the go starts nothing: it takes the
+run back to `verification_plan` in the same tick, which plans again. Back at
+`verification_ready` the gate's message says the plan was out of date and names both
+commits, and the agent gives the go again. A branch that moves after the go, while the suite waits in the
+pool, is caught by `--start` and takes the same way back. A plan that can't be read
+isn't out of date: a go holds until it can be read, or `blocked` ends the run. A re-run asked for at `verification` itself
 (`verification_status: rerun`) is its own go, so the agent takes the host's turn
 before submitting it, as before the go.
 
@@ -190,7 +197,8 @@ merge-base ran it without passing, is never a pass: it exits 5 with the route op
 else 1 or 4 as it last ended.
 Exit 6 is a head with no result and no run in flight, as after the head moved while
 an older head's finished run sat unread: the run goes back to `verification_ready`,
-and the go there starts the run for the current head, so the gate never waits on a
+and the go there starts the run for the current head, or plans again first when the
+plan is the older head's, so the gate never waits on a
 head nothing is verifying. Exit 7 is the same with a launcher that keeps failing: the third try in a
 row launched no supervisor, so the state holds instead of trying again, and
 `verification_status: blocked` ends the run at `done_blocked`.

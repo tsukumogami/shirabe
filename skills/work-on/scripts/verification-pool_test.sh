@@ -141,7 +141,7 @@ for st in $STARTERS; do
     esac
     CMD=$(action_field "$st" command)
     case "$CMD" in
-        *'run-verification.sh" --start --session "{{SESSION_NAME}}" && "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" --hold --session "{{SESSION_NAME}}"'"'") \
+        *'run-verification.sh" --start --require-fitting-plan --session "{{SESSION_NAME}}" && "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" --hold --session "{{SESSION_NAME}}"'"'") \
             pass "$st: the command runs --hold after --start, for the same session" ;;
         *) fail "$st: the command does not end in --start then --hold: [$CMD]" ;;
     esac
@@ -313,7 +313,11 @@ W="$WORKDIR"
 EOF
 cat >> "$ROOT/skills/work-on/scripts/run-verification.sh" <<'EOF'
 mode=$1
-session=$3
+session=""
+while [ $# -gt 0 ]; do
+    [ "$1" = --session ] && session=${2:-}
+    shift
+done
 printf '%s %s marker=%s\n' "$mode" "$session" "${KOTO_BACKGROUND_OF:-}" >> "$W/calls.log"
 case "$mode" in
     --start) : > "$W/started-$session" ;;
