@@ -175,12 +175,13 @@ eq "make: what failed or was refused left nothing" "" "$(left)"
 echo "--- list"
 eq "list: neither folder in the commit" "$(tracked HEAD)" "$("$SCRATCH" make --list HEAD | sort)"
 # A commit with the folders, in the index and objects only.
+ODD="odd/[x] 'é\""
 SETTINGS=$(
     export GIT_INDEX_FILE="$W/settings-index"
     git read-tree HEAD
     blob=$(echo x | git hash-object -w --stdin)
     for p in .claude/settings.json .niwa/a dir/.claude/deep/b dir/deep/.niwa/c dir/.Claude/d other/.NIWA \
-        .claude-plugin/e dir/x.claude dir/claude/f niwa; do
+        .claude-plugin/e dir/x.claude dir/claude/f niwa "$ODD/-f" "odd/x 'é\"/-f"; do
         git update-index --add --cacheinfo "100644,$blob,$p"
     done
     git update-index --add --cacheinfo "120000,$blob,other/deep/.claude"
@@ -188,14 +189,30 @@ SETTINGS=$(
 )
 run make --list "$SETTINGS"
 eq "list: both folders are left out at any depth, in any letter case, as folder, file or link; lookalikes stay" \
-    "$( (tracked HEAD; printf '%s\n' .claude-plugin/e dir/x.claude dir/claude/f niwa) | sort)" \
+    "$( (tracked HEAD; printf '%s\n' .claude-plugin/e dir/x.claude dir/claude/f niwa "$ODD/-f" "odd/x 'é\"/-f") | sort)" \
     "$(printf '%s\n' "$OUT" | sort)"
+BEFORE=$OUT
+OUT=$(GIT_LITERAL_PATHSPECS=1 "$SCRATCH" make --list "$SETTINGS")
+eq "list: a setting for how git reads paths lets nothing through" "$BEFORE" "$OUT"
 run make --list "$SETTINGS" dir
 eq "list: left out below a path too" "dir/claude/f dir/deep/a name dir/run.sh dir/x.claude " \
     "$(printf '%s\n' "$OUT" | sort | line)"
+run make --list "$SETTINGS" dir/deep
+eq "list: left out below a path further down" "dir/deep/a name" "$OUT"
+run make --list "$SETTINGS" "dir/deep/a name"
+eq "list: a single file further down" "dir/deep/a name" "$OUT"
+run make --list "$SETTINGS" .claude/settings.json
+eq "list: a path inside a folder that is left out" 1 "$RC"
+run make --list "$SETTINGS" "$ODD/-f"
+eq "list: a path is taken as it is written" "$ODD/-f" "$OUT"
 run make --list "$SETTINGS" .claude
 eq "list: a path that is left out" 1 "$RC"
 has "list: and the way for a test that needs it" "git worktree add" "$OUT"
+git config core.splitIndex true
+BEFORE=$(find .git | sort)
+run make --list "$SETTINGS"
+eq "make: nothing is written into the repository's git folder" "0 $BEFORE" "$RC $(find .git | sort)"
+git config --unset core.splitIndex
 ONLY=$(
     export GIT_INDEX_FILE="$W/only-index"
     blob=$(echo x | git hash-object -w --stdin)

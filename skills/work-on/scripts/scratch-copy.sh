@@ -110,17 +110,24 @@ drop_box() {
     [ -z "$RECORD" ] || rm -f -- "$RECORD"
 }
 
+# leave_out <top> -- takes .claude and .niwa, whether folder, file or link, out
+# of the temporary index. The one place that says what is left out. It is a step
+# of its own because git ls-files misreads an exclude pattern given beside a
+# path: it cuts the paths' common folder off the pattern's start too.
+leave_out() {
+    local name specs=()
+    for name in .claude .niwa; do specs+=(":(icase,glob)**/$name" ":(icase,glob)**/$name/**"); done
+    git -C "$1" ls-files -z -- "${specs[@]}" |
+        git -C "$1" -c core.splitIndex=false update-index -z --force-remove --stdin
+}
+
 # selected <top> [<path>...] -- the files a copy holds, each ended by a NUL,
-# read from the temporary index. The one place that says what is left out:
-# .claude and .niwa, whether folder, file or link.
+# read from the temporary index once leave_out has been through it.
 selected() {
     local top=$1 path specs=()
     shift
     for path in "$@"; do specs+=(":(literal)${path%/}"); done
-    for path in .claude .niwa; do
-        specs+=(":(exclude,icase,glob)**/$path" ":(exclude,icase,glob)**/$path/**")
-    done
-    git -C "$top" ls-files -z -- "${specs[@]}"
+    git -C "$top" ls-files -z -- ${specs[@]+"${specs[@]}"}
 }
 LEFT_OUT=".claude and .niwa are left out, and a test that needs them uses a tracked worktree (git worktree add, or the way your workspace makes one)"
 
@@ -169,6 +176,7 @@ make_copy() {
     export GIT_INDEX_FILE="$BOX/index"
     # The repository's own settings mustn't leave files out or write beside its index.
     git -C "$top" -c core.sparseCheckout=false -c core.splitIndex=false read-tree "$commit" || fail "can't read $commit"
+    leave_out "$top" || fail "can't leave .claude and .niwa out"
     for path in "$@"; do
         [ "$(selected "$top" "$path" | wc -c)" -gt 0 ] ||
             fail "no files at $commit under $path; give a file or folder from the repository's root. $LEFT_OUT"
