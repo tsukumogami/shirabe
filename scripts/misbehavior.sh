@@ -698,7 +698,7 @@ answer_choice() {
     [ -n "$FOUND_ID" ] && [[ $id =~ ^[0-9]{12}$ ]] || return 0
     if ! koto decisions content read -- "$FOUND_ID/$id" >"$T/content.q.json" 2>"$T/koto.err" </dev/null; then
         # A question stored with no content has nothing to match against.
-        ! cat "$T/content.q.json" "$T/koto.err" | grep -q '"decision_not_found"' || return 0
+        ! grep -q '"decision_not_found"' "$T/content.q.json" "$T/koto.err" || return 0
         die_read "koto decisions content read $FOUND_ID/$id: $(koto_err)"
     fi
     CHOICE=$(mjq -r --rawfile c "$T/said.txt" 'include "misbehavior"; mb_content_choice($c)' "$T/content.q.json") \
