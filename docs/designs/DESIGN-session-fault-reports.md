@@ -1,6 +1,6 @@
 ---
 schema: design/v1
-status: Proposed
+status: Accepted
 problem: |
   A session that meets a fault in shirabe has no path from its run to shirabe's public
   tracker that keeps the person's work out of the text. Nothing in shirabe checks a text
@@ -33,7 +33,7 @@ decision_provenance: inline-resolved
 
 ## Status
 
-Proposed
+Accepted
 
 ## Context and Problem Statement
 
