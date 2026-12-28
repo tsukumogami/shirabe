@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Tests for scripts/lib/check-evals-shape.py: the tier-2 release-subset rule,
 the script-graded case shape, and the hand-off targets.
+Also how scripts/lib/script-cases.py selects, prints and records a scenario
+that has a name and no number.
 Also --case-parts, the parts of the scripts under scripts/cases/: RealTreeTest
 runs it on the checkout, the one run of it a pull request gets.
 
@@ -211,6 +213,37 @@ class RepeatedIdTest(ShapeCase):
         self.assertEqual(rc, 0, out)
 
 
+class RepeatedNameTest(ShapeCase):
+    """A scenario is selected by its name, so no two entries in one file share one."""
+
+    def test_a_repeated_name_fails_naming_both(self):
+        for ids in ({}, {"id": 1}):
+            with self.subTest(ids=ids):
+                rc, out = self.check([scenario("plan-a", **ids), scenario("plan-b"),
+                                      scenario("plan-a")])
+                self.assertEqual(rc, 1, out)
+                self.assertIn("eval 'plan-a' (#3): repeated name \"plan-a\", also on "
+                              "eval 'plan-a' (#1)", out)
+                self.assertNotIn("plan-b", out)
+
+    def test_a_repeat_with_a_script_case_fails(self):
+        fx = Fixture()
+        self.addCleanup(fx.close)
+        name = "handoff-execute-contract"
+        rc, out = fx.check([scenario(name), script_case(name)])
+        self.assertEqual(rc, 1, out)
+        self.assertIn("eval '%s' (#2): repeated name \"%s\", also on eval '%s' (#1)"
+                      % (name, name, name), out)
+
+    def test_a_missing_name_is_not_a_repeat(self):
+        nameless = scenario("plan-a")
+        del nameless["name"]
+        rc, out = self.check([nameless, dict(nameless)])
+        self.assertEqual(rc, 1, out)
+        self.assertIn("missing or empty `name`", out)
+        self.assertNotIn("repeated", out)
+
+
 def script_case(name="handoff-execute-contract", **extra):
     entry = {"id": 34, "name": name, "grader": "script", "handoff": "execute",
              "run": "scripts/check-handoff.sh deliver execute"}
@@ -264,6 +297,140 @@ class Fixture:
 
     def close(self):
         self.tmp.cleanup()
+
+
+def numberless(name, **extra):
+    """script_case() with no number."""
+    entry = script_case(name, **extra)
+    del entry["id"]
+    return entry
+
+
+class NumberlessTest(unittest.TestCase):
+    """A scenario with a name and no number, from the shape check to the summary."""
+
+    def setUp(self):
+        self.fx = Fixture()
+        self.addCleanup(self.fx.close)
+
+    def run_cases(self, *args):
+        proc = subprocess.run([sys.executable, self.fx.path("scripts/lib/script-cases.py")]
+                              + list(args), capture_output=True, text=True, env=env())
+        return proc.returncode, proc.stdout, proc.stderr
+
+    def summary(self, evals, *args):
+        self.fx.evals(evals)
+        path = self.fx.path("summary.json")
+        rc, out, err = self.run_cases("deliver", "--summary-out", path, *args)
+        self.assertEqual(rc, 0, out + err)
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)["skills"]["deliver"], out
+
+    def test_it_passes_the_shape_check(self):
+        rc, out = self.fx.check([scenario("plan-a"), numberless("walk"), script_case()])
+        self.assertEqual(rc, 0, out)
+
+    def test_it_is_selected_and_recorded_by_name(self):
+        entry, out = self.summary([script_case(), numberless("walk"), numberless("resume")],
+                                  "--scenario", "walk")
+        self.assertEqual(out, "PASS walk\nscript cases: 1 of 1 passed\n")
+        self.assertEqual(entry["cases"], [{"name": "walk", "verdict": "pass"}])
+
+    def test_every_line_prints_the_name_alone(self):
+        self.fx.evals([numberless("walk"),
+                       numberless("stray", run="scripts/release-eval-check.sh"),
+                       scenario("described"), {"name": "ungraded"}])
+        rc, out, err = self.run_cases("--all", "--jobs", "2")
+        self.assertEqual(rc, 1, out + err)
+        lines = out.splitlines()
+        self.assertIn("PASS walk", lines)
+        self.assertTrue([ln for ln in lines if ln.startswith("FAIL stray: refused: ")], out)
+        self.assertIn("DESCRIBED described", lines)
+        self.assertIn("REFUSED ungraded: graded cases don't run", lines)
+        self.assertRegex(err, r"(?m)^script-cases: took deliver walk: [0-9.]+ s$")
+        rc, out, err = self.run_cases("--for", "deliver", "--list")
+        self.assertEqual((rc, out), (0, "deliver walk\ndeliver stray\n"), err)
+
+    def test_start_and_end_lines_print_the_name_alone(self):
+        self.fx.evals([numberless("walk")])
+        # --times-fd wants a descriptor of its own, so a shell opens one.
+        proc = subprocess.run(["/bin/sh", "-c", 'exec "$0" "$1" --for deliver --times-fd 3 3>&2',
+                               sys.executable, self.fx.path("scripts/lib/script-cases.py")],
+                              capture_output=True, text=True, env=env())
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("script case started: deliver walk\n", proc.stdout)
+        ended = r"(?m)^script case ended: deliver walk: pass, [0-9.]+ s$"
+        self.assertRegex(proc.stdout, ended)
+        self.assertRegex(proc.stderr, ended)
+
+    def test_a_numbered_scenario_keeps_its_line_and_fingerprint(self):
+        entry, out = self.summary([script_case()])
+        self.assertIn("PASS 34 handoff-execute-contract\n", out)
+        self.assertEqual(entry["cases"],
+                         [{"id": 34, "name": "handoff-execute-contract", "verdict": "pass"}])
+        # The value stored for this scenario before numbers became optional.
+        self.assertEqual(entry["scenario_set"], "sha256:58b000b396f90060601bd7c36f7c41ef5382688c46892223eb9a5f0a7d2568c1")
+
+    def test_a_numberless_scenario_is_fingerprinted_by_name(self):
+        def stored(*evals):
+            return self.summary(list(evals))[0]["scenario_set"]
+        self.assertNotEqual(stored(numberless("walk")), stored(numberless("stroll")))
+
+    def test_a_name_is_never_fingerprinted_as_a_number(self):
+        def stored(entry):
+            return self.summary([entry])[0]["scenario_set"]
+        self.assertNotEqual(stored(numberless("35")), stored(script_case("35", id=35)))
+        self.assertNotEqual(stored(numberless("35")), stored(script_case("35", id="35")))
+
+
+class TwoBranchesTest(unittest.TestCase):
+    """Two branches that each add a scenario by name, at different places in the
+    file, merge in either order with nothing to renumber."""
+
+    ORDERS = (("near-top", "near-end"), ("near-end", "near-top"))
+
+    def git(self, *args):
+        git(self.fx.root, "-c", "user.name=test", "-c", "user.email=test@example.invalid",
+            "-c", "commit.gpgsign=false", *args)
+
+    def commit(self, evals):
+        write(self.fx.path("skills/deliver/evals/evals.json"),
+              json.dumps({"evals": evals}, indent=2) + "\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "scenarios")
+
+    def merge(self, near_top, near_end, order):
+        """Merge two branches that each add one entry; return the merged names."""
+        self.fx = Fixture()
+        self.addCleanup(self.fx.close)
+        base = [scenario("plan-a", id=1), scenario("plan-b", id=2),
+                scenario("plan-c", id=3), script_case()]
+        self.commit(base)
+        self.git("branch", "start")
+        for branch, evals in (("near-top", base[:1] + [near_top] + base[1:]),
+                              ("near-end", base[:3] + [near_end] + base[3:])):
+            self.git("checkout", "-q", "-b", branch, "start")
+            self.commit(evals)
+        self.git("checkout", "-q", "-b", "merged", "start")
+        for branch in order:
+            self.git("merge", "-q", "--no-ff", "--no-edit", branch)
+        with open(self.fx.path("skills/deliver/evals/evals.json"), encoding="utf-8") as fh:
+            return [entry["name"] for entry in json.load(fh)["evals"]]
+
+    def test_two_names_merge_in_either_order(self):
+        for order in self.ORDERS:
+            with self.subTest(order=order):
+                names = self.merge(scenario("resume"), numberless("walk"), order)
+                self.assertEqual(names, ["plan-a", "resume", "plan-b", "plan-c", "walk",
+                                         "handoff-execute-contract"])
+                rc, out = self.fx.check()
+                self.assertEqual(rc, 0, out)
+
+    def test_the_same_number_merges_and_is_refused(self):
+        self.merge(scenario("resume", id=35), script_case("walk", id=35), self.ORDERS[0])
+        rc, out = self.fx.check()
+        self.assertEqual(rc, 1, out)
+        self.assertIn("eval 'walk' (#5): repeated id 35, also on eval 'resume' (#2)", out)
 
 
 class ScriptCaseTest(unittest.TestCase):
@@ -800,23 +967,26 @@ class RealTreeTest(unittest.TestCase):
         for skill in ("coordinate", "deliver", "execute", "scope"):
             with self.subTest(skill=skill):
                 self.assertEqual(self.check_copy(skill), self.check_copy(skill, koto=True))
-        self.edit_evals("deliver", lambda e: [c for c in e if c.get("id") != 35])
+        self.edit_evals("deliver", lambda e: [c for c in e
+                                             if c.get("name") != "handoff-scope-contract"])
         self.assertEqual(self.check_copy("deliver"), self.check_copy("deliver", koto=True))
 
     def test_deleting_a_case_names_its_target(self):
-        for skill, cid, needles in (
-                ("deliver", 35, ["`scope`", "skills/deliver/koto-templates/deliver.md",
+        for skill, name, needles in (
+                ("deliver", "handoff-scope-contract",
+                 ["`scope`", "skills/deliver/koto-templates/deliver.md",
                                  "gate scope_leg in state scope_run"]),
-                ("deliver", 34, ["`execute`", "skills/deliver/koto-templates/deliver.md",
+                ("deliver", "handoff-execute-contract",
+                 ["`execute`", "skills/deliver/koto-templates/deliver.md",
                                  "gate exec_leg in state execute_run"]),
-                ("execute", 86, ["`work-on`", "`default_template: ../../work-on/koto-templates/"
+                ("execute", "handoff-work-on-contract", ["`work-on`", "`default_template: ../../work-on/koto-templates/"
                                  "work-on.md` reference in state spawn_and_await of "
                                  "skills/execute/koto-templates/execute.md"])):
-            with self.subTest(case=cid):
+            with self.subTest(case=name):
                 # Every case naming the same target goes, so the target is left
                 # with none: a skill may keep more than one case per target.
-                def drop(e, cid=cid):
-                    target = next(c.get("handoff") for c in e if c.get("id") == cid)
+                def drop(e, name=name):
+                    target = next(c.get("handoff") for c in e if c.get("name") == name)
                     return [c for c in e if c.get("handoff") != target]
                 self.edit_evals(skill, drop)
                 rc, out = self.check_copy(skill)
@@ -863,7 +1033,7 @@ class RealTreeTest(unittest.TestCase):
     def test_handoff_and_run_agree_on_the_real_cases(self):
         def retarget(evals):
             for c in evals:
-                if c.get("id") == 35:
+                if c.get("name") == "handoff-scope-contract":
                     c["handoff"] = "execute"
             return evals
         self.edit_evals("deliver", retarget)
