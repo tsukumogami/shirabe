@@ -134,7 +134,9 @@ TR="$T/ws/inst/straddle.jsonl"
     asst_rec s1 0 90000 0
 } >"$TR"
 OUT=$(run "$TR" 2>&1); rc=$?
-check "its figure stands while no new message has come" '[ "$rc" -eq 0 ] && [ "$(val after_tokens)" = 90000 ]'
+check "its old size is noturn while no new message has come" '[ "$rc" -eq 0 ] && [ "$(val after_tokens)" = noturn ]'
+check "turns equals the newest boundary then" '[ "$(val turns)" = 1 ] && [ "$(val boundary_turns)" = 1 ]'
+check "context_tokens is still that message" '[ "$(val context_tokens)" = 90000 ]'
 {
     asst_rec s2 0 20000 0
     asst_rec s2 0 20500 0
