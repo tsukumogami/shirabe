@@ -320,11 +320,12 @@ A checkpoint message (the `progress` event) that asks nothing is answered `none`
 list (shirabe#3560): reading it costs more the more runs the host keeps, and the message has no
 use for it. The check is on the text alone, and wider than the extraction. A message is plain
 only when no line of it, quoted and fenced ones included, holds a question mark, a questions
-heading, a decision phrasing, a question identity or a coordinator's fixed line. The heading
-counts in any case, in markdown marks, in the singular and a few words longer (`**Open
-questions**`). A question written with none of these can't be told from a plain sentence: it
-counts as plain, and the extraction would have found nothing in it either. Four
-facts of the run have to hold as well:
+heading, a decision phrasing, a question identity or a coordinator's fixed line. A questions
+heading is any line with the word in it that ends in a colon, is a markdown heading or is all bold,
+or a short one that stands alone or goes on after its colon, unless it says there are none. A
+question written with none of these (`I need a decision on the pin.`) can't be told from a plain
+sentence: it counts as plain, and the extraction would have found nothing in it either. Five facts
+of the run have to hold as well:
 
 - the session log has the message as a `progress` event, not a `report` that was demoted to one,
   and `report_facts` found its holding and refused no pull request;
@@ -333,7 +334,10 @@ facts of the run have to hold as well:
 - the run continues no other. `unentered` holds only what is addressed to the run by name, and a
   worker taken over from an earlier run may still address that one. The record has no lasting
   mark for such a worker, since a re-brief moves its holding's `dispatched`, so a run that
-  continues another reads the list for every message.
+  continues another reads the list for every message;
+- the worker's holding names a request leg, and koto reads that request here. `unentered` is read
+  from this machine's store alone, while the list covers every machine. Only a leg shows that the
+  worker is on this one, so a message-path worker's messages read the list.
 
 Anything else, and any check that fails, reads the list. A question raised in koto beside a plain
 message stays open there. The next `leg` tick lists it in `unentered`, and from then on every
@@ -341,7 +345,8 @@ progress message reads the list, so its raiser's next one opens the entry, as do
 tick whose report names the identity.
 
 A checkpoint message may ask something in a shape no question can be taken from: inside a line,
-quoted or fenced, as an unnumbered item under `Questions:`, or under a heading in another form.
+quoted or fenced, as anything but a numbered item under `Questions:`, or under a heading in
+another form.
 The list is read, such a line opens no entry, and the verdict ends `unplaced:<n>`, the number of
 these lines, also when other questions of the message were taken. Opening an entry from them
 would turn every link with a `?` and every quoted line into

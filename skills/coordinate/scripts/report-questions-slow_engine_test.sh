@@ -297,7 +297,12 @@ raise_pin() {
 }
 unentered() { ctx wait_target | jq -r '[.unentered[].identity] | join(" ")'; }
 RING='{"event":"leg","wake":"ring"}'
-if snap_load noworker && empty_run plain; then
+# new_leg: a request with an open leg for feat-1's worker. Sets LEGR.
+new_leg() {
+    LEGR=$(koto request create --role deliver --template deliver.md --inputs '{"TOPIC":"feat-1"}' \
+        --requested-by coord --coordinator-of-record coordinate-feat-1 | jq -r .request_id)
+}
+if snap_load noworker && new_leg && empty_run plain "leg $LEGR:deliver"; then
     step "$PROGRESS"
     eq "4: before any leg tick a plain progress has the list read" "wait, read 1" "$(state), read $(lists_read)"
     settle --with-data "$RING"
@@ -341,6 +346,12 @@ if snap_load plain; then
     eq "4 text: a question outside the asked shape is read and opened" "decision_open, read 1, Should the loader pin v2?" \
         "$(state), read $(lists_read), $(ctx coord/questions.json | jq -r '.[0].text')"
 fi
+for HEAD in 'Questions for you:' '## Questions for the coordinator' 'Questions (2):'; do
+    snap_load plain || continue
+    step "$(progress_with "$(printf 'Checkpoint 1.\n%s\n1. Pin v2 or v1\n' "$HEAD")")"
+    eq "4 text: a question under [$HEAD] has the list read and is counted" "wait, read 1, none, unplaced:1" \
+        "$(state), read $(lists_read), $(sealed | cut -d' ' -f1), $(sealed | tr ' ' '\n' | grep '^unplaced:')"
+done
 if snap_load plain; then
     step "$(progress_with "Should the loader pin v2? I go on with v1 until I hear.")"
     eq "4 text: a question inside a line opens nothing, and the verdict counts it" "wait, read 1, none, unplaced:1" \
@@ -357,24 +368,18 @@ if snap_load plain; then
         "$( (cd "$WD" && bash "$PS/coord-log.sh" capture --session "$S" --name REPORT) | cut -d' ' -f1) $(state), read $(lists_read)"
 fi
 
-# A ring that brings a leg with no result: the worker still runs, so the leg
-# isn't opened, and its question stands at wait all the same.
+# A worker that reports by message only may be on another machine, whose
+# questions a leg tick doesn't list, so its messages have the list read.
 snap_load noworker
-LEGR=$(koto request create --role deliver --template deliver.md --inputs '{"TOPIC":"feat-1"}' \
-    --requested-by coord --coordinator-of-record coordinate-feat-1 | jq -r .request_id)
-if empty_run plainleg "leg $LEGR:deliver"; then
+if empty_run bymessage; then
     settle --with-data "$RING"
-    raise_pin "4 open leg"
+    eq "4 message path: a leg tick comes back to wait and lists no question" "wait " "$(state) $(unentered)"
+    raise_pin "4 message path"
     step "$PROGRESS"
-    eq "4 open leg: its worker's plain progress goes back to wait" "wait, read 0" "$(state), read $(lists_read)"
-    settle --with-data '{"event":"leg","wake":"ring"}'
-    eq "4 open leg: the ring brings no leg, and wait lists the question" "wait none $QI 0" \
-        "$(state) $(ctx wait_target | jq -r .path) $(unentered) $(entered wait_leg)"
-    step "$PROGRESS"
-    eq "4 open leg: the next plain progress opens it" "decision_open $QI" \
-        "$(state) $(ctx coord/questions.json | jq -r 'map(.identity // .text) | join(" ")')"
+    eq "4 message path: a plain progress reads the list and opens its worker's question" "decision_open, read 1, $QI" \
+        "$(state), read $(lists_read), $(ctx coord/questions.json | jq -r 'map(.identity // .text) | join(" ")')"
 else
-    bad "4 open leg: reach wait" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null)"
+    bad "4 message path: reach wait" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null)"
 fi
 
 # The plugin changes while a run stands in the middle of a message: the script
@@ -382,7 +387,7 @@ fi
 # read failed. The run goes on with the script it finds at the next tick.
 cp "$TPL" "$T/short/skills/coordinate/koto-templates/coordinate.md"
 PR="$T/short" PS="$T/short/skills/coordinate/scripts" TPL="$T/short/skills/coordinate/koto-templates/coordinate.md"
-if empty_run upgraded; then
+if new_leg && empty_run upgraded "leg $LEGR:deliver"; then
     settle --with-data "$RING"
     mv "$PS/report-questions.sh" "$T/new.sh"
     printf '#!/usr/bin/env bash\necho "report-questions: cannot read koto (decisions open)" >&2\nexit 2\n' > "$PS/report-questions.sh"

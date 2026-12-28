@@ -105,9 +105,9 @@
 # listed in `unentered`, opens its entry when its raiser's report reaches
 # report_questions, and holds the handover gate (state-handover.sh --check)
 # until then. While `unentered` holds any question, report-questions.sh reads
-# koto's list for a progress message that asks nothing too; with none it
-# doesn't. A failed koto read or record read fails select (exit 2): it is
-# never read as no question.
+# koto's list for a progress message that asks nothing too; with none it can
+# go without (its header says when). A failed koto read or record read fails
+# select (exit 2): it is never read as no question.
 #
 # A `question` that isn't identities is no question koto can read: the leg is
 # taken as any resolved one, and stderr says so.

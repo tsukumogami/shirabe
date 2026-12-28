@@ -82,7 +82,11 @@
 #     starts `coord/predecessor`). `unentered` holds what is addressed to this
 #     session by name, and a worker taken over from an earlier run may still
 #     address that one. Nothing in the record tells such a worker for good: a
-#     re-brief moves its holding's `dispatched`.
+#     re-brief moves its holding's `dispatched`;
+#   - the worker's holding names a request leg and koto reads that request here.
+#     `unentered` comes from this machine's store alone, and only a leg shows
+#     that the worker is on this machine: a worker on another one always
+#     reports by message.
 # A question raised in koto beside a plain message isn't lost: it stays open
 # there, the next `leg` tick lists it in `unentered`, and from then on any
 # progress message has the list read, so its raiser's opens the entry.
@@ -90,9 +94,10 @@
 # A line of a checkpoint message that seems to ask something, though no question
 # was taken from it, opens no entry, beside a taken one too, and the verdict
 # ends `unplaced:<n>`, n the number of such lines: one with a question mark or a
-# decision phrasing, an item under a questions heading, and a heading with its
-# question on its own line or with no item under it. A question written with
-# none of these can't be told from a plain sentence.
+# decision phrasing, each line under a questions heading, and a heading with
+# its question on its own line or with nothing under it. A heading that says
+# there are none asks nothing. A question written with none of these can't be
+# told from a plain sentence.
 #
 # The reads that failed. koto runs this in the background with a limit of 300
 # seconds, and starts it again on the tick after a run that ended badly. Such
@@ -350,16 +355,30 @@ RE_WDR_LINES="${PFX}Withdrawn: decision [1-9][0-9]* round [1-9][0-9]*\\."
 FIXED=0
 if [[ $FIRST =~ $RE_ESC ]] || [[ $FIRST =~ $RE_WDR ]] || grep -qaE "$RE_ESC_LINES|$RE_WDR_LINES" "$T/report"; then FIXED=1; fi
 # The lines of a checkpoint message that seem to ask something and weren't taken
-# above (see the header): one with a question mark or a decision phrasing, an
-# item under a questions heading, and a heading with its question on its own
-# line or with no item under it. The heading may be in any case, in markdown
-# marks, singular, numbered, and up to three words longer.
+# above (see the header). It isn't a list of known headings: any line with the
+# word `question` or `questions` in it that ends in a colon, or is a markdown
+# heading or a bold line, heads questions, and so does a short one that stands
+# alone or goes on after its colon. Only one that says there are none doesn't.
 if [ "${REPORT%% *}" = progress ] && [ "$FIXED" = 0 ]; then
     phrase_lines decision "$T/report" > "$T/asks" || fail "the phrasing list can't be read"
     cut -f1 "$T/all.raw" > "$T/taken" || fail "cannot read the report's lines"
     UNPLACED=$(LC_ALL=C awk '
         function count(l) { if (!(l in taken) && !(l in seen)) { seen[l] = 1; n++ } }
-        function close_part() { if (head && !items) count(head); head = 0 }
+        function close_part() { if (head && !under) count(head); head = 0 }
+        # none <text>: whether the text only says that there is nothing.
+        function none(s) { return s ~ /^(none|no|nothing|n\/a|0|-)([ \t]+(so far|yet|open|now|for now|right now|at this time|at the moment|for you|from me))?[.!]?$/ }
+        # heading <text> <raw>: whether the line heads questions. Sets rest, what follows its colon.
+        function heading(t, raw,    c, w, words, k) {
+            c = index(t, ":"); rest = ""; w = t
+            if (c) { rest = substr(t, c + 1); sub(/^[ \t]+/, "", rest); w = substr(t, 1, c - 1) }
+            gsub(/[^a-z0-9]+/, " ", w); sub(/^ /, "", w); sub(/ $/, "", w)
+            if (index(" " w " ", " question ") == 0 && index(" " w " ", " questions ") == 0) return 0
+            if (w ~ /^(no|zero)( (more|open|new|further|other|pending|blocking|outstanding))* questions?( (for|at|so|yet|right|now|this|from|you|me|us|far|the|moment|time|coordinator|here|open))*$/) return 0
+            k = split(w, words, " ")
+            if (c && rest != "") return k <= 6
+            if (c || raw ~ /^[ \t>]*#/ || raw ~ /^[ \t>]*(([-*+]|[0-9]+[.)])[ \t]+)?(\*\*|__).*(\*\*|__)[ \t]*$/) return 1
+            return k <= 4 && raw !~ /^[ \t>]*([-*+]|[0-9]+[.)])[ \t]/
+        }
         FILENAME == ARGV[1] { taken[$1 + 0] = 1; next }
         FILENAME == ARGV[2] { count($1 + 0); next }
         {
@@ -368,16 +387,23 @@ if [ "${REPORT%% *}" = progress ] && [ "$FIXED" = 0 ]; then
             t = tolower($0)
             gsub(/[*_#>`~]/, "", t)
             sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t)
-            sub(/^([-+]|[0-9]+[.)])[ \t]+/, "", t)
             if (t == "") { gap = 1; next }
-            if (t ~ /^([a-z]+ )?([a-z]+ )?([a-z]+ )?questions?( ?[0-9]+)?[ \t]*(:|$)/) {
-                close_part(); head = FNR; items = 0; gap = 0
-                if (t ~ /:[ \t]*[^ \t]/) { count(FNR); items = 1 }
+            bare = t; sub(/^([-+]|[0-9]+[.)])[ \t]+/, "", bare)
+            item = ($0 ~ /^[ \t>]*([-*+][ \t]|[0-9]+[.)]|[A-Za-z][.)][ \t])/)
+            if (!(FNR in taken) && heading(bare, $0)) {
+                close_part()
+                if (none(rest)) next
+                head = FNR; under = 0; gap = 0
+                if (rest != "") { count(FNR); under = 1 }
                 next
             }
             if (!head) next
-            if ($0 ~ /^[ \t>]*([-*+]|[0-9]+[.)])[ \t]/) { items = 1; gap = 0; count(FNR) }
-            else if (!items || gap) close_part()
+            if ($0 ~ /^[ \t]*#/) { close_part(); next }
+            if (!under && none(bare)) { head = 0; next }
+            # Up to a blank line, all that stands under the heading; after
+            # one, only a further item.
+            if (item || !under || !gap) { count(FNR); under = 1; gap = 0 }
+            else close_part()
         }
         END { close_part(); print n + 0 }' "$T/taken" "$T/asks" "$T/report") || fail "cannot read the report's lines"
 fi
@@ -390,6 +416,17 @@ own_dispatches() {
         printf '%s' "$keys" | jq -e 'type == "array" and length == 0' > /dev/null 2>&1 || return 1
     done
 }
+# local_leg: whether the reporting worker is on this machine, so that a question
+# it raised is in the store `unentered` is read from (see the header). A failed
+# read is no.
+local_leg() {
+    local rp
+    rp=$(bash "$HERE/state-holding.sh" --session "$SESSION" --topic "$TOPIC" --read 2> /dev/null | jq -r '.return_path // "" | strings') || return 1
+    [[ $rp =~ ^leg\ [a-z0-9_][a-z0-9_-]{0,63}:[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$ ]] || return 1
+    rp=${rp#leg }
+    "$KOTO" request get "${rp%%:*}" < /dev/null 2> /dev/null > "$T/request" || return 1
+    jq -e --arg l "${rp#*:}" '(.request // .) | .legs | has($l)' "$T/request" > /dev/null 2>&1
+}
 # plain_progress: whether this is a plain checkpoint message (see the header).
 plain_progress() {
     local ev
@@ -401,7 +438,7 @@ plain_progress() {
     # Missing (no `leg` tick yet) or unreadable: what is listed isn't known.
     "$KOTO" context get "$SESSION" wait_target 2> /dev/null > "$T/target" || return 1
     jq -e 'type == "object" and .unentered == []' "$T/target" > /dev/null 2>&1 || return 1
-    own_dispatches
+    own_dispatches && local_leg
 }
 ! plain_progress || verdict none
 if [ "$SPENT" = 1 ]; then

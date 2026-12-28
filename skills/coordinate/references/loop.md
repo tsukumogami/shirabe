@@ -481,11 +481,12 @@ only when the raiser is that holding's own session, named by its topic or
 `<skill>-<topic>`. A question that stays listed after that has another raiser:
 have the worker send it on a numbered line under `Questions:`.
 
-On a run that continues no other, a `progress` message that asks nothing
-doesn't read koto's list of questions while `unentered` is empty, so a
-question its worker raised in koto beside it isn't seen on the way. It stands
-in `unentered` after the next `leg` tick, the one the question's own ring
-brings. If no ring was heard, tick `leg` once when you arm the watcher.
+On a run that continues no other, a `progress` message that asks nothing,
+from a worker with a request leg, doesn't read koto's list of questions while
+`unentered` is empty, so a question its worker raised in koto beside it isn't
+seen on the way. It stands in `unentered` after the next `leg` tick, the one
+the question's own ring brings. If no ring was heard, tick `leg` once when you
+arm the watcher.
 
 Closing is held too: the handover gate at `reconcile` fails while a question
 addressed to this run has no entry, or one that is neither escalated, queued
