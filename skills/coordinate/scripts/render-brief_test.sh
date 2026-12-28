@@ -198,6 +198,10 @@ MIN=$(variant min 'del(.decisions, .read_first, .out_of_scope, .surfaces, .stand
 M=$(bash "$S" --input "$MIN" --stdout)
 has "min: no decisions line"      "$M" "None beyond what the documents you read record."
 has "min: no pointers line"       "$M" "Nothing beyond the entry point's own inputs."
+has "min: scratch copies only with the script" "$M" 'Make and delete a scratch copy of a repository only with `skills/work-on/scripts/scratch-copy.sh`'
+[ -x "$HERE/../../work-on/scripts/scratch-copy.sh" ] && ok "min: and that script is there" || bad "min: and that script is there"
+has "min: a test that needs the settings folders" "$M" 'use a tracked worktree for a test that needs `.claude` or `.niwa`'
+has "min: the line goes to helpers" "$M" 'into the prompt of a helper who is to make one.'
 lacks "min: no precedence line without workspace rules" "$M" "This section wins over the Workspace rules"
 has "min: no surfaces"            "$M" "no discipline coordinator is named for any surface"
 lacks "min: no workspace rules"   "$M" "## Workspace rules"
