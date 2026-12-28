@@ -412,7 +412,11 @@ explain_start() {
     fi
 }
 
-mkfifo "$WORKDIR/silent" || exit 2
+# A pipe nobody writes to, on descriptor 9: a read from it with a time limit waits
+# without a sleep. It is opened to write as well, since opening it only to read
+# would block. Its name goes at once, since macOS's grep -r blocks on a pipe.
+mkfifo "$WORKDIR/silent" && exec 9<>"$WORKDIR/silent" && rm -f "$WORKDIR/silent" || exit 2
+
 # stop_after <ms> <pid> <file> <start>: a timer, in a process group of its own.
 # Once <ms> have passed since <start>, a now_ms reading, it creates <file> and
 # kills the process group <pid>. Sets TIMER_PID. It needs no python3.
@@ -425,7 +429,7 @@ mkfifo "$WORKDIR/silent" || exit 2
 # such sleep to the limit, and one set forward takes off at most one, and only
 # when that sleep was cut short too. A clock that can't be read would leave a
 # hang without a limit, so a sleep that succeeded then counts as slept. After one
-# that failed, the timer waits a second on a pipe nobody writes to, so that it
+# that failed, the timer waits a second on that silent pipe, so that it
 # doesn't run without a pause, and without a clock that second counts too.
 stop_after() {
     set -m
@@ -435,11 +439,10 @@ stop_after() {
         while [ "$passed" -lt "$1" ]; do
             step=$(($1 - passed))
             [ "$step" -le 5000 ] || step=5000
-            slept=0
             if sleep "$((step / 1000)).$(printf '%03d' "$((step % 1000))")"; then
                 slept=$step
             else
-                read -r -t 1 _ <>"$WORKDIR/silent"
+                read -r -t 1 _ <&9
                 slept=1000
             fi
             now=$(now_ms)
