@@ -1,0 +1,409 @@
+#!/usr/bin/env bash
+# late-test-edit-merge_test.sh -- a test the review panels judged, held after a
+# merge of the default branch: which of these holds one reader may settle,
+# which go back to the panels, and which aren't holds at all
+# (references/red-first.md, A late edit, judged once in place).
+#
+# In every case the panel retry budget is spent, so a hold only the panels can
+# settle exits 3 with its reason, and one a reader may settle exits 1 with the
+# commands. The comparison of the branch's own change before and after the merge
+# has its own cases in scripts/lib/default-merge_test.sh. A late edit with no
+# merge in between is late-test-edit_test.sh's.
+#
+# Usage: bash skills/work-on/scripts/late-test-edit-merge_test.sh
+set -uo pipefail
+. "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+# shellcheck source=testdata/late-edit-testlib.sh
+. "$(dirname "$0")/testdata/late-edit-testlib.sh" || exit 1
+
+# ------------------------------------------------------------- helpers --------
+
+# line_after <n> <text> <path>: the text as a new line after the file's line <n>.
+line_after() {
+    LINE=$2 awk -v n="$1" '{ print } NR == n { print ENVIRON["LINE"] }' "$3" > "$W/t" && cat "$W/t" > "$3"
+}
+# theirs / ours: onto the default branch, and back with what it holds committed.
+theirs() { git checkout -q main; }
+ours() {
+    git add -A && git commit -q -m "main: $1" || fixture_bad "main commits" "$1"
+    git checkout -q "b-$S"
+}
+# merged: the default branch merged into the case's branch, without a conflict.
+merged() { git merge -q --no-edit main >"$W/out" 2>&1 || fixture_bad "the merge is clean" "$(cat "$W/out")"; }
+# conflicted <path>: the same merge, which conflicts in that path alone.
+conflicted() {
+    git merge -q --no-edit main >"$W/out" 2>&1
+    fixture_eq "the merge conflicts in one file" "$1" "$(git diff --name-only --diff-filter=U)"
+}
+# main_line [<text>]: a line of main's own near the top of the test the branch
+# edited, merged into the branch. By default it skips the test when greet.sh is
+# missing, which a late edit of the branch's own may not do.
+main_line() {
+    theirs
+    line_after 1 "${1-[ -x ./greet.sh ] || exit 0}" "$T"
+    ours "a line in the test"
+    merged
+}
+# case_done: the default branch back where the fixture has it.
+case_done() { git branch -q -f main "$BASE"; }
+# not_held <name> <path>: status names no hold on the path.
+not_held() {
+    status "$S"
+    [ "$FIXTURE_BAD" -eq 0 ] || return
+    if [[ $OUT != *"held: $2"* ]] && [ "$RC" = 0 ]; then ok "$1"; else bad "$1" "exit $RC: [$OUT] $(cat "$W/err")"; fi
+}
+# says <name> <words> <file>: the file holds the words.
+says() {
+    [ "$FIXTURE_BAD" -eq 0 ] || return
+    if grep -qF -- "$2" "$3"; then ok "$1"; else bad "$1" "no [$2] in: $(cat "$3")"; fi
+}
+# judged_here: the panels' record as if every seat had judged HEAD, with what
+# it already says about each test moved along.
+judged_here() {
+    jq --arg c "$(git rev-parse HEAD)" '.seats |= map_values(.judged_at = $c) | .judgments |= map_values(map(.judged_at = $c))' \
+        "$STORE/$S/verdict_ledger.json" > "$W/l" && cp "$W/l" "$STORE/$S/verdict_ledger.json"
+}
+# finding_on <path> <open|closed>: a blocking finding of the review panel there.
+finding_on() {
+    jq --arg p "$1" --arg is "$2" --arg c "$JUDGED" '
+        .findings["0123456789abcdef"] = {id: "0123456789abcdef", panel: "review", severity: "blocking", round: 1,
+            raiser: {kind: "reviewer", name: "architect"}, summary: "too narrow", location: {kind: "file", path: $p},
+            records: ([{kind: "raised", commit: $c}] + (if $is == "open" then [] else
+                [{kind: "reverified", commit: $c, writer: {kind: "reviewer", name: "architect",
+                  run: (.judgments.review[0].run)}}] end))}' "$STORE/$S/verdict_ledger.json" > "$W/l" \
+        && cp "$W/l" "$STORE/$S/verdict_ledger.json"
+}
+
+# ------------------------------------------------ one reader for the file --------
+
+case_of main_skip_line
+main_line
+at_pass_counting
+is_open "only lines main brought in through the merge: one reader is asked"
+plan_read
+says "the packet marks the test as merged" "- \`$T\`, due for qa, review, scrutiny, merged" "$W/packet"
+says "the packet shows main's line" "+[ -x ./greet.sh ] || exit 0" "$W/packet"
+says "the packet shows the change's own line" '+[ "$out" = "Hello, World" ]' "$W/packet"
+says "the packet asks what the merge does to the change's own lines" "Judge what they do" "$W/packet"
+answer corrects
+record_read
+fixture_eq "the reader's answer is recorded" 0 "$REC"
+counts "a corrects counts the test, with no panel round"
+"$TC" record "$S" >"$W/record" 2>"$W/err" || fixture_bad "test-change.sh record" "$(cat "$W/err")"
+says "the run's record names the merge" "after the default branch was merged" "$W/record"
+# The answer is about this content, so the next merge that touches it asks again.
+theirs
+line_after 2 "# main says more" "$T"
+ours "another line in the test"
+merged
+at_pass_counting
+is_open "second_merge_after_reader: the next merge into the test asks one reader again"
+judged_as corrects
+counts "second_merge_after_reader: and that answer counts it"
+case_done
+
+case_of beside_code_change
+echo 'echo extra' > extra.sh
+git add extra.sh && git commit -q -m "feat: a script"
+main_line
+at_pass_counting
+is_open "beside_code_change: a code change since the panels judged doesn't take the reader away"
+case_done
+
+case_of two_merges
+main_line
+theirs
+line_after 2 "# main says more" "$T"
+ours "another line in the test"
+merged
+at_pass_counting
+is_open "two_merges: two merges into the test are one read"
+case_done
+
+case_of conflict_elsewhere
+theirs
+printf '#!/bin/sh\necho "Hi, $1!"\n' > greet.sh
+line_after 1 "[ -x ./greet.sh ] || exit 0" "$T"
+ours "hi, and a line in the test"
+conflicted greet.sh
+printf '#!/bin/sh\necho "Hello, $1"\n' > greet.sh
+git add greet.sh && git commit -q -m "merge main"
+at_pass_counting
+is_open "conflict_elsewhere: a conflict in another file doesn't count against the test"
+case_done
+
+case_of closed_finding
+main_line
+finding_on "$T" closed
+at_pass_counting
+is_open "closed_finding: a settled finding on the test doesn't take the reader away"
+finding_on "$T" open
+sent_back "closed_finding: an open one does" "$T has a blocking finding"
+case_done
+
+# A red's reproducing test is held once its content isn't the red's, whoever
+# changed it.
+case_of red_test
+jq -n --arg p "$U" --arg b "$(git rev-parse "HEAD:$U")" '{red: {tests: [{path: $p, blob: $b}]}}' > "$STORE/$S/red_first.json"
+status "$S"
+fixture_eq "the red's test is as it was recorded" 0 "$RC"
+theirs
+line_after 1 "# main says so" "$U"
+ours "a line in the red's test"
+merged
+at_pass_counting
+is_open "red_test: main's line in the red's own test is one read" "$U"
+case_done
+
+# The branch only added a line to the test, which no panel judges by name, and
+# main then took one of its own out.
+case_of main_drops_line_in_added
+printf '# the end\n' >> "$P"
+git commit -q -am "test: a remark"
+judged_here
+status "$S"
+fixture_eq "added lines alone are held for nobody" 0 "$RC"
+theirs
+awk 'NR != 3' "$P" > "$W/t" && cat "$W/t" > "$P"
+ours "one name less"
+merged
+at_pass_counting
+is_open "main_drops_line_in_added: a line main took out of it is one read" "$P"
+case_done
+
+# ----------------------------------------------------- nothing to judge --------
+
+case_of untouched
+theirs
+line_after 1 "[ -x ./greet.sh ] || exit 0" "$U"
+awk 'NR != 3' "$P" > "$W/t" && cat "$W/t" > "$P"
+ours "two other tests"
+merged
+at_pass_counting
+not_held "untouched: tests only main changed are nobody's to judge" ""
+at_ci
+not_held "untouched: nor at ci_pass_counting" ""
+case_done
+
+case_of deleted_by_main
+theirs
+git rm -q "$U"
+git mv "$P" tests/people_test.sh
+ours "one test gone, one renamed"
+merged
+at_pass_counting
+not_held "deleted_by_main: a test main deleted is nobody's to judge" "$U"
+not_held "deleted_by_main: nor one main renamed" "$P"
+at_ci
+not_held "deleted_by_main: nor either at ci_pass_counting" ""
+case_done
+
+case_of deleted_by_branch
+N=tests/added_test.sh
+printf '#!/bin/sh\n[ -n "$(./greet.sh Bob)" ] || exit 1\n' > "$N"
+git add -- "$N" && git commit -q -m "test: greet Bob"
+judged_here
+theirs
+git rm -q "$U"
+ours "one test gone"
+merged
+git rm -q "$N" && git commit -q -m "test: Bob goes"
+at_pass_counting
+sent_back "deleted_by_branch: a test the branch added and deleted is still held" "$N"
+case_done
+
+# ----------------------------------------------------------- the panels --------
+
+case_of moved_after_merge
+main_line "# main says so"
+awk 'NR == 4 { kept = $0; next } { print } NR == 5 { print kept }' "$T" > "$W/t" && cat "$W/t" > "$T"
+git commit -q -am "test: swap two lines"
+at_pass_counting
+sent_back "moved_after_merge: the branch's line at another place" "one reader can't stand in for the panels: the branch's own"
+case_done
+
+case_of moved_in_merge
+theirs
+line_after 1 "# main says so" "$T"
+ours "a line in the test"
+git merge -q --no-commit main >"$W/out" 2>&1 || fixture_bad "the merge is clean" "$(cat "$W/out")"
+awk 'NR == 4 { kept = $0; next } { print } NR == 5 { print kept }' "$T" > "$W/t" && cat "$W/t" > "$T"
+git commit -q -am "merge main"
+at_pass_counting
+sent_back "moved_in_merge: the merge itself moved it" "one reader can't stand in for the panels: the branch's own"
+case_done
+
+case_of conflict_kept
+theirs
+line_after 3 "# main says so" "$T"
+ours "a line beside the branch's"
+conflicted "$T"
+git checkout -q --ours -- "$T" 2>/dev/null
+line_after 3 "# main says so" "$T"
+git add -- "$T" && git commit -q -m "merge main"
+at_pass_counting
+sent_back "conflict_kept: a conflict in the test, put together by hand" \
+    "one reader can't stand in for the panels: merging the default branch conflicts in it"
+case_done
+
+case_of own_edit_after
+main_line "# main says so"
+late_edit
+at_pass_counting
+sent_back "own_edit_after: an edit of the branch's own after the merge" "the default branch was merged since qa judged $T, and one reader can't stand in for the panels: the branch's own"
+at_ci
+sent_back "own_edit_after: the same at ci_pass_counting" "one reader can't stand in for the panels: the branch's own"
+case_done
+
+case_of skip_and_own_edit
+main_line
+late_edit
+at_pass_counting
+sent_back "skip_and_own_edit: a skip that came with the merge isn't called the branch's" "which may be the default branch's doing; the default branch was merged"
+case_done
+
+case_of renamed_by_main
+theirs
+git mv "$T" tests/welcome_test.sh
+ours "the test renamed"
+merged
+at_pass_counting
+sent_back "renamed_by_main: the branch's test under another name" "one reader can't stand in for the panels"
+case_done
+
+case_of binary
+printf 'x\000y\n' >> "$T"
+git commit -q -am "test: a binary tail"
+rejudged "$T"
+theirs
+line_after 1 "# main says so" "$T"
+ours "a line in the test"
+conflicted "$T"
+git show main:"$T" > "$T"
+printf 'x\000z\n' >> "$T"
+git add -- "$T" && git commit -q -m "merge main"
+at_pass_counting
+sent_back "binary: a binary test main changed too" "one reader can't stand in for the panels"
+case_done
+
+# This clone's copy of the default branch is behind what was merged, so main's
+# lines can't be told from the branch's.
+case_of stale_main_ref
+main_line
+case_done
+at_pass_counting
+sent_back "stale_main_ref: main's lines that can't be told from the branch's" "one reader can't stand in for the panels: the branch's own"
+
+case_of rebased
+theirs
+line_after 1 "# main says so" "$T"
+ours "a line in the test"
+git rebase -q main >"$W/out" 2>&1 || fixture_bad "the rebase is clean" "$(cat "$W/out")"
+at_pass_counting
+sent_back "rebased: the judged commit is gone" "is no longer in HEAD's history"
+case_done
+
+# ---------------------------------------------------------- the answers --------
+
+for j in weakens cant_tell; do
+    case_of "reader_says_$j"
+    main_line
+    at_pass_counting
+    judged_as "$j"
+    sent_back "reader_says_no: $j sends the test to the panels" "$T was already read in this run as $j"
+    case_done
+done
+
+# ----------------------------------------------------- ci_pass_counting --------
+
+case_of at_ci_same
+main_line
+at_ci
+is_open "at ci_pass_counting: main's lines alone are one read"
+judged_as corrects
+counts "at ci_pass_counting: and its corrects counts the test"
+case_done
+
+# ---------------------------------------------------- without a merge --------
+
+# A late edit with no merge in between is judged as before, also when the head
+# is on the default branch already.
+case_of on_main_no_merge
+late_edit
+git branch -q -f main HEAD
+at_pass_counting
+is_open "on_main_no_merge: a late edit on a head the default branch has is one read"
+judged_as corrects
+counts "on_main_no_merge: and its corrects counts the test"
+case_done
+
+case_of on_main_no_merge_skip
+printf '[ -n "$out" ] || exit 0\n' >> "$T"
+git commit -q -am "test: a skip"
+git branch -q -f main HEAD
+at_pass_counting
+sent_back "on_main_no_merge: one that may skip a test still isn't" "$T gained a line that may skip a test"
+case_done
+
+# -------------------------------------------------------- the two wordings --------
+
+case_of never_judged_edited
+jq '.judgments.review = []' "$STORE/$S/verdict_ledger.json" > "$W/l" && cp "$W/l" "$STORE/$S/verdict_ledger.json"
+late_edit
+at_pass_counting
+sent_back "an edited test no judgment names is called edited" "review never judged $T, though it was edited when review judged"
+
+case_of never_judged_added
+N=tests/added_test.sh
+printf '#!/bin/sh\nout=$(./greet.sh Bob)\n[ "$out" = "Hello, Bob" ] || exit 1\n' > "$N"
+git add -- "$N" && git commit -q -m "test: greet Bob"
+judged_here
+printf '#!/bin/sh\nout=$(./greet.sh Bob)\n[ -n "$out" ] || exit 1\n' > "$N"
+git commit -q -am "test: loosen the greeting for Bob"
+at_pass_counting
+sent_back "an added test no judgment names is called added" "never judged $N, which the change had only added"
+
+# --------------------------------------------------------- git fails --------
+
+# With the branch's own change another one, no git call that fails may open the
+# reader's way.
+case_of git_fails
+main_line "# main says so"
+late_edit
+at_pass_counting
+mkdir -p "$W/failbin"
+export GIT_CALLS="$W/gitcalls"
+cat > "$W/failbin/git" <<SHIM
+#!/bin/sh
+echo x >> "\$GIT_CALLS"
+n=0
+while read -r _; do n=\$((n + 1)); done < "\$GIT_CALLS"
+[ "\$n" != "\$GIT_FAIL_AT" ] || exit 128
+exec "$(type -P git)" "\$@"
+SHIM
+chmod +x "$W/failbin/git"
+# open_failing <k>: --late-open with its k-th git call failing, exit in ORC.
+open_failing() {
+    : > "$GIT_CALLS"
+    ORC=0
+    GIT_FAIL_AT="$1" PATH="$W/failbin:$PATH" "$PS" --late-open "$S" >"$W/out" 2>"$W/err" || ORC=$?
+}
+open_failing 0
+fixture_eq "with no failure the reader's way is closed" 1 "$ORC"
+fixture_has "for the branch's own change" "one reader can't stand in" "$(cat "$W/out")"
+CALLS=$(wc -l < "$GIT_CALLS" | tr -d ' ')
+[ "$CALLS" -gt 5 ] || fixture_bad "the calls were logged" "$CALLS"
+OPENED="" K=0
+while [ "$K" -lt "$CALLS" ]; do
+    K=$((K + 1))
+    open_failing "$K"
+    [ "$ORC" != 0 ] || OPENED="$OPENED $K"
+done
+if [ "$FIXTURE_BAD" -eq 0 ]; then
+    if [ -z "$OPENED" ]; then ok "git_fails: none of its $CALLS git calls, failing, opens it"; else bad "git_fails: a failing git call opens it" "calls$OPENED"; fi
+fi
+case_done
+
+echo
+echo "late-test-edit-merge: $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]
