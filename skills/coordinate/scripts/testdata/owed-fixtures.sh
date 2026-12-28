@@ -12,8 +12,8 @@
 # comment's body digest is recomputed, and an edited issue stays edited.
 #
 # It puts a gh, a koto and an `owed` first on PATH:
-#   gh    `gh api <path>` (misbehavior.sh's reads) from the fixtures, and every
-#         other call to testdata/gh, the DB stand-in
+#   gh    `gh api <path>` and `gh api graphql` (misbehavior.sh's reads) from the
+#         fixtures, and every other call to testdata/gh, the DB stand-in
 #   koto  `decisions history` and `decisions show` (a person's answers) from
 #         the fixtures' stand-in, and every other call to testdata/koto
 #   owed  prints a running version of 1.0.0, which v1.0.0 releases 702's fix
@@ -91,7 +91,7 @@ of_build() {
     mkdir -p "$T/ofbin"
     cat > "$T/ofbin/gh" <<EOF
 #!/usr/bin/env bash
-if [ "\${1-}" = api ] && [ \$# -eq 2 ]; then exec "$OF_DIR/bin/gh" "\$@"; fi
+if [ "\${1-}" = api ] && { [ \$# -eq 2 ] || [ "\${2-}" = graphql ]; }; then exec "$OF_DIR/bin/gh" "\$@"; fi
 exec "$HERE/testdata/gh" "\$@"
 EOF
     cat > "$T/ofbin/koto" <<EOF

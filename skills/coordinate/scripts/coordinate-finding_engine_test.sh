@@ -32,8 +32,8 @@
 #      findings.
 #
 # GitHub is two stand-ins behind one `gh` first on PATH: misbehavior.sh's
-# calls (`gh api <path>`, `gh api -X ...`) go to the fixture stub of
-# scripts/lib/misbehavior-testlib.sh, every other to the coordinate DB
+# calls (`gh api <path>`, `gh api -X ...`, `gh api graphql`) go to the fixture
+# stub of scripts/lib/misbehavior-testlib.sh, every other to the coordinate DB
 # stand-in. A person's answer, which koto records only from a person's
 # prompt, is served by a koto stand-in in front of the real koto for the
 # `decisions history` and `decisions show` reads that name it; every other
@@ -63,10 +63,10 @@ export MB_GH="$T/mb/bin/gh"
 mv "$T/bin/gh" "$T/bin/gh-db"
 cat > "$T/bin/gh" <<'EOF'
 #!/bin/sh
-# misbehavior.sh's two call shapes go to its fixture stub; the rest to the DB.
+# misbehavior.sh's three call shapes go to its fixture stub; the rest to the DB.
 if [ "${1-}" = api ]; then
     case "${2-}" in
-        -X) exec "$MB_GH" "$@" ;;
+        -X | graphql) exec "$MB_GH" "$@" ;;
         -*) ;;
         *) [ $# -eq 2 ] && exec "$MB_GH" "$@" ;;
     esac

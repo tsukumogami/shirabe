@@ -3,8 +3,9 @@
 # misbehavior_test.sh - the reader modes of scripts/misbehavior.sh (read and
 # stopgaps), run on fixture issues served by a stubbed gh.
 #
-# The stub is a script put first on PATH. It answers `gh api <path>` from a
-# fixture directory: the path, with every character outside [A-Za-z0-9._-]
+# The stub is a script put first on PATH. It answers `gh api graphql` through
+# lib/misbehavior-graphql-stub.sh, and `gh api <path>` from the same fixture
+# directory: the path, with every character outside [A-Za-z0-9._-]
 # turned into `_`, names a file. A `.fail` file of that name makes the call
 # fail with its text on stderr; no file at all is GitHub's 404. Each fixture
 # issue is built here from its final misbehavior/1 object: one audit comment
@@ -66,7 +67,11 @@ mkdir -p "$FX" "$BIN" || exit 2
 cat >"$BIN/gh" <<'EOF'
 #!/bin/sh
 # gh stand-in for misbehavior_test.sh: `gh api <path>` from $GH_FIXTURES,
-# by default the fx directory beside this stub's own.
+# by default the fx directory beside this stub's own, and `gh api graphql -f
+# query=<query>` from the same files (lib/misbehavior-graphql-stub.sh).
+if [ $# -eq 4 ] && [ "$1 $2 $3" = "api graphql -f" ]; then
+    exec bash "$(dirname "$0")/graphql-stub" "${GH_FIXTURES:-$(cd "$(dirname "$0")/../fx" && pwd)}" "${4#query=}"
+fi
 [ "$1" = api ] && [ $# -eq 2 ] || { echo "stub gh: unexpected call: $*" >&2; exit 1; }
 GH_FIXTURES=${GH_FIXTURES:-$(cd "$(dirname "$0")/../fx" && pwd)}
 key=$(printf '%s' "$2" | tr -c 'A-Za-z0-9._-' '_')
@@ -81,7 +86,7 @@ fi
 echo "gh: Not Found (HTTP 404)" >&2
 exit 1
 EOF
-chmod +x "$BIN/gh" || exit 2
+chmod +x "$BIN/gh" && cp "$HERE/lib/misbehavior-graphql-stub.sh" "$BIN/graphql-stub" || exit 2
 PATH="$BIN:$PATH"
 export PATH
 GH_FIXTURES=$FX
