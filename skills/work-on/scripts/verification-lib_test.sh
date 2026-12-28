@@ -54,6 +54,24 @@ gone() {
     ! alive "$1"
 }
 
+# recorded_ids <file> <count>: prints the <count> process ids a command wrote
+# to <file> as one line. Returns 1, printing nothing, while the line isn't
+# whole: no file yet, no newline at its end, or not exactly that many ids. A
+# partly written id can be another process's, so nothing here signals an id it
+# hasn't read through this.
+recorded_ids() {
+    local line id n=0
+    [ -f "$1" ] || return 1
+    IFS= read -r line < "$1" || return 1
+    case "$line" in ''|*[!0-9\ ]*) return 1 ;; esac
+    for id in $line; do
+        case "$id" in 0*|1) return 1 ;; esac
+        n=$((n + 1))
+    done
+    [ "$n" -eq "$2" ] || return 1
+    printf '%s\n' "$line"
+}
+
 echo "--- sourcing"
 # A fresh shell with no supervisor variable set: nothing on either output.
 # --norc and the closed standard input keep the fresh shell from reading a
@@ -261,29 +279,57 @@ else fail "an execution changed the shell options"; fi
 echo "--- execution: the deadline"
 PIDS="$WORKDIR/family.pids"
 LOG="$WORKDIR/family.log"
-T0=$(date +%s)
+# On a busy machine the command can take longer than its deadline to write its
+# ids, and then there's nothing to look for afterwards (shirabe#3566). So the
+# deadline doesn't count until they're there: the library reads its clock with
+# date, and this one stands still until the ids are whole, then runs on from
+# that moment. It stands still for HOLD_MAX seconds at most, so a command that
+# never writes them is still stopped, and fails the case.
+HOLD_MAX=60
+HOLD_FROM=$(date +%s)
+HOLD_END="$WORKDIR/hold.end"
+# shellcheck disable=SC2329 # the library calls it
+date() {
+    local now end
+    now=$(command date +%s)
+    # The library calls this in subshells, so the end of the hold is a file.
+    if [ ! -s "$HOLD_END" ]; then
+        if recorded_ids "$PIDS" 2 >/dev/null || [ $((now - HOLD_FROM)) -ge "$HOLD_MAX" ]; then
+            echo "$now" > "$HOLD_END"
+        fi
+        echo "$HOLD_FROM"
+        return
+    fi
+    read -r end < "$HOLD_END"
+    echo $((HOLD_FROM + now - end))
+}
 verification_exec 1 64 "$LOG" "$BIN/family.sh" "$PIDS"
 RC=$?
+unset -f date
 T1=$(date +%s)
+T0=""
+[ -s "$HOLD_END" ] && read -r T0 < "$HOLD_END"
 PARENT=""; CHILD=""
-[ -s "$PIDS" ] && read -r PARENT CHILD < "$PIDS"
+IDS=$(recorded_ids "$PIDS" 2) && read -r PARENT CHILD <<<"$IDS"
 LEFT_PIDS="$LEFT_PIDS $PARENT $CHILD"
 if [ "$RC" -eq 124 ] && [ "$VL_TIMED_OUT" = true ] && [ "$VL_RUNAWAY" = false ] && [ "$VL_STATUS" -ne 0 ]; then
     pass "a command past a 1 second deadline returns the timeout status"
 else
     fail "past the deadline: rc $RC, timed_out [$VL_TIMED_OUT], status [$VL_STATUS]"
 fi
-if [ $((T1 - T0)) -le 8 ]; then pass "the deadline returns within a few seconds ($((T1 - T0))s)"
+if [ -z "$T0" ]; then fail "the library never read the clock this case holds, so its deadline didn't wait for the ids"
+elif [ $((T1 - T0)) -le 8 ]; then pass "the deadline returns within a few seconds ($((T1 - T0))s)"
 else fail "the deadline took $((T1 - T0)) seconds"; fi
-if [ -n "$PARENT" ] && [ -n "$CHILD" ] && [ "$PARENT" = "$VL_PID" ]; then
-    pass "the command recorded itself and its child, and VL_PID is the command"
+if [ -z "$PARENT" ]; then
+    fail "the command never got to write its ids, so whether it and its child are gone wasn't checked: [$(cat "$PIDS" 2>/dev/null)]"
 else
-    fail "the command's pids: parent [$PARENT] child [$CHILD] VL_PID [$VL_PID]"
+    if [ "$PARENT" = "$VL_PID" ]; then pass "the command recorded itself and its child, and VL_PID is the command"
+    else fail "the command's pids: parent [$PARENT] child [$CHILD] VL_PID [$VL_PID]"; fi
+    if gone "$PARENT"; then pass "the command is gone after the deadline"
+    else fail "the command [$PARENT] is still alive after the deadline"; fi
+    if gone "$CHILD"; then pass "the command's child is gone after the deadline"
+    else fail "the command's child [$CHILD] is still alive after the deadline"; fi
 fi
-if [ -n "$PARENT" ] && gone "$PARENT"; then pass "the command is gone after the deadline"
-else fail "the command [$PARENT] is still alive after the deadline"; fi
-if [ -n "$CHILD" ] && gone "$CHILD"; then pass "the command's child is gone after the deadline"
-else fail "the command's child [$CHILD] is still alive after the deadline"; fi
 if [ "$VL_DURATION_SECS" -ge 1 ] && [ "$VL_DURATION_SECS" -le 8 ]; then pass "the duration covers the deadline"
 else fail "the duration is [$VL_DURATION_SECS]"; fi
 
@@ -292,8 +338,7 @@ PIDS="$WORKDIR/crowd.pids"
 LOG="$WORKDIR/crowd.log"
 verification_exec 30 4 "$LOG" "$BIN/crowd.sh" "$PIDS"
 RC=$?
-LEADER=""
-[ -s "$PIDS" ] && read -r LEADER < "$PIDS"
+LEADER=$(recorded_ids "$PIDS" 1)
 if [ "$RC" -eq 125 ] && [ "$VL_RUNAWAY" = true ] && [ "$VL_TIMED_OUT" = false ]; then
     pass "a group past max procs returns the runaway status"
 else
@@ -305,9 +350,11 @@ fi
 # until then (shirabe#3373), so the group gets up to 10 seconds to empty. That
 # can't pass a child left running: it sleeps 300. The limit is on the clock, not
 # on the number of looks as in gone(), since each look runs ps over every process.
-if [ -z "$LEADER" ] || [ "$LEADER" != "$VL_PID" ]; then
+if [ -z "$LEADER" ]; then
+    fail "the command never got to write its id, so whether its group is gone wasn't checked: [$(cat "$PIDS" 2>/dev/null)]"
+elif [ "$LEADER" != "$VL_PID" ]; then
     fail "the runaway group's id: the command recorded [$LEADER], VL_PID is [$VL_PID]"
-    [ -z "$LEADER" ] || kill -KILL -- "-$LEADER" 2>/dev/null
+    kill -KILL -- "-$LEADER" 2>/dev/null
 else
     T0=$SECONDS
     HELD=$(vl_count_group "$VL_PID")
@@ -331,17 +378,19 @@ LOG="$WORKDIR/stop.log"
 ) &
 CALLER=$!
 i=0
-while [ ! -s "$PIDS" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+while ! recorded_ids "$PIDS" 2 >/dev/null && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
 PARENT=""; CHILD=""
-[ -s "$PIDS" ] && read -r PARENT CHILD < "$PIDS"
+IDS=$(recorded_ids "$PIDS" 2) && read -r PARENT CHILD <<<"$IDS"
 LEFT_PIDS="$LEFT_PIDS $PARENT $CHILD"
 kill -TERM "$CALLER" 2>/dev/null
 wait "$CALLER"
 RC=$?
-if [ "$RC" -eq 1 ] && [ -n "$PARENT" ] && [ -n "$CHILD" ] && gone "$PARENT" && gone "$CHILD"; then
+if [ -z "$PARENT" ]; then
+    fail "a stopped caller: rc $RC, and its command never got to write its ids, so whether they're gone wasn't checked: [$(cat "$PIDS" 2>/dev/null)]"
+elif [ "$RC" -eq 1 ] && gone "$PARENT" && gone "$CHILD"; then
     pass "a stopped caller's trap stops the command and its child"
 else
-    fail "a stopped caller: rc $RC, command [$PARENT] child [$CHILD] still alive or never started"
+    fail "a stopped caller: rc $RC, wanted 1 with command [$PARENT] and child [$CHILD] both gone"
 fi
 verification_exec_stop
 RC=$?
