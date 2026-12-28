@@ -1174,6 +1174,21 @@ fn a_text_is_found_without_the_escapes_of_its_source() {
     let s = Scene::new();
     s.w.write("repo/a.json", &format!("{{\"msg\":\"x\\n{escaped}\"}}"));
     s.refuses(plain);
+
+    // Each escape counts also when it's the only one.
+    let plain = "row nine was locked by dusk / the clerk";
+    for escaped in [
+        "row nine was\\tlocked by dusk / the clerk",
+        "row nine was locked\\r\\nby dusk / the clerk",
+        "row nine was locked by dusk \\/ the clerk",
+        "row nine was locked by \\u0064usk / the clerk",
+    ] {
+        let s = Scene::new();
+        s.w.write("repo/a.json", &format!("{{\"msg\":\"{escaped}\"}}"));
+        let found = s.look(plain).found.len();
+        // One with a line end in it is two short lines there.
+        assert_eq!(found, usize::from(!escaped.contains("\\n")), "{escaped}");
+    }
 }
 
 #[test]
@@ -1222,6 +1237,13 @@ fn a_copy_is_found_under_its_marks() {
         let mut s = Scene::new();
         s.calls(BEFORE, "Bash", shell("make"), json!(ended));
         s.refuses("harvest seven ledgers now");
+    }
+    // Or the copy has one, and the longer line it's from hasn't.
+    let mut s = Scene::new();
+    let longer = json!("we harvest seven ledgers now and then");
+    s.calls(BEFORE, "Bash", shell("make"), longer);
+    for ended in ["harvest seven ledgers now.", "(harvest seven ledgers now)"] {
+        s.refuses(ended);
     }
     // The marks can also stand in the source. The line is too short for a part
     // of it to be found without them.
@@ -1389,6 +1411,25 @@ fn what_the_checked_file_held_before_an_edit_is_compared() {
     s.places();
     assert!(s.look_in(&places, &line(1)).found.is_empty());
     assert_eq!(s.look_in(&places, &line(2)).found.len(), 1);
+
+    // The harness doesn't always say the whole file, but the lines around.
+    let (mut s, places, file) = of_the_checked_file();
+    let write = json!({"file_path": file, "content": line(1)});
+    s.calls(AFTER, "Write", write, json!("ok"));
+    let lines = [
+        format!(" {}", line(1)),
+        format!(" {}", line(2)),
+        format!("-{}", line(3)),
+        "+y".to_string(),
+    ];
+    let result = json!({"filePath": file, "structuredPatch": [{"lines": lines}]});
+    let edit = json!({"file_path": file, "old_string": line(3), "new_string": "y"});
+    s.calls(LATER, "Edit", edit, result);
+    s.places();
+    assert!(s.look_in(&places, &line(1)).found.is_empty());
+    for other in [2, 3] {
+        assert_eq!(s.look_in(&places, &line(other)).found.len(), 1);
+    }
 }
 
 #[test]
@@ -1402,6 +1443,11 @@ fn a_line_changed_in_parts_is_still_the_sessions() {
     let edit = json!({"file_path": file, "old_string": "It says", "new_string": "It prints"});
     s.calls(LATER, "Edit", edit, json!("ok"));
     let now = format!("It prints {} and goes on.", line(1));
+    // One that failed changed nothing.
+    let edit = json!({"file_path": file, "old_string": "It prints", "new_string": "Then"});
+    s.calls(LATER, "Edit", edit, json!("two matches"));
+    let last = s.entries.last_mut().unwrap();
+    last["message"]["content"][0]["is_error"] = json!(true);
     let shown = json!({"shown": format!("1\u{2192}# A step\n2\u{2192}{now}\n")});
     s.calls(LAST, "Read", json!({"file_path": file}), shown);
     s.places();

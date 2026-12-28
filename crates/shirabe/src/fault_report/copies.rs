@@ -183,12 +183,18 @@ fn fold(text: &str) -> String {
             },
             '`' | '*' => {}
             // A mark at a word's end, a part of the name inside of one.
-            '_' if blank
-                || !out.ends_with(|c: char| c.is_alphanumeric() || c == '_')
-                || !chars
-                    .clone()
-                    .find(|c| *c != '_')
-                    .is_some_and(char::is_alphanumeric) => {}
+            '_' => {
+                let mut run = 1;
+                while chars.next_if_eq(&'_').is_some() {
+                    run += 1;
+                }
+                let inside = !blank
+                    && out.ends_with(char::is_alphanumeric)
+                    && chars.peek().is_some_and(|c| c.is_alphanumeric());
+                if inside {
+                    out.extend(std::iter::repeat_n('_', run));
+                }
+            }
             '~' if chars.peek() == Some(&'~') => {
                 chars.next();
             }
@@ -215,6 +221,11 @@ fn fold(text: &str) -> String {
         }
     }
     out
+}
+
+/// A line without the sign a sentence ends with and without brackets.
+fn inner(line: &str) -> &str {
+    line.trim_matches(['.', ',', ':', ';', '!', '?', '(', ')', '[', ']', '\u{2026}'])
 }
 
 /// A folded line without the marks at its ends: a list's mark or number and
@@ -378,7 +389,8 @@ impl Wanted {
                     }),
                 }
                 before = Some(*no);
-                let piece = Some(bare(&folded)).filter(|p| long(p)).map(str::to_string);
+                let piece = Some(inner(bare(&folded)));
+                let piece = piece.filter(|p| long(p)).map(str::to_string);
                 lines.push(Sought {
                     no: *no,
                     folded,
@@ -451,8 +463,7 @@ impl Wanted {
         for line in text.split('\n').filter(|l| l.len() >= LEAST) {
             // Also without the sign a sentence ends with, or the brackets.
             let whole = bare(line);
-            let inner = whole.trim_matches(['.', ',', ':', ';', '!', '?', '(', ')', '[', ']']);
-            let inner = (inner != whole).then_some(inner);
+            let inner = Some(inner(whole)).filter(|i| *i != whole);
             let parts = [Some(whole), inner].into_iter().chain(unprefixed(line));
             for part in parts.flatten() {
                 let Some(start) = part.as_bytes().first_chunk::<LEAST>() else {
@@ -574,13 +585,13 @@ impl Search {
             })
         };
         look(text);
-        let escaped = |text: &str| ["\\\"", "\\n", "\\u"].iter().any(|e| text.contains(e));
-        if escaped(text) {
-            let once = loose(text);
+        let once = loose(text);
+        if once != text {
             look(&once);
             // JSON in a text of JSON.
-            if escaped(&once) {
-                look(&loose(&once));
+            let twice = loose(&once);
+            if twice != once {
+                look(&twice);
             }
         }
     }
@@ -755,8 +766,9 @@ fn files(search: &Search) -> io::Result<()> {
 // - A result that was too long is in a file of its own, which
 //   `persistedOutputPath` or a sentence with "saved to" names.
 //
-// `places.rs` reads `cwd`, the folder an entry was written in, and `names.rs`
-// the entries that hold a session's title.
+// `places.rs` reads `cwd`, the folder an entry was written in, and the paths in
+// the `input` of a `tool_use`: `file_path`, `notebook_path`, `path` and what
+// `command` goes to. `names.rs` reads the entries that hold a session's title.
 //
 // An entry or a part of another kind is compared as a whole.
 
@@ -816,6 +828,8 @@ struct Known {
     summaries: Vec<String>,
     /// What calls wrote into files of the report, at any time.
     writes: Vec<Written>,
+    /// The ids of the calls that failed.
+    failed: HashSet<String>,
     /// The lines those files had by that, and when they had them first.
     drafted: HashMap<String, i64>,
     /// The files that hold a call's long result, the call, and when the result
@@ -827,6 +841,8 @@ struct Known {
 
 /// What one call wrote into a file of the report.
 struct Written {
+    /// The id of the call.
+    call: String,
     at: i64,
     change: Change,
 }
@@ -888,7 +904,11 @@ fn record(search: &Search) -> io::Result<()> {
         }
     }
     let mut known = known.into_inner();
-    known.drafted = drafted(std::mem::take(&mut known.writes));
+    let mut writes = std::mem::take(&mut known.writes);
+    // An edit that failed changed nothing. A command that did may have written
+    // its lines first.
+    writes.retain(|w| matches!(w.change, Change::Lines(_)) || !known.failed.contains(&w.call));
+    known.drafted = drafted(writes);
     for id in &known.helpers {
         let name = format!("agent-{id}.jsonl");
         let mut own = files.helpers.iter();
@@ -1068,9 +1088,11 @@ fn learn(search: &Search, entry: &Entry, known: &mut Known) {
         let again = known.calls.insert(id.to_string(), call).is_some();
         if let (Call::Report, false, Some(at)) = (call, again, entry.time) {
             let changes = changes(input).into_iter();
-            known
-                .writes
-                .extend(changes.map(|change| Written { at, change }));
+            known.writes.extend(changes.map(|change| Written {
+                call: id.to_string(),
+                at,
+                change,
+            }));
         }
     };
     if text(e, "type") == "call-started" {
@@ -1110,6 +1132,9 @@ fn learn(search: &Search, entry: &Entry, known: &mut Known) {
             continue;
         }
         let id = text(block, "tool_use_id");
+        if block["is_error"] == true {
+            known.failed.insert(id.to_string());
+        }
         let call = known.calls.get(id).copied().unwrap_or(Call::Other);
         let mut keep = |path: &str| {
             let path = PathBuf::from(path);
@@ -1296,6 +1321,14 @@ fn compare(search: &Search, entry: &Entry, known: &Known) {
                     let of = search.of_report(Path::new(text(value, "filePath")));
                     if of == Some(Own::Checked) {
                         not_drafted(search, text(value, "originalFile"), known, entry.time);
+                        // Without that, the lines around the change tell it.
+                        if let Some(patch) = value.get("structuredPatch") {
+                            strings(patch, &mut |s| {
+                                if let Some(line) = s.strip_prefix([' ', '-']) {
+                                    not_drafted(search, line, known, entry.time);
+                                }
+                            });
+                        }
                     }
                 }
                 Some(Call::Reads) => {
@@ -1390,7 +1423,9 @@ fn changes(input: &Value) -> Vec<Change> {
 
 /// The lines the files of the report had by `writes` alone, each with the time
 /// it was there first. An edit of a part of a line makes a new line of two
-/// that were written, so the texts are kept and changed as the files were.
+/// that were written, so the texts are kept and changed as the files were. An
+/// edit changes every text that has the part, whichever file it was in: all of
+/// it is still what calls wrote.
 fn drafted(mut writes: Vec<Written>) -> HashMap<String, i64> {
     let mut lines = HashMap::new();
     let mut note = |text: &str, at: i64| {
@@ -1400,7 +1435,7 @@ fn drafted(mut writes: Vec<Written>) -> HashMap<String, i64> {
     };
     let mut texts: Vec<String> = Vec::new();
     writes.sort_by_key(|w| w.at);
-    for Written { at, change } in writes {
+    for Written { at, change, .. } in writes {
         match change {
             Change::Lines(text) => {
                 note(&text, at);

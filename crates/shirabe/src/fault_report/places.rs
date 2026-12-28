@@ -69,16 +69,18 @@ impl Places {
                 let (Some(home), Some(id)) = (of, id) else {
                     return Err(io::Error::other("no session"));
                 };
-                let (folders, named) = worked_in(&Record::find(&home, &id, by)?, by)?;
-                for folder in &folders {
-                    check_folder(folder)?;
+                let (folders, named) = worked_in(&Record::find(&home, &id, by)?, &home, by)?;
+                let mut all = BTreeSet::new();
+                for folder in folders {
+                    check_folder(&folder)?;
+                    all.extend(through_links(folder)?);
                 }
                 let mut reached = Reached::default();
                 for path in &named {
                     in_time(by)?;
                     reached.add(path)?;
                 }
-                Ok((folders, reached))
+                Ok((all, reached))
             };
             let _ = tx.send(read());
         });
@@ -137,7 +139,7 @@ impl Reached {
         };
         // The repository can be there when a folder in it isn't.
         let mut nearest = folder;
-        while there(nearest)?.is_none() {
+        while !there(nearest)?.is_some_and(|m| m.is_dir()) {
             self.gone.insert(folder.to_path_buf());
             let Some(above) = nearest.parent() else {
                 return Ok(());
@@ -145,9 +147,22 @@ impl Reached {
             nearest = above;
         }
         check_folder(nearest)?;
-        self.repositories.extend(super::names::root_of(nearest));
+        for folder in through_links(nearest.to_path_buf())? {
+            self.repositories.extend(super::names::root_of(&folder));
+        }
         Ok(())
     }
+}
+
+/// `folder`, and the one it leads to when that's in another repository.
+fn through_links(folder: PathBuf) -> io::Result<Vec<PathBuf>> {
+    let real = folder.canonicalize()?;
+    let root = super::names::root_of(&folder).and_then(|r| r.canonicalize().ok());
+    Ok(if root == super::names::root_of(&real) {
+        vec![folder]
+    } else {
+        vec![folder, real]
+    })
 }
 
 /// As [`stat`], for a path that somebody wrote: one that no file can have
@@ -176,20 +191,25 @@ struct Named {
 }
 
 /// Add the full paths in the calls of one entry: those the file tools were
-/// given, and in a command those after `cd` and `git -C`. Nothing is run or
-/// filled in: a path with a variable in it isn't one written out in full.
-fn in_calls(entry: &Value, all: &mut BTreeSet<Named>) {
+/// given, and in a command those after `cd` and `git -C`. Nothing is run, and
+/// only a `~/` at the start is filled in: a path with a variable in it isn't
+/// one written out in full.
+fn in_calls(entry: &Value, home: &Path, all: &mut BTreeSet<Named>) {
     let input = match entry {
-        Value::Array(parts) => return parts.iter().for_each(|p| in_calls(p, all)),
+        Value::Array(parts) => return parts.iter().for_each(|p| in_calls(p, home, all)),
         Value::Object(o) if o.get("type").is_some_and(|t| t == "tool_use") => o.get("input"),
-        Value::Object(o) => return o.values().for_each(|p| in_calls(p, all)),
+        Value::Object(o) => return o.values().for_each(|p| in_calls(p, home, all)),
         _ => return,
+    };
+    let full = |path: &str| match path.strip_prefix("~/") {
+        Some(rest) => Some(home.join(rest.trim_start_matches('/'))),
+        None => path.starts_with('/').then(|| PathBuf::from(path)),
     };
     let text = |key: &str| input.and_then(|i| i.get(key)).and_then(Value::as_str);
     for key in ["file_path", "notebook_path", "path"] {
-        if let Some(path) = text(key).filter(|p| p.starts_with('/')) {
+        if let Some(path) = text(key).and_then(full) {
             all.insert(Named {
-                path: PathBuf::from(path),
+                path,
                 file: key != "path",
             });
         }
@@ -215,11 +235,11 @@ fn in_calls(entry: &Value, all: &mut BTreeSet<Named>) {
                 c => path.push(c),
             }
         }
-        if path.starts_with('/') && !path.contains(['$', '`', '*', '?']) {
-            all.insert(Named {
-                path: PathBuf::from(path),
-                file: false,
-            });
+        if path.contains(['$', '`', '*', '?']) {
+            continue;
+        }
+        if let Some(path) = full(&path) {
+            all.insert(Named { path, file: false });
         }
     }
 }
@@ -351,7 +371,11 @@ fn in_torn(line: &[u8]) -> io::Result<Option<String>> {
 
 /// Every folder an entry of the record was written in, and the full paths in
 /// the calls.
-fn worked_in(record: &Record, by: Instant) -> io::Result<(BTreeSet<PathBuf>, BTreeSet<Named>)> {
+fn worked_in(
+    record: &Record,
+    home: &Path,
+    by: Instant,
+) -> io::Result<(BTreeSet<PathBuf>, BTreeSet<Named>)> {
     #[derive(Deserialize)]
     struct At {
         cwd: Option<String>,
@@ -377,7 +401,7 @@ fn worked_in(record: &Record, by: Instant) -> io::Result<(BTreeSet<PathBuf>, BTr
             // Few lines have a call, and only those are read as a whole.
             if CALL.get_or_init(call).is_match(&line) {
                 if let Ok(entry) = serde_json::from_slice(&line) {
-                    in_calls(&entry, &mut named);
+                    in_calls(&entry, home, &mut named);
                 }
             }
             line.clear();

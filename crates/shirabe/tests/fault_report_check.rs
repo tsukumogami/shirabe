@@ -891,10 +891,12 @@ fn the_names_of_a_repository_a_call_reached_by_a_full_path_count() {
     let helper = format!("{SESSION}/subagents/agent-a.jsonl");
     let shell = |command: String| serde_json::json!({ "command": command });
     type Input = fn(&str) -> serde_json::Value;
-    let inputs: [Input; 4] = [
+    let inputs: [Input; 5] = [
         |p| serde_json::json!({"file_path": format!("{p}/src/a b/a.txt")}),
         |p| serde_json::json!({"file_path": format!("{p}/src/gone/a.txt")}),
         |p| serde_json::json!({"notebook_path": format!("{p}/n.ipynb")}),
+        // A path that goes on after a file.
+        |p| serde_json::json!({"file_path": format!("{p}/src/a b/a.txt/x/y.txt")}),
         |p| serde_json::json!({"pattern": "x", "path": format!("{p}/src")}),
     ];
     for file in [&own, &helper] {
@@ -916,6 +918,8 @@ fn the_names_of_a_repository_a_call_reached_by_a_full_path_count() {
         format!("cd \"{p}/src\"/../src"),
         format!("x=$(git -C {p} status)"),
         format!("git -c a.b=c --no-pager -C \"{p}\" log"),
+        // The home here is a folder beside the repository.
+        "cd ~/../cinderpath/src".to_string(),
     ] {
         c.w.write(&format!("account/.claude/projects/p/{own}"), &before);
         calls(&c, &own, shell(command.clone()));
@@ -923,6 +927,18 @@ fn the_names_of_a_repository_a_call_reached_by_a_full_path_count() {
         assert_eq!(said.code, 1, "{command}: {}", said.all());
         assert!(!said.err.contains("are gone"), "{command}: {}", said.all());
     }
+    // By a link that leads into it.
+    std::os::unix::fs::symlink(format!("{p}/src"), c.w.at("saffron")).unwrap();
+    c.w.write(&format!("account/.claude/projects/p/{own}"), &before);
+    calls(
+        &c,
+        &own,
+        shell(format!("cd {}", c.w.at("saffron").display())),
+    );
+    c.refuses(&text, "names", "cinderpath");
+    c.w.write(&format!("account/.claude/projects/p/{own}"), &before);
+    calls(&c, &own, shell(format!("cd {p}")));
+
     // Only its names: what was shown of its files is in the record.
     let private = ["seven baskets", "of ledgers"].join(" ");
     c.w.write("cinderpath/src/a.txt", &private);

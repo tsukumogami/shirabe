@@ -145,9 +145,10 @@ The check can't tell a private detail in ordinary words, or one in a copied line
 that's shorter than that. Something the session put into its own words is found
 only as a whole line when the record doesn't have what it came from. The check
 doesn't know what a command wrote straight into the file without showing it. It
-doesn't see a repository that a call reached by a relative path or by one with a
-variable in it, nor the names of folders deep inside a package or cache folder.
-So read the text yourself too.
+doesn't see a repository that a call reached only by a relative path, by one with
+a variable in it, or in another way than with `cd`, `git -C` or a file tool. Nor
+does it see the names of folders deep inside a package or cache folder. So read
+the text yourself too.
 
 When the names, the files or the record can't all be read, the check says which
 are missing and ends with an error instead of a pass. So it does when a folder the
