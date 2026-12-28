@@ -453,6 +453,12 @@ refused "withdraw: a person's answer that arrives first wins" person-answered wi
 refused "an answered question: close --manager is refused" person-answered close "$N"
 is "an answered question: the finding reads closable on the answer" closable "$(owed "$N")"
 is "an answered question: the choice is the person's" dismiss "$(jq -r .person_answer.choice "$T/out")"
+# The same history with the fields koto 0.64.0 adds, their values made up.
+jq '.unread = [] | .question += {raised_in: {home_id: "home-one", machine: "host-one"}, raised_in_this_home: true}' \
+    "$KFX/history.$RUN_ID.000000000005" >"$T/newer" && mv "$T/newer" "$KFX/history.$RUN_ID.000000000005" || exit 2
+is "an answer as koto 0.64.0 prints it: the finding reads closable on it" closable "$(owed "$N")"
+is "an answer as koto 0.64.0 prints it: the choice is the person's" dismiss "$(jq -r .person_answer.choice "$T/out")"
+refused "an answer as koto 0.64.0 prints it: close --manager is refused" person-answered close "$N"
 
 # ---- a question already withdrawn ---------------------------------------------------------
 
