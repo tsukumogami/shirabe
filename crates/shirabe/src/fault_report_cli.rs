@@ -29,7 +29,7 @@ use shirabe::fault_report::record::{
 use shirabe::fault_report::settings::{self, session_name_ok, Delegate, Named, Person, Repo, Task};
 use shirabe::fault_report::sums::{self, Sums};
 use shirabe::fault_report::text::{Text, MAX_BYTES};
-use shirabe::fault_report::Fault;
+use shirabe::fault_report::{hidden_character, Fault};
 use shirabe::harness_record::harness_id;
 
 use crate::question::{koto, run_mode, session, RunMode};
@@ -193,34 +193,6 @@ fn print(text: &str) -> Result<(), Fault> {
         }
         _ => Ok(()),
     }
-}
-
-/// Whether `c` leaves nothing to see or turns the reading order around: the
-/// characters Unicode ignores by default when it shows a text, and with them
-/// the line and paragraph separators, the blank Braille pattern and the marks
-/// around annotations.
-fn hidden_character(c: char) -> bool {
-    matches!(
-        c,
-        '\u{ad}'
-            | '\u{34f}'
-            | '\u{61c}'
-            | '\u{115f}'..='\u{1160}'
-            | '\u{17b4}'..='\u{17b5}'
-            | '\u{180b}'..='\u{180f}'
-            | '\u{200b}'..='\u{200f}'
-            | '\u{2028}'..='\u{202e}'
-            | '\u{2060}'..='\u{206f}'
-            | '\u{2800}'
-            | '\u{3164}'
-            | '\u{fe00}'..='\u{fe0f}'
-            | '\u{feff}'
-            | '\u{ffa0}'
-            | '\u{fff0}'..='\u{fffb}'
-            | '\u{1bca0}'..='\u{1bca3}'
-            | '\u{1d173}'..='\u{1d17a}'
-            | '\u{e0000}'..='\u{e0fff}'
-    )
 }
 
 /// A text for a terminal: what would steer one, and every
