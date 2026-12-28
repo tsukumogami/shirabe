@@ -156,6 +156,14 @@ class ReleaseSubsetTest(ShapeCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("`name` can't contain a comma", out)
 
+    def test_a_name_with_other_characters_fails(self):
+        # Two of these would be reported under one name, or not recorded.
+        for bad in ("walk: one", "walk one", "35 walk", "walk\n"):
+            with self.subTest(name=bad):
+                rc, out = self.check([scenario(bad)])
+                self.assertEqual(rc, 1, out)
+                self.assertIn("`name` may hold only letters, digits, `.`, `_` and `-`", out)
+
     def test_tier_outside_one_and_two_fails(self):
         # Every reader takes tier-2 as `tier` other than 1; a 3, a "2" or a
         # boolean would read differently to different readers (shirabe#880).
@@ -179,7 +187,7 @@ class ReleaseSubsetTest(ShapeCase):
 
 
 class RepeatedIdTest(ShapeCase):
-    """Scenario ids name scenarios, so no two entries in one file share one."""
+    """Older scenarios carry a number, and no two entries in one file share one."""
 
     def test_a_repeated_id_fails_naming_both(self):
         rc, out = self.check([scenario("plan-a", id=70), scenario("plan-b", id=71),
@@ -234,6 +242,10 @@ class RepeatedNameTest(ShapeCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("eval '%s' (#2): repeated name \"%s\", also on eval '%s' (#1)"
                       % (name, name, name), out)
+
+    def test_a_null_number_counts_as_none(self):
+        rc, out = self.check([scenario("plan-a", id=None), scenario("plan-b", id=None)])
+        self.assertEqual(rc, 0, out)
 
     def test_a_missing_name_is_not_a_repeat(self):
         nameless = scenario("plan-a")
@@ -1007,7 +1019,7 @@ class RealTreeTest(unittest.TestCase):
         self.assertIn("hand-off target `work-on` (from the request-leg gate work_on_leg in "
                       "state execute_run of skills/deliver/koto-templates/deliver.md)", out)
         self.edit_evals("deliver", lambda e: e + [{
-            "id": 99, "name": "handoff-work-on-contract", "grader": "script",
+            "name": "handoff-work-on-contract", "grader": "script",
             "handoff": "work-on", "run": "scripts/check-handoff.sh deliver work-on"}])
         rc, out = self.check_copy("deliver")
         self.assertEqual(rc, 0, out)
@@ -1023,7 +1035,7 @@ class RealTreeTest(unittest.TestCase):
 
     def test_a_declared_target_must_take_a_leg(self):
         self.edit_evals("coordinate", lambda e: e + [{
-            "id": 99, "name": "handoff-plan-contract", "grader": "script",
+            "name": "handoff-plan-contract", "grader": "script",
             "handoff": "plan", "run": "scripts/check-handoff.sh coordinate plan"}])
         rc, out = self.check_copy("coordinate")
         self.assertEqual(rc, 1, out)
@@ -1043,7 +1055,7 @@ class RealTreeTest(unittest.TestCase):
                       out)
         self.tearDown()
         self.edit_evals("deliver", lambda e: e + [{
-            "id": 99, "name": "other-skill", "grader": "script", "handoff": "work-on",
+            "name": "other-skill", "grader": "script", "handoff": "work-on",
             "run": "scripts/check-handoff.sh execute work-on"}])
         rc, out = self.check_copy("deliver")
         self.assertEqual(rc, 1, out)
