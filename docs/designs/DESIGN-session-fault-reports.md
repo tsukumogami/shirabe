@@ -533,9 +533,17 @@ a session it's enough to list, show, edit or delete. Sending a held report and m
 *unsure* finding need a pick found in the record as above, the same prompt or one for
 the move, and a place the person chose counts once their yes covers it. A delegate's yes
 is `send-held` with the code `show` printed, which stands for the text and place it was
-shown. A delegate is refused when the file names no such session, or when the report's
-record names its session or its run as the writer. All this holds for honest sessions;
-the setting's own text says that it's no protection against others.
+shown. A delegate is refused when the file names no such session. It's refused for a
+report when the record names its session as the writer, or when it's the writing run,
+the run that started that one or the run that was to ask about the line, or its session
+holds one of them. So the name in the file isn't enough to go by: a session named there
+may have taken one of these runs over. When koto can't say, it's refused too. A takeover
+for which koto wrote no link, as said under `lines` below, isn't noticed. The last two
+runs are there because after a takeover the record can't show any more that one session
+had both runs. A coordinator that only sent the run out is recorded as neither, so it
+can be the delegate. The refusal says that the person can decide, with `list` and `show`
+in a terminal. The report stays held, and no run waits for it. All this holds for honest
+sessions; the setting's own text says that it's no protection against others.
 
 The number and the reasons go out as one printed line, for the closing message of the
 run and for the session that started it. A session that another one started puts the
@@ -908,6 +916,36 @@ noted. `closing` counts the lines whose run is this one or a run it started in t
 session. A line whose run ended without the question shows up in the list of held reports
 as "Noted, not looked into".
 
+`lines` and `drop` need no `--as`, but they aren't for every session. They answer the
+session the line's record names as its writer, a session that holds the run it was noted
+in, the run that started that one, or the run that will ask, and the person or their
+delegate. A helper has the session of whoever started it. A writer that had no harness
+session can't be told from others, so its lines are left to the rest.
+
+A session holds a run when koto has linked the two. The program reads those links today
+to see whether a session is the one it says it is. koto writes the link when the session
+opens or ticks the run, so one that carries it on after a takeover or a restart gets one
+with its first tick. There are two exceptions: the session has no anchor in its
+environment, or the run's folder lies outside the workspace the anchor was opened in.
+koto then answers that the session doesn't hold the run. An ended run counts for as long
+as koto keeps it, for a delegate's refusal too, since reports are often looked at after
+the run. The links are read once per command, with a time limit. A link to any anchor of
+the caller's harness session counts, an earlier one too. Only fault reports count ended
+runs and earlier anchors: the question commands look for the one run a session drives,
+and their lookup stays as it is.
+
+`lines` prints none of the text to a session it doesn't know as one of these. So that no
+line is missed without a word, it always tells a session that lines of runs it isn't
+known to work on aren't shown, and that the person finds them with `list` in a terminal.
+It says so whether there are any or not, which gives nothing away. `drop` answers the
+same for a line that isn't there and for one that isn't this session's: there is none
+that this session may drop. When koto couldn't be asked, both say that. Private lines are
+kept from a delegate, and from a session that may be one, as before.
+
+This keeps a session from reading or dropping somebody else's lines by mistake. It isn't
+a lock, since any program on the same account can open the files, so nothing more is
+built and nobody has to prove who they are. The guide says the same.
+
 For the 13 other skills, the first `skill-session.sh close` that finds the question due
 prints it from `closing-question.md`, writes the key `fault_asked` and exits 8 without
 closing. If the close would have been refused for a missing result field, that refusal
@@ -1102,7 +1140,9 @@ A session or a person can leave a line about a fault and find it later. Delivera
 ### Phase 2: Check a text
 Anyone can run the mechanical check on a text before they file it by hand. Deliverables:
 - First, the rule on who may see or handle an entry and the reader of the harness's
-  session record, moved from the command files into the library
+  session record, moved from the command files into the library, and `lines` and `drop`
+  narrowed to those who work on the run, the person and their delegate. A delegate is
+  refused by the runs its session holds, and not only by its name
 - `check` and the two lists in `scripts/fault-report/`
 - Tests with one sample of each kind in a title, a body and a comment
 
@@ -1200,8 +1240,9 @@ else, so that it can be announced and read by itself. Deliverables:
   `end-unit-run.sh` today passes unchanged, `/coordinate`'s
   `dispatch-path_engine_test.sh` included
 
-`/coordinate` follows in a pull request of its own after tsukumogami/shirabe#3514. It
-isn't part of these phases.
+`/coordinate` follows in a pull request of its own after tsukumogami/shirabe#3514. A
+coordinator that takes over opens a new run, so that pull request also has to let it
+read the lines of the run before. It isn't part of these phases.
 
 ## Security Considerations
 

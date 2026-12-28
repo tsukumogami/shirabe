@@ -424,6 +424,17 @@ Words used below:
     comparer, and a person or delegate who opens it or is asked about it. koto
     can copy its sessions to shared storage, so text that got into one could
     leave the machine.
+  - A line noted during a run (R19) can be read back and dropped by the session
+    that wrote it and its helpers, by the session that works on the run that
+    started the writing run, also through another run when that one is to ask
+    about the line, by a session that carries the writing run on after a
+    takeover or a restart, and by the person or their delegate, who gets no
+    private one. No other session gets it, nor does one for which that can't be
+    found out. A session that gets a line withheld, or might, is told that the
+    person finds every line in the list. While it isn't clear whether a session
+    is the delegate, it gets only the private lines it wrote. This keeps a
+    session from reading or dropping somebody else's lines by mistake. It isn't
+    a lock: any program on the same account can open the files.
   - The person can list, read, edit, send and delete held reports. A private
     finding, and a report that R12 says nobody can send, can be listed, read and
     deleted, never edited or sent.
@@ -450,12 +461,21 @@ Words used below:
   delete them, but not send one where a repository, or the task of the session
   they send from, says *never*, or where a repository's value can't be read or
   isn't one of the three (R13), nor edit or send one that R12 says nobody can
-  send. Without that entry it's the person alone. The session that wrote a
-  report, and any helper it started, can't be its delegate. Private findings
-  are left out: a delegate can't list, open, move or delete one. A delegate
-  that also started the run gets R11's notice like any such session, and no
-  more. The number of held reports includes private findings, except the number
-  a delegate gets, also one that started the run.
+  send. Without that entry it's the person alone. Private findings are left out:
+  a delegate can't list, open, move or delete one. The number of held reports
+  includes private findings, except the number a delegate gets, also one that
+  sent the run out.
+
+  Some sessions can't be the delegate for a report: the one that wrote it, any
+  helper it started, one that works on the run that wrote it, one whose run
+  started that run for a part of its own work, and one whose run was to be asked
+  about the noted line. After a takeover the record can't show any more that the
+  starting run and the writing run were in the same hands. A coordinator that
+  only sent the run out, to a session of its own, can be the delegate. It gets
+  R11's notice like any session that started a run, and no more. When a delegate
+  is refused for such a report, the message says that the person can decide on
+  it, and how. The report stays held, and no run waits for it. A takeover that
+  koto has no record of can't be noticed here.
 
 - **R16. Limits.** Automatic sends are limited, those of R13 included: three new
   issues per run, and in any 24 hours five new issues and ten comments per
@@ -895,6 +915,25 @@ tracker or starts an agent. The last two groups are checked as they say.
   Before reports can be sent, a clean, confirmed report under *always*, and one
   met with GitHub unreachable, are held as "Waiting for you" with no prompt to
   send them, and neither goes out by itself once reports can be sent.
+- [ ] **AC33 (R14, noted lines):** A line noted in a run can be read back and
+  dropped by the session that wrote it, by the one that works on the run that
+  started it, by one whose run started that one and will ask about the line, by
+  the person and by their delegate, a private one not by the delegate. An
+  unrelated session that names the run gets no line and can't drop one by its
+  id. It's told where the person finds every line, whether there are any or not.
+- [ ] **AC34 (R14, a takeover):** A new session that carries the writing run on,
+  after a takeover and after a restart, reads the run's lines back and drops
+  one. Where it can't be found out that it carries the run on, it's told that
+  lines may be missing and where the person finds them.
+- [ ] **AC35 (R15, a coordinator):** A coordinator that only sent a run out, and
+  is named in the person's file, can list, read, edit, send and delete the run's
+  held reports.
+- [ ] **AC36 (R15, refused):** A delegate whose run started the writing run, or
+  was to be asked about the line, is refused as the writing session is, also
+  when it took that run or the writing run over and the person's file knows it
+  by another name and koto has a record of that. The message names the person as
+  the one who can decide, and how. The report is still held afterwards, and the
+  calling run goes on and finishes.
 
 ### Before and after the release
 
@@ -1033,7 +1072,17 @@ Each of these could have gone another way.
 14. **The published version is looked up on GitHub (R9).** A list of checksums
     made at each release would need no call, but would make every release depend
     on it. The lookup costs one read before the person is asked.
-15. **The figures are starting values:** two rewrites, two full reproduction
+15. **A run that started the writing run can't approve its reports (R15).**
+    Barring only the writer would be simpler. But when another session takes
+    over the starting run, the record no longer shows that one session had
+    both, and the writer's side could approve its own report. A coordinator that
+    only sent the run out had no part in the text, so it may.
+16. **Noted lines are for those who work on the run (R14).** Letting every
+    session read them would be simpler, but then one could read or drop
+    another's by mistake. The session that carries a run on is among the
+    readers, or the lines would get stuck. There's no proof of who asks, since
+    any program on the account can open the files anyway.
+17. **The figures are starting values:** two rewrites, two full reproduction
     attempts and four in all, 60 seconds for a send and 20 for the published
     list, three new issues a run, five new issues and ten comments in 24 hours,
     90 days, 40 texts and 20 reports read.

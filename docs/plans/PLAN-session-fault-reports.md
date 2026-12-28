@@ -174,7 +174,8 @@ may not come before it.
   a folder whose `skill-session.sh` takes `--faults`: the child is asked
 - [ ] A delegate named in the person's file can list, read, edit and delete. The same is
   refused without the entry, with the entry only in a repository's file, and for the
-  session or run that wrote the text. An id of a private finding gets a delegate the same
+  session or run that wrote the text, the run that started it and the run that was to
+  ask about it. An id of a private finding gets a delegate the same
   answer as an id that doesn't exist (AC19)
 - [ ] `--as person` is refused for every command in a session that runs with nobody
   there. A test shows that a delegate's session can't reach a private finding that way
@@ -219,6 +220,34 @@ hear which lines hold a private name, a private shape or a copied line. A name o
 copied line it lets through can't be taken back once a report is public.
 
 **Acceptance Criteria**:
+- [ ] The first change moves the rule on who may see or handle an entry, and the reader
+  of the harness's session record, from the command files into the library, and narrows
+  `lines` and `drop`. They answer the session that wrote the line, one that holds the
+  run it was noted in, the run that started that one or the run that will ask, the
+  person and their delegate. There's a test for each, among them a starting run without
+  the question and a run further up that asks. An unrelated session that names the run
+  gets no line and can't drop one (AC33)
+- [ ] `lines` always tells a session that lines of runs it isn't known to work on aren't
+  shown, and where the person finds them, whether there are any or not. When koto
+  couldn't be asked, `lines` and `drop` say so. The links are read once per command,
+  with a time limit. An ended run that koto still has counts, and so does a link to an
+  earlier anchor of the same harness session. That holds for fault reports only: the
+  lookup of the question commands gives the same answers as before, and a test has a
+  session with one live and one ended run (AC33)
+- [ ] A test with real koto has a session with a new id carry the writing run on, once
+  after a takeover and once after a restart. It reads the lines back and drops one. With
+  the run's folder outside the new session's workspace, where koto writes no link, it
+  gets the sentence on lines that aren't shown (AC34)
+- [ ] A test has a coordinator that only sent the run out as the delegate: it can list,
+  read, edit and delete the run's entries (AC35)
+- [ ] A delegate whose session is, or holds, the writing run, the run that started it or
+  the run that was to ask about the line is refused, and so is one for which koto can't
+  say. In one test per run the person's file names the delegate by one koto session and
+  it holds the run under another name, once with the run ended. The message says that the
+  person can decide, and how, and the entry is still there (AC36)
+- [ ] The guide no longer says that every session can read and drop another's lines. It
+  says that the rule prevents mistakes and isn't a lock, since any program on the same
+  account can open the files
 - [ ] `fault-report.sh check <file>` works in the design's fixed order (characters,
   form, shapes, names, copies), names the rule and the line for each finding, and prints
   none of the words it found
@@ -275,6 +304,9 @@ copied line it lets through can't be taken back once a report is public.
 **Type**: code
 
 **Files**: `crates/shirabe/src/fault_report/check.rs`,
+`crates/shirabe/src/fault_report/`, `crates/shirabe/src/fault_report_cli.rs`,
+`crates/shirabe/src/question/`, `crates/shirabe/src/lib.rs`,
+`crates/shirabe/tests/fault_report_cli.rs`, `scripts/fault-report_test.sh`,
 `crates/shirabe/tests/fault_report_check.rs`, `scripts/fault-report/invented-names.txt`,
 `scripts/fault-report/exempt-words.txt`, `scripts/fault-report.sh`,
 `docs/guides/fault-reports.md`
@@ -684,10 +716,13 @@ one for another text, would publish under the person's name.
 - [ ] From a session, `send-held` for the person goes on only with a pick found in the
   record. For a delegate it goes on only with the code `show` printed for exactly this
   text and place. No pick, no code, a code from before an edit or a change of place, and
-  a missing `--task` on `ask`, `picked` or `send-held` are each refused, one test
-  each. As delegate, a caller the person's file doesn't name and the session or run that
-  wrote the report are refused too. The writing session with the person's pick goes on
-  (AC7, AC8, AC17, AC19)
+  a missing `--task` on `ask`, `picked` or `send-held` are each refused, one test each.
+  As delegate, a caller the person's file doesn't name, the session or run that wrote
+  the report, the run that started that one and the run that was to ask about the line
+  are refused too, and so is a session that holds one of them under another name; the
+  message says that the person can decide, the report stays held and the calling run
+  finishes (AC36). A coordinator that only sent the run out can send it as delegate
+  (AC35). The writing session with the person's pick goes on (AC7, AC8, AC17, AC19)
 - [ ] The prompt comes at the run's next stop for the person or with its closing
   message, and the run stops as often as without the report. An unanswered prompt, and a
   run with no person, leave the report held (AC7)
