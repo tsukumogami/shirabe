@@ -225,9 +225,11 @@ mbt_search "$R" 1 2
 
 # ---- findings the first version of the writer left --------------------------
 
-# The fixture is what misbehavior.sh wrote when it first could write (#2357),
-# after an open and an ask. mk builds its records by hand; this one is a
-# writer's own, with the second audit comment an ask adds.
+# The fixture is what misbehavior.sh as of #2357, the first version that could
+# write, leaves on a stubbed gh after `open --opener coord-one` and `asked`. So
+# its opener is the hash of coord-one, which RUN has to stay. mk builds its
+# records by hand; this one is a writer's own, with the second audit comment an
+# ask adds.
 
 mk 1 "$OTHER"
 cp "$HERE/fixtures/misbehavior-first-writer/issue.json" "$(ikey 2)" || exit 2
@@ -247,6 +249,26 @@ echo "gh: Server Error (HTTP 502)" >"$(ikey 8).fail"
 owed
 expect "a failed read among the last of them fails the whole read" 2 ""
 rm -f "$(ikey 8).fail"
+
+: >"$FX/.reads"
+export GH_ISSUE_DELAY=0.3
+owed
+unset GH_ISSUE_DELAY
+MOST=$(awk '$1 == "+" { if (++n > most) most = n } $1 == "-" { n-- } END { print most + 0 }' "$FX/.reads")
+if [ "$RC" -eq 0 ] && [ "$MOST" -ge 2 ] && [ "$MOST" -le 6 ]; then
+    ok "read --owed: findings are read several at a time, six at most"
+else
+    bad "read --owed: findings are read several at a time, six at most" "exit $RC, $MOST at once"
+fi
+
+for n in 1 2 3 4 5 6 7 8; do mk "$n" "$OWN" helper; done
+owed
+ASKED=$(grep -c "^GET repos/$R/collaborators/helper/permission\$" "$FX/.log")
+if [ "$RC" -eq 0 ] && [ "$ASKED" -ge 1 ] && [ "$ASKED" -le 6 ]; then
+    ok "read --owed: later reads use the permission the first six looked up"
+else
+    bad "read --owed: later reads use the permission the first six looked up" "exit $RC, asked $ASKED times"
+fi
 
 mbt_search "$R"
 owed

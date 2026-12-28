@@ -85,7 +85,7 @@ misbehavior | pr | scripts/misbehavior.sh,scripts/misbehavior_test.sh,scripts/li
 # Which findings the owed read fetches, over the finding suites' stubbed gh and
 # through /coordinate's bounded read. It needs jq and no network. A suite newer
 # than the record, so it has no row there; the paths are what it loads.
-misbehavior-owed | pr | scripts/misbehavior.sh,scripts/misbehavior-owed_test.sh,scripts/lib/misbehavior.jq,scripts/lib/misbehavior-testlib.sh,scripts/lib/misbehavior-graphql-stub.sh,scripts/fixtures/misbehavior-first-writer/**,scripts/lib/claim-state.sh,scripts/lib/koto-test-guard.sh,scripts/lib/suite-skip.sh,skills/coordinate/scripts/state-common.sh,skills/coordinate/scripts/state-read.sh,skills/coordinate/scripts/reconcile-deps.sh,.claude-plugin/plugin.json | - | bash scripts/misbehavior-owed_test.sh
+misbehavior-owed | pr | scripts/misbehavior.sh,scripts/misbehavior-owed_test.sh,scripts/lib/misbehavior.jq,scripts/lib/misbehavior-testlib.sh,scripts/lib/misbehavior-graphql-stub.sh,scripts/fixtures/misbehavior-first-writer/**,scripts/lib/claim-state.sh,scripts/lib/koto-test-guard.sh,scripts/lib/suite-skip.sh,skills/coordinate/scripts/state-common.sh,skills/coordinate/scripts/state-read.sh,skills/coordinate/scripts/reconcile-deps.sh,skills/coordinate/scripts/worker-join.sh,skills/execute/scripts/coord-common.sh,skills/execute/scripts/run-record-lib.sh,.claude-plugin/plugin.json | - | bash scripts/misbehavior-owed_test.sh
 # Where a finding may be written from: the suite reads every script and
 # workflow file in the tree, so any path can change its result. It starts no
 # koto. The writer and session suites do, and are entries of

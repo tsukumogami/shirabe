@@ -1716,29 +1716,48 @@ pick_own() {
 
 # read_issues <found>: read_issue for every line of <found>, READS_AT_ONCE at
 # a time, each into $T/read.<line number>/one.json. Each runs in a subshell
-# with a T of its own, since read_issue names its files there. One that fails
-# ends the read once the others beside it are done. Six keeps the number of
-# requests GitHub sees at once small.
+# with a T of its own, since read_issue names its files there, and starts with
+# the permissions and default branches looked up so far. One that fails ends
+# the read once the others beside it are done. Six keeps the number of requests
+# GitHub sees at once small. When a caller's deadline stops the read, the
+# requests already sent, six at most, end by themselves.
 READS_AT_ONCE=6
 read_issues() {
-    local r num n=0 pids= pid failed=0 f
+    local r num n=0 first=1 pids= f
     while IFS="$(printf '\t')" read -r r num; do
         [ -n "$r" ] || continue
         valid_repo "$r" && valid_num "$num" || die_read "search returned $r#$num"
         n=$((n + 1))
         mkdir "$T/read.$n" || die_read "no directory for $r#$num"
-        for f in "$T/running" "$T"/perm.* "$T"/branch.*; do
+        for f in "$T"/perm.* "$T"/branch.*; do
             [ ! -f "$f" ] || cp "$f" "$T/read.$n/" || die_read "no copy of ${f##*/}"
         done
         ( T="$T/read.$n"; read_issue "$r" "$num" "$T/one.json" ) </dev/null &
         pids="$pids $!"
         [ $((n % READS_AT_ONCE)) -eq 0 ] || continue
-        for pid in $pids; do wait "$pid" || failed=1; done
+        # shellcheck disable=SC2086
+        end_reads "$first" "$n" $pids
+        first=$((n + 1))
         pids=
-        [ "$failed" -eq 0 ] || exit 2
     done <"$1"
-    for pid in $pids; do wait "$pid" || failed=1; done
+    # shellcheck disable=SC2086
+    end_reads "$first" "$n" $pids
+}
+
+# end_reads <first> <last> [<pid>...]: wait for the reads with these line
+# numbers, and keep the permissions and default branches they looked up, so the
+# reads after them don't ask again.
+end_reads() {
+    local n=$1 last=$2 pid f failed=0
+    shift 2
+    for pid in "$@"; do wait "$pid" || failed=1; done
     [ "$failed" -eq 0 ] || exit 2
+    while [ "$n" -le "$last" ]; do
+        for f in "$T/read.$n"/perm.* "$T/read.$n"/branch.*; do
+            [ ! -f "$f" ] || cp "$f" "$T/" || die_read "no copy of ${f##*/}"
+        done
+        n=$((n + 1))
+    done
 }
 
 # read_scope_owed <out> [<opener>]: read every finding the repository's

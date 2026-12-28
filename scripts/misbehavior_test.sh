@@ -3,8 +3,9 @@
 # misbehavior_test.sh - the reader modes of scripts/misbehavior.sh (read and
 # stopgaps), run on fixture issues served by a stubbed gh.
 #
-# The stub is a script put first on PATH. It answers `gh api <path>` from a
-# fixture directory: the path, with every character outside [A-Za-z0-9._-]
+# The stub is a script put first on PATH. It answers `gh api graphql` through
+# lib/misbehavior-graphql-stub.sh, and `gh api <path>` from the same fixture
+# directory: the path, with every character outside [A-Za-z0-9._-]
 # turned into `_`, names a file. A `.fail` file of that name makes the call
 # fail with its text on stderr; no file at all is GitHub's 404. Each fixture
 # issue is built here from its final misbehavior/1 object: one audit comment
