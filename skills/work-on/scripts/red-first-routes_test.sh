@@ -391,7 +391,7 @@ reported() {
 cp "$GH_ISSUES"/2.json "$WORKDIR/issue-2.json"
 cp "$GH_ISSUES"/3.json "$WORKDIR/issue-3.json"
 
-NOT_ACCEPTED="pass it to the role that accepts fault reports"
+NOT_ACCEPTED="and nobody has accepted it"
 # worked <session>: how often the run entered a state that does the work.
 worked() { echo "$(visits "$1" reproduce)|$(visits "$1" implementation)"; }
 # stopped <label> <session> <kind> <worked before> <why>: the run is held at

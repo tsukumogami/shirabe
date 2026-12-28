@@ -23,10 +23,11 @@ straight to `implementation` and owes nothing below.
 The run doesn't stop at `fix_determination`. koto resolves a tick's routes with
 the variables as the tick started, so a `UNIT_KIND` the action has just bound
 can't route that tick. The routes test the `kind_route` gate instead,
-`fix-kind.sh kind <session> --exit --current "$UNIT_KIND"`, which reads the
+`fix-kind.sh kind <session> --exit --current "$UNIT_KIND" --log <session log>`, which reads the
 kind the action has just written to the ledger: exit 0 for a change goes to
 `implementation`, exit 3 for a fix to `reproduce`, in the tick that entered
-the state. Any other exit holds the run there: 4 (no kind recorded, because
+the state. Exit 5, a kind recorded but `blocked` submitted in this visit, ends
+the run. Any other exit holds the run there: 4 (no kind recorded, because
 the action failed), 1 (a non-empty `UNIT_KIND` that disagrees with the
 ledger), 66 (a koto read failed) or 2 (`PLUGIN_ROOT` doesn't reach the plugin).
 
@@ -390,7 +391,7 @@ again.
 
 | Gate | State | Script | Rule |
 |------|-------|--------|------|
-| `kind_route` | `fix_determination` | `fix-kind.sh kind --exit` | none; a routing gate (0 a change, 3 a fix, 4 no kind, 1 a disagreeing `UNIT_KIND`) |
+| `kind_route` | `fix_determination` | `fix-kind.sh kind --exit` | none; a routing gate (0 a change, 3 a fix, 4 no kind, 1 a disagreeing `UNIT_KIND`, 5 `blocked` submitted, from `--log`) |
 | `kind_unchanged` | `fix_determination` | `fix-kind.sh agree` | none; it prints a `hold:` line |
 | `red_recorded` | `reproduce` | `red-first.sh check-red` | `red-first/no-red` |
 | `fix_green` | `pass_counting`, `ci_pass_counting` | `red-first.sh check-green` | `red-first/no-green` |

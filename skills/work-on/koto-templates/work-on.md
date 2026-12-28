@@ -1629,11 +1629,14 @@ states:
         required: true
         description: >-
           Submitted only to stop the run when no determination can be
-          recorded; every submission here carries it. The passing path
-          submits nothing: the tick that records the kind routes on it.
+          recorded or the issue is a fault report nobody accepted; every
+          submission here carries it. The passing path submits nothing: the
+          tick that records the kind routes on it.
       detail:
         type: string
-        description: Why no determination could be recorded.
+        description: >-
+          Why no determination could be recorded, or that nobody accepted
+          the report.
     transitions:
       - target: implementation
         when:

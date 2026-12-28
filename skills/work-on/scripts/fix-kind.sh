@@ -137,7 +137,7 @@ usage: fix-kind.sh resolve  <session> [--current <kind>] [--issue <n>] [--issue-
        fix-kind.sh declare  <session> --reason <text>
        fix-kind.sh withdraw <session> [--reason <text>]
        fix-kind.sh agree    <session> <kind>
-       fix-kind.sh kind     <session>"
+       fix-kind.sh kind     <session> [--exit [--current <kind>] [--log <file>]]"
 }
 
 valid_session() {

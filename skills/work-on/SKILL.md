@@ -1097,7 +1097,8 @@ make a copy the script's full path and this rule.
 - `scripts/fix-kind.sh resolve|declare|withdraw|agree|kind` — whether the unit is a
   fix (`references/red-first.md`). koto runs `resolve` as `fix_determination`'s
   action, `kind --exit --current "$UNIT_KIND"` as its `kind_route` gate (0 a
-  change, 3 a fix, 4 no kind recorded, 1 a disagreeing variable) and `agree` as
+  change, 3 a fix, 4 no kind recorded, 1 a disagreeing variable, 5 `blocked` submitted, read
+  from the session log `--log` names) and `agree` as
   its `kind_unchanged` gate; the agent runs `declare <session> --reason <why>`
   at `analysis` to make the unit a fix. It rebinds `UNIT_KIND` and
   appends to the `fix_kind.jsonl` ledger together, and refuses (exit 1) to make a
