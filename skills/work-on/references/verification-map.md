@@ -786,13 +786,13 @@ the round's result holds the same checks a full run's would. Each of them then:
   timed out or never ran it.
 
 What already ran at this commit comes before the parent's pass. For a check the round
-would carry, or run with `SHIRABE_VERIFY_BASE`, the newest attempt at this head and merge-base that says anything of it
-decides: a pass is carried as above, and a failure, a timeout, a skipped sign-off or any
-other outcome makes it run again, without that variable unless the attempt had the same
-one. So does an attempt that was to run it and has no
-result (cut off, or its result moved aside), and one that can't be read or disagrees
-with the ledger. An attempt that only carried the check says nothing of it. The launcher
-names on stderr each check it doesn't carry, and why.
+would carry, or run with `SHIRABE_VERIFY_BASE`, the newest attempt at this head and
+merge-base that says anything of it decides: a pass is carried as above, and a failure,
+a timeout, a skipped sign-off or any other outcome makes it run again, without that
+variable unless the attempt had the same one. So does an attempt that was to run it and
+has no result (cut off, or its result moved aside), and one that can't be read or
+disagrees with the ledger. An attempt that only carried the check says nothing of it.
+The launcher names on stderr each check it doesn't carry, and why.
 
 A round that touches shared code reruns the full selection. When the round's diff holds
 a path outside one skill's directory (anything not under `skills/<name>/`) or a path no
@@ -805,8 +805,8 @@ The carry is also off, and everything selected runs, when the session has no
 when the parent has no result at `base` or at a `done` head before it. The launcher says
 on stderr why. koto runs the launcher in a cleared environment, so the variable takes
 effect on a `--start` run by hand; to run again a check whose result is already at the
-head, move that `result.json` aside, and what that attempt was to run runs again. Leave the
-rest of the head's folder: without it nothing says that the attempt was made.
+head, move that `result.json` aside, and what that attempt was to run runs again. Leave
+the rest of the head's folder: without it nothing says that the attempt was made.
 
 ### Command records
 
