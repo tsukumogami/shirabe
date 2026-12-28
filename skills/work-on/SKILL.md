@@ -203,8 +203,10 @@ head nothing is verifying. Exit 7 is the same with a launcher that keeps failing
 row launched no supervisor, so the state holds instead of trying again, and
 `verification_status: blocked` ends the run at `done_blocked`.
 A coverage unit whose definition the commit changes is never a pass either, since the
-local runner starts it under neither definition: it exits 5 when only its `paths` gained
-entries and everything else passed, so that its hosted job can settle it, else 1.
+local runner starts it under neither definition: it exits 5 when everything else passed and
+either its `paths` only gained entries or its suite-list entry's command changed alone, so that
+its hosted job can settle it, else 1. A changed command is settled only once the pull request
+shows the old and the new one.
 Exit 5 is the timed-out hold: a check timed out, or this attempt skipped one that didn't
 pass when last run at the same head and merge-base, or there is such a changed unit, none
 failed in this attempt, and the
@@ -930,6 +932,16 @@ refused as `input-mismatch` on the leg. A
 coordinator running several workers gives each its own request, or at least its own
 leg, since one leg answers one session.
 
+### Scratch Copies
+
+When you need a scratch copy of a repository, make and delete it with
+`${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/scratch-copy.sh`; run it with no
+arguments for its usage. It leaves out `.claude` and `.niwa`. A test that needs
+those folders, or work that needs the history, uses a tracked worktree
+(`git worktree add`, or the way your workspace makes one). If it refuses to
+remove a copy, leave the folder and report the path. Give a helper you ask to
+make a copy the script's full path and this rule.
+
 ### Scripts
 
 - `scripts/session-role.sh <session-name>` — prints `root` or `child`, from
@@ -1047,7 +1059,8 @@ leg, since one leg answers one session.
   koto. `--open-count` and `--open-ids` give `panel-retry-budget.sh` the count
   and the ids of those findings. The phase files
   under `references/phases/phase-4*` say how to act on the scope;
-  `scripts/panel-scope_test.sh` is its harness.
+  `scripts/panel-scope_test.sh` and `scripts/panel-scope-findings_test.sh` are
+  its harnesses.
 - `scripts/panel-scope.sh --late-open|--late-plan|--late-record <session> [<file>] [--reader <id>]`
   — one judgment of a late test edit in the panels' place
   (`references/red-first.md`), from the sourced `scripts/panel-scope-late.sh`.
@@ -1607,7 +1620,13 @@ head) doesn't select isn't run again: its record says `outcome: carried`, with
 `carried_from` naming that session and head, and the verdict counts it as
 passed. A check the round's diff selects runs, and a per-skill `check-skill.sh
 --changed` among them picks its suites from the round's diff, not the
-merge-base's. A check the run failed, timed out or never ran runs as before.
+merge-base's. A check the run failed, timed out or never ran runs as before, and
+so does one whose newest result at the fix head itself isn't a pass, was moved
+aside or can't be read, or that the newest attempt there was to run when that
+attempt was cut off, whether or not it had reached the check. An attempt stopped
+while it still waited to start is skipped, and the one before it decides. When a
+signal left it a result with no commands, `--start` reuses that result until it
+is moved aside. An attempt stops waiting just before its first command starts.
 The result still lists every check a full run would.
 
 A round that touches shared code reruns the full selection: when its diff

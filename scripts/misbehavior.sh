@@ -105,6 +105,11 @@
 # with its owed step as read --finding gives it, settled included. Both list
 # an issue whose record can't be read as `skipped #<n> <status>` (edited,
 # foreign or unparsed), since its state and its opener can't be trusted.
+# read --owed first reads each finding's opener from its first audit comment,
+# 50 findings to a request, and then fetches only the findings HASH opened and
+# those whose opener can't be told, six at a time. So it doesn't list an
+# edited or unparsed finding whose first audit comment names another run: that
+# run's own read lists it. read --open fetches every finding, six at a time too.
 #
 # read --since/--until prints one `key: <json>` line per key: window,
 # closed, closed_product, closed_local (a count; closed_local_by breaks it
@@ -984,7 +989,7 @@ can_write() {
     [ -n "$2" ] || return 1
     [ "$2" = "$VIEWER" ] && return 0
     local key st
-    key=$(printf '%s_%s' "$1" "$2" | tr -c 'A-Za-z0-9_.-' '_')
+    key=$(printf '%s_%s' "$1" "$2" | tr -c 'A-Za-z0-9_.-' '_') || die_read "no key for $2's permission"
     if [ ! -f "$T/perm.$key" ]; then
         gh_get "repos/$1/collaborators/$2/permission" "$T/perm.json"
         st=$?
@@ -2109,14 +2114,14 @@ find_issues() {
             [ "$total" -le 1000 ] || die_read "search \"$q\": $total results, past the search's 1000-result cap"
             n=$(jq '(.items // []) | length' "$T/search.json")
             jq -r '(.items // [])[] | [(.repository_url | sub("^.*/repos/"; "")), (.number | tostring)] | @tsv' \
-                "$T/search.json" >>"$T/found.tsv"
+                "$T/search.json" >>"$T/found.tsv" || die_read "search \"$q\": page $page can't be kept"
             got=$((got + n))
             [ "$got" -lt "$total" ] || break
             [ "$n" -gt 0 ] || die_read "search \"$q\": page $page came back empty with $got of $total read"
             page=$((page + 1))
         done
     done
-    sort -u "$T/found.tsv" >"$out"
+    sort -u "$T/found.tsv" >"$out" || die_read "the search results can't be sorted"
 }
 
 # running_version <repo>: the version running for the repository, or empty.
@@ -2282,21 +2287,133 @@ owed_read() {
         "$one" >"$out" || die_read "the owed step can't be worked out"
 }
 
-# read_scope_owed <out>: read every finding the repository's searches find,
-# with its owed step, into one JSON array sorted by number.
-read_scope_owed() {
-    local out=$1 r num
-    find_issues "repo:$REPO" "$T/found.sorted"
-    echo '[]' >"$T/reads.json"
+# pick_own <opener> <found> <out>: the lines of <found> (find_issues' output)
+# whose finding <opener> opened or whose opener can't be told. The opener is
+# the one in the first audit comment, which a readable record never changes
+# later; the issue's body only repeats it. A finding is left out only when
+# that comment is audit seq 1, was never edited, is by an account with write
+# access and names another opener. Anything else stays in, so the full read
+# decides it: no audit comment among the first three, a block that doesn't
+# parse, an account that is gone. A request that fails, or whose answer lacks
+# a finding or a comment, ends the read.
+#
+# 50 findings to a request keeps it far below GitHub's limit on a query's size.
+# Three comments are enough because the writer adds the audit comment right
+# after it opens the issue; one that comes later only costs a full read.
+OPENERS_AT_ONCE=50
+pick_own() {
+    local opener=$1 found=$2 out=$3 total from=1 judged=0 q r num verdict login
+    : >"$out" || die_read "no list of the run's own findings"
+    total=$(awk 'END { print NR }' "$found") && [ -n "$total" ] || die_read "the findings can't be counted"
+    while [ "$from" -le "$total" ]; do
+        sed -n "${from},$((from + OPENERS_AT_ONCE - 1))p" "$found" >"$T/chunk.tsv" \
+            || die_read "the findings can't be split into requests"
+        from=$((from + OPENERS_AT_ONCE))
+        while IFS="$(printf '\t')" read -r r num; do
+            valid_repo "$r" && valid_num "$num" || die_read "search returned $r#$num"
+        done <"$T/chunk.tsv"
+        q=$(awk -F'\t' '{ split($1, r, "/")
+            printf "%si%d:repository(owner:\"%s\",name:\"%s\"){issue(number:%s){number comments(first:3){totalCount nodes{body lastEditedAt author{__typename login}}}}}", (NR > 1 ? " " : ""), NR - 1, r[1], r[2], $2 }' "$T/chunk.tsv")
+        gh api graphql -f "query=query{$q}" >"$T/openers.json" 2>"$T/gh.err" \
+            || die_read "gh api graphql: $(tr '\n' ' ' <"$T/gh.err" | cut -c1-300)"
+        # One `<repo> <number> read|other <login>` line per finding. A bot's
+        # login has no [bot] suffix here, and the REST reads have it.
+        mjq -r --arg o "$opener" --rawfile chunk "$T/chunk.tsv" 'include "misbehavior";
+            . as $a
+            | [ $chunk | split("\n")[] | select(. != "") | split("\t") ] | to_entries[]
+            | .value as [$repo, $num] | $a.data["i\(.key)"].issue as $i
+            | if $a.errors != null or $i.number != ($num | tonumber)
+                 or ($i.comments.nodes | type) != "array"
+                 or ($i.comments.nodes | length) != ([$i.comments.totalCount, 3] | min)
+              then error("no whole answer for \($repo)#\($num)") else . end
+            | (first($i.comments.nodes[] | select(.body // "" | mb_is_audit)) // null) as $c
+            | (if $c == null then null else $c.body | mb_block("misbehavior/1-audit") end) as $b
+            | (if $c.author.__typename == "User" then $c.author.login
+               elif $c.author.__typename == "Bot" then "\($c.author.login)[bot]" else "" end) as $login
+            | if $b != null and $b.seq == 1 and ($c | has("lastEditedAt")) and $c.lastEditedAt == null
+                 and ($b.finding | type) == "object" and ($b.finding.opener | type) == "string"
+                 and ($b.finding.opener | test("^[0-9a-f]{16}$")) and $b.finding.opener != $o
+              then [$repo, $num, "other", $login] else [$repo, $num, "read", ""] end
+            | @tsv' "$T/openers.json" >"$T/picked.tsv" 2>"$T/gh.err" \
+            || die_read "gh api graphql: $(tr '\n' ' ' <"$T/gh.err" | cut -c1-300)"
+        while IFS="$(printf '\t')" read -r r num verdict login; do
+            judged=$((judged + 1))
+            [ "$verdict" = other ] && can_write "$r" "$login" && continue
+            printf '%s\t%s\n' "$r" "$num" >>"$out" || die_read "$r#$num can't be kept"
+        done <"$T/picked.tsv"
+    done
+    [ "$judged" -eq "$total" ] || die_read "gh api graphql: an answer for $judged of $total findings"
+}
+
+# read_issues <found>: read_issue for every line of <found>, READS_AT_ONCE at
+# a time, each into $T/read.<line number>/one.json. Each runs in a subshell
+# with a T of its own, since read_issue names its files there, and starts with
+# the permissions and default branches looked up so far. One that fails ends
+# the read once the others beside it are done. Six keeps the number of requests
+# GitHub sees at once small. When a caller's deadline stops the read, the
+# requests already sent, six at most, end by themselves.
+READS_AT_ONCE=6
+read_issues() {
+    local r num n=0 first=1 pids= f
     while IFS="$(printf '\t')" read -r r num; do
         [ -n "$r" ] || continue
         valid_repo "$r" && valid_num "$num" || die_read "search returned $r#$num"
-        read_issue "$r" "$num" "$T/one.json"
-        owed_read "$T/one.json" "$T/owed.json"
+        n=$((n + 1))
+        mkdir "$T/read.$n" || die_read "no directory for $r#$num"
+        for f in "$T"/perm.* "$T"/branch.*; do
+            [ ! -f "$f" ] || cp "$f" "$T/read.$n/" || die_read "no copy of ${f##*/}"
+        done
+        ( T="$T/read.$n"; read_issue "$r" "$num" "$T/one.json" ) </dev/null &
+        pids="$pids $!"
+        [ $((n % READS_AT_ONCE)) -eq 0 ] || continue
+        # shellcheck disable=SC2086
+        end_reads "$first" "$n" $pids
+        first=$((n + 1))
+        pids=
+    done <"$1"
+    # shellcheck disable=SC2086
+    end_reads "$first" "$n" $pids
+}
+
+# end_reads <first> <last> [<pid>...]: wait for the reads with these line
+# numbers, and keep the permissions and default branches they looked up, so the
+# reads after them don't ask again.
+end_reads() {
+    local n=$1 last=$2 pid f failed=0
+    shift 2
+    for pid in "$@"; do wait "$pid" || failed=1; done
+    [ "$failed" -eq 0 ] || exit 2
+    while [ "$n" -le "$last" ]; do
+        for f in "$T/read.$n"/perm.* "$T/read.$n"/branch.*; do
+            [ ! -f "$f" ] || cp "$f" "$T/" || die_read "no copy of ${f##*/}"
+        done
+        n=$((n + 1))
+    done
+}
+
+# read_scope_owed <out> [<opener>]: read every finding the repository's
+# searches find, or with <opener> only those pick_own keeps, with the step each
+# owes, into one JSON array sorted by number. owed_read runs for one finding
+# after another: it may ask koto, whose commands never run side by side here.
+read_scope_owed() {
+    local out=$1 r num n=0 total
+    find_issues "repo:$REPO" "$T/found.sorted"
+    if [ $# -ge 2 ]; then
+        pick_own "$2" "$T/found.sorted" "$T/found.own"
+        mv "$T/found.own" "$T/found.sorted" || die_read "no list of the run's own findings"
+    fi
+    read_issues "$T/found.sorted"
+    echo '[]' >"$T/reads.json"
+    while IFS="$(printf '\t')" read -r r num; do
+        [ -n "$r" ] || continue
+        n=$((n + 1))
+        [ -s "$T/read.$n/one.json" ] || die_read "$r#$num: the read left nothing"
+        owed_read "$T/read.$n/one.json" "$T/owed.json"
         jq -s '.[0] + [.[1] | del(.view, .passed_fixes)]' "$T/reads.json" "$T/owed.json" >"$T/reads.tmp" \
-            && mv "$T/reads.tmp" "$T/reads.json"
+            && mv "$T/reads.tmp" "$T/reads.json" || die_read "$r#$num: the read doesn't parse"
     done <"$T/found.sorted"
-    jq 'sort_by(.number)' "$T/reads.json" >"$out"
+    total=$(awk 'END { print NR }' "$T/found.sorted") && [ "$n" = "$total" ] || die_read "read $n findings, not all that were found"
+    jq 'sort_by(.number)' "$T/reads.json" >"$out" || die_read "the findings can't be sorted"
 }
 
 # ---- modes -------------------------------------------------------------------
@@ -2326,10 +2443,10 @@ if [ "$MODE" = read ] && [ "$OPEN" = 1 ]; then
 fi
 
 if [ "$MODE" = read ] && [ "$OWED" = 1 ]; then
-    read_scope_owed "$T/scope.json"
+    read_scope_owed "$T/scope.json" "$OPENER"
     jq -r --arg o "$OPENER" '.[] | if .status != "ok" then "skipped #\(.number) \(.status)"
                  elif .finding.opener == $o then "#\(.number) \(.owed)"
-                 else empty end' "$T/scope.json"
+                 else empty end' "$T/scope.json" || die_read "the findings can't be printed"
     exit 0
 fi
 

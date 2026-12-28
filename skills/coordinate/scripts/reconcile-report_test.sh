@@ -871,6 +871,24 @@ md=$(printf '%s' "$got" | render)
 grep -q 'Inferred rules awaiting review' <<<"$md" \
   && bad "  ... and no heading" "$md" || ok "  ... and no heading"
 
+echo "== the Parent line and the parent's word since the last start =="
+PL='{"line":"\"lead-coord\" (session parent-session-1, link keyed)","relation":"child","source":"niwa"}'
+PW='[{"standing":"s7","on":"lift s1","what":"Go ahead and merge.","source":"parent lead-coord","set":"2026-12-20T09:00Z"}]'
+got=$(facts '[]' | jq -c --argjson p "$PL" --argjson w "$PW" '.parent = $p | .parent_words = $w' | report)
+eq_s "the report carries the parent" "child" "$(printf '%s' "$got" | jq -r '.parent.relation')"
+eq_s "  ... and each parent-word row" '[{"standing":"s7","on":"lift s1","what":"Go ahead and merge.","source":"parent lead-coord","set":"2026-12-20T09:00Z"}]' \
+    "$(printf '%s' "$got" | jq -c '.parent_words')"
+md=$(printf '%s' "$got" | render)
+grep -qxF 'Parent: "lead-coord" (session parent-session-1, link keyed)' <<<"$md" \
+  && ok "  ... the text prints the Parent line" || bad "  ... the text prints the Parent line" "$md"
+grep -qx "## Parent's word since the last start" <<<"$md" \
+  && grep -qxF -- '- `s7` (lift s1), from `lead-coord`, set 2026-12-20T09:00Z: "Go ahead and merge."' <<<"$md" \
+  && ok "  ... and lists the parent-word rows, quoted, with the sender" || bad "  ... and lists the parent-word rows, quoted, with the sender" "$md"
+got=$(facts '[]' | report)
+eq_s "facts with neither give no key" "absent absent" \
+    "$(printf '%s' "$got" | jq -r '[(if has("parent") then "present" else "absent" end), (if has("parent_words") then "present" else "absent" end)] | join(" ")')"
+eq_s "  ... and no Parent line or section" "0" "$(printf '%s' "$got" | render | grep -c "^Parent: \|^## Parent's word")"
+
 echo "== purity =="
 EMPTYBIN=$(mktemp -d) || exit 1
 ln -s "$(command -v jq)" "$EMPTYBIN/jq"

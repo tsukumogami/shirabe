@@ -59,6 +59,8 @@
 #                   source_workspace, template_hash} for a run imported
 #                   from another host (record/host)}
 #   reconciled_at  <ISO time the pass finished>
+#   record_read_at optional: <ISO time the visit read the record>, kept in the
+#                  header for the next visit's parent-word rows
 #   plugin_root    optional: inside|outside|unknown, where the scripts that
 #                  ran sit relative to the repository being worked on
 #   chain          optional: {start, back_to}, the chain start the pass
@@ -190,6 +192,12 @@
 #   inferred_review[] optional: the inferred rule rows no person has
 #                  reviewed (state-schema.jq's rule_awaits_review),
 #                  {standing, what, rule_kind}
+#   parent         optional: {line, relation, source}, the start read's
+#                  parent as parent-read.sh reads it from the sealed
+#                  coord/posture.json; absent, no Parent line
+#   parent_words[] optional: the parent-word rows set since the last start
+#                  report (every one on the first), {standing, on, what,
+#                  source, set}
 #   findings       optional: the pass's read of the misbehavior findings
 #                  open in the scope's repository (misbehavior.sh read
 #                  --open): {kind: "findings", status: ok|not_verified,
@@ -201,7 +209,8 @@
 #
 #   header         {scope, written, reconciled_at, source, handoff_date,
 #                   import (null, or the import facts; the text gives them one
-#                   sentence), repo, plugin_root}
+#                   sentence), repo, plugin_root, record_read_at (when the
+#                   facts carry it; the next visit's pass reads it)}
 #   changes[]      {topic, what, recorded, live, written, grade}
 #   holdings[]     {topic, unit, phase, phase_flag, state, merge_state,
 #                   board, leg, next, next_code, source, read_at,
@@ -267,6 +276,11 @@
 #                  report; the text prints it after the Scope line and any
 #                  successor line. Optional, so the schema stays
 #                  coordinate-reconcile-report/v1
+#   parent         optional: {line, relation, source}; the text prints
+#                  `Parent: <line>` after the Scope line
+#   parent_words[] optional: {standing, on, what, source, set}; the text
+#                  lists them, quoted, under "Parent's word since the last
+#                  start"
 #   findings       optional: {repo, lines, grade, reason}, present only when
 #                  the facts hold the findings read. lines are the reader's
 #                  (`#<n> open|traced|fix-named`, `#<n> closed-product
@@ -550,7 +564,7 @@ def changes_of($written):
    + " you pinned, holds it.") as $grant_first_line
 | {
     schema: "coordinate-reconcile-report/v1",
-    header: {scope: (($in.scope.kind // "") + " " + ($in.scope.name // "")), written: $w,
+    header: ({scope: (($in.scope.kind // "") + " " + ($in.scope.name // "")), written: $w,
              reconciled_at: $in.reconciled_at, source: ($in.record.source // "record"),
              handoff_date: ($in.record.handoff_date // null),
              import: ($in.record.import // null
@@ -559,7 +573,8 @@ def changes_of($written):
                               template_hash: (.template_hash // "" | tostring)}
                         else null end),
              repo: ($in.scope.repo // null),
-             plugin_root: (if ($in.plugin_root == "inside" or $in.plugin_root == "outside") then $in.plugin_root else null end)},
+             plugin_root: (if ($in.plugin_root == "inside" or $in.plugin_root == "outside") then $in.plugin_root else null end)}
+             + (if ($in.record_read_at // null) == null then {} else {record_read_at: $in.record_read_at} end)),
     changes: ([$in.holdings[]? | select(.refused == null) | changes_of($w)[]]
       + [($in.owe // null) | select(ok(.)) | (.owed // [])[] | strings
          | {topic: ., what: "verdict owed", recorded: "Completed, no verdict owed", live: "verdict owed", written: $w, grade: "measured"}]
@@ -693,6 +708,13 @@ def changes_of($written):
   + (if $in.grant_first_notice == true then {grant_first_notice: $grant_first_line} else {} end)
   # What a takeover set aside and nobody has settled.
   + ([$in.set_aside[]? | strings] | if length == 0 then {} else {set_aside: .} end)
+  # The parent, as the start read found it. None, no key.
+  + ($in.parent // null
+     | if type == "object" and (.line | type) == "string" and .line != ""
+       then {parent: {line: (.line | gsub("[[:cntrl:]]"; " ")), relation: (.relation // null), source: (.source // null)}}
+       else {} end)
+  # The parent-word rows set since the last start report. None, no key.
+  + ($in.parent_words // [] | if length == 0 then {} else {parent_words: .} end)
   # The inferred rule rows no person has reviewed, each until a confirm,
   # change or retire marks it. None, no key, so the report reads as before.
   + ([$in.inferred_review[]? | select(type == "object" and (.standing | type) == "string" and (.standing | test("^s[1-9][0-9]*$")))
@@ -868,7 +890,13 @@ def code: "`" + . + "`";
      else "" end),
 (if (.successor.line // null) | type == "string" then .successor.line else empty end),
 (if (.grant_first_notice // null) | type == "string" then .grant_first_notice else empty end),
+(if (.parent.line // null) | type == "string" then "Parent: " + .parent.line else empty end),
 "",
+(if ((.parent_words // []) | length) > 0 then
+   section("Parent'"'"'s word since the last start";
+     ["Each row below is a message the parent, or a session named in its place, sent this session, or an answer in which the person named that session.", ""]
+     + [.parent_words[] | "- \(.standing | code) (\(.on | gsub("[\n\r]"; " "))), from \((.source | sub("^parent "; "")) | code), set \(.set): \"\(.what | gsub("[\n\r]"; " "))\""])
+ else empty end),
 section("Changed since then"; [.changes[] | "- \(.topic | code): "
     + (if .what == "head moved" then "head moved past the verified head"
        elif .what == "branch tip differs" then "branch tip differs from the pull request head"

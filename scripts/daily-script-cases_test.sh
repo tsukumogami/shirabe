@@ -146,14 +146,15 @@ cat >"$D/log" <<'LOG'
 == scope
 PASS 20 one
 FAIL 21 planted-failure: exited 1
+FAIL no-number: exited 1
     FAIL 99 a-case-output-line: exited 1
 == plan
 UNCOVERED plan: no script case and no exemption
 FAIL 3 bad`name$(x): timed out
-script cases: 1 of 3 passed
+script cases: 1 of 4 passed
 LOG
 go failed-cases "$D/log"
-if [ "$OUT" = 'scope 21 planted-failure; plan (no script case); plan 3 badname(x)' ]; then
+if [ "$OUT" = 'scope 21 planted-failure; scope no-number; plan (no script case); plan 3 badname(x)' ]; then
     pass "the failed cases are named with their skill, a case's own output is not read, and markup is dropped"
 else fail "the failed cases are named" "$OUT"; fi
 

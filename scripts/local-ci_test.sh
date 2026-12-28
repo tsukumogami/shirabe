@@ -570,6 +570,169 @@ if [ "$RC" -eq 0 ] && has_line "$OUT" '^unit strict +neutral +changed +- +defini
     pass "--list shows the unit as changed, with the difference"
 else fail "--list of a changed unit: rc $RC [$OUT]"; fi
 
+echo "--- a commit that changes the command of a unit's suite list entry"
+# A unit's `run` names an entry of a suite list, and what it starts is the
+# command on that line. The list is read from the tested tree, so a commit
+# that changes the line changes the check. The suite runner here is the real
+# one, and ci/one.sh fails on the branch in every case.
+ENTRY_LIST=scripts/ci/x.list
+ENTRY_UNITS="[
+  {\"id\": \"alpha\", \"run\": [$(printf '"scripts/run-suites.sh", "--list", "%s", "--only"' "$ENTRY_LIST"), \"alpha\"], \"class\": \"neutral\", \"reason\": \"why\"},
+  {\"id\": \"beta\", \"run\": [$(printf '"scripts/run-suites.sh", "--list", "%s", "--only"' "$ENTRY_LIST"), \"beta\"], \"class\": \"neutral\"}
+]"
+new_fixture entry "$ENTRY_UNITS"
+mkdir -p "$WORK/scripts/ci" "$WORK/scripts/lib"
+cp "$SCRIPT_DIR/run-suites.sh" "$WORK/scripts/"
+cp "$SCRIPT_DIR"/lib/suite-*.sh "$WORK/scripts/lib/"
+printf '%s\n' 'alpha | pr,push | * | - | ci/one.sh' 'beta | pr,push | * | - | ci/two.sh' \
+    'loose | pr,push | * | - | ci/two.sh' > "$WORK/$ENTRY_LIST"
+commit_all "$WORK" "units of a real suite list"
+q "$WORK" push origin main
+
+# entry_branch <name>: a branch at main on which the script behind alpha fails.
+entry_branch() {
+    q "$WORK" checkout -B "$1" main
+    unit_script "$WORK" ci/one.sh one 1
+}
+# entry_edit <sed expression>: edit the suite list in the working tree.
+entry_edit() { sed "$1" "$WORK/$ENTRY_LIST" > "$WORKDIR/entry.new" && cat "$WORKDIR/entry.new" > "$WORK/$ENTRY_LIST"; }
+# entry_run: commit and push the branch, then a run of it.
+entry_run() {
+    commit_all "$WORK" "an edit"
+    q "$WORK" push -f -u origin HEAD
+    rm -rf "$RECORDS"
+    run_ci "$WORK"
+}
+# entry_fields: the changed fields the record gives alpha, as compact JSON.
+entry_fields() { jq -c '.units[] | select(.id == "alpha") | .definition_changed' "$(record_of "$OUT")" 2>/dev/null; }
+
+entry_branch entry-same
+entry_run
+if [ "$RC" -eq 1 ] && has_line "$OUT" '^unit alpha +neutral +failed ' && [ "$(entry_fields)" = null ]; then
+    pass "an entry the branch leaves alone runs, and its failing script fails the unit"
+else fail "an entry left alone: rc $RC [$OUT] [$ERR]"; fi
+
+entry_branch entry-true
+entry_edit 's#ci/one.sh$#true#'
+entry_run
+if [ "$RC" -eq 16 ] && has_line "$OUT" '^unit alpha +neutral +not-run +0s +definition changed by the tested commit: suite list command: default branch "ci/one.sh", tested commit "true"$'; then
+    pass "a branch that changes only the entry's command to one that always passes gets no pass"
+else fail "a branch that changes only the entry's command to one that always passes: rc $RC, want 16 with the unit not run: [$OUT]"; fi
+if [ "$(entry_fields)" = '[{"field":"suite list command","default_branch":"ci/one.sh","tested_commit":"true"}]' ]; then
+    pass "the record names the suite list command, with both versions"
+else fail "the record of a changed command: [$(entry_fields)]"; fi
+if ! ran one && ran two && has_line "$OUT" '^unit beta +neutral +passed '; then
+    pass "the changed entry runs under neither command, and the entry beside it runs"
+else fail "beside a changed command: [$OUT]"; fi
+run_ci "$WORK" --list
+if [ "$RC" -eq 0 ] && has_line "$OUT" '^unit alpha +neutral +changed +- +definition changed by the tested commit: suite list command: '; then
+    pass "--list shows the unit as changed, with both commands"
+else fail "--list of a changed command: rc $RC [$OUT]"; fi
+
+entry_branch entry-append
+entry_edit 's#ci/one.sh$#ci/one.sh \&\& ci/two.sh#'
+entry_run
+if [ "$RC" -eq 16 ] && [ "$(entry_fields)" = '[{"field":"suite list command","default_branch":"ci/one.sh","tested_commit":"ci/one.sh && ci/two.sh"}]' ]; then
+    pass "one more suite at the end of the chain is a changed command as well"
+else fail "a suite appended to the chain: rc $RC [$(entry_fields)]"; fi
+
+entry_branch entry-reason
+entry_edit 's#ci/one.sh$#true#'
+write_map "$WORK" "$(jq -c '.[0].reason = "said another way"' <<<"$ENTRY_UNITS")"
+entry_run
+if [ "$RC" -eq 16 ] && [ "$(entry_fields | jq -c 'map(.field)')" = '["suite list command"]' ]; then
+    pass "a changed reason beside a changed command adds no field of its own"
+else fail "a command and a reason: rc $RC [$(entry_fields)]"; fi
+
+entry_branch entry-paths
+entry_edit 's#ci/one.sh$#true#'
+write_map "$WORK" "$(jq -c '.[0].paths = ["ci/**"]' <<<"$ENTRY_UNITS")"
+entry_run
+if [ "$RC" -eq 16 ] && [ "$(entry_fields | jq -c 'map(.field) | sort')" = '["paths","suite list command"]' ]; then
+    pass "a command changed together with the paths names both fields"
+else fail "a command and paths: rc $RC [$(entry_fields)]"; fi
+
+entry_branch entry-gone
+entry_edit '/^alpha /d'
+entry_run
+if [ "$RC" -eq 16 ] && [ "$(entry_fields)" = '[{"field":"suite list command","default_branch":"ci/one.sh","tested_commit":null}]' ]; then
+    pass "an entry the branch removes from the list is a changed command, with none on its side"
+else fail "a removed entry: rc $RC [$(entry_fields)]"; fi
+
+entry_branch entry-unreadable
+echo 'a line the suite runner refuses' >> "$WORK/$ENTRY_LIST"
+entry_run
+if [ "$RC" -eq 16 ] && [ "$(entry_fields)" = '[{"field":"suite list command","default_branch":"ci/one.sh","tested_commit":null}]' ] && ! ran one && ! ran two \
+    && has_line "$ERR" "^local-ci: the suite list $ENTRY_LIST of [0-9a-f]+ can't be read"; then
+    pass "a list the suite runner would refuse has no command for any of its units, and the run says so"
+else fail "an unreadable list: rc $RC [$(entry_fields)] [$ERR]"; fi
+
+entry_branch entry-elsewhere
+unit_script "$WORK" ci/one.sh one 0
+entry_edit 's#^\(loose .*\)ci/two.sh$#\1true#'
+printf '# a comment\n\n' >> "$WORK/$ENTRY_LIST"
+entry_run
+if [ "$RC" -eq 0 ] && [ "$(entry_fields)" = null ] && ran one && ran two; then
+    pass "a comment, and the command of an entry no unit starts, change no unit"
+else fail "an edit elsewhere in the list: rc $RC [$OUT]"; fi
+
+echo "--- a suite list that is a symbolic link"
+# git gives a link's target path where a file's text is expected, and the
+# suite runner opens the file the link leads to.
+new_fixture linked "$ENTRY_UNITS"
+mkdir -p "$WORK/scripts/ci" "$WORK/scripts/lib"
+cp "$SCRIPT_DIR/run-suites.sh" "$WORK/scripts/"
+cp "$SCRIPT_DIR"/lib/suite-*.sh "$WORK/scripts/lib/"
+printf '%s\n' 'alpha | pr,push | * | - | ci/one.sh' 'beta | pr,push | * | - | ci/two.sh' > "$WORK/scripts/ci/real.list"
+ln -s real.list "$WORK/$ENTRY_LIST"
+commit_all "$WORK" "a suite list behind a link"
+q "$WORK" push origin main
+
+entry_branch linked-same
+entry_run
+if [ "$RC" -eq 1 ] && has_line "$OUT" '^unit alpha +neutral +failed ' && [ "$(entry_fields)" = null ] && ran two; then
+    pass "units of a list behind a link run when the branch changes no command"
+else fail "a list behind a link, left alone: rc $RC [$(entry_fields)] [$OUT] [$ERR]"; fi
+
+entry_branch linked-true
+entry_edit 's#ci/one.sh$#true#'
+entry_run
+if [ "$RC" -eq 16 ] && [ "$(entry_fields)" = '[{"field":"suite list command","default_branch":"ci/one.sh","tested_commit":"true"}]' ] && ran two; then
+    pass "a command changed in the file behind the link is a changed command"
+else fail "a command changed behind a link: rc $RC [$(entry_fields)] [$OUT]"; fi
+
+# A link out of the tree: nothing in the two commits says what it starts, so
+# the two sides are never called the same.
+# The name ends in ` blob` on purpose: git's answer for a link out of the tree
+# ends in the link's target, and its answer for a file ends in ` blob`.
+cp "$WORK/scripts/ci/real.list" "$WORKDIR/outside blob"
+q "$WORK" checkout main
+rm -f "$WORK/$ENTRY_LIST"
+ln -s "$WORKDIR/outside blob" "$WORK/$ENTRY_LIST"
+commit_all "$WORK" "a suite list behind a link out of the tree"
+q "$WORK" push origin main
+entry_branch linked-outside
+entry_run
+if [ "$RC" -eq 16 ] && [ "$(entry_fields)" = '[{"field":"suite list command","default_branch":null,"tested_commit":null}]' ] && ! ran one && ! ran two \
+    && has_line "$ERR" "^local-ci: the suite list $ENTRY_LIST of [0-9a-f]+ can't be read"; then
+    pass "a list no commit holds the text of has a changed command for each of its units"
+else fail "a link out of the tree: rc $RC [$(entry_fields)] [$OUT] [$ERR]"; fi
+
+# A path the suite runner opens and git doesn't name.
+new_fixture otherpath "$(printf '%s' "$ENTRY_UNITS" | sed "s#$ENTRY_LIST#${ENTRY_LIST%/*}/./${ENTRY_LIST##*/}#")"
+mkdir -p "$WORK/scripts/ci" "$WORK/scripts/lib"
+cp "$SCRIPT_DIR/run-suites.sh" "$WORK/scripts/"
+cp "$SCRIPT_DIR"/lib/suite-*.sh "$WORK/scripts/lib/"
+printf '%s\n' 'alpha | pr,push | * | - | ci/one.sh' 'beta | pr,push | * | - | ci/two.sh' > "$WORK/$ENTRY_LIST"
+commit_all "$WORK" "a suite list by another path"
+q "$WORK" push origin main
+entry_branch otherpath-true
+entry_edit 's#ci/one.sh$#true#'
+entry_run
+if [ "$RC" -eq 16 ] && [ "$(entry_fields)" = '[{"field":"suite list command","default_branch":null,"tested_commit":null}]' ] && ! ran one && ! ran two; then
+    pass "a list at a path git doesn't name has a changed command for each of its units"
+else fail "a list by another path: rc $RC [$(entry_fields)] [$OUT] [$ERR]"; fi
+
 echo "--- a commit that widens a unit's paths"
 # main runs `docs` for docs/** only. The topic commit adds src/** to its
 # paths and touches a file under src/: the hosted filter, read from the
@@ -1654,14 +1817,17 @@ if [ "$RC" -eq 0 ] && ! has_line "$OUT" 'URL rewrite' \
 else fail "a run with no rewrite: rc $RC [$(jq -c '{default_url, default_url_effective, default_url_rewritten}' "$REC" 2>/dev/null)]"; fi
 
 echo "--- uncommitted changes to the drift check are the runner's own"
-# The drift check and its reader decide exit 17, so an uncommitted edit to
-# either is an edit to the runner. A copy of the runner in a checkout of its
-# own, with one of the two edited.
+# The drift check and its reader decide exit 17, and the suite list's readers
+# decide which commands count as changed, so an uncommitted edit to any of
+# them is an edit to the runner. A copy of the runner in a checkout of its
+# own, with one of them edited.
 RUNNER_COPY="$WORKDIR/runner-copy"
-mkdir -p "$RUNNER_COPY/scripts" "$RUNNER_COPY/skills/work-on/scripts"
+mkdir -p "$RUNNER_COPY/scripts/lib" "$RUNNER_COPY/skills/work-on/scripts"
 cp "$SCRIPT_DIR/local-ci.sh" "$SCRIPT_DIR/check-ci-coverage.sh" "$SCRIPT_DIR/ci-coverage-lib.sh" "$RUNNER_COPY/scripts/"
 cp -R "$SCRIPT_DIR/local-ci" "$RUNNER_COPY/scripts/local-ci"
-cp "$SCRIPT_DIR/../skills/work-on/scripts/verification-lib.sh" "$RUNNER_COPY/skills/work-on/scripts/"
+cp "$SCRIPT_DIR/lib/suite-run.sh" "$SCRIPT_DIR/lib/suite-skip.sh" "$RUNNER_COPY/scripts/lib/"
+cp "$SCRIPT_DIR/../skills/work-on/scripts/verification-lib.sh" "$SCRIPT_DIR/../skills/work-on/scripts/verification-changed.sh" \
+    "$RUNNER_COPY/skills/work-on/scripts/"
 git init -q -b main "$RUNNER_COPY" || exit 2
 commit_all "$RUNNER_COPY" "the runner"
 new_fixture runnerdirty "$TWO_UNITS"
@@ -1676,13 +1842,14 @@ runner_copy_run
 if [ "$DIRTY" = false ] && ! has_line "$OUT" 'with uncommitted changes'; then
     pass "a committed copy of the runner records no uncommitted change"
 else fail "a committed copy of the runner: rc $RC [$OUT] [$(cat "$WORKDIR/stderr")]"; fi
-for own in check-ci-coverage.sh ci-coverage-lib.sh; do
-    echo "# edited" >> "$RUNNER_COPY/scripts/$own"
+for own in scripts/check-ci-coverage.sh scripts/ci-coverage-lib.sh scripts/lib/suite-run.sh scripts/lib/suite-skip.sh \
+    skills/work-on/scripts/verification-changed.sh; do
+    echo "# edited" >> "$RUNNER_COPY/$own"
     runner_copy_run
     if [ "$DIRTY" = true ] && has_line "$OUT" "with uncommitted changes to the runner's own files\$"; then
         pass "an uncommitted edit to $own is recorded as a change to the runner's own files"
     else fail "an uncommitted edit to $own is not counted as the runner's: rc $RC [$(jq -c '.runner' "$(record_of "$OUT")" 2>/dev/null)]"; fi
-    q "$RUNNER_COPY" checkout -- "scripts/$own"
+    q "$RUNNER_COPY" checkout -- "$own"
 done
 
 echo "--- a tool probe that is a script of the tree"

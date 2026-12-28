@@ -428,7 +428,7 @@ in_list() {
 need_tools() {
     if ! command -v "$KOTO" >/dev/null 2>&1; then
         printf 'failed=koto_missing\n'
-        say "koto is not on PATH; skill sessions need koto (install it with \`tsuku install koto\`)"
+        say "koto is not on PATH; skill sessions need koto (install it with \`tsuku install tsukumogami/koto\`)"
         exit 127
     fi
     if ! command -v jq >/dev/null 2>&1; then
@@ -801,7 +801,7 @@ cmd_open() {
     need_tools
     if ! KOTO_BIN="$KOTO" "$BASH_BIN" "$FLOOR_CHECK" >&2; then
         printf 'failed=koto_below_floor\n'
-        say "koto on PATH does not meet shirabe's koto floor; upgrade koto (tsuku install koto) before opening $s"
+        say "koto on PATH does not meet shirabe's koto floor; upgrade koto (tsuku install tsukumogami/koto) before opening $s"
         exit 69
     fi
     if ! current_branch; then

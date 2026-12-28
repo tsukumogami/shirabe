@@ -65,6 +65,27 @@ record_empty() { [ ! -s "$RECORD" ]; }
 # has <needle>: OUT contains the text (no pipe, so no early-exit race).
 has() { case "$OUT" in *"$1"*) return 0 ;; esac; return 1; }
 
+# case_line <verdict> <name, and the rest of its line>: OUT has that line, with
+# or without a number before the name, so this tree's own scenarios are found
+# by name.
+case_line() { grep -qE "^$1 ([0-9]+ )?$2\$" <<<"$OUT"; }
+
+# deliver_described: `yes` when OUT lists every one of /deliver's descriptions,
+# else `no` and the first one missing.
+deliver_described() {
+  local name names
+  names=$(python3 -c '
+import json, sys
+for case in json.load(open(sys.argv[1]))["evals"]:
+    if case.get("grader") == "description":
+        print(case["name"])
+' "$REPO_ROOT/skills/deliver/evals/evals.json") && [ -n "$names" ] || { echo "no (none read)"; return; }
+  while IFS= read -r name; do
+    case_line DESCRIBED "$name" || { echo "no ($name)"; return; }
+  done <<<"$names"
+  echo yes
+}
+
 # The fixture tree: its own git repository, so the runner's tracked-file rule
 # reads the fixture's index, not this checkout's.
 TREE="$T/tree"
@@ -576,6 +597,18 @@ for jobs in 1 4; do
   fi
 done
 
+# A scenario with a name and no number: selected, printed and recorded by name.
+printf '%s\n' '{"evals": [{"id": 1, "name": "own", "grader": "script", "handoff": "done", "run": "scripts/cases/pass.sh"},
+  {"name": "walk", "grader": "script", "handoff": "done", "run": "scripts/cases/pass.sh"}]}' \
+  > "$COVER/skills/maker/evals/evals.json"
+run_cover --scenario walk --summary-out "$T/walk.json" maker
+if [ "$RC" -eq 0 ] && case_line PASS walk && ! has "?" && ! has "own" && has "script cases: 1 of 1 passed" \
+  && [ "$(sfield "$T/walk.json" maker "e['cases']")" = "[{'name': 'walk', 'verdict': 'pass'}]" ]; then
+  pass "a scenario with no number is selected, printed and recorded by its name"
+else
+  fail "a scenario with no number (rc=$RC): $OUT -- $(cat "$T/walk.json" 2>/dev/null)"
+fi
+
 # The real skills: each one that hands work over is given an exemption in place
 # of its script cases and must be refused it for the hand-off, and each declared
 # exemption stands.
@@ -921,15 +954,10 @@ else
   }
   run_real "$FIXTURES/bin:$PATH"
   PLAIN_OUT="$OUT"
-  described_all=yes
-  i=1
-  while [ "$i" -le 33 ]; do
-    case "$OUT" in *"DESCRIBED $i "*) ;; *) described_all="no ($i)" ;; esac
-    i=$((i + 1))
-  done
-  if [ "$RC" -eq 0 ] && has "PASS 34 handoff-execute-contract" && has "PASS 35 handoff-scope-contract" \
+  described_all=$(deliver_described)
+  if [ "$RC" -eq 0 ] && case_line PASS handoff-execute-contract && case_line PASS handoff-scope-contract \
     && has "script cases: 2 of 2 passed" && [ "$described_all" = yes ] && record_empty; then
-    pass "deliver on /bin/bash: cases 34 and 35 pass, cases 1 to 33 are listed as descriptions, 2 of 2 passed, exit 0, no claude call"
+    pass "deliver on /bin/bash: both hand-off cases pass, every description is listed, 2 of 2 passed, exit 0, no claude call"
   else
     fail "deliver (rc=$RC, described all: $described_all): $OUT"
   fi
@@ -956,7 +984,7 @@ else
     fail "a claude in /usr/bin or /bin: the no-claude run cannot be made"
   else
     run_real "$NOCLAUDE:/usr/bin:/bin"
-    if [ "$RC" -eq 0 ] && has "PASS 34 handoff-execute-contract" && ! has "claude CLI not found"; then
+    if [ "$RC" -eq 0 ] && case_line PASS handoff-execute-contract && ! has "claude CLI not found"; then
       pass "deliver with no claude on PATH exits 0, not 3"
     else
       fail "deliver with no claude (rc=$RC): $OUT"
@@ -966,7 +994,7 @@ else
   # A copy of the tree that is its own repository, with the word on the edge
   # into execute.md's merged state renamed: the case fails through the harness
   # and through the runner directly. Only the files the contract check reads
-  # are copied, so case 35 fails too, on the route suites and the attach the
+  # are copied, so handoff-scope-contract fails too, on the route suites and the attach the
   # copy leaves out.
   MT="$T/mutated"
   mkdir -p "$MT/scripts/lib" "$MT/skills/deliver/evals" "$MT/skills/execute" "$MT/skills/work-on"
@@ -986,16 +1014,16 @@ else
   RC=0
   OUT=$(cd "$T" && STUB_CLAUDE_RECORD="$RECORD" PATH="$FIXTURES/bin:$PATH" TMPDIR="$T" \
     /bin/bash "$MT/scripts/run-evals.sh" deliver 2>&1) || RC=$?
-  if [ "$RC" -eq 1 ] && has "FAIL 34 handoff-execute-contract: exited 1" && has "outcome word 'landed'" \
+  if [ "$RC" -eq 1 ] && case_line FAIL "handoff-execute-contract: exited 1" && has "outcome word 'landed'" \
     && has "doesn't expect it" && has "script cases: 0 of 2 passed" && record_empty; then
-    pass "deliver on a copy with merged renamed to landed: case 34 fails naming landed, 0 of 2 passed, exit 1"
+    pass "deliver on a copy with merged renamed to landed: handoff-execute-contract fails naming landed, 0 of 2 passed, exit 1"
   else
     fail "deliver on the mutated copy (rc=$RC): $OUT"
   fi
   RC=0
   OUT=$(cd "$T" && python3 "$MT/scripts/lib/script-cases.py" deliver 2>&1) || RC=$?
   if [ "$RC" -eq 1 ] && has "outcome word 'landed'" && has "script cases: 0 of 2 passed"; then
-    pass "script-cases.py on the mutated copy runs the copy's own cases and fails case 34, exit 1"
+    pass "script-cases.py on the mutated copy runs the copy's own cases and fails handoff-execute-contract, exit 1"
   else
     fail "script-cases.py on the mutated copy (rc=$RC): $OUT"
   fi
@@ -1173,15 +1201,10 @@ if ! command -v koto >/dev/null; then
   fail "koto is not on PATH: the dispatch block's /deliver run on this tree was not checked"
 else
   run_block "$REPO_ROOT" deliver
-  described_all=yes
-  i=1
-  while [ "$i" -le 33 ]; do
-    case "$OUT" in *"DESCRIBED $i "*) ;; *) described_all="no ($i)" ;; esac
-    i=$((i + 1))
-  done
-  if [ "$RC" -eq 0 ] && has "PASS 34 handoff-execute-contract" && has "PASS 35 handoff-scope-contract" \
+  described_all=$(deliver_described)
+  if [ "$RC" -eq 0 ] && case_line PASS handoff-execute-contract && case_line PASS handoff-scope-contract \
     && has "script cases: 2 of 2 passed" && [ "$described_all" = yes ] && record_empty; then
-    pass "dispatch: SKILL=deliver on this tree passes cases 34 and 35, lists 1 to 33 as descriptions, 2 of 2 passed, exit 0"
+    pass "dispatch: SKILL=deliver on this tree passes both hand-off cases, lists every description, 2 of 2 passed, exit 0"
   else
     fail "dispatch SKILL=deliver (rc=$RC, described all: $described_all): $OUT"
   fi

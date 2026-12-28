@@ -106,6 +106,8 @@ if empty_run slowread; then
     eq "1: in two ticks, one that starts the read and one after it" 2 "$TICKS"
     eq "1: its verdict is none, with nothing unread" none "$(sealed | cut -d' ' -f1)$(sealed | grep -o ' unread:[^ ]*')"
     eq "1: the command got KOTO_BACKGROUND_OF, not KOTO_TICK_SESSION" "tick=unset background=$S" "$(cat "$T/bg.env")"
+    # Section 4 starts from here: no worker's session is in the store yet.
+    snap_save noworker
 else
     bad "1: reach wait" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null)"
 fi
@@ -262,6 +264,154 @@ if empty_run timedout; then
     rm -f "$T/open-wait"
 else
     bad "3: reach wait" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null)"
+fi
+
+echo "== 4. a plain checkpoint message doesn't read koto's open questions =="
+# The shipped template again, and the list read failing whenever a case doesn't
+# expect it: a step that reads it holds at report_questions.
+PR="$T/plugin" PS="$PR/skills/coordinate/scripts" TPL="$PR/skills/coordinate/koto-templates/coordinate.md"
+PROGRESS='{"event":"progress","unit":"feat-1","report":"Checkpoint 1 reached: the loader is written."}'
+# progress_with <report text> [jq object to merge]: a progress event's evidence.
+progress_with() {
+    local extra=${2-}
+    [ -n "$extra" ] || extra='{}'
+    jq -nc --arg r "$1" --argjson x "$extra" '{event: "progress", unit: "feat-1", report: $r} + $x'
+}
+lists_read() { if [ -f "$T/open.calls" ]; then wc -l < "$T/open.calls" | tr -d ' '; else echo 0; fi; }
+ctx() { (cd "$WD" && koto context get "$S" "$1" 2>/dev/null); }
+# step <evidence>: one event from wait to where it settles, open.calls from zero.
+step() { rm -f "$T/open.calls"; settle --with-data "$1"; }
+# raise_pin <label>: the worker's own question, raised in koto and in no
+# message. Sets QI, its identity.
+raise_pin() {
+    local id
+    q_session "$T" deliver-feat-1 --dispatched-by "$S" || bad "$1: the worker's session starts" "$(cat "$T/q.err")"
+    printf '{"question":"Pin the loader to v2?","options":[{"label":"pin","reason":"one upgrade path"},{"label":"float","reason":"nothing to keep pinned"}]}' > "$T/ask.json"
+    id=$(cd "$T" && koto decisions record deliver-feat-1 --kind escalate --outcome escalated --subject question=loader-pin \
+        --subject "text=Pin the loader to v2?" --subject "recipient=session:$S" --subject "packet=sha256:$($SHA256 < "$T/ask.json" | cut -d' ' -f1)" \
+        --by session --reason "the format differs" 2> "$T/q.err" | jq -r '.id // empty')
+    (cd "$T" && koto decisions content write deliver-feat-1 "$id" --file "$T/ask.json" > /dev/null 2>> "$T/q.err") \
+        || bad "$1: the worker's question is raised in koto" "$(cat "$T/q.err")"
+    QI=$( (cd "$WD" && koto decisions open --at "$S") | jq -r '[.questions[].identity] | join(" ")')
+    [ -n "$QI" ] || bad "$1: koto lists the worker's question at the coordinator" "$( (cd "$WD" && koto decisions open --at "$S") 2>&1)"
+}
+unentered() { ctx wait_target | jq -r '[.unentered[].identity] | join(" ")'; }
+RING='{"event":"leg","wake":"ring"}'
+# new_leg: a request with an open leg for feat-1's worker. Sets LEGR.
+new_leg() {
+    LEGR=$(koto request create --role deliver --template deliver.md --inputs '{"TOPIC":"feat-1"}' \
+        --requested-by coord --coordinator-of-record coordinate-feat-1 | jq -r .request_id)
+}
+if snap_load noworker && new_leg && empty_run plain "leg $LEGR:deliver"; then
+    step "$PROGRESS"
+    eq "4: before any leg tick a plain progress has the list read" "wait, read 1" "$(state), read $(lists_read)"
+    settle --with-data "$RING"
+    eq "4: a leg tick comes back to wait and lists no question" "wait " "$(state) $(unentered)"
+    snap_save plain
+    BEFORE=$(entered report_questions)
+    : > "$T/open-fail"
+    step "$PROGRESS"
+    eq "4: a plain progress goes back to wait with the list read failing" "wait, read 0" "$(state), read $(lists_read)"
+    eq "4: through report_questions, its verdict none" "1 none" "$(( $(entered report_questions) - BEFORE )) $(sealed | cut -d' ' -f1)"
+    eq "4: the message and its topic are cleared" "[] []" "[$(ctx worker_report)] [$(ctx report_topic)]"
+
+    # The message comes before the ring: the question isn't seen on the way,
+    # and stands at wait after the ring's leg tick.
+    raise_pin "4 message first"
+    step "$PROGRESS"
+    eq "4 message first: a plain progress goes back to wait, the question not read" "wait, read 0" "$(state), read $(lists_read)"
+    rm -f "$T/open-fail"
+    settle --with-data "$RING"
+    eq "4 message first: the ring's tick comes back to wait and lists the question" "wait $QI" "$(state) $(unentered)"
+    snap_save listed
+    step "$PROGRESS"
+    eq "4 ring first: with the question listed, the next plain progress reads koto and opens it" "decision_open, read 1, $QI" \
+        "$(state), read $(lists_read), $(ctx coord/questions.json | jq -r 'map(.identity // .text) | join(" ")')"
+else
+    bad "4: reach wait" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null)"
+fi
+if snap_load plain; then
+    raise_pin "4 named"
+    step "$(progress_with "Checkpoint 1 reached. Raised: $QI")"
+    eq "4 named: a progress naming the question's identity opens it, with no ring before" "decision_open $QI" \
+        "$(state) $(ctx coord/questions.json | jq -r 'map(.identity // .text) | join(" ")')"
+fi
+if snap_load plain; then
+    step "$(progress_with "$(printf 'Checkpoint 1.\nQuestions:\n1. Should the loader pin v2?')")"
+    eq "4 text: a question in the asked shape is read and opened" "decision_open, read 1, Should the loader pin v2?" \
+        "$(state), read $(lists_read), $(ctx coord/questions.json | jq -r '.[0].text')"
+fi
+if snap_load plain; then
+    step "$(progress_with "$(printf 'Checkpoint 1.\nShould the loader pin v2?\nMore to come.')")"
+    eq "4 text: a question outside the asked shape is read and opened" "decision_open, read 1, Should the loader pin v2?" \
+        "$(state), read $(lists_read), $(ctx coord/questions.json | jq -r '.[0].text')"
+fi
+for HEAD in 'Questions for you:' '## Questions for the coordinator' 'Questions (2):' 'Checkpoint 1: two questions for you:' 'open_questions:'; do
+    snap_load plain || continue
+    step "$(progress_with "$(printf 'Checkpoint 1.\n%s\n1. Pin v2 or v1\n' "$HEAD")")"
+    eq "4 text: a question under [$HEAD] has the list read and is counted" "wait, read 1, none, unplaced:1" \
+        "$(state), read $(lists_read), $(sealed | cut -d' ' -f1), $(sealed | tr ' ' '\n' | grep '^unplaced:')"
+done
+if snap_load plain; then
+    step "$(progress_with "Should the loader pin v2? I go on with v1 until I hear.")"
+    eq "4 text: a question inside a line opens nothing, and the verdict counts it" "wait, read 1, none, unplaced:1" \
+        "$(state), read $(lists_read), $(sealed | cut -d' ' -f1), $(sealed | tr ' ' '\n' | grep '^unplaced:')"
+fi
+if snap_load plain; then
+    step "$(progress_with "$(for i in 1 2 3 4 5 6 7 8 9 10 11; do echo "Question $i?"; done)")"
+    eq "4 text: questions over the bound go back to wait as overflow, for the coordinator to ask again" "wait, read 1, overflow" \
+        "$(state), read $(lists_read), $(sealed | cut -d' ' -f1)"
+fi
+if snap_load plain; then
+    step "$(progress_with "Checkpoint 2: the pull request is up." '{"pull_request":"other/place#12"}')"
+    eq "4 refused: a progress whose pull request is refused has the list read, and goes back to wait, as before" "refused wait, read 1" \
+        "$( (cd "$WD" && bash "$PS/coord-log.sh" capture --session "$S" --name REPORT) | cut -d' ' -f1) $(state), read $(lists_read)"
+fi
+
+# A worker that reports by message only may be on another machine, whose
+# questions a leg tick doesn't list, so its messages have the list read.
+snap_load noworker
+if empty_run bymessage; then
+    settle --with-data "$RING"
+    eq "4 message path: a leg tick comes back to wait and lists no question" "wait " "$(state) $(unentered)"
+    raise_pin "4 message path"
+    step "$PROGRESS"
+    eq "4 message path: a plain progress reads the list and opens its worker's question" "decision_open, read 1, $QI" \
+        "$(state), read $(lists_read), $(ctx coord/questions.json | jq -r 'map(.identity // .text) | join(" ")')"
+else
+    bad "4 message path: reach wait" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null)"
+fi
+# A nested coordinator has a leg, but a question it passed up is its own
+# worker's, which may be on another machine: its messages have the list read.
+if snap_load plain; then
+    (cd "$WD" && bash "$PS/state-holding.sh" --session "$S" --topic feat-1 --read) |
+        jq -c '.entry_point = "/shirabe:coordinate"' > "$T/nested.json"
+    write_as_agent state-holding.sh --topic feat-1 --row-file "$T/nested.json" || bad "4 nested coordinator: write its holding" "$(cat "$T/w.err")"
+    step "$PROGRESS"
+    eq "4 nested coordinator: a plain progress has the list read" "wait, read 1" "$(state), read $(lists_read)"
+fi
+
+# The plugin changes while a run stands in the middle of a message: the script
+# it entered report_questions with reads the list for every message, and that
+# read failed. The run goes on with the script it finds at the next tick.
+cp "$TPL" "$T/short/skills/coordinate/koto-templates/coordinate.md"
+PR="$T/short" PS="$T/short/skills/coordinate/scripts" TPL="$T/short/skills/coordinate/koto-templates/coordinate.md"
+if new_leg && empty_run upgraded "leg $LEGR:deliver"; then
+    settle --with-data "$RING"
+    mv "$PS/report-questions.sh" "$T/new.sh"
+    printf '#!/usr/bin/env bash\necho "report-questions: cannot read koto (decisions open)" >&2\nexit 2\n' > "$PS/report-questions.sh"
+    chmod +x "$PS/report-questions.sh"
+    raw --with-data "$PROGRESS"
+    N=0
+    while [ "$(action)" = running ] && [ "$N" -lt 100 ]; do sleep 0.2; raw; N=$((N + 1)); done
+    eq "4 upgrade: the run stands at report_questions, its first read failed" report_questions "$(state)"
+    mv "$T/new.sh" "$PS/report-questions.sh"
+    : > "$T/open-fail"; rm -f "$T/open.calls"
+    settle
+    eq "4 upgrade: with the changed script the run goes on to wait" "wait, read 0" "$(state), read $(lists_read)"
+    rm -f "$T/open-fail"
+else
+    bad "4 upgrade: reach wait" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null)"
 fi
 
 echo

@@ -222,6 +222,34 @@ kept across armings as well. A refused read is no result: it is said on
 standard error with the time of the last good read, and a merge rests on
 `merge-exec.sh`'s own read of the checks at the exact head it merges.
 
+**Revised for a token that can't read check runs.** A fine-grained token can't
+be given the Checks permission, so on a private repository GitHub refuses it
+the check runs (HTTP 403) while it can read the workflow runs. That refusal
+used to end the wait with `checks-error` and put a request for access in front
+of a person who had none to give. `checks-read.sh` now reads the workflow runs,
+their jobs and the commit's statuses instead, as the board and `/work-on` do,
+and judges them with the program it uses for check runs, so the watcher and
+`checks_facts` reach the result check runs would give, with two exceptions. A run
+that ended red with no job to show for it is a failed check here. A red check
+of another app goes unseen unless the base branch requires it. A required check that
+only a check run could answer is never a pass: the watcher prints
+`checks-error` with the detail `unreadable` once for the head, `checks_facts`
+answers `unreadable`, naming the check, and the holding waits for the worker's
+ready report. A finished run that lists no job, or a finished job with no
+conclusion, is no pass either: the read is repeated until ten minutes after the
+run's last change, and from then on the head is `unreadable` in the same way.
+A job list that is still behind a re-run is read again for the same ten minutes.
+A head with no run and no status whose base branch requires a check is `unreadable`
+too, once the pull request hasn't changed for ten minutes.
+The `access <repo>` need is left for a repository whose pull
+requests, workflow runs, jobs or commit statuses the token can't read either,
+all of which it can be given. The refusal and a finished
+head's result are kept for an hour in the shirabe state directory, so a later
+read costs three requests; a re-run changes the runs the result is kept under,
+and is read afresh. A change to the base branch's required checks isn't, until
+the hour is over. A used-up quota on the check runs is still read as one,
+where the status, the message or, for the watcher, the headers show it.
+
 An answer GitHub cut short, listing fewer checks than it counts, is a failed
 read too, never a pass. It concerns one pull request and may stay that way,
 so the watcher names it on standard error, reads the others and keeps its
@@ -286,8 +314,9 @@ questions addressed to it.
 On the shirabe side nothing new is needed: a ring wakes the watcher with
 `cause=ring`, the manager ticks `leg`, and `wait_target`'s `unentered`
 already lists the question. Against a koto without the change, a question
-is found on the next wake for any other cause, which is what the PRD's tool
-independence requirement asks.
+is found on the next `leg` tick a wake for any other cause brings, which is
+what the PRD's tool independence requirement asks. A checkpoint message alone
+doesn't bring it when it asks nothing (DESIGN-coordinate-decisions.md).
 
 #### Alternatives Considered
 
@@ -373,14 +402,36 @@ Every tick the watcher brought carries a new optional `wake` field on the
 carry `message`. koto logs evidence, so the run's log becomes the wake
 record, and `coord-log.sh wake-record --session <run>` prints one line per
 wake with its time, cause, unit and whether the tick acted. Its cause is
-the PRD's wake cause, resolved from the evidence and the path the tick took: `report` for a worker's message carrying a report and for a `ring` whose `leg` tick took in a leg result, `question` for a `ring` whose tick entered a question addressed to the run, `checks`, `bound`, and `message` for any other worker message; a `ring` whose tick found neither is `report` with acted false. The unit is the evidence's unit, or for a `ring` the topic of the holding the following `leg_pick` read, so the record speaks the PRD's causes even though the
+the PRD's wake cause, resolved from the evidence and the path the tick took: `report` for a worker's message carrying a report and for a `ring` whose `leg` tick took in a leg result, `question` for a `ring` whose tick entered a question addressed to the run, `checks`, `bound`, and `message` for any other worker message; a `ring` whose tick found neither is `report` with acted false, which means a ring whose ticks took nothing in, not a worker's report. The unit is the evidence's unit, or for a `ring` that acted the topic of the holding the following `leg_pick` read, so the record speaks the PRD's causes even though the
 watcher can't tell a leg result's ring from a question's. A tick acted on
 nothing when its path from `wait` back to `wait` passed only through a read
 state's no-op verdict: `leg_pick` offering none, `checks_facts` finding the
 finish `stale`, `closed` or `unreadable`, `quiet_check` reading
-`quiet-none`. `coord-log.sh wakes`
-counts `checks` as a wake for its unit, so a holding's Wakes column stays
-right.
+`quiet-none`; or through a look at a leg that is still open: `leg_pick` to
+`wait_leg`, then `wait_leg` back to `leg_pick` (`rescan`) or to `wait`
+(`back`). `wait_leg` takes those two edges only while its gate reads the leg
+open. A result, a question, and a refused, abandoned or missing leg leave it
+for `take_report`, `origin_hold` or `leg_spent`, and the tick acted.
+`coord-log.sh wakes` counts `checks` as a wake for its unit, so a holding's
+Wakes column stays right.
+
+A ring that finds only open legs doesn't stop at `wait_leg`. `wait-target.sh
+select` picks nothing, and the run takes the `leg_pick` to `wait` edge. It
+tells a ring's `leg` tick from one the manager makes for a quiet worker by the
+run's own log (`coord-log.sh ring-tick`): a ring's carries `wake: ring`, or
+carries no `wake` and follows a ring's that `leg_pick` hasn't yet answered with
+none. Any other `leg` tick still opens the oldest open leg, and so does one
+whose log can't be read.
+
+The record doesn't say what an empty ring was about, because koto can't tell.
+A line in the wake file is an opaque token meaning "look again", and `koto
+request watch` prints the session, whether it woke and the cursor. A leg's
+result, a question raised, answered or readdressed and a declared wait ending,
+among others, all ring the same way. `wait_target`, which every `leg` tick
+writes, shows one thing such a ring can leave to act on: `unentered` lists the
+questions addressed to the run that have no entry. An answer to a question the
+run raised and a declared wait that ended aren't listed there; the question's
+own history and the wait's own record in koto show those.
 
 The waiting step's Waking paragraph is rewritten in fewer bytes: run
 `wait-watch.sh --check` on every visit and arm on `armed=no`; map each cause
@@ -477,7 +528,8 @@ calls at most, so it finishes inside koto's 30-second limit.
 `checks` event for its unit. New subcommand `wake-record --session S
 [--after-time T]` prints, one JSON line per wake, `{time, cause, unit,
 acted}`, with cause and unit resolved as the Decision Outcome
-describes.
+describes. New subcommand `ring-tick --session S` exits 0 when the `leg` tick
+being made is a ring's and 1 when it isn't.
 
 **`skills/coordinate/scripts/coord-verdict.sh`** (changed). Learns the
 `checks_facts` verdicts.
@@ -577,9 +629,11 @@ ring is an append that a watch reads as one wake however many appends
 arrived since its cursor, so a burst of raised questions costs one turn,
 and a watcher re-armed with the cursor its last wake printed doesn't wake
 again for appends it already covered. A worker that keeps raising questions
-one at a time still costs a turn each; the wake record shows it as one unit
-with many `ring` wakes, which the existing misbehavior finding path takes
-up. The koto change's own review carries the rate point.
+one at a time still costs a turn each. While its leg is open, the wake record
+shows those rings as `report` wakes with acted false and no unit, and
+`wait_target`'s `unentered` names who raised each question; the existing
+misbehavior finding path takes it up. The koto change's own review carries the
+rate point.
 
 **The wake file.** koto creates `<koto home>/wakes/<session>` under the user's
 koto directory with the user's permissions, and it validates the session

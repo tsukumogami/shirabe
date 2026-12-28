@@ -161,8 +161,8 @@
 #
 # GitHub calls: gh pr view <n> --repo <owner/repo> --json state (a diverges
 # call that may place a hold); gh pr view <n> --repo <owner/repo> --json
-# headRefOid (the guarded lift, and --copy --lift with no holding); and those
-# of the writers it runs.
+# headRefOid,createdAt (the guarded lift, and --copy --lift with no holding;
+# the creation time bounds the entries read); and those of the writers it runs.
 set -uo pipefail
 
 PROG=alignment-call
@@ -248,10 +248,13 @@ reports_to_address() {
 # placed_head <hold name>: the 40-hex head an align- hold's name carries.
 placed_head() { [[ $1 =~ -([0-9a-f]{40})(-[1-9][0-9]*)?$ ]] && printf '%s' "${BASH_REMATCH[1]}"; }
 # live_head <owner/repo> <n>: the pull request's head as GitHub has it now;
-# fails, with why in $WD/gh.err, when it can't be read or isn't 40 hex.
+# fails, with why in $WD/gh.err, when it can't be read or isn't 40 hex. The
+# pull request's creation time, or nothing, goes in $WD/created for list_calls.
 live_head() {
     local h
-    h=$(gh pr view "$2" --repo "$1" --json headRefOid --jq .headRefOid 2> "$WD/gh.err" < /dev/null) || return 1
+    h=$(gh pr view "$2" --repo "$1" --json headRefOid,createdAt --jq '"\(.headRefOid) \(.createdAt // "")"' 2> "$WD/gh.err" < /dev/null) || return 1
+    printf '%s' "${h#* }" > "$WD/created"
+    h=${h%% *}
     [[ $h =~ $RE_SHA40 ]] || { printf 'the head reads [%s]' "$h" > "$WD/gh.err"; return 1; }
     printf '%s' "$h"
 }
@@ -271,9 +274,14 @@ standing_names() {
 
 # list_calls <what fails>: the entries into $WD/entries.json, and the calls on
 # $ON, from each alignment entry's first line, into $WD/calls.json as
-# [{n, head, call}].
+# [{n, head, call}]. A call and a refusal name the pull request, so none is
+# older than it: once live_head has read when it was created, the entries from
+# a day before that are enough. Without that time every entry is read, so a
+# call is never read as missing because the time was.
 list_calls() {
-    bash "$HERE/state-entry.sh" --session "$SESSION" --list > "$WD/entries.json" 2> "$WD/entries.err" \
+    local since=
+    [ ! -s "$WD/created" ] || since=$(lib_before 86400 "$(cat "$WD/created")")
+    bash "$HERE/state-entry.sh" --session "$SESSION" --list ${since:+--written-since "$since"} > "$WD/entries.json" 2> "$WD/entries.err" \
         || lib_die2 "cannot list the entries, so $1: $(lib_scrub < "$WD/entries.err" | head -1)"
     jq -c --arg on "$(lc "$ON")" '[.[] | select(.kind == "alignment")
         | .id as $n | (.text | split("\n")[0] | capture("^Alignment: (?<pr>[^ ]+) at (?<head>[0-9a-f]{40}) -- (?<call>.+)$"))

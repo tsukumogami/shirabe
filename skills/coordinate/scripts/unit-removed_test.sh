@@ -20,7 +20,9 @@
 # removed job or a pull request not recoverable, no source; the removed-mode
 # archive and its teardown.json; the record deleted; every gh call the sweep
 # makes runs with an empty GH_CONFIG_DIR of the sweep's own and the (dummy)
-# GITHUB_TOKEN and GH_HOST it was given. requested_by ended: the entry goes to
+# GITHUB_TOKEN and GH_HOST it was given. A list of the unit's koto sessions the
+# sweep can't write: read failed, the record kept and nothing posted.
+# requested_by ended: the entry goes to
 # the scope slug's one live run. With no GH_TOKEN the sweep still archives,
 # keeps the record pending github with its attempt counted, posts nothing, and
 # the stub gh records no call. A request whose requested_by holds no leg key
@@ -260,6 +262,25 @@ eq "a later sweep with the token captures it into the dispatch's coordinator and
 jq -n -c --arg d "$DID" --arg s "$SID" --arg p "$IP" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     '{schema: "unit-removal/1", dispatch_id: $d, session_id: $s, instance_path: $p, removed_at: $at, attempts: 0, last: null}' >"$R/$DID.json"
 eq "a record whose unit is already recorded is deleted, already recorded, with no second entry" "$DID: already recorded|0|1" \
+    "$(bash "$UR" sweep)|$(nrecords)|$(costs "$S" | jq length)"
+
+echo "== the list of the unit's koto sessions can't be written: read failed =="
+# Passed over, it would name no session, and so no coordinator. A folder stands
+# in the list's place from the start of the sweep.
+seed
+rm -rf "$R"
+mkdir -p "$R" "$T/blockbin" && chmod 700 "$R"
+newrec "$DID" "$SID" "$IP"
+cat >"$T/blockbin/mktemp" <<EOF
+#!$(command -v bash)
+D=\$($(command -v mktemp) "\$@") || exit 1
+case "\$D" in */unit-removed.*) $(command -v mkdir) "\$D/koto.dirs" ;; esac
+echo "\$D"
+EOF
+chmod +x "$T/blockbin/mktemp"
+eq "the sweep keeps the record, read failed, and posts nothing" "$DID: read failed|1|read failed|0" \
+    "$(PATH="$T/blockbin:$PATH" bash "$UR" sweep 2>"$T/block.err")|$(nrecords)|$(jq -r .last.outcome "$R/$DID.json")|$(costs "$S" | jq length)"
+eq "  ... with the list written again, the next sweep captures it and deletes the record" "$DID: captured|0|1" \
     "$(bash "$UR" sweep)|$(nrecords)|$(costs "$S" | jq length)"
 
 echo "== a request with no leg key: no coordinator =="

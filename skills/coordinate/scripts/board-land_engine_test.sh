@@ -47,6 +47,8 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/board-land-engine.XXXXXX") || exit 1
 T=$(cd -P "$T" && pwd -P) || exit 1
 ktg_on_exit 'case "$T" in */board-land-engine.*) rm -rf "$T" ;; esac'
 . "$HERE/testdata/board/helpers.sh"
+. "$HERE/testdata/engine-why.sh"
+why_on_fail bad
 bt_setup
 unset KOTO_BIN KOTO_BOARD_DIR KOTO_BOARD_HASH
 export HOME="$T/home" GIT_CEILING_DIRECTORIES="$T"
@@ -377,11 +379,11 @@ start() {
     (cd "$T/work" && koto init "$S" $KOTO_LEGACY_ENV_ARG --template "$TPL" --var PLUGIN_ROOT="$PR" >/dev/null 2>"$T/init.err") || { cat "$T/init.err"; return 1; }
     # The record just built, in the run's own keys: the session is its store.
     (cd "$T/work" && KOTO_BIN=koto bt_session_record "$S" > /dev/null 2>"$T/init.err") || { cat "$T/init.err"; return 1; }
-    eq "$S: start_posture routes to wait" wait "$(state "$(cd "$T/work" && koto next "$S" --no-cleanup 2>/dev/null)")"
+    eq "$S: start_posture routes to wait" wait "$(state "$(cd "$T/work" && why_next "$S" --no-cleanup)")"
     jq -nc --arg r "$(bt_result "${BT_ROUND-$(bt_round)}")" '{go: "verify", event: "report", unit: "worker-f12", report: $r}' > "$T/report.json"
     eq "$S: the worker's report moves wait to verify" verify "$(state "$(tick "$S" --with-data @"$T/report.json")")"
 }
-tick() { (cd "$T/work" && koto next "$@" --no-cleanup 2>/dev/null); }
+tick() { (cd "$T/work" && why_next "$@" --no-cleanup); }
 
 echo "== verified, permitted, merged =="
 start coordinate-demo-20260926T150001Z complete-board || { echo "FAIL: koto init"; exit 1; }

@@ -279,7 +279,9 @@ no other skill declares `"script_case_exemption": "<reason>"` in its
 `evals.json` instead; the run prints it, and refuses it on a skill that does
 make a hand-off (`AGENTS.md`, Eval Requirement). A skill whose koto templates
 hand off to another skill needs a script-graded case per hand-off target,
-which the shape check derives from the templates and requires.
+which the shape check derives from the templates and requires. A new case
+takes a `name` that no other case in the file has, and no `id`. Older cases
+keep the number they have.
 
 The pull request's definition of done is `scripts/check-skill.sh --changed
 <skill>` (see `.claude/shirabe-extensions/README.md`). It checks the

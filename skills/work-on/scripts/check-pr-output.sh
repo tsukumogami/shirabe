@@ -145,9 +145,10 @@
 #           own. <word> is `passed` (status done, every command that wasn't
 #           skipped exit 0, none timed out), `timed out` (one timed out) or
 #           `failed`. A command is skipped when its outcome is
-#           skipped-no-signoff or definition-changed, neither of which was
-#           started, so neither is a pass or a failure. With neither source, only the ids and the reason are
-#           asked for;
+#           skipped-no-signoff, which wasn't started, or definition-changed,
+#           which no run in the working tree can settle, so neither is a
+#           pass or a failure.
+#           With neither source, only the ids and the reason are asked for;
 #         - when the next result passed with commands skipped, each of them
 #           appears as a code span holding its id followed by `skipped`, so
 #           the line never lets a skipped check read as a passed one;
@@ -209,7 +210,9 @@
 #       each declared job (verification-route.sh's vr_body_check, sourced
 #       here, the same check the route's ready gate runs). Only lines that
 #       start with the prefix count, so the reason line can't satisfy or forge
-#       one.
+#       one. For a check whose suite list command the change edits, the body
+#       also has to open with the `Changed definition of record:` lines --lines
+#       prints, and hold no other line that reads like one.
 #         a draft with every line                    -> 0
 #         not a draft, or a line missing or wrong    -> 1, one stderr line each
 #         koto or gh failing, an unreadable key      -> 2

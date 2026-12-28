@@ -150,7 +150,7 @@ need_tool() { # need_tool <command> <hint>
 }
 
 need_koto() {
-    need_tool "$KOTO" "/release needs koto (install it with \`tsuku install koto\`)"
+    need_tool "$KOTO" "/release needs koto (install it with \`tsuku install tsukumogami/koto\`)"
     need_tool jq "install jq"
 }
 

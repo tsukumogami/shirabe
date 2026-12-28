@@ -38,7 +38,7 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/reconcile-engine.XXXXXX") || exit 1
 T=$(cd -P "$T" && pwd -P) || exit 1
 ktg_on_exit 'case "$T" in */reconcile-engine.*) rm -rf "$T" ;; esac'
 export HOME="$T/home"
-mkdir -p "$HOME"
+ktg_git_home "$HOME"
 # The session store, named explicitly for the pass and this test alike.
 export KOTO_SESSIONS_BASE="$HOME/.koto/sessions"
 mkdir -p "$KOTO_SESSIONS_BASE"
@@ -59,6 +59,8 @@ FAIL=0
 pass() { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
 fail() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n     %s\n' "$1" "${2-}"; }
 eq() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1" "want [$2], got [$3]"; fi; }
+. "$HERE/testdata/engine-why.sh"
+why_on_fail fail
 
 # A copied plugin tree: reconcile's scripts and the record feature's
 # session-log helpers, with the reads replaced by stand-ins. The deferral
@@ -208,7 +210,7 @@ eq "PLUGIN_ROOT is declared rebindable" true "$(jq -c '.variables.PLUGIN_ROOT.re
 
 S=reconcile-engine
 koto init "$S" --template "$TPL" --var PLUGIN_ROOT="$PR" >/dev/null 2>&1 || { echo "FAIL: koto init"; exit 1; }
-next() { koto next "$S" --no-cleanup "$@" 2>/dev/null | jq -r '.state // .error.code // "?"'; }
+next() { why_next "$S" --no-cleanup "$@" | jq -r '.state // .error.code // "?"'; }
 ctx() { koto context get "$S" "$1" 2>/dev/null; }
 
 # A blocked pass holds the state.

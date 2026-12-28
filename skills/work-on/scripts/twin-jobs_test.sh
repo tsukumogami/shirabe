@@ -14,6 +14,10 @@
 #     the job yet (it needs another), and a completed run without it;
 #   - a matrix: a leg missing while the run goes on, one that failed, one
 #     skipped, all of them passed; one leg named with its values;
+#   - checks another job of the workflow can report too: those the job's
+#     written-out names rule out are set aside; any other has to have passed
+#     and never shows by itself that the job ran, nor that it failed;
+#   - fewer checks than the job has legs, counted in one run;
 #   - a draft marked ready: a second run at the same head decides, its skipped
 #     or missing job isn't covered by the draft's, and an open older run still
 #     counts as one that may report;
@@ -60,14 +64,16 @@ CI=.github/workflows/ci.yml
 fresh() { twin_gh_reset "$HEAD"; }
 
 # state <job> <checks> [<option>...]: twin-jobs.sh on one twin of ci.yml, whose
-# `many` is MANY, by default true for LEGS alone. Sets RC and GOT, its state.
+# `many` is MANY, by default true for LEGS alone, with the fields of MORE, an
+# object, added. Sets RC and GOT, its state.
 MANY=
+MORE='{}'
 state() {
     local j=$1 c=$2 m=$MANY
     shift 2
     [ -n "$m" ] || { m=false; [ "$c" != "$LEGS" ] || m=true; }
-    jq -cn --arg w "$CI" --arg j "$j" --arg c "$c" --argjson m "$m" \
-        '[{key: "k", workflow: $w, job: $j, checks: $c, many: $m}]' > "$WORKDIR/twins.json"
+    jq -cn --arg w "$CI" --arg j "$j" --arg c "$c" --argjson m "$m" --argjson more "$MORE" \
+        '[{key: "k", workflow: $w, job: $j, checks: $c, many: $m} + $more]' > "$WORKDIR/twins.json"
     OUT=$("$TJ" ${1+"$@"} "$WORKDIR/twins.json" 2>"$WORKDIR/err")
     RC=$?
     GOT=$(jq -r '.twins[0].state' <<<"$OUT" 2>/dev/null)
@@ -120,6 +126,94 @@ fresh; twin_gh_run 1 $CI; twin_gh_job 1 "legs (a)"; twin_gh_job 1 "legs (b)" com
 is "one leg was skipped: absent" legs "$LEGS" absent
 fresh; twin_gh_run 1 $CI; twin_gh_job 1 "legs (a)"
 is "a leg named with its values that never reported: absent" "legs (b)" '^(legs \(b\))$' absent
+
+echo "--- checks another job can report too"
+# A matrix job named Test, beside one whose name starts with `Test (macOS`.
+TEST='^(Test( \(.*\))?)$'
+MAC='^(Test \(macOS .*\)( \(.*\))?)$'
+MANY=true
+more() { MORE=$(jq -cn --argjson n "$1" --argjson l "$2" --arg o "$3" '{names: $n, legs: $l, others: $o}'); }
+more '["Test", "Test (ubuntu-latest)"]' 1 "$MAC"
+for c in success skipped failure cancelled; do
+    fresh; twin_gh_run 1 $CI; twin_gh_job 1 "Test (ubuntu-latest)"; twin_gh_job 1 "Test (macOS unit)" completed $c
+    is "its own check passed and the other job's ended $c: passed" test "$TEST" passed
+done
+eq "only its own check is named" "Test (ubuntu-latest) success" "$(jq -r '.twins[0].why' <<<"$OUT")"
+fresh; twin_gh_run 1 $CI; twin_gh_job 1 "Test (ubuntu-latest)" completed failure; twin_gh_job 1 "Test (macOS unit)"
+is "its own check failed and the other job's passed: failed" test "$TEST" failed
+fresh; twin_gh_run 1 $CI; twin_gh_job 1 "Test (macOS unit)"; twin_gh_job 1 "Test (macOS functional)"
+is "only the other job's checks are listed, and passed: absent" test "$TEST" absent
+fresh; twin_gh_run 1 $CI; twin_gh_job 1 Test completed skipped; twin_gh_job 1 "Test (macOS unit)"
+is "it was skipped under its bare name and the other job's passed: absent" test "$TEST" absent
+fresh; twin_gh_run 1 $CI in_progress; twin_gh_job 1 "Test (ubuntu-latest)"; twin_gh_job 1 "Test (macOS unit)" completed skipped
+is "its own check passed and the run goes on: waiting" test "$TEST" waiting
+
+for c in success skipped failure; do
+    fresh; twin_gh_run 1 $CI; twin_gh_job 1 "Test (ubuntu-latest)"; twin_gh_job 1 "Test (windows)" completed $c
+    [ $c = success ] && want=passed || want=absent
+    is "its own check passed beside one neither job is known to report, $c: $want" test "$TEST" $want
+done
+fresh; twin_gh_run 1 $CI; twin_gh_job 1 "Test (windows)"
+is "only a check neither job is known to report is listed, and passed: absent" test "$TEST" absent
+
+more null 1 "$MAC"
+fresh; twin_gh_run 1 $CI; twin_gh_job 1 "Test (ubuntu-latest)"; twin_gh_job 1 "Test (macOS unit)"
+is "its names aren't known, and every check passed: passed" test "$TEST" passed
+for c in skipped neutral failure cancelled; do
+    fresh; twin_gh_run 1 $CI; twin_gh_job 1 "Test (ubuntu-latest)"; twin_gh_job 1 "Test (macOS unit)" completed $c
+    is "its names aren't known, and a check that may be another job's ended $c: absent" test "$TEST" absent
+done
+fresh; twin_gh_run 1 $CI in_progress; twin_gh_job 1 "Test (ubuntu-latest)"; twin_gh_job 1 "Test (macOS unit)" completed failure
+is "the same while the run goes on: waiting" test "$TEST" waiting
+fresh; twin_gh_run 1 $CI; twin_gh_job 1 "Test (ubuntu-latest)" completed failure; twin_gh_job 1 "Test (macOS unit)" completed failure
+is "its own check failed, and one that may be another job's too: failed" test "$TEST" failed
+fresh; twin_gh_run 1 $CI; twin_gh_job 1 "Test (macOS unit)"
+is "only a check that may be another job's is listed, and passed: absent" test "$TEST" absent
+
+more '["Test", "Test (macOS a)", "Test (b)"]' 2 "$MAC"
+fresh; twin_gh_run 1 $CI; twin_gh_job 1 "Test (macOS a)" completed skipped; twin_gh_job 1 "Test (b)"
+is "a name that fits both jobs was skipped: absent" test "$TEST" absent
+fresh; twin_gh_run 1 $CI; twin_gh_job 1 "Test (macOS a)"; twin_gh_job 1 "Test (b)"
+is "a name that fits both jobs passed, beside a check of its own: passed" test "$TEST" passed
+
+MANY=false
+more '["t"]' 1 '^(t)$'
+fresh; twin_gh_run 1 $CI in_progress; twin_gh_job 1 t
+is "another job can report the same name, and the run goes on: waiting" t "$T" waiting
+fresh; twin_gh_run 1 $CI; twin_gh_job 1 t
+is "another job can report the same name: absent" t "$T" absent
+MANY=true
+more null 1 '^(called / x)$'
+fresh; twin_gh_run 1 $CI; twin_gh_job 1 called completed skipped; twin_gh_job 1 "called / x"
+is "a call was skipped and another job is named like one of its checks: absent" called '^(called / .*)$' absent
+fresh; twin_gh_run 1 $CI; twin_gh_job 1 called
+is "a call listed under its own name alone: absent" called '^(called / .*)$' absent
+
+echo "--- as many checks as the job has legs"
+MORE='{"names": ["legs", "legs (a)", "legs (b)"], "legs": 2, "others": null}'
+fresh; twin_gh_run 1 $CI; twin_gh_job 1 "legs (a)"
+is "one of two is listed: absent" legs "$LEGS" absent
+eq "and how many is said" "1 of its 2 checks are listed: legs (a) success" "$(jq -r '.twins[0].why' <<<"$OUT")"
+twin_gh_job 1 "legs (b)"
+is "both are listed: passed" legs "$LEGS" passed
+fresh; twin_gh_run 1 $CI; twin_gh_job 1 "legs (a)"; twin_gh_job 1 "legs (c)"
+is "one of two is listed, and a name not in its list passed: absent" legs "$LEGS" absent
+eq "only the one in its list is counted" "1 of its 2 checks are listed: legs (a) success, legs (c) success" "$(jq -r '.twins[0].why' <<<"$OUT")"
+for c in success failure; do
+    fresh; twin_gh_run 1 $CI; twin_gh_job 1 "legs (a)"; twin_gh_job 1 "legs (b)"; twin_gh_job 1 "legs (c)" completed $c
+    [ $c = success ] && want=passed || want=absent
+    is "both passed beside a name not in its list, $c: $want" legs "$LEGS" $want
+done
+fresh; twin_gh_run 1 $CI; twin_gh_job 1 "legs (a)"; twin_gh_run 2 $CI completed success "" push; twin_gh_job 2 "legs (b)"
+state legs "$LEGS" --any-event
+eq "one is listed in each of two runs: absent" absent "$GOT"
+MORE='{"names": ["Test"], "legs": 2, "others": null}'
+fresh; twin_gh_run 1 $CI; twin_gh_job 1 Test
+is "two jobs have its name and one check is listed: absent" Test '^(Test|Test)$' absent
+twin_gh_job 1 Test
+is "two jobs have its name and both checks passed: passed" Test '^(Test|Test)$' passed
+MANY=
+MORE='{}'
 
 echo "--- a draft marked ready"
 fresh; twin_gh_run 1 $CI; twin_gh_job 1 "legs (a)"; twin_gh_run 2 $CI queued
