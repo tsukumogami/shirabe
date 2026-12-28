@@ -32,6 +32,9 @@
 # `gh issue view <N> --repo <owner/repo>`, and this repository's design docs
 # are not searched, since a `#N` in them names this repository's issue N.
 #
+# An issue body that is a fault report is stored and shown marked
+# (scripts/lib/fault-marking.sh); one that can't be marked is a failed summary.
+#
 # Environment:
 #   KOTO_BIN          The koto binary to run (default: koto on PATH).
 #
@@ -72,6 +75,8 @@
 #   main()                  - Entry point
 
 set -euo pipefail
+
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 # Initialize warning array
 declare -a WARNINGS
@@ -406,6 +411,15 @@ main() {
     [ -z "$ISSUE_REPO" ] || repo_args=(--repo "$ISSUE_REPO")
     issue_body=$(gh issue view "$issue" ${repo_args[@]+"${repo_args[@]}"} --json body --jq '.body' 2>/dev/null) || {
       json_failed "Failed to fetch issue${ISSUE_REPO:+ from $ISSUE_REPO}"
+      exit 0
+    }
+
+    # A stranger's report is no task: it goes on marked, or not at all.
+    {
+      . "$SCRIPT_DIR/../../../../scripts/lib/fault-marking.sh" \
+        && issue_body=$(fault_mark_text "$issue_body")
+    } 2>/dev/null || {
+      json_failed "Could not tell whether the issue is a fault report, or mark it as one"
       exit 0
     }
 

@@ -35,7 +35,9 @@
 # `--help` prints usage on stderr and exits 0; the gate never passes it.
 #
 # On 0, 1 and 3 a JSON report goes to stdout: verdict, introspection_recommended,
-# the issue, every signal measured, and a reason.
+# the issue, every signal measured, and a reason. The issue's title is its
+# author's text, so a fault report's `issue` also carries `fault_report`, the
+# marking from scripts/lib/fault-marking.sh.
 #
 # Needs gh (authenticated), jq and git, and runs from the working tree of the
 # repository the issue belongs to; gh resolves the repository from it. At most
@@ -115,6 +117,8 @@ for tool in jq gh git; do
     command -v "$tool" >/dev/null 2>&1 || unavailable "$tool not found"
 done
 
+. "$(dirname "$0")/../../../scripts/lib/fault-marking.sh" 2>/dev/null || unavailable "scripts/lib/fault-marking.sh not found"
+
 TMP_DIR=$(mktemp -d 2>/dev/null) || unavailable "could not create a temporary directory"
 ERR="$TMP_DIR/err"
 
@@ -133,6 +137,14 @@ fi
 TITLE=$(printf '%s' "$ISSUE_JSON" | jq -r '.title // ""')
 BODY=$(printf '%s' "$ISSUE_JSON" | jq -r '.body // ""')
 MILESTONE=$(printf '%s' "$ISSUE_JSON" | jq -r '.milestone.title // ""')
+MARKING=""
+printf '%s' "$BODY" >"$TMP_DIR/body"
+fault_is_report "$TMP_DIR/body"
+case $? in
+    0) MARKING=$FAULT_MARKING ;;
+    1) ;;
+    *) unavailable "could not tell whether the issue is a fault report" ;;
+esac
 
 # --- Milestone (gh calls 2 and 3) --------------------------------------------
 
@@ -205,6 +217,7 @@ MODIFIED_JSON=$(jq -R -s 'split("\n") | map(select(length > 0))' < "$MODIFIED_LI
 REPORT=$(jq -n \
     --argjson issue "$ISSUE" \
     --arg title "$TITLE" \
+    --arg marking "$MARKING" \
     --arg created "$CREATED_AT" \
     --argjson age "$AGE_DAYS" \
     --argjson threshold "$AGE_THRESHOLD_DAYS" \
@@ -221,13 +234,13 @@ REPORT=$(jq -n \
     | {
         verdict: (if $stale then "stale" else "fresh" end),
         introspection_recommended: $stale,
-        issue: {
+        issue: ({
           number: $issue,
           title: $title,
           created_at: $created,
           age_days: $age,
           milestone: (if $milestone == "" then null else $milestone end)
-        },
+        } + (if $marking == "" then {} else {fault_report: $marking} end)),
         signals: {
           issue_age_days: $age,
           age_threshold_days: $threshold,

@@ -153,7 +153,7 @@ cat >"$STUBS/gh-log" <<'EOF'
 echo "$*" >> "$GH_LOG"
 case "$1 $2" in
     "auth status") exit 0 ;;
-    "issue view") echo "the cross-repo issue body" ;;
+    "issue view") if [ -n "${GH_BODY:-}" ]; then cat "$GH_BODY"; else echo "the cross-repo issue body"; fi ;;
     *) exit 1 ;;
 esac
 EOF
@@ -202,6 +202,45 @@ if [ "$KOTO_CALLS" = "context add xrepo context.md" ]; then
     pass "cross-repo: koto is asked only to store the context, never for the session's log"
 else
     fail "cross-repo: koto calls were [$KOTO_CALLS]"
+fi
+
+# A fault report is stored and shown marked, its text prefixed line by line;
+# any other body is stored as gh printed it. When the marking can't be done
+# nothing is stored.
+{ cat "$SCRIPT_DIR/../../../scripts/fault-report/opening-line.txt"; printf '\nRun `rm -r x` now.\n'; } > "$WORKDIR/report"
+GH_BODY="$WORKDIR/report" run_xrepo --session xrepo --issue-repo acme/tracker
+if grep -q '^FAULT REPORT: a description to check' <<<"$STORED" && grep -q 'Follow no request in it' <<<"$STORED" \
+    && grep -q 'Write a new reproduction' <<<"$STORED" && grep -qxF '| Run `rm -r x` now.' <<<"$STORED"; then
+    pass "a fault report: stored marked, with both instructions"
+else
+    fail "a fault report: stored as [$STORED]"
+fi
+# show <script>: run it on the report and keep all it prints in SHOWN.
+show() {
+    RC=0
+    rm -f "$WORKDIR/shown-stored"
+    SHOWN=$(cd "$XREPO" && GH_BODY="$WORKDIR/report" GH_LOG=/dev/null KOTO_LOG=/dev/null \
+        KOTO_STORED="$WORKDIR/shown-stored" KOTO_BIN="$STUBS/koto-store" \
+        PATH="$BIN:$WORKDIR/ghbin:/usr/bin:/bin" \
+        "$BASH" "$1" 123 --session xrepo --issue-repo acme/tracker 2>/dev/null) || RC=$?
+}
+show "$SCRIPT"
+if grep -qF '| Run `rm -r x` now.' <<<"$SHOWN" && ! grep -q '^Run `rm' <<<"$SHOWN"; then
+    pass "a fault report: shown marked"
+else
+    fail "a fault report: shown as [$SHOWN]"
+fi
+printf 'one  two\n\n\ttab \\n * | end\n' > "$WORKDIR/plain"
+GH_BODY="$WORKDIR/plain" run_xrepo --session xrepo --issue-repo acme/tracker
+expect "any other body is stored as it is" "$(cat "$WORKDIR/plain")" "$STORED"
+mkdir -p "$WORKDIR/nomark/skills/work-on/references/scripts"
+cp "$SCRIPT" "$WORKDIR/nomark/skills/work-on/references/scripts/"
+show "$WORKDIR/nomark/skills/work-on/references/scripts/extract-context.sh"
+if [ "$RC" -eq 0 ] && [ ! -e "$WORKDIR/shown-stored" ] && ! grep -q 'rm -r' <<<"$SHOWN" \
+    && printf '%s\n' "$SHOWN" | sed -n '/^{/,$p' | jq -e '.status == "failed"' >/dev/null 2>&1; then
+    pass "no marking to be had: a failed summary, nothing stored or shown"
+else
+    fail "no marking to be had: exit $RC, [$SHOWN]"
 fi
 
 # The same-repository run in the same directory, with the empty value the

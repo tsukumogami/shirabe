@@ -30,7 +30,9 @@
 #           owner/repo for one elsewhere, which is read from there with
 #           `gh issue view <N> --repo <owner/repo>`. The value is never
 #           looked up or guessed: reading this repository's issue N for an
-#           issue elsewhere would hand the seats another issue's criteria
+#           issue elsewhere would hand the seats another issue's criteria.
+#           An issue that is a fault report goes in marked, a section of it
+#           too (scripts/lib/fault-marking.sh)
 #         - design context: the session's `context.md`, which phase 0 wrote
 #           from the design doc that names the issue, when present
 #         - changed paths: `git diff --name-status -M <base> HEAD`
@@ -184,6 +186,8 @@ PLUGIN_ROOT=$(cd "$SCRIPT_DIR/.." && pwd)
 . "$SCRIPT_DIR/lib/test-classify.sh" || { echo "review-packet: cannot load lib/test-classify.sh" >&2; exit 66; }
 # shellcheck source=lib/default-merge.sh
 . "$SCRIPT_DIR/lib/default-merge.sh" || { echo "review-packet: cannot load lib/default-merge.sh" >&2; exit 66; }
+# shellcheck source=lib/fault-marking.sh
+. "$SCRIPT_DIR/lib/fault-marking.sh" || { echo "review-packet: cannot load lib/fault-marking.sh" >&2; exit 66; }
 
 PACKET=""
 WORK=""
@@ -815,12 +819,15 @@ elif [ -n "$ISSUE" ]; then
         }
         inside { print }
         END { exit found ? 0 : 3 }
-    ' "$WORK/body" > "$WORK/ac"; then
+    ' "$WORK/body" > "$WORK/section"; then
         AC_SOURCE="issue $ISSUE_REF, acceptance-criteria section"
     else
-        cp "$WORK/body" "$WORK/ac"
+        cp "$WORK/body" "$WORK/section"
         AC_SOURCE="issue $ISSUE_REF, whole body (no acceptance-criteria heading)"
     fi
+    # Only the whole body shows whether it is a fault report.
+    fault_mark "$WORK/section" "$WORK/body" > "$WORK/ac" \
+        || die 66 "could not tell whether issue $ISSUE_REF is a fault report, or mark it as one"
 else
     : > "$WORK/ac"
     AC_SOURCE="none given"

@@ -30,7 +30,8 @@
 #             it) is rebound to the ledger's kind. A non-empty --current that
 #             disagrees with the ledger is left alone, so `agree` holds the
 #             run. It also stores the unit's report once, as `fix_report.txt`:
-#             --fix-report when given, else the issue body, else the
+#             --fix-report when given, else the issue body (marked when it
+#             is a fault report, scripts/lib/fault-marking.sh), else the
 #             free-form task text from --task-log (the session's event log),
 #             else the session's `context.md`. A plan-backed child whose
 #             variables in that log say ISSUE_SOURCE=plan_outline has no
@@ -102,6 +103,8 @@ DECLARE_STATES=" analysis offload_canary offload_arm_withheld offload_arm_preloa
 
 # shellcheck source=../../../scripts/lib/claude-md-header.sh
 . "$PLUGIN_ROOT_SELF/scripts/lib/claude-md-header.sh" || { echo "fix-kind: cannot load scripts/lib/claude-md-header.sh" >&2; exit 64; }
+# shellcheck source=../../../scripts/lib/fault-marking.sh
+. "$PLUGIN_ROOT_SELF/scripts/lib/fault-marking.sh" || { echo "fix-kind: cannot load scripts/lib/fault-marking.sh" >&2; exit 64; }
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/fix-kind.XXXXXX") || { echo "fix-kind: could not create a temporary directory" >&2; exit 66; }
 trap 'rm -rf "$WORK"' EXIT
@@ -297,7 +300,8 @@ snapshot_report() {
     if [ -n "$fr" ]; then
         printf '%s\n' "$fr" > "$WORK/report"; src=fix_report
     elif [ -s "$body" ]; then
-        cat "$body" > "$WORK/report"; src=issue
+        fault_mark "$body" > "$WORK/report" || return 1
+        src=issue
     elif [ -n "$log" ] && [ -r "$log" ] \
         && jq -Rr 'fromjson? | select(type == "object" and .type == "evidence_submitted" and .payload.state == "entry")
                    | .payload.fields.task_description // empty' "$log" 2>>"$ERRLOG" | head -n 1 | grep -q .; then

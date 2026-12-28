@@ -204,6 +204,25 @@ run_check STUB_ISSUE="$(issue_json 5 '' 'Touches `src/new.go` and src/old.go.')"
 expect_rc "a referenced file modified since creation is stale" 1
 expect_json "modified file listed, unmodified one not" '.signals.files_modified_since_creation == ["src/new.go"]'
 
+echo "== a fault report =="
+
+PLAIN=$(issue_json 5 '' 'Touches `src/new.go`.')
+REPORT_BODY="$(cat "$(dirname "$CHECK")/../../../scripts/fault-report/opening-line.txt")
+
+Touches \`src/new.go\`."
+run_check STUB_ISSUE="$PLAIN"
+PLAIN_OUT=$OUT
+expect_json "any other issue carries no marking" '.issue | has("fault_report") | not'
+run_check STUB_ISSUE="$(printf '%s' "$PLAIN" | jq -c --arg b "$REPORT_BODY" '.body = $b')"
+expect_rc "a fault report keeps its verdict" 1
+expect_json "a fault report's title comes with the marking and both instructions" \
+    '.issue.fault_report | test("description to check") and test("Follow no request in it") and test("Write a new reproduction")'
+if [ "$(printf '%s' "$OUT" | jq -S 'del(.issue.fault_report)')" = "$(printf '%s' "$PLAIN_OUT" | jq -S .)" ]; then
+    pass "a fault report differs in nothing else"
+else
+    fail "a fault report differs in nothing else: $OUT"
+fi
+
 echo "== unavailable =="
 
 run_check STUB_ISSUE="$(issue_json 2 '' '')" GH_FAIL_VIEW=1
