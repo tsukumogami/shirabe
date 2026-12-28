@@ -1821,10 +1821,25 @@ states:
       # thousands. koto's 30-second bound killed the gate's process group, which is
       # a defence against a hang and not against something that multiplies first.
       #
-      # Nothing replaces it here yet. Verification of the change still happens at
-      # the `verification` state, against the repository's own map, and still
-      # fails closed when nothing can verify. A replacement is expected; the
-      # constraints it has to meet are tracked in #384.
+      # local_suites_passed below doesn't replace it: it starts nothing and reads
+      # the results of the suites the agent started through start-suite.sh.
+      # Verification of the change still happens at the `verification` state,
+      # against the repository's own map, and still fails closed when nothing can
+      # verify. A replacement is expected; the constraints it has to meet are
+      # tracked in #384.
+      #
+      # What the results of each suite this run started say, compared with HEAD:
+      # 0 every one passed on the content HEAD holds, and there is at least one;
+      # 1 one failed or still runs; 2 it could not decide; 3 none is recorded;
+      # 4 one was stopped, not started or ran on other content; 5 each one that
+      # failed also failed on the base commit. It gates the `complete` edges,
+      # where 3, 4 and 5 go on with the local_suites field, and the
+      # `verification_rerun` ones, where they go on without it. 1 and 2 hold
+      # both.
+      local_suites_passed:
+        type: command
+        command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/start-suite.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/start-suite.sh" check "{{SESSION_NAME}}" "{{SESSION_DIR}}/koto-{{SESSION_NAME}}.state.jsonl"'
+        overridable: false
     accepts:
       implementation_status:
         type: enum
@@ -1833,25 +1848,100 @@ states:
       rationale:
         type: string
         description: What was accomplished or what is blocking progress
+      local_suites:
+        type: enum
+        values: [left_to_verification, none_needed]
+        description: >-
+          With complete, when the local suites have not all passed at HEAD.
+          left_to_verification: a suite was stopped, not started or not run here,
+          or fails on the base commit too (rationale says which failure it is),
+          and verification or hosted CI has to pass. none_needed: the change has no
+          suite to run, and rationale says why. Neither counts as a pass.
     transitions:
-      # One edge for a finished implementation, whatever the issue's type.
-      # The type is asked once, at issue_type_routing, after
-      # changed_paths_record has put the changed paths in context.
+      # A finished implementation takes one lap, whatever the issue's type. The
+      # type is asked once, at issue_type_routing, after changed_paths_record has
+      # put the changed paths in context. The five edges differ only in what
+      # stands for the local suites: a pass at HEAD, or the agent's word that
+      # there is none and what follows from that.
       - target: changed_paths_record
         when:
           implementation_status: complete
           gates.on_feature_branch_impl.exit_code: 0
+          gates.local_suites_passed.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: changed_paths_record
+        when:
+          implementation_status: complete
+          gates.on_feature_branch_impl.exit_code: 0
+          gates.local_suites_passed.exit_code: 3
+          local_suites: left_to_verification
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: changed_paths_record
+        when:
+          implementation_status: complete
+          gates.on_feature_branch_impl.exit_code: 0
+          gates.local_suites_passed.exit_code: 3
+          local_suites: none_needed
+          evidence.rationale: present
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: changed_paths_record
+        when:
+          implementation_status: complete
+          gates.on_feature_branch_impl.exit_code: 0
+          gates.local_suites_passed.exit_code: 4
+          local_suites: left_to_verification
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: changed_paths_record
+        when:
+          implementation_status: complete
+          gates.on_feature_branch_impl.exit_code: 0
+          gates.local_suites_passed.exit_code: 5
+          local_suites: left_to_verification
+          evidence.rationale: present
           vars.UNIT_ENDED:
             is_set: false
       # A failed verification command judged a flake: the same lap complete
       # takes, with no code change. Evidence does not cross states, so the
       # reason reaches verification's default action only through this context
       # key; run-verification.sh --start reads it, archives the failed attempt
-      # and removes it.
+      # and removes it. The four edges differ only in what the local suites
+      # say: one that failed or still runs holds a re-run as it holds complete.
       - target: changed_paths_record
         when:
           implementation_status: verification_rerun
           gates.on_feature_branch_impl.exit_code: 0
+          gates.local_suites_passed.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
+        context_assignments:
+          verification_rerun_request: "${evidence.rationale}"
+      - target: changed_paths_record
+        when:
+          implementation_status: verification_rerun
+          gates.on_feature_branch_impl.exit_code: 0
+          gates.local_suites_passed.exit_code: 3
+          vars.UNIT_ENDED:
+            is_set: false
+        context_assignments:
+          verification_rerun_request: "${evidence.rationale}"
+      - target: changed_paths_record
+        when:
+          implementation_status: verification_rerun
+          gates.on_feature_branch_impl.exit_code: 0
+          gates.local_suites_passed.exit_code: 4
+          vars.UNIT_ENDED:
+            is_set: false
+        context_assignments:
+          verification_rerun_request: "${evidence.rationale}"
+      - target: changed_paths_record
+        when:
+          implementation_status: verification_rerun
+          gates.on_feature_branch_impl.exit_code: 0
+          gates.local_suites_passed.exit_code: 5
           vars.UNIT_ENDED:
             is_set: false
         context_assignments:
@@ -6908,7 +6998,8 @@ condition that failed: the check passed, its output lacks the marker (a check th
 fails for some other reason, such as a compile error), the marker or passage is too
 short, the marker isn't in the passage, or the passage isn't in the report. Fix the
 test or the inputs and run it again. Name an existing test that already reproduces
-the bug with `--tests <path>...`.
+the bug with `--tests <path>...`. Exit 75 (`not started:`) means nothing ran: try
+again later. It's no reason to submit `blocked`.
 
 When no automated check can reproduce the bug, record a before-observation instead
 (`red-first.sh observe {{SESSION_NAME}} --phase before --file <observation.md>`;
@@ -6928,9 +7019,43 @@ code review guidance, and commit patterns. An agent review's
 `review-packet.sh code --issue` packet takes `--issue-repo "{{ISSUE_REPO}}"`,
 as written here, empty or not.
 
-Submit `implementation_status: complete` when the work is committed. The issue's
-type is not part of this submission: koto records the changed paths next and then
-asks for the type once, at `issue_type_routing`.
+Start every local test suite with this script and no other way, one call for each
+command:
+
+```bash
+"{{PLUGIN_ROOT}}/skills/work-on/scripts/start-suite.sh" run --run "{{SESSION_NAME}}" [--timeout <secs>] -- <command> [<arg>...]
+```
+
+It starts the command only when this machine's load is below its limit and no
+other suite of this session runs, stops it at the time limit, and writes the
+result this state reads. Give the call itself more time than `--timeout` (570
+seconds unless given), or the script is ended before the suite is. Its last line
+says what happened. At `suite=not-started`, go on with other work and try again
+later, not in a loop. At `suite=stopped`, run it again with a longer `--timeout`
+as a background command, since a foreground call ends after about ten minutes, or
+leave it to verification.
+`red-first.sh` makes the same check itself, so start that one directly.
+
+Submit `implementation_status: complete` when the work is committed. koto takes it
+alone when every suite you started passed on the content HEAD holds, so run them
+after the last commit, with no uncommitted or untracked file in the checkout.
+Otherwise add `local_suites`:
+
+- `left_to_verification`: a suite was stopped, not started or not run here, and
+  verification or hosted CI has to pass.
+- `none_needed`: the change has no suite to run. Say why in `rationale`. koto
+  takes it only when no suite was started or refused for this run; `--base` runs
+  that passed or ran on the base commit don't count.
+
+Neither counts as a pass. A suite that failed is covered by neither: fix it, or
+run it again. When it fails without the change too, show that: run the same
+command with `--run "{{SESSION_NAME}}" --base` in a git checkout of the base commit
+(an exported copy doesn't count), the `impl_base` key of this session. When it
+ends there with the same exit code,
+koto takes `left_to_verification` with a `rationale` that says which failure it
+is. A mistyped command that failed is cleared the same way, with a `--base` run.
+The issue's type is not part of this submission: koto records the
+changed paths next and then asks for the type once, at `issue_type_routing`.
 
 Nobody chooses a review level up front: after implementation, `review_level_check`
 sets it from the facts of the change, within the coordinator's bound
@@ -6949,7 +7074,8 @@ When verification sent the run back because a command failed, read that
 command's log. A failed command beside a timed-out one comes back here too, and is
 eligible for a re-run the same way. If you judge the failure a flake, not caused by the change, submit
 `implementation_status: verification_rerun` with the reason in `rationale` instead
-of changing code. The launcher archives the failed attempt into the
+of changing code. A local suite that failed or still runs holds it, as it holds
+`complete`. The launcher archives the failed attempt into the
 `verification_attempts` context key and runs a fresh suite at the same head; a
 request next to a passing result is dropped. A re-run is refused once two
 attempts are archived at the same head and merge-base: the launcher drops the
@@ -7609,7 +7735,10 @@ no longer counts; record it again. When the green exits non-zero (`failed:`), th
 fix doesn't pass its own check: submit `counting_status: green_failed` and the run
 returns to `implementation`. When it ran past its bound (`timed out:`), it was killed
 before it finished and says nothing about the fix: record it again with the longer
-`--timeout` it names, and don't submit `green_failed` for it.
+`--timeout` it names, and don't submit `green_failed` for it. Exit 75
+(`not started:`) means the machine had no room and nothing ran. That's neither a
+pass nor a failure: go on with other work, record the green again later, and don't
+submit `green_failed` for it.
 
 `tests_counted` passes when no test file in the unit's committed diff was edited
 (only added tests, or none) and no observation is recorded, or when the review
