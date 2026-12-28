@@ -886,7 +886,87 @@ isn't part of these phases.
 
 ## Security Considerations
 
-Not written yet: a later /design phase replaces this line.
+The feature moves text from a private place to a public one, reads strangers' text back
+in, and runs a script a session wrote. Each has risks of its own. The setting and the
+checks work against mistakes. They don't stop a session that means harm, which could call
+`gh` directly; the guide says so.
+
+### Data exposure
+
+- **A private detail in a sent report.** The highest risk, since a sent text can't be
+  recalled. Two different checks stand before every send: names, shapes and copies by the
+  program, and meaning by a reader that never saw the conversation. Both are tied by a
+  digest to the bytes posted. *Residual:* a detail in ordinary words that the reader
+  misses. The trial of the real reader before the release measures this, and the role
+  that accepts reports decides whether it's good enough.
+- **The text spreading on the person's machine.** It's kept from koto's evidence, output,
+  notes and messages by giving koto one command that prints fixed words, also on an
+  internal error. Arguments never carry text, so process lists don't show it. *Residual:*
+  the harness's own transcript holds what the session wrote; it's readable by the same
+  account as the folder.
+- **The search.** Its terms are only names and messages found in shirabe's published
+  files, taken by the program.
+- **The names the machine lists** are stored with a held report so that a later send can
+  check them. They stay in the folder, and `show` and the reader's pack leave them out.
+- **The sender's account** is public by nature. The prompt names it.
+
+### A weakness made public
+
+A finding someone could use must not reach the tracker. The session sorts first, the
+reader is asked again, *unsure* counts as *yes*, and the move to the private folder
+happens inside the reader's command. The sending code can't open that folder. Notices
+don't say that a report is private. *Residual:* a weakness that both call an ordinary
+fault, and a post that's already under way when the answer comes; then the finding is
+kept with the link and the person is told.
+
+### Strangers' text coming back in
+
+- **Instructions in a report or an issue.** Reports are marked wherever a listed place
+  hands them over, and no work starts without an acceptance of exactly this text. The
+  reader and the judging session also read issues from the tracker: the pack marks them as
+  data, and both can answer only with closed words, so an instruction in an issue can at
+  worst cause a wrong word. A wrong *no* from a misled reader is the case that matters.
+  The text itself still passed the mechanical check, and the pack puts the questions after
+  the issues, not before. *Residual:* accepted.
+- **A forged acceptance.** A verdict counts only from an account that has write permission
+  at the time it's read, and only for the present sum. Someone with that permission can
+  still accept without reading; that's stated as a limit of the requirements.
+- **Hidden text.** The accepting step prints comments, invisible characters and link
+  targets as visible text, and opens nothing. Terminal control characters are shown as
+  codes.
+- **A text without the opening line** is outside this design.
+
+### Running a script the session wrote
+
+`try` runs it with the person's own rights. The emptied environment, the HOME of its own,
+the empty folder and the short PATH keep an honest script away from the person's
+repositories, sign-ins and network tools. *Residual:* the script can still name an
+absolute path. That's no more than the session can do anyway, and it isn't called a
+sandbox anywhere. A script taken from a report on the tracker is never run: the marking
+says to write a new one.
+
+### Permissions
+
+The folder is 0700 and its files 0600, checked at each use; a link or a foreign owner is
+refused. No step signs in, switches an account or asks for more rights. Posting uses the
+person's existing `gh` sign-in and needs only the right to open an issue. Accepting posts
+a comment. Nothing runs with more rights than the session has.
+
+### Dependencies and published files
+
+No new library or service. The list of sums of shirabe's published files tells an edited
+installation from a published one; it lies in the same folder, so it catches a changed
+file and not someone who changes both. That's enough, since its purpose is to keep reports
+about a person's own edits away. The two word lists and the reader's sheet are published
+files and covered by the same sums, so an edited list stops reporting instead of loosening
+the check.
+
+### Being flooded, or stuck
+
+Limits apply to automatic sends per run and per day and count an attempt that began. The
+lock ends with its holder, the post ends after its time, and a pass never waits for a
+person. A broken installation leads to the question being asked and a line that reporting
+isn't available, not to a blocked run.
 
 ## Consequences
 
