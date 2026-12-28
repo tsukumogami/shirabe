@@ -2706,12 +2706,8 @@ cp -R "$SCRIPT_DIR/lib" "$SCRIPT_DIR/check-pipe-readers.sh" "$SCRIPT_DIR/check-m
 # runner.late when it's still there after 30 seconds. stop_in_cleanup repeats the
 # stop, three times, once the runner has begun to remove its cases' folders, and
 # leaves stop.again; without that beginning it sends nothing and leaves none.
-# Both wait through runner_until, which sends the runner the stop's signal once
-# more after two seconds. The runner missed the first one in 42 of 471 measured
-# stops, likely when it lands just as Python's main thread goes to wait for a
-# case, and ended at once on a second. That is the runner's own fault
-# (shirabe#3484, and the repeat can go once it's fixed); the cases here are about
-# other things, so they get past it rather than fail on it.
+# Both wait through runner_until, which never repeats the stop: one has to be
+# enough, so a runner that misses it fails the case.
 # printing_here waits, in the middle of a failed suite's output, for the next
 # suite to end, and half a second more.
 # list_read notes whether the first list of what to stop held anything. ps_after
@@ -2762,7 +2758,6 @@ runner_until() { # runner_until <command>...: wait until it succeeds, 30 seconds
     local n=0
     until "$@"; do
         [ "$n" -lt 300 ] || return 1
-        [ "$n" != 20 ] || runner_ended || kill -s "${STOP_GROUP:-TERM}" "$CASES_PID" 2>/dev/null
         sleep 0.1
         n=$((n + 1))
     done

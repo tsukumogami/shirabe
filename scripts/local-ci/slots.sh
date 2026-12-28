@@ -1,6 +1,8 @@
 # shellcheck shell=bash
 # slots.sh -- what scripts/local-ci.sh may use of the workstation: how many
 # runs at once, how little free disk, and which directories are its own.
+# skills/work-on/scripts/suite-start-lib.sh keeps its lock with the slots and
+# the owner files here too.
 #
 # Sourced, never run. Sourcing it defines functions and variables and does
 # nothing else. Every function prints its refusal on stderr with a
@@ -31,7 +33,9 @@
 #   lci_owner_live <file>
 #       0 when the process <file> records is running, 1 when it isn't or the
 #       file can't be read. A process id that has been reused by a later
-#       process doesn't count: the start time has to match too.
+#       process doesn't count: another start time means the recorded one is
+#       gone. When ps gives no start time, now or when the record was written,
+#       any process with that id counts as running.
 #
 #   lci_slot_acquire <slots dir> <limit> <wait secs>
 #       Takes one of <limit> slots, a directory made in one step so two runs
@@ -131,7 +135,7 @@ lci_dir_private() {
 }
 
 # lci_proc_start <pid>: prints when the process started, as ps writes it, or
-# nothing when there is no such process.
+# nothing when there is no such process or ps doesn't answer.
 lci_proc_start() {
     LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | sed 's/^ *//; s/ *$//'
 }
@@ -141,12 +145,18 @@ lci_owner_write() {
 }
 
 lci_owner_live() {
-    local pid="" start=""
+    local pid="" start="" now why
     [ -f "$1" ] || return 1
     { IFS= read -r pid; IFS= read -r start; } < "$1" 2>/dev/null
     case "$pid" in ""|*[!0-9]*) return 1 ;; esac
-    kill -0 "$pid" 2>/dev/null || return 1
-    [ -n "$start" ] && [ "$(lci_proc_start "$pid")" = "$start" ]
+    # ps first: a process that ends between the two looks is then gone, not
+    # one ps said nothing about.
+    now=$(lci_proc_start "$pid")
+    if ! why=$( (LC_ALL=C; kill -0 "$pid") 2>&1 ); then
+        # A process this one may not signal is there all the same.
+        case "$why" in *"not permitted"*) ;; *) return 1 ;; esac
+    fi
+    [ -z "$start" ] || [ -z "$now" ] || [ "$now" = "$start" ]
 }
 
 # lci_slot_held <slot dir>: 0 when a live run holds it, or it is so new that
