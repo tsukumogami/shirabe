@@ -147,8 +147,8 @@ of the topic (see "Answering a Caller's Leg"):
 
 1. **Empty** -- when the conversation already describes what to explore,
    derive the topic from it; otherwise ask the user what they want to explore
-2. **Issue number** (matches `#?\d+` or `org/repo#\d+`) -- read the issue with
-   `"${CLAUDE_PLUGIN_ROOT}/scripts/fault-report.sh" issue <N> --for-work`,
+2. **Issue** (`#?\d+`, `org/repo#\d+` or an issue's address) -- read it with
+   `"${CLAUDE_PLUGIN_ROOT}/scripts/fault-report.sh" issue <ref> --for-work`,
    check for `needs-triage` label, and derive topic from the issue title. When it
    refuses, the issue is a fault report nobody accepted: pass the refusal on and
    stop, before any session is opened
