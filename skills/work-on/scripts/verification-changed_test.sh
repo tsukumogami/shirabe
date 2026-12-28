@@ -462,6 +462,15 @@ refused_map
 rc_is "a row that starts the check itself, and a changed command" 1
 is "a row that starts the check itself, and a changed command: only that unit is held back" \
     '$r.alpha.outcome == "definition-changed" and $r.alpha.local_ci.record == null and $r.beta.outcome == "passed" and $r.gamma.outcome == "passed"'
+# The head's map points the unit at a new entry, and the old one stands as it
+# was: only the head's `run` names what the hosted job starts.
+fresh itself-moved
+map_edit '(.coverage[] | select(.id == "alpha") | .run[4]) = "alpha2"'
+echo 'alpha2 | pr,push | src/**,scripts/alpha.sh | - | true' >> "$LIST"
+refused_map
+rc_is "a unit pointed at a new entry, with no answer from the runner" 1
+is "a unit pointed at a new entry: only that unit is held back" \
+    '$r.alpha.outcome == "definition-changed" and $r.beta.outcome == "passed" and $r.gamma.outcome == "passed"'
 fresh itself-emptied
 map_edit '(.coverage[] | select(.id == "alpha") | .run) = []'
 list_edit 's/scripts\/alpha.sh$/true/'

@@ -1666,10 +1666,10 @@ unit_entries() {
     # A map the head broke or deleted names nothing, and the runner refuses it.
     new=$(git -C "$ROOT" show "$HEAD_SHA:$MAP_PATH" 2>/dev/null \
         | jq -c --arg id "$id" '.coverage[]? | objects | select(.id == $id) | .run' 2>/dev/null) || new=""
-    printf '%s\n' "$row" "$old" "$new" | jq -c 'arrays
+    printf '%s\n' "$row" "$old" "$new" | jq -cs '[.[] | arrays
         | select(length == 5 and all(.[]; type == "string") and (.[0] | ltrimstr("./")) == "scripts/run-suites.sh"
                  and .[1] == "--list" and .[3] == "--only")
-        | [(.[2] | ltrimstr("./")), .[4]]'
+        | [(.[2] | ltrimstr("./")), .[4]]] | unique | .[]'
 }
 
 # entry_edited <index>: 0 when the commit changes the command of a suite list
@@ -1697,8 +1697,8 @@ EOF
 }
 
 # unit_fallback <index> <reason> <the runner's exit, or null>: the runner gave
-# no answer for the unit, so it runs in the working tree, unless the commit
-# changes the command it would start there (see the header).
+# no answer for the unit, so it runs in the working tree, unless entry_edited
+# holds it back (see the header).
 unit_fallback() {
     if ! entry_edited "$1"; then
         printf '%s\n' "$2" > "$SUP_DIR/.unit-$1.fallback"

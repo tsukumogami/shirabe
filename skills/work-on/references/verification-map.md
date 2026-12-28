@@ -963,8 +963,8 @@ readable record: nothing says then that a unit changed, and every unit of the ca
 working tree, held to its old command. A unit whose suite-list entry has another command at
 the head than at the merge-base is held back even then: it is `definition-changed` with no
 record, which no hosted job can settle. The hosted job starts the new command, and a run here
-wouldn't show that. The entry is the one the unit's `run` names, also when its `commands` row
-starts the check itself. A unit whose list can't be read on one of the two sides is held back too.
+wouldn't show that. The entry is any that the unit's `run` names at the merge-base or at the
+head, also when its `commands` row starts the check itself. A unit whose list can't be read on one of the two sides is held back too.
 
 At exit 16 nothing passes without a line that says so. With a record that can't be read,
 every unit of the call is `failed`; a unit the record has no line for is `failed`; and a
