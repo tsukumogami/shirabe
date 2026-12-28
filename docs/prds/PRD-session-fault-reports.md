@@ -57,8 +57,8 @@ when it's named in ordinary words. shirabe has no such check today.
   nothing leaves my machine on a default I never saw.
 - As a maintainer, I want the version, the place and an example I can follow, so
   that I can fix the fault without asking the reporter anything.
-- As the owner of a repository, I want to rule reports out for work done in it,
-  whatever a contributor's own setting says.
+- As the owner of a repository, I want to keep sessions from reporting on work
+  done in it, whatever a contributor's own setting says.
 - As someone whose session exposed a key, I want to be told whatever my
   setting says, and see it in no public place.
 - As whoever runs the work on shirabe's skills, I want to read a report before
@@ -289,10 +289,11 @@ Words used below:
   issues and comments in shirabe's tracker before it tries again, not through
   the search, which lags behind. If it can't look, the report is held.
 
-- **R13. Trying again.** Under *always*, a report held only because of R12 or
-  R16 is tried again the next time a report is sent from that machine. A report
-  held for any other reason goes out only when the person or their decider sends
-  it. That's their yes, and it works under any setting, a repository's included.
+- **R13. Trying again.** A report held only because of R12 or R16 is tried again
+  the next time a report is sent from that machine, if *always* applies both
+  where it was written and where the other one is sent from. A report held for
+  any other reason goes out only when the person or their decider sends it.
+  That's their yes, and it works under any setting, a repository's included.
   Whoever sends a report that R8 held picks its place: a new issue, or a comment
   on an issue they name. That choice stands.
 
@@ -344,8 +345,8 @@ Words used below:
   report, and any helper it started, can't be its decider. Private findings are
   left out: a decider can't list, open, move or delete one. A decider that also
   started the run gets R11's notice like any such session, and no more. The
-  number of held reports includes private findings, except the number given to a
-  decider as decider.
+  number of held reports includes private findings, except the number a decider
+  gets, also one that started the run.
 
 - **R16. Limits.** Automatic sends are limited, those of R13 included: three new
   issues per run, and in any 24 hours five new issues and ten comments per
@@ -585,21 +586,24 @@ agent. The last two groups are checked as they say.
   refusing the account, the report is held with the reason, the run finishes,
   and sending took at most 60 seconds. No sign-in, account switch or request for
   more rights was tried. When a send succeeds but its answer is lost, one issue
-  exists after the retry, also while the stand-in's search doesn't show it yet.
-  When the look at the account's newest entries fails too, the report is held.
+  exists after the retry, whether that comes at once or after the report was
+  held, also while the stand-in's search doesn't show it yet. When the look at
+  the account's newest entries fails too, the report is held.
 - [ ] **AC17 (R13):** Under *always*, a report held under R12 or R16 goes out
-  with the next one sent; one held for any other reason doesn't. The person can
-  send a held report under *never*, *ask* and *always*, and picks the place of
-  one R8 held. Each send runs the reader again, and one that no longer passes
-  isn't sent. One the reader now calls a weakness becomes a private finding, and
-  a decider who sent it is told only that a report is waiting. The search runs
-  again unless the person picked a place. When the fault has an open issue by
-  then, the person sees the comment and its place and nothing goes out before
-  another yes; an automatic send becomes the comment. One that is now fixed in
-  an update isn't sent, whoever sent it is told why, and the copy stays and
-  isn't tried again by itself. A name from the place it was written is refused
-  when it's sent from another repository, and so is one from the place it's sent
-  from. A line refused as copied is refused again until it's changed.
+  with the next one sent; one held for any other reason doesn't, and neither
+  does one written where *ask* applies. The person can send a held report under
+  *never*, *ask* and *always*, and in a repository that says *never*, and picks
+  the place of one R8 held. Each send runs the reader again, and one that no
+  longer passes isn't sent. One the reader now calls a weakness becomes a
+  private finding, and a decider who sent it is told only that a report is
+  waiting. The search runs again unless the person picked a place. When the
+  fault has an open issue by then, whoever sent it sees the comment and its
+  place and nothing goes out before another yes; an automatic send becomes the
+  comment. One that is now fixed in an update isn't sent, whoever sent it is
+  told why, and the copy stays with the reason that now fits and isn't tried
+  again by itself. A name from the place it was written is refused when it's
+  sent from another repository, and so is one from the place it's sent from. A
+  line refused as copied is refused again until it's changed.
 - [ ] **AC18 (R14):** The folder is outside the repository and readable only by
   its owner. After a run that held a report, a phrase from its text is found
   nowhere in the calling run's koto store, the reporting workflow's store, the
@@ -613,13 +617,13 @@ agent. The last two groups are checked as they say.
   the person's file, the decider can list, read, edit, send and delete held
   reports. The same is refused without the entry, with the entry in a
   repository's file, and for the session that wrote the report or its helper.
-  The decider's list leaves private findings out, and opening one by its id is
-  refused to it.
+  The decider's list and number leave private findings out, and opening one by
+  its id is refused to it. The number the person gets includes them.
 - [ ] **AC20 (R16):** Under *always*, the fourth new issue of a run, the sixth
   in 24 hours and the eleventh comment in 24 hours are held, also when midnight
   lies in between. Ten comments leave the five new issues untouched. A held
-  report that goes out by itself under R13 counts. One the person sends goes out
-  when the limits are used up, and doesn't count.
+  report that goes out by itself under R13 counts, for the run that sends it.
+  One the person sends goes out when the limits are used up, and doesn't count.
 - [ ] **AC21 (R17, R22):** After each of the four endings, and after the
   reporting workflow is made to fail, the calling run is in the state it left,
   its record differs by at most its answer to the closing question, and it
@@ -736,8 +740,8 @@ agent. The last two groups are checked as they say.
 - **The accepting session's statement is its word.** Nothing checks it against a
   record of who wrote the report.
 - **A notice can hint at a private finding.** Under *never* nothing else is ever
-  kept, and under *always* only a private finding is "Waiting for you". Someone
-  who knows the setting can tell.
+  kept, and under *always* little else is "Waiting for you". Someone who knows
+  the setting can guess.
 - **The opening line can be left out.** A text without it is handled like any
   other issue.
 
@@ -775,8 +779,9 @@ Each of these could have gone another way.
    sometimes help, but an unchecked instruction from a public text is just what a
    session shouldn't follow. The run stops and says so, as today.
 10. **A repository can make the setting stricter, never looser (R7).** A purely
-    personal setting would leave a company no way to turn reporting off for its
-    repositories.
+    personal setting would leave a company no way to keep sessions from
+    reporting in its repositories. A person can still send a held report
+    themselves, as they could file any issue.
 11. **The accepting session states that it didn't write the report (R18).** A
     private record of the writer could be checked, but it would tie the report to
     a session on the sender's machine and exist only there.
