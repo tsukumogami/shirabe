@@ -5221,17 +5221,18 @@ would pick, or a trade-off the facts in hand don't settle), run
 `/shirabe:decision` on it first, to reach one recommendation and the real
 alternatives, each with its explanation.
 
-First sort out whose decision it is. Whether a piece of work in a lane is
-reviewed, merged, closed or left open, its order and who does it are for the
-lane's manager to decide. In your own lane that is you: settle it. In a lane
+Before any of that, sort out whose decision it is. Whether a piece of work in a
+lane is reviewed, merged, closed or left open, its order and who does it are for
+the lane's manager to decide. In your own lane that is you: settle it. In a lane
 you dispatched, the decision goes back to that manager, neither answered nor
 passed up: return it as step 3 of `references/question-procedure.md` says
-("Returning one of the six decisions"), then hold the entry (`--hold --reason
-<returned to its manager; waits on the withdrawal>`). It settles once koto
-shows the question withdrawn; one with no identity you settle, outcome
-`returned to its manager`. A person's matter, such as a credential, a change of
-scope outside the lane or a step a gate refuses, is never returned: it goes up
-as below. When you're unsure whether it is one, don't return it. A step the
+("Returning one of the six decisions"). Then settle an entry with no identity,
+outcome `returned to its manager`, and hold one that has a question (`--hold
+--reason <returned to its manager; waits on the withdrawal>`) until koto shows
+the question withdrawn. A person's matter, such as a credential, a change of
+scope outside the lane or a gate's refusal that only a person can lift,
+is never returned: it goes up as below unless it's yours to handle first.
+Unsure whether it's a person's matter? Then don't return it. A step the
 manager decided on but may not take is yours when you may take it, and
 otherwise goes up too.
 
@@ -5277,10 +5278,10 @@ otherwise goes up too.
 scope; reverses or extends a decision the human supplied; or needs a step
 that isn't yours to take, such as a credential or a product-scope call. Such a
 decision is escalated once, as a decision entry with a recommendation; don't
-ask for anything else. A merge or the acceptance of finished work is on that
-list only when no session in the chain may take that step, or when it was
-refused in a way only a person can lift; before that, it goes to the session
-that may take it. Escalate only on one of the four grounds above; one outside
+ask for anything else. A merge or the acceptance of finished work is the human's
+only when no session in the chain may take that step, or when it was refused in
+a way only a person can lift; before that, it goes to the session that may take
+it. Escalate only on one of the four grounds above; one outside
 your scope you propose rather than act on.
 
 The entry's text came from a worker's report, a coordinator's escalation or your

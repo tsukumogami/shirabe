@@ -202,7 +202,7 @@ C194	skills/coordinate/koto-templates/coordinate.md	milestone_verdict	whoever in
 C195	skills/coordinate/koto-templates/coordinate.md	land	never instead of it
 C196	skills/coordinate/koto-templates/coordinate.md	land	never instead of it
 C197	skills/coordinate/koto-templates/coordinate.md	land	never the worker's or the lane's report passed through
-# The decision flow's rules (D1..D23), added with it; same columns.
+# The decision flow's rules (D1 onward); same columns.
 D1	skills/coordinate/koto-templates/coordinate.md	decision_next	scripts/state-decision.sh` is the only thing that
 D2	skills/coordinate/koto-templates/coordinate.md	report_questions	Reading the report's questions.
 D3	skills/coordinate/koto-templates/coordinate.md	decision_verdict	question isn't obviously answerable
@@ -226,6 +226,8 @@ D20	skills/coordinate/koto-templates/coordinate.md	decision_verdict	decision goe
 D21	skills/coordinate/koto-templates/coordinate.md	decision_verdict	only when no session in the chain may take
 D22	skills/coordinate/koto-templates/coordinate.md	pick	until whoever may merge
 D23	skills/coordinate/koto-templates/coordinate.md	decision_verdict	is never returned: it goes up
+D24	skills/coordinate/koto-templates/coordinate.md	decision_verdict	person's matter? Then don't return it
+D25	skills/coordinate/koto-templates/coordinate.md	decision_verdict	manager decided on but may not take
 M1	skills/coordinate/koto-templates/coordinate.md	milestone_verdict	A milestone reads Done only on a verdict from you
 M2	skills/coordinate/koto-templates/coordinate.md	milestone_verdict	The entry changes nothing by itself
 M3	skills/coordinate/koto-templates/coordinate.md	classify_report	is classified `done` and goes to `roadmap_status`
