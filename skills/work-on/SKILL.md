@@ -31,7 +31,8 @@ The input `$ARGUMENTS` can be an issue reference or a milestone reference.
 
 **Issue inputs**: `71`, `#71`, `owner/repo#71`, or issue URL - resolve directly to the issue number.
 When an `owner/repo#71` or a URL names a repository other than the one you're working
-in, the issue lives elsewhere: read it with `gh issue view <N> --repo <owner/repo>`
+in, the issue lives elsewhere: read it with
+`"${CLAUDE_PLUGIN_ROOT}/scripts/fault-report.sh" issue <owner/repo>#<N>`
 and record the repository at init as `ISSUE_REPO` (see **An issue in another
 repository** under **Initialize**).
 
@@ -61,7 +62,7 @@ the issue itself and opened no pull request runs the stored
 A run that found the issue already yours, or that opened a pull request, keeps
 the assignment. Write nothing else to the issue: no comment, no label.
 
-**Milestone inputs**: `M3`, `M#3`, milestone URL, or `"Milestone Name"` - list open issues in the milestone and select the first unblocked one (an issue is blocked if its Dependencies section references open issues). If multiple unblocked issues exist, pick the one with lowest number. Report to the user which issue was selected and why (e.g., "Selected issue #N — lowest-numbered unblocked issue in milestone M3"). If no unblocked issues exist, report which issues are blocked and stop.
+**Milestone inputs**: `M3`, `M#3`, milestone URL, or `"Milestone Name"` - list open issues in the milestone and select the first unblocked one (an issue is blocked if its Dependencies section references open issues; read each with `"${CLAUDE_PLUGIN_ROOT}/scripts/fault-report.sh" issue <N>`). If multiple unblocked issues exist, pick the one with lowest number. Report to the user which issue was selected and why (e.g., "Selected issue #N — lowest-numbered unblocked issue in milestone M3"). If no unblocked issues exist, report which issues are blocked and stop.
 
 ### Handling `needs-triage` Issues
 
@@ -69,7 +70,7 @@ If the selected issue has a `needs-triage` label, the issue needs classification
 
 ### Handling Blocking Labels
 
-After resolving the issue and reading it with `gh issue view`, check for blocking labels before proceeding.
+After resolving the issue and reading it with `"${CLAUDE_PLUGIN_ROOT}/scripts/fault-report.sh" issue <N>`, check for blocking labels before proceeding.
 
 The label `needs-design` is universally recognized: if an issue carries it, stop immediately and inform the user that a design document is required before implementation can begin. This check applies even if no project label vocabulary is defined.
 
@@ -634,7 +635,7 @@ gate read the PLAN there instead of at `PLAN_DOC`.
 
 Submit entry evidence: `{"mode": "plan_backed", "issue_source": "<source>", "issue_number": "<N>"}`.
 
-For `ISSUE_SOURCE=github`: read the GitHub issue with `gh issue view <ISSUE_NUMBER>` during the `plan_context_injection` state to get the issue title, body, and labels. Then proceed directly to `setup_plan_backed` → `analysis`.
+For `ISSUE_SOURCE=github`: read the GitHub issue with `"${CLAUDE_PLUGIN_ROOT}/scripts/fault-report.sh" issue <ISSUE_NUMBER>` during the `plan_context_injection` state to get the issue title, body, and labels. Then proceed directly to `setup_plan_backed` → `analysis`.
 For `ISSUE_SOURCE=plan_outline`: extract the outline from the PLAN doc during `plan_context_injection`. Then route through `plan_validation` → `setup_plan_backed` → `analysis`.
 
 **A `plan/v2` step.** `/execute` names each task of a step plan `step-<N>`, and that
@@ -1713,8 +1714,9 @@ and an unattended run never asks the user instead. Capture any decision made
 with `record-choice.sh`, as **Decision Capture** says.
 
 First, resolve the input using the Input Resolution section above. Once you have an
-issue number, read the issue with `gh issue view <issue-number>` (adding
-`--repo <owner/repo>` for an issue in another repository). Apply the Handling
+issue number, read the issue with
+`"${CLAUDE_PLUGIN_ROOT}/scripts/fault-report.sh" issue <issue-number>`
+(`<owner/repo>#<issue-number>` for an issue in another repository). Apply the Handling
 Blocking Labels rules (including `needs-design` universal check) and stop if any
 blocking label is present.
 

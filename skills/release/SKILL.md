@@ -272,6 +272,7 @@ All must pass before proceeding:
 4. **No existing draft**: `gh release view v<version>` returns 404
 5. **No release blockers**: Query `gh issue list --label blocks-release --state open`.
    If any exist, list them and stop. Also check `gh issue list --label priority:critical --state open`.
+   To read one, use `"${CLAUDE_PLUGIN_ROOT}/scripts/fault-report.sh" issue <number>`.
 6. **Security-labeled PRs**: read the labels of every pull request Phase 1
    derived and keep the ones carrying `security`:
 

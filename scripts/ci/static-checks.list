@@ -48,6 +48,7 @@
 # -- one script each ----------------------------------------------------------
 check-status-words | pr,push | * | - | bash scripts/check-status-words_test.sh && bash scripts/check-status-words.sh
 fault-marking | pr,push | scripts/lib/fault-marking.sh,scripts/lib/fault-marking_test.sh,scripts/fault-report.sh,scripts/fault-report-issue_test.sh,scripts/fault-report/** | - | bash scripts/lib/fault-marking_test.sh && bash scripts/fault-report-issue_test.sh
+check-fault-reports | pr,push | * | - | bash scripts/check-fault-reports_test.sh && bash scripts/check-fault-reports.sh
 check-install-source | pr | * | - | bash scripts/check-install-source_test.sh
 check-emit-event@sender-names | pr | * | - | bash scripts/check-event-sender-names_test.sh
 check-emit-event@emit-event | pr | * | - | bash scripts/emit-event_test.sh

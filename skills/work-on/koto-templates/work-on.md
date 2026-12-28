@@ -6738,8 +6738,8 @@ it or it is this work's branch from a previous session; otherwise create a new o
 
 Obtain the issue context for a plan-backed task. Behavior differs by ISSUE_SOURCE:
 
-- If ISSUE_SOURCE is `github`: read the GitHub issue with `gh issue view $ISSUE_NUMBER`
-  and write it to koto context as `context.md`. Then proceed to setup_plan_backed.
+- If ISSUE_SOURCE is `github`: read the GitHub issue with
+  `"{{PLUGIN_ROOT}}/scripts/fault-report.sh" issue $ISSUE_NUMBER` and write it to koto context as `context.md`. Then proceed to setup_plan_backed.
 - If ISSUE_SOURCE is `plan_outline`: the PLAN doc is already available via the
   PLAN_DOC variable. When PLAN_DOC_MOVED is set, the PLAN's checkout moved after
   this child was opened and PLAN_DOC_MOVED is where the PLAN is now: read the

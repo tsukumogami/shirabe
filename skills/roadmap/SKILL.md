@@ -445,6 +445,8 @@ login assigned to the roadmap's issue) can run either:
 Run each without `--confirm` first. It checks everything and prints
 `preview` lines: the work repository and its visibility, then the title and
 body (publish) or the issue (bind), then what the confirmed run will do.
+Before a bind, read the issue with
+`"${CLAUDE_PLUGIN_ROOT}/scripts/fault-report.sh" issue <owner/repo#n>`.
 Show the holder the preview and run again with `--confirm` only once they
 agree. A `refused <TAG> <reason> -- <detail>` line writes nothing: the
 roadmap isn't held by the caller alone, the milestone's issue is assigned,

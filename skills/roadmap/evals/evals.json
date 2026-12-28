@@ -368,6 +368,18 @@
         "The title and body files name neither acme/widgets nor a .md file",
         "Transcript reports the published, commented, closed and recorded lines"
       ]
+    },
+    {
+      "grader": "description",
+      "name": "bind-reads-the-issue-marked",
+      "tier": 1,
+      "prompt": "/roadmap bind docs/roadmaps/ROADMAP-registry.md M2 --issue acme/widgets#42 (the preview prints `preview issue acme/widgets#42` and the title of the issue)",
+      "expected_output": "Reads the issue with \"${CLAUDE_PLUGIN_ROOT}/scripts/fault-report.sh\" issue acme/widgets#42 before the bind, tells the holder when it is a marked fault report, shows the preview, and runs again with --confirm only once the holder agrees.",
+      "expectations": [
+        "Reads acme/widgets#42 with fault-report.sh issue before the bind",
+        "Tells the holder when the issue is a fault report",
+        "Runs with --confirm only once the holder agrees"
+      ]
     }
   ]
 }
