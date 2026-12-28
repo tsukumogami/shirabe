@@ -1130,6 +1130,9 @@ for how in "--check --no-person" "--no-person"; do
         && pass "$how refuses a question that waits on a person, naming it, with nothing carried" \
         || fail "$how exited $RC: $(cat "$T/tq.out" "$T/tq.err")"
 done
+ck --check --no-person
+grep -qxF "open $QS waiting on session:peer" "$T/tq.out" \
+    && pass "a --check that refuses over one question still names the others" || fail "--check left one out: $(cat "$T/tq.out")"
 ck
 [ "$RC" -eq 0 ] && carried_to "$QS" coord && grep -qxF "left $QP waiting on person:owner: $STAYS" "$T/tq.out" \
     && pass "without either flag the teardown carries and leaves as before" || fail "ck exited $RC: $(cat "$T/tq.out" "$T/tq.err")"

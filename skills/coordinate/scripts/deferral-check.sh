@@ -97,9 +97,11 @@
 # detail's `continues` names the holding the new worker takes over from, or is
 # null, `held` is the Dispatch status of the row the redispatch named, before
 # any new topic replaced it, or null, and `reason` says what the topic is now and why. A
-# dispatching row, which a rerun of dispatch-worker.sh settles, a dispatched
-# one on the message path, which is stranded first, and a topic with no row
-# keep their topic. The redispatched unit is its holding's Worker; a `unit`
+# dispatching row keeps its topic, since a rerun of dispatch-worker.sh settles
+# it, and its `continues` still names the holding it was to take over from. A
+# dispatched one on the message path, which is stranded first, keeps its topic
+# too, and so does a topic with no row, unless this state gave it out to
+# continue a holding: what became of it isn't known, so it's replaced. The redispatched unit is its holding's Worker; a `unit`
 # that is no Worker but names one holding's unit, by its Unit cell, its tag or
 # its issue, is taken as that holding.
 # A row is parked when it has a Verified head and its pull request is open and
@@ -652,7 +654,7 @@ free_topic() {
 
 # new_topic: a redispatch's topic, replaced when it can't go out again (the
 # header has the rule). The holding continued is the topic's own row, or, for
-# a replacement whose own launch failed, the one it was to continue: the
+# a replacement whose own launch failed or was cut, the one it was to continue: the
 # detail this state wrote for it names it, and once another check has replaced
 # that detail, the row of the same unit whose topic it was numbered from.
 new_topic() {
@@ -667,7 +669,7 @@ new_topic() {
         dispatched)
             [[ $rp == "leg "* ]] || return 0
             CONTINUES=$TOPIC why="its worker was launched and reports on $rp" ;;
-        dispatch-failed | '')
+        dispatch-failed | dispatching | '')
             "$KOTO" context get "$SESSION" coord/dispatch_check.json < /dev/null > "$T/prev.json" 2> /dev/null || echo '{}' > "$T/prev.json"
             old=$(jq -r --arg t "$TOPIC" 'if type == "object" and .topic == $t then .continues // "" | strings else "" end' "$T/prev.json" 2> /dev/null) || old=""
             CONTINUES=$(jq -r --arg o "$old" --argjson row "${row:-null}" --arg t "$TOPIC" '
@@ -677,8 +679,14 @@ new_topic() {
                           else $row != null and .unit == $row.unit
                               and (.worker as $w | ($t | startswith($w + "-")) and ($t[($w | length) + 1:] | test("^[0-9]+$"))) end)
                  | .worker] | if length == 1 then .[0] else "" end' "$T/holdings.json") || lib_die2 "jq failed"
+            if [ "$HELD_ST" = dispatching ]; then
+                [ -z "$CONTINUES" ] ||
+                    REASON="clear to dispatch: a rerun of dispatch-worker.sh settles $TOPIC, which an earlier one left dispatching, and it fills in continues $CONTINUES, the holding the new worker takes over from"
+                return 0
+            fi
             [ "$HELD_ST" = dispatch-failed ] || [ -n "$CONTINUES" ] || return 0
-            why="its dispatch failed" ;;
+            why="its dispatch failed"
+            [ -n "$HELD_ST" ] || why="it was given out before and no row says what became of it" ;;
         *) return 0 ;;
     esac
     free_topic "${CONTINUES:-$TOPIC}"

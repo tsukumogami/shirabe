@@ -9,7 +9,8 @@
 # --check does every read and refusal below and stops before the first write:
 # each open question prints `open <identity> waiting on <kind>:<name>`, one
 # that already waits on the dispatcher too, and the last line is `teardown-questions: check <n> to
-# carry`. --no-person refuses, naming each, while a question the unit's
+# carry`. A refusal over some of the questions still prints the others' `open`
+# lines and the `answered` ones first. --no-person refuses, naming each, while a question the unit's
 # sessions raised waits on a person. dispatch-worker.sh passes both when it
 # hands a stopped worker's unit to a new worker (shirabe#3259): the new worker
 # couldn't act on an answer that comes back to the old one's session.
@@ -527,6 +528,14 @@ while IFS= read -r q; do
     say "left $id waiting on $addr: raised by $raiser, outside the unit, and waiting outside it, so it isn't the unit's to carry"
     NOT_OURS="$NOT_OURS $id"
 done <"$T/questions"
+# open_lines: what --check says of the questions nothing stands against.
+open_lines() {
+    while read -r id who; do
+        say "answered $id by $who: no run has used the answer"
+    done <"$T/answered"
+    jq -r '"open \(.identity) waiting on \(.addressee)"' "$T/todo" || refused "cannot read $T/todo"
+}
+if [ "$CHECK" = 1 ] && [ -n "$UNCLEAR$NOT_OURS" ]; then open_lines; fi
 [ -z "$UNCLEAR" ] || refused "$(echo "$UNCLEAR$NOT_OURS" | wc -w | tr -d ' ') open question(s) can't be carried or safely left, nothing was carried:$UNCLEAR$NOT_OURS"
 [ -z "$NOT_OURS" ] || refused "$(echo "$NOT_OURS" | wc -w | tr -d ' ') open question(s) aren't the unit's, nothing was carried:$NOT_OURS"
 
@@ -537,10 +546,7 @@ while IFS= read -r s; do
 done <"$T/involved.once"
 
 if [ "$CHECK" = 1 ]; then
-    while read -r id who; do
-        say "answered $id by $who: no run has used the answer"
-    done <"$T/answered"
-    jq -r '"open \(.identity) waiting on \(.addressee)"' "$T/todo" || refused "cannot read $T/todo"
+    open_lines
     say "$PROG: check $(jq -s --arg d "$DEST" '[.[] | select(.kind != "person" and .addressee != $d)] | length' "$T/todo") to carry"
     exit 0
 fi

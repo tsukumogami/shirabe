@@ -429,7 +429,7 @@ def uuid: test("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9
     ( .read_first[] | select(type == "string")
       | select( (test("^#[0-9]+$") or test("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$") or test("^https://[^\\s]+$")
                  or (test("^[A-Za-z0-9._][A-Za-z0-9._/-]*$") and (test("(^|/)\\.\\.(/|$)") | not))
-                 or test("^\"\\$\\{CLAUDE_PLUGIN_ROOT\\}/scripts/handoff-brief\\.sh\" read --session [A-Za-z0-9_][A-Za-z0-9._-]{0,254}$")) | not )
+                 or test("^\"\\$\\{CLAUDE_PLUGIN_ROOT\\}/scripts/handoff-brief\\.sh\" read --session [A-Za-z0-9_][A-Za-z0-9._-]{0,254}\\z")) | not )
       | "read_first: not a repository path, issue or pull request reference, https URL, or the handoff-brief.sh read command of one session: \(.)" )
   else empty end ),
 ( if has("review_level") then

@@ -82,7 +82,8 @@ EOF
 
 PUSHED=1111111111111111111111111111111111111111
 JOB=0a1b2c3d
-OLD_SESSION=feat_1-1a2b3c4d
+FIRST_SESSION=feat_1-1a2b3c4d
+OLD_SESSION=$FIRST_SESSION
 
 # job <state>: the Claude job of feat-1's worker on this machine.
 job() {
@@ -127,8 +128,8 @@ leg_reads() { koto request get "$REQ" | jq -r '(.request // .) | "\(.request_sta
 # hand_on: wait -> failure -> dispatch_check -> dispatch, as the states say,
 # then dispatch-worker.sh with a brief for the topic dispatch_check passed.
 # Sets NEW (that topic), DW_RC, and leaves $T/dw.out and $T/dw.err.
-hand_on() {
-    eq "$1: the redispatch tick reaches failure" failure "$(at --with-data '{"event":"redispatch","unit":"feat-1"}')"
+hand_on() { # hand_on <label> [<topic>]
+    eq "$1: the redispatch tick reaches failure" failure "$(at --with-data "$(jq -nc --arg u "${2:-feat-1}" '{event: "redispatch", unit: $u}')")"
     eq "$1: move: redispatch reaches dispatch" dispatch "$(at --with-data '{"move":"redispatch"}')"
     NEW=$(check .topic)
     dispatch_new
@@ -143,6 +144,14 @@ sent_on() {
     [ "$(at --with-data "$(jq -nc --arg t "$NEW" '{dispatched: "sent", topic: $t}')")" = record ] || { now_at; return; }
     write_as_agent state-stored-set.sh --work "Feature 1: first" --kind holding --who "$NEW" --next "read its leg" || cat "$T/w.err" >&2
     at
+}
+
+# second_stops: the worker launched last has a job here, and it has finished.
+second_stops() {
+    OLD_SESSION=$(jq -r '.[-1].session_name' "$T/niwa-bin/sessions.json")
+    jq -nc --arg n "$OLD_SESSION" '{session_name: $n}' > "$T/identity.json"
+    write_as_agent state-holding.sh --topic "$NEW" --identity "$T/identity.json" || bad "keep the new worker's identity" "$(cat "$T/w.err")"
+    job stopped
 }
 
 said() { case "$(cat "$T/dw.err")" in *"$2"*) ok "$1" ;; *) bad "$1" "want [$2] in: $(cat "$T/dw.err")" ;; esac; }
@@ -185,6 +194,7 @@ fi
 # from <wait|dispatch>: that copy, its niwa and its briefs as they were.
 from() {
     snap_load "$1" || return 1
+    OLD_SESSION=$FIRST_SESSION
     jq -nc --arg n "$OLD_SESSION" '[{name: ("w+" + $n), path: "/w", session_name: $n}]' > "$T/niwa-bin/sessions.json"
     : > "$T/niwa-bin/launches"
     rm -f "$T/niwa-bin/fail"
@@ -314,6 +324,30 @@ if q_have; then
             && ok "a person's answer: the brief names the question and says to follow the answer" \
             || bad "a person's answer: the brief names the question and says to follow the answer" "$(grep -i 'question\|answer' "$T/work/.niwa/dispatch-briefs/$NEW.md")"
         said "a person's answer: the script names it too" "a person answered what the worker feat-1 asked and no run has used the answer, so the brief names it: $QI"
+        # The replacement stops before any run used the answer.
+        SECOND=$NEW
+        eq "a second replacement: the run goes on to wait" wait "$(sent_on > /dev/null; at --with-data '{"choice":"hold"}')"
+        second_stops
+        hand_on "a second replacement" "$SECOND"
+        exits "a second replacement: exit 0" 0
+        eq "a second replacement: a third topic, one more launch, one row for the unit" "yes 2 $NEW:dispatched" \
+            "$([ "$NEW" != "$SECOND" ] && echo yes) $(launches) $(unit_rows)"
+        grep -F "$QI" "$T/work/.niwa/dispatch-briefs/$NEW.md" | grep -q '^A person has answered what the worker before you asked' \
+            && ok "a second replacement: its brief still names the answer to the first worker's question" \
+            || bad "a second replacement: its brief still names the answer to the first worker's question" "$(grep -i 'question\|answer' "$T/work/.niwa/dispatch-briefs/$NEW.md"; cat "$T/dw.err")"
+        # That one stops too, and this run now is one that carried the run
+        # that dispatched it: a carry doesn't copy the kept names.
+        SECOND=$NEW
+        eq "a third replacement: the run goes on to wait" wait "$(sent_on > /dev/null; at --with-data '{"choice":"hold"}')"
+        second_stops
+        (cd "$WD" && koto context get "$S" "coord/handover/$SECOND.json" > "$T/kept.json" \
+            && koto context add owner-desk "coord/handover/$SECOND.json" --from-file "$T/kept.json" \
+            && koto context remove "$S" "coord/handover/$SECOND.json" \
+            && printf owner-desk | koto context add "$S" coord/predecessor) > /dev/null 2> "$T/w.err" || bad "a third replacement: move the kept names" "$(cat "$T/w.err")"
+        hand_on "a third replacement" "$SECOND"
+        exits "a third replacement: exit 0" 0
+        grep -qF "$QI" "$T/work/.niwa/dispatch-briefs/$NEW.md" && ok "a third replacement: the names are found in the run this one carried" \
+            || bad "a third replacement: the names are found in the run this one carried" "$(cat "$T/dw.err")"
     else
         bad "a question on a person: raise it" "$(cat "$T/q.err")"
     fi
@@ -357,7 +391,41 @@ koto request abandon-request $REQ *
 koto request create *
 niwa dispatch *--name*
 EOF
-for n in 1 2 3 4 5 6; do
+# Cut once its row is written and before the launch, then sent on as failed.
+if from dispatch; then
+    new_brief > "$T/brief.json"
+    cut_dispatch before "niwa dispatch *--name*"
+    cut_hit && ok "cut before the launch: it was cut there" || bad "cut before the launch: it was cut there" "$(cat "$T/cut/out" "$T/cut/err")"
+    FIRST=$NEW
+    eq "cut before the launch: its row reads dispatching" "feat-1:stranded $NEW:dispatching" "$(unit_rows)"
+    eq "cut before the launch: failed goes to failure" failure "$(at --with-data "$(jq -nc --arg t "$NEW" '{dispatched: "failed", topic: $t}')")"
+    eq "cut before the launch: redispatch goes to dispatch" dispatch "$(at --with-data '{"move":"redispatch"}')"
+    NEW=$(check .topic)
+    eq "cut before the launch: it keeps its topic and the worker it takes over from" "$FIRST feat-1" "$NEW $(check .continues)"
+    # As the template says, the input doesn't name the holding.
+    dispatch_as_agent "$(new_brief | jq -c 'del(.continues)')"
+    exits "cut before the launch: exit 0" 0
+    one_worker "cut before the launch"
+    grep -qF "\`$PUSHED\`" "$T/work/.niwa/dispatch-briefs/$NEW.md" && ok "cut before the launch: the brief names the last pushed head" \
+        || bad "cut before the launch: the brief names the last pushed head" "$(grep -i 'held by' "$T/work/.niwa/dispatch-briefs/$NEW.md")"
+fi
+# The same cut, and a question on a person turns up before the rerun.
+if q_have && from dispatch; then
+    new_brief > "$T/brief.json"
+    cut_dispatch before "niwa dispatch *--name*"
+    q_raise "$T/work" "$CHILD" person:owner "Which budget pays for it?" "Budget" "This year's" "Next year's" || bad "a question after the cut: raise it" "$(cat "$T/q.err")"
+    dispatch_new
+    exits "a question after the cut: exit 10" 10
+    eq "a question after the cut: nobody is launched" 0 "$(launches)"
+    said "a question after the cut: the message names it" "$QI"
+    q_session "$T/work" owner-desk && q_answer "$T/work" "$QI" "Next year's" owner-desk || bad "a question after the cut: answer it" "$(cat "$T/q.err")"
+    dispatch_new
+    exits "a question after the cut, answered: exit 0" 0
+    one_worker "a question after the cut, answered"
+    grep -qF "$QI" "$T/work/.niwa/dispatch-briefs/$NEW.md" && ok "a question after the cut, answered: the brief names it" \
+        || bad "a question after the cut, answered: the brief names it" "$(cat "$T/dw.err")"
+fi
+for n in 1 2 3 4 5 6 7; do
     from dispatch || continue
     new_brief > "$T/brief.json"
     CUT_NTH=$n cut_dispatch after "koto context add $S *"
@@ -467,6 +535,13 @@ if from wait; then
     eq "message: nobody is" 0 "$(launches)"
     eq "message: paused goes back to wait" wait "$(at --with-data '{"dispatched":"paused","topic":"feat-1"}')"
     eq "message: the record shows no dispatch, and an entry that says so" "0 1" "$(sent_logged feat-1) $(entries | grep -c '^nobody was launched: feat-1 ')"
+    # Its first dispatch still owes a step: that's done, and the answer is the same.
+    jq -nc --arg n "$OLD_SESSION" '{owed: true, return_path: "message", name: $n, harness_id: "", dispatch_id: "", launched: false, opened_at: "", roadmap: "", document: null}' > "$T/owed.json"
+    (cd "$WD" && koto context add "$S" coord/dispatch_owed/feat-1.json --from-file "$T/owed.json" > /dev/null)
+    hand_on "message, a step owed"
+    eq "message, a step owed: already-dispatched, and nobody is launched" "0 1 0" "$DW_RC $(grep -c '^already-dispatched' "$T/dw.out") $(launches)"
+    said "message, a step owed: it says nobody was launched, and what to submit" "Submit dispatched: paused"
+    eq "message, a step owed: paused goes back to wait" wait "$(at --with-data '{"dispatched":"paused","topic":"feat-1"}')"
     write_as_agent state-holding.sh --topic feat-1 --strand || bad "message: strand it" "$(cat "$T/w.err")"
     hand_on "message, stranded"
     eq "message, stranded: one launch, one row for the unit" "1 $NEW:dispatched" "$(launches) $(unit_rows)"

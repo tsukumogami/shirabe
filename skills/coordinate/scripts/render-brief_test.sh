@@ -615,6 +615,8 @@ eq  "read_first: the handoff-brief read command renders" 0 "$?"
 has "  ... as given" "$E" "- $HB acme_widgets_issue_101"
 refused "handoff pointer: another subcommand" "$(shell_first hb1 '"${CLAUDE_PLUGIN_ROOT}/scripts/handoff-brief.sh" write --session x')" "read_first: not a repository path"
 refused "handoff pointer: another script"     "$(shell_first hb2 '"${CLAUDE_PLUGIN_ROOT}/scripts/other.sh" read --session x')" "read_first: not a repository path"
+refused "handoff pointer: a line after it"        "$(shell_first hb6 "$HB x
+")" "read_first: not a repository path"
 refused "handoff pointer: another root"       "$(shell_first hb3 '"/tmp/x/scripts/handoff-brief.sh" read --session x')" "read_first: not a repository path"
 refused "handoff pointer: no quotes"          "$(shell_first hb4 '${CLAUDE_PLUGIN_ROOT}/scripts/handoff-brief.sh read --session x')" "read_first: not a repository path"
 refused "handoff pointer: a second command"   "$(shell_first hb5 "$HB x; rm y")" "read_first: not a repository path"

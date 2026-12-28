@@ -424,6 +424,20 @@ eq "a failed replacement continues the holding it was to take over from" "ok bet
 again beta-2 "$FAILED2"
 jq -nc '{verdict: "ok", topic: "delta", continues: null}' | koto context add "$S" coord/dispatch_check.json
 eq "  ... also once another check replaced that detail" "ok beta-3 beta" "$(check) $(said .continues)"
+# One whose dispatch was cut before its launch keeps its topic, and that holding.
+CUT2="[$(holding beta '{"dispatch_status": "stranded", "return_path": "leg req-1:work-on", "pull_request": ""}'),$(holding beta-2 '{"dispatch_status": "dispatching", "return_path": "leg req-2:work-on", "pull_request": ""}')]"
+again beta-2 "$CUT2"
+jq -nc '{verdict: "ok", topic: "beta-2", continues: "beta"}' | koto context add "$S" coord/dispatch_check.json
+eq "a replacement left dispatching keeps its topic and the holding it takes over" "ok beta-2 beta dispatching" "$(check) $(said '"\(.continues) \(.held)"')"
+eq "  ... and the reason says so" \
+    "clear to dispatch: a rerun of dispatch-worker.sh settles beta-2, which an earlier one left dispatching, and it fills in continues beta, the holding the new worker takes over from" "$(said .reason)"
+again beta-2 "$CUT2"
+eq "  ... also with no detail that names it" "ok beta-2 beta" "$(check) $(said .continues)"
+# One with no row: what became of it isn't known.
+again beta-2 "[$(holding beta "$LEG")]"
+jq -nc '{verdict: "ok", topic: "beta-2", continues: "beta"}' | koto context add "$S" coord/dispatch_check.json
+eq "a replacement no row names gets another topic, and the reason doesn't say that it failed" \
+    "ok beta-3 beta 1" "$(check) $(said .continues) $(said .reason | grep -c 'not beta-2: it was given out before and no row says what became of it, and a topic is never dispatched twice')"
 again beta-2 "[$(holding beta "$LEG" | jq -c '.unit = "Feature 7"'),$(holding beta-2 '{"dispatch_status": "dispatch-failed", "pull_request": ""}')]"
 eq "  ... but not a holding of another unit with a like name" "ok beta-2-2 null" "$(check) $(said .continues)"
 
