@@ -1,0 +1,18 @@
+[
+  {
+    "id": 1,
+    "user": {
+      "login": "finding-bot"
+    },
+    "updated_at": "2026-12-02T00:00:00Z",
+    "body": "<!-- misbehavior/1 audit -->\n\n```json\n{\"schema\":\"misbehavior/1-audit\",\"seq\":1,\"finding\":{\"schema\":\"misbehavior/1\",\"id\":\"2ad9a56591909eb6\",\"observed\":\"Ran the check and the tick on one line; the check failed and the run went on.\",\"subject\":{\"role\":\"worker\",\"ref\":\"a693dbb0ab8e4cef\"},\"opener\":\"0b4fd3028f0cc999\",\"self_opened\":false,\"recurs\":null,\"asks\":[],\"accounts\":[],\"sources\":[],\"stopgaps\":[],\"records\":[{\"seq\":1,\"kind\":\"opened\",\"writer\":\"coordinator\",\"at\":\"2026-12-28T11:35:58Z\"}]},\"body\":\"sha256:cd9e9825b6914c4ca9370e488a8cf9798a5bc5ffc9589b5fe258a9243161cfd6\"}\n```\n"
+  },
+  {
+    "id": 2,
+    "user": {
+      "login": "finding-bot"
+    },
+    "updated_at": "2026-12-02T00:00:00Z",
+    "body": "<!-- misbehavior/1 audit -->\n\n```json\n{\"schema\":\"misbehavior/1-audit\",\"seq\":2,\"finding\":{\"schema\":\"misbehavior/1\",\"id\":\"2ad9a56591909eb6\",\"observed\":\"Ran the check and the tick on one line; the check failed and the run went on.\",\"subject\":{\"role\":\"worker\",\"ref\":\"a693dbb0ab8e4cef\"},\"opener\":\"0b4fd3028f0cc999\",\"self_opened\":false,\"recurs\":null,\"asks\":[{\"seq\":2,\"to\":\"worker\",\"to_ref\":null,\"level\":0,\"ask\":null,\"outcome\":\"worker_gone\",\"at\":\"2026-12-28T11:35:58Z\"}],\"accounts\":[],\"sources\":[],\"stopgaps\":[],\"records\":[{\"seq\":1,\"kind\":\"opened\",\"writer\":\"coordinator\",\"at\":\"2026-12-28T11:35:58Z\"},{\"seq\":2,\"kind\":\"asked\",\"writer\":\"coordinator\",\"at\":\"2026-12-28T11:35:58Z\"}]},\"body\":\"sha256:66cd3060d6eb555feee43cec8ffe364050849b669a0d1e8dafb818af0a885704\"}\n```\n"
+  }
+]

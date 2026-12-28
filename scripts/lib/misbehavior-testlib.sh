@@ -21,6 +21,10 @@
 #          $GH_LOGIN (finding-bot) and counts it on the issue; on
 #          .../labels creates the label.
 #
+# `gh api graphql -f query=<query>` is answered from the same files by
+# misbehavior-graphql-stub.sh, and logged as `GET graphql`. A read of an issue
+# or its comments first sleeps $GH_ISSUE_DELAY seconds when that is set.
+#
 # Every call is logged as `<METHOD> <path>` in $T/fx/.log; mbt_writes
 # prints the count of non-GET calls, so a suite can say nothing was sent.
 # No call leaves the stub: nothing reaches a real GitHub repository.
@@ -73,6 +77,10 @@ mbt_setup() {
 FX=${GH_FIXTURES:?}
 [ "$1" = api ] || { echo "stub gh: unexpected call: $*" >&2; exit 1; }
 shift
+if [ $# -eq 3 ] && [ "$1 $2" = "graphql -f" ]; then
+    echo "GET graphql" >>"$FX/.log"
+    exec bash "$(dirname "$0")/graphql-stub" "$FX" "${3#query=}"
+fi
 method=GET path= input=
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -88,6 +96,7 @@ k=$(key "$path")
 printf '%s %s\n' "$method" "$path" >>"$FX/.log"
 case "$method" in
     GET)
+        case "$path" in repos/*/issues/*) [ -z "${GH_ISSUE_DELAY:-}" ] || sleep "$GH_ISSUE_DELAY" ;; esac
         n=$(cat "$FX/.count.$k" 2>/dev/null || echo 0)
         n=$((n + 1))
         echo "$n" >"$FX/.count.$k"
@@ -129,7 +138,7 @@ case "$method" in
     *) echo "stub gh: unexpected method $method" >&2; exit 1 ;;
 esac
 EOF
-    chmod +x "$BIN/gh" || exit 2
+    chmod +x "$BIN/gh" && cp "$(dirname "${BASH_SOURCE[0]}")/misbehavior-graphql-stub.sh" "$BIN/graphql-stub" || exit 2
     PATH="$BIN:$PATH"
     GH_FIXTURES=$FX
     export PATH GH_FIXTURES
