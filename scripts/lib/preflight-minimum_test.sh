@@ -180,7 +180,7 @@ stub "koto 0.13.99 (0000000 2026-01-01T00:00:00Z)"
 run "$BIN" kskill
 below "koto 0.13.99 against 0.14.0 prints the below-minimum block" 0.13.99
 case "$(flat)" in
-    *"tsuku install koto"*) pass "the below-minimum block carries the upgrade route" ;;
+    *"tsuku install tsukumogami/koto && . \"\$HOME/.tsuku/env\""*) pass "the below-minimum block carries the upgrade route" ;;
     *) fail "the below-minimum block carries no upgrade route: $OUT" ;;
 esac
 

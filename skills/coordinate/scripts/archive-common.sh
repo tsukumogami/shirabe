@@ -32,7 +32,7 @@
 #   ac_koto_find <s> <sessions dir> <root>...
 #       Every koto session directory whose state log's header carries an
 #       execution_dir at or under one of the roots, one per line in
-#       <s>/koto.dirs. Never fails.
+#       <s>/koto.dirs. Returns 1 when that list can't be written.
 #   ac_koto_copy <arch> <s>
 #       Each directory ac_koto_find listed, into koto/<name>/; AC_NK the count.
 #   ac_manifest <arch> <s>
@@ -205,7 +205,7 @@ ac_projects() {
 ac_koto_find() {
     local s=$1 kdir=$2 d f ed r hit
     shift 2
-    : >"$s/koto.dirs"
+    : >"$s/koto.dirs" || return 1
     for d in "$kdir"/*/; do
         [ -d "$d" ] || continue
         for f in "$d"koto-*.state.jsonl; do
@@ -216,7 +216,7 @@ ac_koto_find() {
                 case "$ed/" in "$r"/*) hit=1 ;; esac
             done
             if [ "$hit" = 1 ]; then
-                printf '%s\n' "${d%/}" >>"$s/koto.dirs"
+                printf '%s\n' "${d%/}" >>"$s/koto.dirs" || return 1
                 break
             fi
         done
