@@ -362,6 +362,17 @@ expect_eq "it is a blocking finding" "$(finding "$PAIR_SUM" '"\(.severity)|\(.ra
     "blocking|fix-review|review/observation-not-shown"
 expect_verdict "a not-due not_shown blocks" 1 "$PAIR_SUM"
 expect_due "a not-due not_shown" 1 "$(printf 'observation\tnot shown\tscrutiny')"
+# The fix observes the pair again, so the next round judges it and answers.
+PAIR=$(finding "$PAIR_SUM" '.id // empty')
+printf '%s\n' '{"schema":"shirabe-red-first/v1","red":null,"green":null,"observations":{"before":{"digest":"b1b1b1","text":"b"},"after":{"digest":"a3a3a3","text":"a"}}}' > "$KEYS/red_first.json"
+edit src/a.sh 43 fixed
+plan scrutiny
+expect_shape "after the pair is observed again" true 1 observation
+FIELDS="\"observations\":{\"judgment\":\"shown\"},\"answers\":[{\"id\":\"$PAIR\",\"record\":\"reverified\",\"reason\":\"the same command ran twice\"}]"
+record scrutiny "$(reverifier "$FIELDS")"
+expect_recorded "the round that clears a not-due not_shown"
+expect_verdict "a not-due not_shown answered reverified" 0
+expect_due "a not-due not_shown answered reverified" 0 ""
 
 echo "--- 6: a scope written before findings were accepted in any round"
 
@@ -406,20 +417,26 @@ expect_verdict "a finding under an old scope" 1 "seen under an old scope"
 
 echo "--- 7: a round that is still refused says what keeps its findings"
 
-# refused <label> <json> <text>...: exit 65, the ledger byte-identical, and a
+# refused <label> <json> <text>...: exit $WANT_RC, the ledger byte-identical, and a
 # message that names the round file, says nothing was recorded and holds each
 # text, in any case.
+WANT_RC=65
 refused() {
     local label="$1" want missing=""
     cp "$LEDGER" "$WORKDIR/ledger.before"
     record scrutiny "$2"
     shift 2
-    if [ "$RC" -eq 65 ]; then pass "$label: exit 65"; else fail "$label: exit $RC, expected 65 ($ERR)"; fi
+    if [ "$RC" -eq "$WANT_RC" ]; then pass "$label: exit $WANT_RC"; else fail "$label: exit $RC, expected $WANT_RC ($ERR)"; fi
     if cmp -s "$WORKDIR/ledger.before" "$LEDGER"; then pass "$label: the ledger is byte-identical"; else fail "$label: the ledger changed"; fi
     for want in "[$WORKDIR/round.json]" "nothing was recorded" "$@"; do
         grep -qiF -- "$want" <<<"$ERR" || missing="$missing [$want]"
     done
     if [ -z "$missing" ]; then pass "$label: the message names the next step"; else fail "$label: the message lacks$missing: $ERR"; fi
+}
+
+# lacks <label> <text>: the last refusal doesn't say it.
+lacks() {
+    if grep -qiF -- "$2" <<<"$ERR"; then fail "$1: the message says [$2]: $ERR"; else pass "$1: the message doesn't say [$2]"; fi
 }
 
 fixture refusals
@@ -434,6 +451,27 @@ refused "two ranges in one lines field" \
 refused "two findings with one id" \
     "$(seats3 "\"test_edits\":[$T_OK]" '"findings":[{"severity":"blocking","summary":"twin","path":"src/a.sh","lines":"3-5"},{"severity":"blocking","summary":"twin","path":"src/a.sh","lines":"9-12"}]')" \
     "word their summaries apart" "--record"
+FIELDS="\"findings\":$(jq -nc '[range(51) | {severity: "advisory", summary: "fault \(.)"}]')"
+refused "51 findings in one entry" "$(seats3 "\"test_edits\":[$T_OK]" "$FIELDS")" \
+    "more than 50 findings" "combine" "same file" "1000 bytes" "every fault still named"
+FIELDS="\"test_edits\":[{\"path\":\"tests/t_test.sh\",\"judgment\":\"weakens\",\"reason\":\"$LONG\"}]"
+refused "a weakens reason over 1000 bytes" "$(seats3 "$FIELDS")" "1000 bytes" "put the rest in a finding"
+FIELDS="\"test_edits\":[{\"path\":\"tests/t_test.sh\",\"judgment\":\"corrects\",\"reason\":\"$LONG\"}]"
+refused "a corrects reason over 1000 bytes" "$(seats3 "$FIELDS")" "1000 bytes" "give a shorter reason"
+lacks "a corrects reason over 1000 bytes" "in a finding"
+DECIDER='{"decider":{"state":"scrutiny","visit_seq":1,"gate":"scrutiny_decider","rule_id":"review/test-edit-weakens","declaration_hash":"0123abcd","outcome":"fail"}}'
+ROUND=$(seats3 "\"test_edits\":[$T_OK]")
+refused "a decider entry with no session log to read" "${ROUND%]},$DECIDER]" \
+    "can't be read" "keep the file" "--record again once the log reads"
+lacks "a decider entry with no session log to read" "correct the form"
+run --record scrutiny "$SESSION" "$WORKDIR/no-such-round.json"
+expect_eq "a round file that isn't there: exit" "$RC" 65
+if grep -qF "[$WORKDIR/no-such-round.json] not found" <<<"$ERR" && grep -qi "nothing was recorded: check the path" <<<"$ERR"; then
+    pass "a round file that isn't there: the message says to check the path"
+else
+    fail "a round file that isn't there: $ERR"
+fi
+lacks "a round file that isn't there" "correct the form"
 refused "a re-verifier the round didn't plan" \
     "$(reverifier '"findings":[{"severity":"blocking","summary":"from nobody"}]')" "--record"
 FIELDS="\"test_edits\":[$T_OK,{\"path\":\"../t_test.sh\",\"judgment\":\"weakens\"}]"
@@ -450,6 +488,49 @@ refused "a seat the round kept" \
     '[{"seat":"intent","run":"scrutiny-r2-intent","findings":[{"severity":"blocking","summary":"from a kept seat"}]}]' "[scrutiny-r2-reverifier]" "--record"
 refused "an observation judgment with no pair" \
     "$(reverifier "\"test_edits\":[$T_OK],\"observations\":{\"judgment\":\"not_shown\"}")" "no complete pair" "--record"
+
+record scrutiny "$(reverifier "\"test_edits\":[$T_OK]")"
+[ "$RC" -eq 0 ] || fail "setup: the re-verifier's round: exit $RC: $ERR"
+LATE1="the next reviewer that runs in this panel or a later one"
+LATE2="so a panel reviews the commit"
+refused "a run already recorded" \
+    '[{"seat":"reverifier","run":"scrutiny-r2-reverifier","findings":[{"severity":"blocking","summary":"came late"}]}]' \
+    "is already recorded" "$LATE1" "$LATE2"
+lacks "a run already recorded" "correct the form"
+refused "a kept seat once the planned run is recorded" \
+    '[{"seat":"intent","run":"scrutiny-r2-intent","findings":[{"severity":"blocking","summary":"came late"}]}]' "was kept" "$LATE1" "$LATE2"
+lacks "a kept seat once the planned run is recorded" "[scrutiny-r2-reverifier]"
+
+fixture nobody
+seats_round scrutiny "$SCRUTINY_OK"
+edit src/a.sh 41 fixed
+seats_round review "$REVIEW_OK"
+plan scrutiny
+expect_eq "nobody: the plan runs no one" "$(jq '[.decisions[] | select(.decision != "keep")] | length' "$KEYS/scrutiny_scope.json")" 0
+refused "a kept seat in a round that planned no run" \
+    '[{"seat":"intent","run":"scrutiny-r2-intent","findings":[{"severity":"blocking","summary":"came late"}]}]' "was kept" "$LATE1" "$LATE2"
+lacks "a kept seat in a round that planned no run" "correct the form"
+# The last step the message names holds: a commit made at the panel is reviewed.
+edit src/a.sh 42 fixed
+plan scrutiny
+expect_shape "a commit made while the run is at a panel" true 0 ""
+
+fixture moved-head
+seats_round scrutiny "$SCRUTINY_OK"
+edit src/a.sh 41 fixed
+plan scrutiny
+edit src/a.sh 42 fixed
+FIELDS='"findings":[{"severity":"blocking","summary":"seen before HEAD moved","path":"src/a.sh","lines":"41"}]'
+WANT_RC=68
+refused "HEAD moved since the plan" "$(reverifier "$FIELDS")" "HEAD moved since" "keep the file" \
+    "tick koto without evidence to re-plan" "give every finding and adverse judgment" "to return again if it still holds" \
+    "then record that round" "$LATE1" "$LATE2"
+WANT_RC=65
+plan scrutiny
+expect_shape "the re-planned round" true 0 ""
+record scrutiny "$(reverifier "$FIELDS")"
+expect_recorded "the re-planned round that carries the finding"
+expect_verdict "the finding carried over the moved HEAD blocks" 1 "seen before HEAD moved"
 
 echo "--- 8: the re-verifier is asked for every fault it notices"
 
@@ -469,6 +550,11 @@ says "the phase text takes findings in any round" "$PLUGIN/skills/work-on/refere
     'It may carry `findings` in any round' 'may carry `findings` only when'
 says "the seat prompt asks for any fault noticed" "$PLUGIN/references/review-seat-commissioning.md" \
     "never hold back a fault you noticed" "and no other test"
+fixture packet
+seats_round scrutiny "$SCRUTINY_OK"
+edit tests/t_test.sh 3 three
+plan scrutiny
+expect_shape "the packet's round" false 0 tests/t_test.sh
 mkdir -m 700 "$WORKDIR/scratch"
 PACKET=$(cd "$REPO" && PATH="$SHIM_BIN:$PATH" "$PLUGIN/scripts/review-packet.sh" recheck --session "$SESSION" \
     --panel scrutiny --seat reverifier --scratch "$WORKDIR/scratch" 2>"$WORKDIR/stderr")
