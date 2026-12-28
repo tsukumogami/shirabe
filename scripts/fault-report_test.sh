@@ -218,8 +218,9 @@ id=$(printf '%s one\n' "$MARKER" | bash "$SCRIPT" note --run "$R" --task none 2>
 rc=$?
 check "note keeps a line" "rc=$rc $(cat "$T/err")" [ "$rc" -eq 0 -a "${#id}" -eq 16 ]
 check "the run is at the same step" "$(state)" [ "$(state)" = middle ]
-check "lines reads it back" "$(bash "$SCRIPT" lines --run "$R")" \
-    [ "$(bash "$SCRIPT" lines --run "$R")" = "$id  $MARKER one" ]
+lines=$(bash "$SCRIPT" lines --run "$R" 2>/dev/null)
+check "lines reads it back" "$lines" [ "${lines%"    $MARKER one"}" != "$lines" ]
+check "with its id" "$lines" [ "${lines#*"$id  2"}" != "$lines" ]
 bash "$SCRIPT" drop "$id"
 check "drop removes it" "$(bash "$SCRIPT" lines --run "$R")" [ -z "$(bash "$SCRIPT" lines --run "$R")" ]
 

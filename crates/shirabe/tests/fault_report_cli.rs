@@ -33,6 +33,68 @@ fn by(session: &str, run: &str) -> Origin {
 
 const NOTE: [&str; 5] = ["note", "--run", "scope-x", "--task", "none"];
 
+/// What `lines` prints for the entry `id`, noted in the folder `below`.
+fn as_printed(w: &World, id: &str, below: &str, text: &str) -> String {
+    let list = w.run(Who::Terminal, &["list"]).out;
+    let row = list.lines().find(|l| l.starts_with(id)).unwrap();
+    let date = row.split("  ").nth(1).unwrap();
+    assert!(date.len() == 10 && date.starts_with("20"), "{row}");
+    format!("{id}  {date}  {}\n    {text}", w.at(below).display())
+}
+
+#[test]
+fn lines_from_another_folder_come_last_under_a_heading() {
+    let w = World::new();
+    fs::create_dir_all(w.at("other/.git")).unwrap();
+    fs::create_dir_all(w.at("repo/below")).unwrap();
+    fs::create_dir_all(w.at("nowhere")).unwrap();
+    let there = |folder: &str, args: &[&str], text: &str| {
+        let mut c = w.command(Who::Alone("one"), args);
+        let said = run(c.current_dir(w.at(folder)), text);
+        assert_eq!(said.code, 0, "{}", said.all());
+        said.out
+    };
+    let lines = |folder: &str| there(folder, &["lines", "--run", "scope-x"], "");
+    let heading = "left by another run, or by this one in another repository or checkout; \
+                   leave another run's lines here alone:\n";
+
+    let second = id_in(&there("other", &NOTE, "noted there\n"));
+    let other = as_printed(&w, &second, "other", "noted there\n");
+    // A run of the same name in the first repository.
+    assert_eq!(lines("repo"), format!("{heading}{other}"));
+    assert_eq!(lines("other"), other);
+    let first = id_in(&there("repo/below", &NOTE, "noted here\n"));
+    let here = as_printed(&w, &first, "repo", "noted here\n");
+    assert_eq!(lines("repo"), format!("{here}{heading}{other}"));
+    assert_eq!(lines("repo/below"), lines("repo"));
+    assert_eq!(lines("other"), format!("{other}{heading}{here}"));
+
+    // Without a folder in the record a line is nobody's here, wherever the
+    // command runs.
+    let none = id_in(&there("nowhere", &NOTE, "noted nowhere\n"));
+    for folder in ["repo", "nowhere"] {
+        let out = lines(folder);
+        let (_, last) = out.split_once(heading).unwrap();
+        assert!(last.contains(&format!("{none}  ")), "{out}");
+        assert!(last.contains("  no folder recorded\n    noted nowhere\n"));
+    }
+    assert!(lines("nowhere").starts_with(heading));
+}
+
+#[test]
+fn a_folders_name_is_shown_as_the_text_is() {
+    let w = World::new();
+    fs::create_dir_all(w.at("a\n0123456789abcdef  \u{202e}b/.git")).unwrap();
+    let there = |args: &[&str], text: &str| {
+        let mut c = w.command(Who::Alone("one"), args);
+        run(c.current_dir(w.at("a\n0123456789abcdef  \u{202e}b")), text).out
+    };
+    let id = id_in(&there(&NOTE, "a line\n"));
+    let out = there(&["lines", "--run", "scope-x"], "");
+    assert!(out.contains("\\u{202e}b\n    a line\n"), "{out}");
+    assert!(out.starts_with(&id) && out.lines().count() == 2, "{out}");
+}
+
 #[test]
 fn a_line_is_noted_read_back_and_dropped() {
     let w = World::new();
@@ -40,7 +102,7 @@ fn a_line_is_noted_read_back_and_dropped() {
     let id = w.note(s, &NOTE[1..], "the gate said no\n");
     let lines = w.run(s, &["lines", "--run", "scope-x"]);
     assert_eq!(lines.code, 0);
-    assert_eq!(lines.out, format!("{id}  the gate said no\n"));
+    assert_eq!(lines.out, as_printed(&w, &id, "repo", "the gate said no\n"));
     assert!(!w.run(s, &["lines", "--run", "scope-y"]).out.contains(&id));
 
     // Listed for the person, without its text, and it can be read.
@@ -1036,7 +1098,7 @@ fn control_characters_are_shown_as_codes() {
     let want = "red \\u{1b}[31m \\u{9b}2J \\u{202e}back\\u{7} a\\u{200b}b\n";
     assert_eq!(w.run(Who::Terminal, &["show", &id]).out, want);
     let lines = w.run(s, &["lines", "--run", "scope-x"]).out;
-    assert_eq!(lines, format!("{id}  {want}"));
+    assert_eq!(lines, as_printed(&w, &id, "repo", want));
 }
 
 #[test]

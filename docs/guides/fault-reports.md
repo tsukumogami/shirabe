@@ -38,10 +38,13 @@ with the checksums of the plugin's files, so that what the plugin looked like
 can be checked later. When the plugin is a checkout with large build output,
 the line is kept without them. `note --private` works under every setting.
 
-`lines --run <run>` prints what was noted for a run, and `drop <id>` removes a
-line that's dealt with. Every session can do both, for an ordinary line of
-another session too. A private line is shown to, and can be dropped by, only you
-in your own terminal and the session that wrote it.
+`lines --run <run>` prints what was noted for a run, each line with its date and
+the folder of the checkout it was noted in. koto lets a new run take the name of
+a finished one, so lines from another folder, or with none recorded, come last
+under a heading of their own. Those another run left there are to be left alone.
+`drop <id>` removes a line that's dealt with. Every session can do both, for an
+ordinary line of another session too. A private line is shown to, and can be
+dropped by, only you in your own terminal and the session that wrote it.
 
 When koto doesn't answer, `note` can take about ten seconds. It keeps the line
 all the same.

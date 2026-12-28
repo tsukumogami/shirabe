@@ -512,16 +512,15 @@ fn note(
         started_by = asks::starter(&run, &runs);
         asks = asks::asking(&run, plugin, &runs);
     }
-    let path = |p: &Path| p.to_string_lossy().into_owned();
     let origin = Origin {
         run,
         started_by,
         asks,
         session: harness_id(),
         always: value == settings::Value::Always,
-        repo: repo_path.as_deref().map(path),
+        repo: repo_path.as_deref().map(recorded),
         names: None,
-        plugin: plugin.map(path),
+        plugin: plugin.map(recorded),
         // The program's own version can be another one than the plugin's.
         shirabe: plugin.and_then(sums::version),
         koto: runs.version(),
@@ -553,10 +552,24 @@ fn note(
     })
 }
 
+/// Above the lines that weren't noted in the folder `lines` runs in.
+const ELSEWHERE: &str = "left by another run, or by this one in another repository or checkout; \
+                         leave another run's lines here alone:\n";
+
+/// A folder as a record holds it.
+fn recorded(folder: &Path) -> String {
+    folder.to_string_lossy().into_owned()
+}
+
 fn lines(run: &str) -> Result<(), Fault> {
     run_name(run)?;
     let deciding = delegate_here(&Here)?;
+    let here = std::env::current_dir()
+        .ok()
+        .and_then(|dir| Repo::root_of(&dir))
+        .map(|root| recorded(&root));
     let mut out = String::new();
+    let mut elsewhere = String::new();
     let mut first_seen = Vec::new();
     if let Some(held) = held()? {
         for entry in held.list()? {
@@ -582,8 +595,25 @@ fn lines(run: &str) -> Result<(), Fault> {
             // Edited, it can have several lines. They're indented, so none
             // looks like another entry.
             let text = shown(record.text.to_message().trim_end()).replace('\n', "\n    ");
-            out.push_str(&format!("{}{mark}  {text}\n", entry.id));
+            // A new run can have the name of a finished one, in another
+            // repository too, so the folder decides whose a line may be.
+            let folder = record.origin.repo.as_deref();
+            let list = if folder.is_some() && folder == here.as_deref() {
+                &mut out
+            } else {
+                &mut elsewhere
+            };
+            list.push_str(&format!(
+                "{}{mark}  {}  {}\n    {text}\n",
+                entry.id,
+                date(record.written),
+                folder.map_or_else(|| "no folder recorded".into(), field),
+            ));
         }
+    }
+    if !elsewhere.is_empty() {
+        out.push_str(ELSEWHERE);
+        out.push_str(&elsewhere);
     }
     if !own_terminal(&Here) {
         // Said whether there are any or not.
