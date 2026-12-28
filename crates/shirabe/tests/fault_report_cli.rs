@@ -603,6 +603,65 @@ fn a_delegate_that_isnt_clearly_named_sees_no_private_line() {
 }
 
 #[test]
+fn what_cant_be_read_about_the_caller_never_gives_more() {
+    let w = World::new();
+    let private = Private {
+        certainty: Certainty::Unsure,
+        cause_outside: false,
+    };
+    let entry = w.keep(Place::Open, by("one", "scope-x"), None);
+    let kept = w.keep(Place::Private, by("one", "scope-x"), Some(private));
+    let args = ["--private", "--run", "scope-x", "--task", "none"];
+    let line = w.note(Who::Alone("one"), &args, &format!("{MARKER}\n"));
+    let koto = |script: &str| w.write("bin/koto", &format!("#!/bin/sh\n{script}\n"));
+    // What a session that isn't the delegate gets: the list as the person,
+    // where nothing says who is there, and the private line.
+    let gets = |home: bool| {
+        let as_person = ["list", "--as", "person"];
+        let as_delegate = ["list", "--as", "delegate", "--session", "anchor-boss"];
+        let lines = ["lines", "--run", "scope-x"];
+        let said = [
+            (Who::Unsaid("two"), &as_person[..]),
+            (Who::Alone("two"), &as_delegate[..]),
+            (Who::Alone("two"), &lines[..]),
+        ]
+        .map(|(who, args)| {
+            let mut c = w.command(who, args);
+            if !home {
+                c.env_remove("HOME");
+            }
+            run(&mut c, "")
+        });
+        assert_ne!(said[1].code, 0, "{}", said[1].all());
+        for id in [&entry, &kept, &line] {
+            assert!(!said[1].all().contains(id.as_str()), "{}", said[1].all());
+        }
+        let person = said[0].code == 0 && said[0].out.contains(&entry);
+        assert_eq!(person, said[0].all().contains(&kept), "{}", said[0].all());
+        (person, said[2].all().contains(&line))
+    };
+
+    w.setting("delegate = anchor-boss\n");
+    koto("echo '[]'");
+    assert_eq!(gets(true), (true, true), "koto says it's another session");
+    for (broken, script) in [
+        ("fails", "exit 2"),
+        ("is no JSON", "echo '['"),
+        ("says nothing", "exit 0"),
+    ] {
+        koto(script);
+        assert_eq!(gets(true), (false, false), "koto's answer {broken}");
+    }
+
+    koto("echo '[]'");
+    assert_eq!(gets(false), (false, false), "no home");
+    let setting = w.at("home/.config/shirabe/fault-reports");
+    fs::remove_file(&setting).unwrap();
+    fs::create_dir(&setting).unwrap();
+    assert_eq!(gets(true), (false, false), "the setting can't be read");
+}
+
+#[test]
 fn a_misspelled_name_in_the_setting_is_said() {
     let w = World::new();
     for wrong in ["repots = never\n", "never\n"] {
