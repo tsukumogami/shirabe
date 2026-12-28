@@ -456,18 +456,12 @@ eq "  ... so does the second once its launch failed" "ok delta-3 delta" "$(check
 further beta-3 "$BOTH"
 eq "  ... and the first after that" "ok beta-4 beta" "$(check) $(said .continues)"
 # The first worker's row stands stranded beside its replacement's: a dispatch
-# was cut there, and the redispatch is the replacement's.
-for st in dispatching dispatched; do
-    again beta "[$(holding beta "$LEG")]"; check > /dev/null
-    STRANDED="$(holding beta '{"dispatch_status": "stranded", "return_path": "leg req-1:work-on", "pull_request": ""}')"
-    further beta "[$STRANDED,$(holding beta-2 "$LEG" | jq -c --arg s "$st" '.dispatch_status = $s')]"
-    if [ "$st" = dispatching ]; then want="ok beta-2 beta"; else want="ok beta-2-2 beta-2"; fi
-    eq "a stranded holding whose replacement is $st: the redispatch is the replacement's, and says so" "$want 1" \
-        "$(check) $(said .continues) $(said .reason | grep -c "This redispatch is beta's no more: beta is stranded")"
-done
-further beta "[$STRANDED,$(holding other "$LEG")]"
-log_capture "$S" DISPATCH_CHECK "ok beta-2 sealed:0"
-eq "  ... another worker on the unit, given out for nothing of it, doesn't count" "ok beta-3 beta" "$(check) $(said .continues)"
+# was cut there. The check passes the topic; dispatch-worker.sh refuses it
+# while the replacement has the unit.
+STRANDED="$(holding beta '{"dispatch_status": "stranded", "return_path": "leg req-1:work-on", "pull_request": ""}')"
+again beta "[$(holding beta "$LEG")]"; check > /dev/null
+further beta "[$STRANDED,$(holding beta-2 "$LEG")]"
+eq "a stranded holding goes out under a new topic, whoever has the unit by now" "ok beta-3 beta" "$(check) $(said .continues)"
 # The same unit handed over twice: what the first handover kept doesn't count.
 again beta "[$(holding beta "$LEG")]"; check > /dev/null
 further beta-2 "[$(holding beta-2 "$LEG")]"
@@ -475,11 +469,10 @@ eq "a second handover of a unit continues the second worker" "ok beta-2-2 beta-2
 further beta-2-2 "[$(holding beta-2 "$LEG"),$(holding beta-2-2 "$FAILROW")]"
 eq "  ... also once its launch failed" "ok beta-2-3 beta-2" "$(check) $(said .continues)"
 further beta-2 "[$(holding beta-2-3 "$LEG" | jq -c '.unit = "Feature 2: the title"')]"
-eq "  ... and the second worker's topic, replaced by now, isn't given out again" "unresolved-topic" "$(check)"
-eq "  ... with the holding that has the unit named" 1 "$(said .reason | grep -c 'is held by beta-2-3 now; choose redispatch for that one')"
+eq "  ... and the second worker's topic, replaced by now, isn't given out again: a new one, continuing nothing" "ok beta-2-4 null" "$(check) $(said .continues)"
 jq -nc '{owed: false, row: {worker: "beta", unit: "Feature 2"}}' | koto context add "$S" coord/retired/beta.json
 further beta "[$(holding beta-2-3 "$LEG")]"
-eq "  ... nor the first worker's, whose row was retired" "unresolved-topic" "$(check)"
+eq "  ... nor the first worker's, whose row was retired" "ok beta-3 null" "$(check) $(said .continues)"
 # One whose dispatch was cut before its launch keeps its topic, and that holding.
 CUT2="[$(holding beta '{"dispatch_status": "stranded", "return_path": "leg req-1:work-on", "pull_request": ""}'),$(holding beta-2 '{"dispatch_status": "dispatching", "return_path": "leg req-2:work-on", "pull_request": ""}')]"
 again beta-2 "$CUT2"

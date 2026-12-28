@@ -304,6 +304,17 @@ if from dispatch; then
     untouched "merged, the leg open"
 fi
 if from dispatch; then
+    # The one its row links was closed, and a later one of its branch merged.
+    live_body | jq -c '.holdings[] | select(.worker == "feat-1") | .pull_request = "[#30](https://github.com/acme/widgets/pull/30)"' > "$T/row.json"
+    write_as_agent state-holding.sh --topic feat-1 --row-file "$T/row.json" || bad "closed, then another merged: write the row" "$(cat "$T/w.err")"
+    pr_of MERGED
+    db '.prs += [.prs[0] | del(.mergedBy, .mergedAt, .mergeCommit) | .number = 30 | .state = "CLOSED"]'
+    dispatch_new
+    exits "closed, then another merged: exit 10" 10
+    untouched "closed, then another merged"
+    said "closed, then another merged: the message names the merged one" "its pull request acme/widgets#31 is merged"
+fi
+if from dispatch; then
     live_body | jq -c '.holdings[] | select(.worker == "feat-1") | .pull_request = "[#99](https://github.com/acme/widgets/pull/99)"' > "$T/row.json"
     write_as_agent state-holding.sh --topic feat-1 --row-file "$T/row.json" || bad "a pull request GitHub lacks: write the row" "$(cat "$T/w.err")"
     dispatch_new
@@ -338,6 +349,40 @@ if from dispatch; then
     exits "a shared request: exit 10" 10
     eq "a shared request: nobody is launched, and the leg stands" "0 open|null" "$(launches) $(leg_reads)"
     said "a shared request: the message names the other holding" "is on a request the live holding other-1 also names"
+fi
+# A second run in the old worker's instance, which its leg doesn't name.
+in_instance() {
+    mkdir -p "$T/inst/w1/wd" && git -C "$T/inst/w1/wd" init -q -b main 2> /dev/null
+    jq -nc --arg n "$OLD_SESSION" --arg r "$T/inst" '{session_name: $n, workspace_root: $r, instance_name: "w1"}' > "$T/identity.json"
+    write_as_agent state-holding.sh --topic feat-1 --identity "$T/identity.json" || bad "a second run: keep the instance" "$(cat "$T/w.err")"
+    koto status second-run > /dev/null 2>&1 \
+        || (cd "$T/inst/w1/wd" && koto init second-run --template "$T/tpl/work-on.md" --var ISSUE_NUMBER=101 > /dev/null 2> "$T/w.err") \
+        || bad "a second run: open it" "$(cat "$T/w.err")"
+}
+second_log() { ls "$HOME"/.koto/sessions/second-run/koto-*.state.jsonl; }
+if from dispatch; then
+    in_instance
+    printf 'cut' > "$T/log.cut"
+    cp "$(second_log)" "$T/log.whole" && cp "$T/log.cut" "$(second_log)"
+    dispatch_new
+    exits "a run koto's store can't read: exit 10" 10
+    untouched "a run koto's store can't read"
+    said "a run koto's store can't read: the message names it" "sessions/second-run)"
+    cp "$T/log.whole" "$(second_log)"
+    dispatch_new
+    exits "the run can be read again: exit 0" 0
+    one_worker "the run can be read again"
+fi
+if q_have && from dispatch; then
+    in_instance
+    if q_session "$T/work" peer && q_raise "$T/inst/w1/wd" second-run session:peer "Which night should the jobs move?" "Move night" "Sunday" "Monday"; then
+        dispatch_new
+        exits "a question of a second run in its instance: exit 0" 0
+        eq "a question of a second run in its instance: it is open, and waits on this run" "true session:$S" \
+            "$(q_open "$T/work" "$QI") $(jq -r '"\(.addressee.kind):\(.addressee.name)"' "$T/q-history.json")"
+    else
+        bad "a question of a second run in its instance: raise it" "$(cat "$T/q.err")"
+    fi
 fi
 if q_have; then
     if from dispatch && q_session "$T/work" peer \
@@ -514,7 +559,12 @@ if from dispatch; then
     eq "cut after the launch, the first worker named again: ... and to dispatch" dispatch "$(at --with-data '{"move":"redispatch"}')"
     NEW=$(check .topic)
     dispatch_new
-    eq "cut after the launch, the first worker named again: one launch, one row, one topic" "$FIRST 1 $NEW:dispatched" "$NEW $(launches) $(unit_rows)"
+    exits "cut after the launch, the first worker named again: exit 10" 10
+    said "cut after the launch, the first worker named again: the message names the holding" "is held by $FIRST (dispatching)"
+    eq "cut after the launch, the first worker named again: ... and nobody else is launched" 1 "$(launches)"
+    at --with-data "$(jq -nc --arg t "$NEW" '{dispatched: "paused", topic: $t}')" > /dev/null
+    hand_on "cut after the launch, the named holding" "$FIRST"
+    eq "cut after the launch, the named holding: one launch, one row, one topic" "$FIRST 1 $NEW:dispatched" "$NEW $(launches) $(unit_rows)"
 fi
 [ "$n" -gt 2 ] && ok "the run was cut at $((n - 1)) record writes or more" || bad "the run was cut at its record writes" "only $((n - 1))"
 
@@ -534,6 +584,67 @@ if from dispatch; then
     eq "failed launch: one launch, and one row that counts" "1 $NEW:dispatched" \
         "$(launches) $(live_body | jq -r '[.holdings[] | select(.dispatch_status != "dispatch-failed") | "\(.worker):\(.dispatch_status)"] | join(" ")')"
 fi
+
+echo "== every topic of a unit, named again =="
+# named_again <label> <topic>...: a redispatch naming each of them launches
+# nobody, and names the holding that has the unit ($LIVE, as $LIVE_ST).
+named_again() {
+    local label=$1 t before
+    shift
+    for t in "$@"; do
+        before="$(launches) $(unit_rows)"
+        hand_on "$label, $t named again" "$t"
+        exits "$label, $t named again: exit 10" 10
+        said "$label, $t named again: the message names the holding" "is held by $LIVE ($LIVE_ST), whose worker is"
+        eq "$label, $t named again: nobody else is launched, and the rows stand" "$before" "$(launches) $(unit_rows)"
+        eq "$label, $t named again: paused goes back to wait" wait "$(at --with-data "$(jq -nc --arg t "$NEW" '{dispatched: "paused", topic: $t}')")"
+    done
+}
+# fail_launch: the launch of this dispatch fails, and its row says so.
+fail_launch() {
+    : > "$T/niwa-bin/fail"
+    dispatch_new
+    rm -f "$T/niwa-bin/fail"
+    at --with-data "$(jq -nc --arg t "$NEW" '{dispatched: "failed", topic: $t}')" > /dev/null
+}
+# Three replacements of feat-1 in a row; or the first one's launch fails.
+for first in sent failed; do
+    from wait || continue
+    GONE=feat-1 LIVE=feat-1
+    for n in 1 2 3; do
+        l="replacement $n (the first $first)"
+        eq "$l: failure" failure "$(at --with-data "$(jq -nc --arg u "$LIVE" '{event: "redispatch", unit: $u}')")"
+        eq "$l: dispatch" dispatch "$(at --with-data '{"move":"redispatch"}')"
+        NEW=$(check .topic)
+        if [ "$n $first" = "1 failed" ]; then
+            fail_launch
+            GONE="$GONE $NEW"
+            eq "$l: dispatch after the failed launch" dispatch "$(at --with-data '{"move":"redispatch"}')"
+            NEW=$(check .topic)
+        fi
+        dispatch_new
+        exits "$l: exit 0" 0
+        LIVE=$NEW
+        eq "$l: one row that may have a worker" "$LIVE:dispatched" \
+            "$(live_body | jq -r '[.holdings[] | select(.dispatch_status != "dispatch-failed") | "\(.worker):\(.dispatch_status)"] | join(" ")')"
+        eq "$l: sent goes on to pick" pick "$(sent_on)"
+        eq "$l: and hold to wait" wait "$(at --with-data '{"choice":"hold"}')"
+        LIVE_ST=dispatched
+        # shellcheck disable=SC2086 # one word per topic
+        named_again "$l" $GONE
+        NEW=$LIVE
+        second_stops
+        [ "$n" = 3 ] || GONE="$GONE $LIVE"
+    done
+    # The last one stranded by hand: the unit goes on from it, not beside it.
+    (cd "$WD" && koto request abandon-request "$(live_body | jq -r --arg t "$LIVE" '.holdings[] | select(.worker == $t) | .return_path[4:] | split(":")[0]')" \
+        --rationale superseded > /dev/null 2> "$T/w.err") && write_as_agent state-holding.sh --topic "$LIVE" --strand || bad "strand the last one (the first $first)" "$(cat "$T/w.err")"
+    LIVE_ST=stranded
+    # shellcheck disable=SC2086
+    named_again "the last one stranded (the first $first)" $GONE
+    hand_on "the last one stranded, and named itself (the first $first)" "$LIVE"
+    exits "the last one stranded, and named itself (the first $first): exit 0" 0
+done
 
 echo "== a /deliver worker whose run names another instance can't open =="
 # The shipped opener makes both runs here: the old worker's, in $T/work, and

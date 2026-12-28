@@ -102,10 +102,10 @@
 # dispatched one on the message path, which is stranded first, keeps its topic
 # too, and so does a topic with no row that this run never used. One this state
 # gave out, or whose row was retired, is replaced, since what became of it
-# isn't known; when its unit has another live holding by now, the verdict is
-# unresolved-topic and the reason names that one. A stranded holding
-# whose replacement has a live row already is taken as that replacement. What each new topic was
-# given out for is kept in coord/given/<topic>.json ({continues, unit}).
+# isn't known. Whether another holding has the unit by now isn't looked at
+# here: dispatch-worker.sh does, right before it launches, and names it. What
+# each new topic was given out for is kept in coord/given/<topic>.json
+# ({continues, unit}).
 # The redispatched unit is its holding's Worker; a `unit`
 # that is no Worker but names one holding's unit, by its Unit cell, its tag or
 # its issue, is taken as that holding.
@@ -681,25 +681,13 @@ kept_read() {
     done
 }
 
-# successor: the live holding whose topic was given out to continue $TOPIC, in
-# FREE, or nothing. A dispatch cut between its own row and the old one's
-# removal leaves both, and the redispatch is then that one's.
-successor() {
-    local w
-    FREE=""
-    while IFS= read -r w; do
-        kept_read "coord/given/$w.json"
-        [ "$(jq -r '.continues? // "" | strings' "$T/kept.json")" != "$TOPIC" ] || { FREE=$w; return 0; }
-    done < <(jq -r --arg t "$TOPIC" '.[] | select(.worker != $t and (.dispatch_status == "dispatching" or .dispatch_status == "dispatched")) | .worker' "$T/holdings.json")
-}
-
 # new_topic: a redispatch's topic, replaced when it can't go out again (the
 # header has the rule). The holding continued is the topic's own row, or, for
 # a topic given out here whose worker never started, the one it was given to
 # continue. coord/given/<topic>.json keeps that for each topic, so neither
 # another unit's check nor a later topic of the same unit changes it.
 new_topic() {
-    local rp="" was=$TOPIC why row unit now
+    local rp="" was=$TOPIC why row unit
     row=$(jq -c --arg t "$TOPIC" '[.[] | select(.worker == $t)][0] // empty' "$T/holdings.json") || lib_die2 "jq failed"
     if [ -n "$row" ]; then
         HELD_ST=$(printf '%s' "$row" | jq -r .dispatch_status)
@@ -708,13 +696,6 @@ new_topic() {
     unit=$(printf '%s' "${row:-null}" | jq -r '.unit? // ""')
     case "$HELD_ST" in
         stranded)
-            successor
-            if [ -n "$FREE" ]; then
-                TOPIC=$FREE
-                new_topic
-                REASON="$REASON. This redispatch is $was's no more: $was is stranded, and its unit went to the topic it is taken for"
-                return 0
-            fi
             CONTINUES=$TOPIC why="its worker is stranded" ;;
         dispatched)
             [[ $rp == "leg "* ]] || return 0
@@ -732,23 +713,11 @@ new_topic() {
             why="its dispatch failed"
             if [ -z "$HELD_ST" ]; then
                 why="it was given out before and no row says what became of it"
-                [ -n "$unit" ] || unit=$(jq -r '.unit? // "" | strings' "$T/kept.json")
-                if [ -z "$CONTINUES" ]; then
-                    # Never given out here: only a row retired under it says
-                    # that it was used, and a topic with neither is a first use.
-                    if jq -e '. == null' "$T/kept.json" > /dev/null; then
-                        kept_read "coord/retired/$TOPIC.json"
-                        ! jq -e '. == null' "$T/kept.json" > /dev/null || return 0
-                        unit=$(jq -r '.row.unit? // "" | strings' "$T/kept.json")
-                        why="its row was retired"
-                    fi
-                    now=$(jq -r --arg u "$unit" 'def tag: split(": ")[0]; [.[] | select($u != "" and .dispatch_status != "dispatch-failed" and (.unit | tag) == ($u | tag)) | .worker] | join(", ")' "$T/holdings.json") || lib_die2 "jq failed"
-                    if [ -n "$now" ]; then
-                        REASON="the topic $TOPIC holds nothing any more: its unit [$unit] is held by $now now; choose redispatch for that one"
-                        TOPIC=-
-                        finish unresolved-topic
-                    fi
-                fi
+                # Never given out here, unless a row was retired under it: a
+                # first use of the name.
+                ! jq -e '. == null' "$T/kept.json" > /dev/null || kept_read "coord/retired/$TOPIC.json"
+                ! jq -e '. == null' "$T/kept.json" > /dev/null || return 0
+                unit=$(jq -r '.unit? // .row?.unit? // "" | strings' "$T/kept.json")
             fi ;;
         *) return 0 ;;
     esac

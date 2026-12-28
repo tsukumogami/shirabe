@@ -180,9 +180,10 @@ up_mark_default() {
 
 # up_merged_now <row-json>: whether the pull request of that Holdings row is
 # merged: the one its cell links, else the one it kept when it merged, else
-# those from its branch, none of which may still be open. 0 merged, named in
-# UP_WHY; 1 not merged, or the row names none; 2 it can't be told, with the
-# reason in UP_WHY.
+# those from its branch, none of which may still be open. The branch's are
+# read too when the linked one was closed without a merge, since a later one
+# may have replaced it. 0 merged, named in UP_WHY; 1 not merged, or the row
+# names none; 2 it can't be told, with the reason in UP_WHY.
 up_merged_now() {
     local repo branch cell kept d st
     UP_WHY=
@@ -199,10 +200,12 @@ up_merged_now() {
         bl_gh "$d/pr" pr view "$LINK_NUM" --repo "$LINK_REPO" --json number,state \
             && st=$(jq -r '.state | select(IN("OPEN", "MERGED", "CLOSED"))' "$d/pr") && [ -n "$st" ] \
             || { UP_WHY="$LINK_REPO#$LINK_NUM could not be read"; rm -rf "$d"; return 2; }
-        rm -rf "$d"
-        [ "$st" = MERGED ] || return 1
-        UP_WHY="$LINK_REPO#$LINK_NUM"
-        return 0
+        if [ "$st" != CLOSED ] || [ -z "$branch" ]; then
+            rm -rf "$d"
+            [ "$st" = MERGED ] || return 1
+            UP_WHY="$LINK_REPO#$LINK_NUM"
+            return 0
+        fi
     fi
     up_unit_prs "$repo" "$branch" "" "$d/prs" || { rm -rf "$d"; return 2; }
     UP_WHY=$(jq -r 'if any(.[]; .state == "OPEN") then "" else [.[] | select(.state == "MERGED") | "\(.repo)#\(.number)"] | join(", ") end' "$d/prs") \

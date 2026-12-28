@@ -3077,6 +3077,10 @@ hand_sessions() {
     fi
     [ -d "$KOTO_SESSIONS" ] || return 0
     [ -r "$KOTO_SESSIONS" ] && [ -x "$KOTO_SESSIONS" ] || return 1
+    # A run ac_koto_find can't read is skipped without a word, and may be the
+    # old worker's.
+    HAND_WHY=$(ac_koto_unread "$WORK" "$KOTO_SESSIONS")
+    [ -z "$HAND_WHY" ] || return 1
     [ $# -gt 0 ] || return 0
     ac_koto_find "$WORK" "$KOTO_SESSIONS" "$@"
     while IFS= read -r d; do
@@ -3243,7 +3247,7 @@ handover_check() {
     wj_open "$WORK" "$ROOT" || :
     hand_merged
     hand_stopped
-    hand_sessions || hand_refused "koto's session store $KOTO_SESSIONS can't be read, so whether its worker left an open question can't be told"
+    hand_sessions || hand_refused "${HAND_WHY:-koto's session store $KOTO_SESSIONS can't be read}, so whether its worker left an open question can't be told. Run this again once it can be read"
     hand_questions --check || why=$HAND_WHY
     hand_names
     [ -z "$why" ] || hand_refused "a question its worker left can't move here: $why"
@@ -3684,6 +3688,30 @@ if [ -z "$STATUS" ]; then
                 'def tag: split(": ")[0]; [.[] | select(.worker == $c)][0] // empty | if (.unit | tag) != ($u | tag) then " (its unit is [\(.unit)])" else " (it is \(.dispatch_status) on \(.return_path))" end' <<<"$ALL_ROWS"); name a topic the record shows so on that unit, or leave continues out"
     fi
 fi
+# unit_held: a redispatch launches nobody while another holding of the unit
+# may have a worker, whatever topic it named and whichever steps were cut
+# before. It reads the holdings themselves, as this run just read them, and
+# comes before the first write. Not counted: the holding taken over, a
+# stranded one, and one whose dispatch failed, which never had a worker. A
+# redispatch that takes over nothing doesn't pass a stranded one either: its
+# branch would be left behind. A first dispatch isn't held here.
+unit_held() {
+    local held other st who
+    [ "$CHECK_CHOICE" = redispatch ] || [ -n "$CONTINUES" ] || return 0
+    held=$(jq -r --arg u "$UNIT_IN" --arg t "$TOPIC" --arg c "$CONTINUES" 'def tag: split(": ")[0];
+        [.[] | select(.worker != $t and .worker != $c and (.unit | tag) == ($u | tag) and .dispatch_status != "dispatch-failed")]
+        | ([.[] | select(.dispatch_status != "stranded")] + (if $c == "" then . else [] end))[0] // empty
+        | "\(.worker) \(.dispatch_status)"' <<<"$ALL_ROWS") || die 2 "the holdings are not JSON"
+    [ -n "$held" ] || return 0
+    other=${held%% *} st=${held#* }
+    who=$(wj_holding_of "$other" "$ALL_ROWS" | jq -r '.identity.session_name // "" | strings') || who=""
+    record_entry "nobody was launched: unit [$UNIT_IN] is held by $other"
+    die 10 "nobody was launched: unit [$UNIT_IN] is held by $other ($st), whose worker is ${who:-not named in the record}. Submit dispatched: paused; if that worker is the one to replace, choose redispatch for $other then"
+}
+# A resumed dispatch is held only where it would launch, below: its own worker
+# may be there already.
+[ -n "$STATUS" ] || unit_held
+
 # The runs and questions of a worker on a leg, and of the workers before it. A
 # stranded one's are read too: an earlier run may have been cut after it
 # stranded the row. A run that resumes a dispatch says what it can't read, and
@@ -3773,6 +3801,7 @@ if [ "$STATUS" = dispatching ]; then
             esac
             grant_ok
             [ ! -s "$WORK/left.json" ] || die 6 "an earlier run left $TOPIC dispatching and $(unsettled "$WORK/left.json")"
+            unit_held
             [ -z "$HAND_UNREAD" ] || hand_refused "$HAND_UNREAD"
             # One raised since the cut moves here too, before the launch.
             hand_questions || hand_refused "a question its worker left can't move here: $HAND_WHY"

@@ -138,7 +138,7 @@
 # named here: the question a damaged file held can't be found through that
 # file, and listing the whole store would take a koto call per session. For
 # those the teardown pass has only its own check that each file is one JSON
-# object (teardown-pass.sh, unread_sessions).
+# object (archive-common.sh, ac_koto_unread).
 #
 # Output: one line per question, `carried <identity> to <kind>:<dispatcher>`
 # or `left <identity> waiting on <kind>:<name>: <why>`, one line `answered
