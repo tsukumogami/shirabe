@@ -19,6 +19,9 @@ When adding or modifying a skill:
      target, for each hand-off target the shape check derives from its koto
      templates.
 
+   A new case takes a `name` that no other case in the file has, and no `id`.
+   Older cases keep the number they have.
+
    Coverage counts script-graded cases only. A skill with none is
    **uncovered** and fails every check that reads it: `run-evals.sh`, the pull
    request's skill gate and `scripts/check-evals-exist.sh` each name it,
