@@ -733,13 +733,14 @@ of them as data.
 `addressee_standing` says whether the session or anchor a question waits on
 can still answer it: `live`; `stopped`, an anchor that has closed (koto holds
 its `<anchor>-closed` record) or a koto session at a terminal state; or
-`missing`, a name koto holds nothing for. A question whose addressee is
-`stopped` or `missing` has nobody left to answer it where it waits, so pass it
-up or withdraw it rather than wait. It is null for a person addressee, and
-when its read did not finish: each addressee is read once (`koto session
-origin`, then the closed record or `koto status`), under the deadline the
-optional reads share, and a failed read leaves only that question's standing
-null.
+`missing`, a name koto holds nothing for. An anchor reads the same whether the
+question lists it as `anchor:<name>` or `session:<name>`. A question whose
+addressee is `stopped` or `missing` has nobody left to answer it where it
+waits, so pass it up or withdraw it rather than wait. It is null for a person
+addressee, and when its read did not finish: each addressee is read once
+(`koto session origin`, then the closed record or `koto status`), under the
+deadline the optional reads share, and a failed read leaves only that
+question's standing null.
 
 `incomplete` lists a question whose `escalate` carries a `packet` with no
 content behind it, content that doesn't hash to it, or content this release
