@@ -6393,6 +6393,9 @@ Record it, with the reason in one line of your own words:
   --reserved none|authority|owner-words|lost-work --reason '<why>'
 ```
 
+On `refused=scan`, correct the reason as the refusal says and run the command
+again before you submit.
+
 Then submit `class` and `reason` as you gave them.
 
 <!-- details -->
