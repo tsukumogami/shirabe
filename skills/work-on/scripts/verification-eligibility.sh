@@ -574,7 +574,7 @@ VE_RERUN="[]"
 carry_text() {
     local text
     if [ -e "$1" ] || [ -L "$1" ]; then
-        text=$(jq -Rs . "$1" 2>/dev/null) || text='""'
+        text=$(jq -Rs . "$1") || text='""'
         printf '%s\n' "$text"
     else
         echo null
@@ -632,7 +632,7 @@ verification_carry_history() {
     fi
     # Nothing was run for a dirty-tree or removal-running result, so it is of no
     # attempt.
-    if [ -e "$hd/result.json" ] && ! jq -e '.status == "dirty-tree" or .status == "removal-running"' "$hd/result.json" >/dev/null 2>&1; then
+    if [ -e "$hd/result.json" ] && ! jq -e '.status == "dirty-tree" or .status == "removal-running"' "$hd/result.json" >/dev/null; then
         curres=1
         [ -n "$cur" ] || cur=999999999
     fi
