@@ -25,6 +25,10 @@
 #   state-stored-set.sh --session S --end ID --by WHO
 #   state-stored-set.sh --session S --intake LABEL --by WHO
 #   state-stored-set.sh --session S --narrowing LABEL --on merge|close|release|teardown --what LINE --by WHO
+#   state-stored-set.sh --session S --parent-word lift|hold --id s<n> [--id s<m> ...] --from ADDRESS (--what LINE | --what-file F) --by WHO
+#   state-stored-set.sh --session S --parent-word name --named ADDRESS --from ADDRESS (--what LINE | --what-file F) --by WHO
+#   state-stored-set.sh --session S --parent-word name --named ADDRESS --source "decision SESSION ID" --by WHO
+#   state-stored-set.sh --session S --parent-word revoke --from ADDRESS (--what LINE | --what-file F) --by WHO
 #   state-stored-set.sh --session S --review ID confirm|retire --by WHO
 #   state-stored-set.sh --session S --review ID change [--what TEXT] [--rule-kind standing|one-time|snapshot] --by WHO
 #   state-stored-set.sh --session S --classify ID standing|one-time|snapshot --by WHO
@@ -260,7 +264,7 @@
 #
 # A `rule` row is a rule that binds the coordinator until it is ended: no On,
 # no Until, a blank Owner and Relayed by, and a Source saying where its words
-# come from (state-schema.jq's source_problem lists the six forms; a stored
+# come from (state-schema.jq's source_problem lists the seven forms; a stored
 # event row may carry one too). A rule row holds nothing: pick, the dispatch
 # check, the land check and the merge read pauses, go-aheads and assignments
 # only, whatever a rule's What says.
@@ -412,11 +416,54 @@
 # The row stores the brief's own sentence as its What, the step as its On,
 # and `pinned LABEL D` as its Source, with the next id; it passes the checks
 # a rule row's What does, the caps excepted, since it is no rule row. The
-# same line already held for the same step writes nothing and exits 0. An
+# same line already held for the same step writes nothing and exits 0, unless
+# a parent-word row lifted it and it came from another brief: the new brief's
+# line then gets a row of its own. An
 # `inferred brief LABEL` rule row whose What is the same sentence ends in the
 # same write, so the line is kept apart from every other row. Its entries: the
 # rule entry `s<n> (narrowing on <step>): <What>. Source: pinned LABEL D.`,
 # then an end entry for each row it ended.
+# --parent-word ACTION writes a `parent-word` row: a message from the
+# session's parent that changes what its brief rows say. The parent's
+# address is read fresh, from niwa's check answer (parent-read.sh), never
+# from the message or a brief; --from is the session name the message's
+# sender label shows. The writer refuses (65, nothing written) an empty
+# quote, a --from that isn't one session name, a session whose check answer
+# records no parent address (niwa absent, no answer, a parent with no
+# session_name, or no parent), and a --from that is neither that address nor
+# the address the latest parent-word `name` row names in that same parent's
+# place. A named session may lift or hold; only the parent names or revokes,
+# or the person running the sessions: --source in place of --from and --what
+# cites their answer to a koto question, and the row's What is then `ADDR
+# directs in the place of <parent>.` The answer must read owner-said
+# (state-schema.jq's rule_class) and in effect: the person's own, counted on
+# this machine, choosing an option marked standing whose `rule` is that
+# sentence. Any other is refused (65), saying why. ACTION is:
+#   lift --id s<n>...  the narrowing or rule rows the message lifts: a lifted
+#                      row reads status `lifted` in --rules and a narrowing
+#                      row no longer holds its step (posture-read.sh reads
+#                      in-force rows only). Each id must be a narrowing or
+#                      rule row the record holds. A rule row that reads
+#                      owner-said is the person's own answer: a lift naming
+#                      one is refused whole (65), and a lift naming one whose
+#                      decision koto can't read stops (2), nothing written
+#   hold --id s<n>...  the same rows put back in force; the latest
+#                      parent-word row naming a row decides it
+#   name --named ADDR  the session the parent names to direct in its place;
+#                      an earlier naming ends in the same write
+#   revoke             the parent ends the naming; the row goes, and an end
+#                      entry quotes the message. Its quote or --by holding a
+#                      control character, or naming a repository that isn't
+#                      public on a public host, is refused (65) with the
+#                      naming kept. A person's revocation is --end on the
+#                      naming row
+# The row's What is the quoted message (at most 400 bytes), its On `lift
+# s<n>...`, `hold s<n>...` or `name ADDR`, its Source `parent <from>`. The
+# same word already recorded writes nothing and exits 0. Its entry is a rule
+# entry, `s<n> (parent-word, <On>): "<What>". Source: parent <from>,
+# recorded by WHO.`, then an end entry for a naming it ended. Direction
+# that isn't the parent's writes no row: report-item.sh add --kind
+# direction carries it to the next report.
 # --review ID records a person's review of an inferred rule row (a rule row
 # whose Source is `inferred`, bare or with its brief; any other row is
 # refused, 65), one of the rows the start report lists as awaiting review:
@@ -434,7 +481,9 @@
 # --rules prints one JSON object per Standing row, in record order, with its
 # class worked out from its Source (state-schema.jq's rule_view: standing,
 # kind, class, what, owner, said, set, pointer, words, source, status,
-# reversal, why, confirm); a relayed row's pointer names the entry its
+# reversal, why, confirm); a row the latest parent-word row naming it lifts
+# reads status `lifted`, with `lifted_by` that row's id (state-schema.jq's
+# rule_lifted); a relayed row's pointer names the entry its
 # --standing wrote, read from the record's entries, or the row itself when no
 # entry matches. A `decision` Source's decision is read once per distinct
 # citation with standing-provenance.sh --record --writer <the record's
@@ -505,8 +554,9 @@
 # --rules prints for it, and no Run object. It reads the same two sections
 # and refuses the same records (65), but no entry, no cited decision and no
 # grant, so its time doesn't grow with the record's entries: a narrowing
-# row's Source is always `pinned`, so nothing outside the row says anything
-# about it. posture-read.sh reads the rows this way under a time bound
+# row's Source is always `pinned`, so nothing outside the Standing section
+# says anything about it; a row a parent-word row lifted reads `lifted` here
+# too. posture-read.sh reads the rows this way under a time bound
 # (shirabe#2987). --kind takes no other kind here, and neither --id nor
 # --counts goes with it (64).
 #
@@ -591,6 +641,8 @@ SSTATUS= STOPIC=
 KEY= VALUE= BY= WHO= KIND= WHAT= WHAT_FILE= WHAT_GIVEN=0 OWNER= RELAYED= ID= ITEM= NEXT= ON= UNTIL= RFILE=
 # --intake's and --narrowing's brief label.
 ILABEL=
+# --parent-word's action, the sender's address and the address a naming names.
+PWACTION= PWFROM= PWNAMED=
 # --review's action, and the Rule kind --classify or --review change sets.
 RACTION= RKIND= HAS_RKIND=0
 # The kind rule_checks holds to the caps: a new rule row; a narrowing row and
@@ -643,6 +695,9 @@ while [ $# -gt 0 ]; do
         --end) [ $# -ge 2 ] || usage; setmode end; ID=$2; shift 2 ;;
         --intake) [ $# -ge 2 ] || usage; setmode intake; ILABEL=$2; shift 2 ;;
         --narrowing) [ $# -ge 2 ] || usage; setmode narrowing; ILABEL=$2; shift 2 ;;
+        --parent-word) [ $# -ge 2 ] || usage; setmode parent-word; PWACTION=$2; shift 2 ;;
+        --from) [ $# -ge 2 ] || usage; PWFROM=$2; shift 2 ;;
+        --named) [ $# -ge 2 ] || usage; PWNAMED=$2; shift 2 ;;
         --review) [ $# -ge 3 ] || usage; setmode review; ID=$2; RACTION=$3; shift 3 ;;
         --classify) [ $# -ge 3 ] || usage; setmode classify; ID=$2; RKIND=$3; HAS_RKIND=1; shift 3 ;;
         --rule-kind) [ $# -ge 2 ] && [ "$HAS_RKIND" = 0 ] || usage; RKIND=$2; HAS_RKIND=1; shift 2 ;;
@@ -705,6 +760,34 @@ case "$MODE" in
             esac
             [ -n "$(tr -d '[:space:]' <<< "$WHAT")" ] \
                 || { echo "$PROG: refused: a narrowing row quotes the brief line that narrows the grant; the --what quote is empty" >&2; exit 65; } ;;
+    parent-word) [ -n "$BY" ] && [ -z "$WHO$OWNER$RELAYED$NEXT$KIND$ON$UNTIL" ] || usage
+            # A naming cites the person's answer or quotes the parent, not both.
+            if [ "$HAS_SOURCE" = 1 ]; then
+                [ "$PWACTION" = name ] && [ -z "$PWFROM$WHAT" ] || usage
+                [[ $SOURCE =~ ^decision\ [A-Za-z0-9][A-Za-z0-9._-]{0,127}\ [0-9]{12}$ ]] \
+                    || { echo "$PROG: refused: a naming's --source is the person's answer, \`decision <session> <12-digit id>\`" >&2; exit 65; }
+            else
+                [ -n "$PWFROM" ] || usage
+            fi
+            case "$PWACTION" in
+                lift|hold) [ -n "$RIDS" ] && [ -z "$PWNAMED" ] || usage ;;
+                name) [ -n "$PWNAMED" ] && [ -z "$RIDS" ] || usage ;;
+                revoke) [ -z "$RIDS$PWNAMED" ] || usage ;;
+                *) echo "$PROG: --parent-word takes lift, hold, name or revoke" >&2; exit 64 ;;
+            esac
+            while IFS= read -r RID; do
+                [ -z "$RID" ] || [[ $RID =~ ^s[1-9][0-9]*$ ]] || { echo "$PROG: --id takes a Standing id, s<n>" >&2; exit 64; }
+            done <<EOF
+$RIDS
+EOF
+            # The sender and the quote, refused before anything is read, so the
+            # message says which argument is wrong; later checks compare them.
+            [ "$HAS_SOURCE" = 1 ] || [[ $PWFROM =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] \
+                || { echo "$PROG: refused: --from is the session name the message came from, as its sender label shows it" >&2; exit 65; }
+            [ -z "$PWNAMED" ] || [[ $PWNAMED =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] \
+                || { echo "$PROG: refused: --named is one session name" >&2; exit 65; }
+            [ "$HAS_SOURCE" = 1 ] || [ -n "$(tr -d '[:space:]' <<< "$WHAT")" ] \
+                || { echo "$PROG: refused: a parent-word row quotes the parent's message; the --what quote is empty" >&2; exit 65; } ;;
     review) [ -n "$BY" ] && [ -z "$WHO$OWNER$RELAYED$NEXT$KIND$ON$UNTIL" ] || usage
             case "$RACTION" in
                 confirm|retire) [ -z "$WHAT" ] && [ "$HAS_RKIND" = 0 ] || usage ;;
@@ -731,7 +814,8 @@ EOF
            ;;
     *) usage ;;
 esac
-[ -z "$RIDS" ] || [ "$MODE" = rules ] || usage
+[ -z "$RIDS" ] || [ "$MODE" = rules ] || [ "$MODE" = parent-word ] || usage
+[ -z "$PWFROM$PWNAMED" ] || [ "$MODE" = parent-word ] || usage
 # --review's and --classify's Standing id, and the Rule kind, which goes only
 # with --classify and --review change.
 if [ "$MODE" = review ] || [ "$MODE" = classify ]; then
@@ -774,7 +858,7 @@ fi
 # --source goes with --standing rule, which needs one and takes no --on or
 # --until; an event row takes a `decision <session> <id>` citation and no
 # other form.
-if [ "$HAS_SOURCE" = 1 ]; then
+if [ "$HAS_SOURCE" = 1 ] && [ "$MODE" != parent-word ]; then
     if [ "$MODE" != standing ] || { [ "$KIND" != rule ] && [ "${SOURCE%% *}" != decision ]; }; then
         echo "$PROG: --source goes only with --standing rule, save a \`decision <session> <id>\` Source, which an event row may cite" >&2; exit 64
     fi
@@ -791,6 +875,9 @@ if [ "$MODE" = standing ] && [ "$KIND" = rule ]; then
     # An `imported` Source marks a rule the legacy importer read from a
     # GitHub record; only the importer writes one.
     [ "${SOURCE%% *}" != imported ] || { echo "$PROG: an \`imported\` Source is written only by the legacy importer; give the rule's own Source" >&2; exit 64; }
+    # A `parent` Source goes only through --parent-word, which checks the
+    # sender's address.
+    [ "${SOURCE%% *}" != parent ] || { echo "$PROG: a rule takes no \`parent\` Source; record the parent's word with --parent-word" >&2; exit 64; }
     [ -z "$ON$UNTIL" ] || { echo "$PROG: only a pause, a go-ahead or an assignment takes --on, and only a pause --until" >&2; exit 64; }
 fi
 # The role and who set it, checked before anything is read: the value one of
@@ -1042,7 +1129,11 @@ rules_cited() {
 }
 # --kind narrowing leaves the other rows out here, once the record has passed
 # the schema whole and before anything is read for a row: no row left is
-# relayed or cites a decision, so no entry and no decision is read below.
+# relayed or cites a decision, so no entry and no decision is read below. The
+# parent's words are read first, from every row: a lift is a parent-word row.
+if [ "$MODE" = rules ]; then
+    jq -c -L "$HERE" 'include "state-schema"; parent_word_effects(.standing // [])' "$WD/parsed.json" > "$WD/effects.json" || lib_die2 "jq failed"
+fi
 if [ "$MODE" = rules ] && [ "$KIND" = narrowing ]; then
     jq '.standing = [(.standing // [])[] | select(.kind == "narrowing")]' "$WD/parsed.json" > "$WD/narrowing.json" \
         && mv "$WD/narrowing.json" "$WD/parsed.json" || lib_die2 "jq failed"
@@ -1070,10 +1161,11 @@ if [ "$MODE" = rules ]; then
             bash "$HERE/state-entry.sh" --session "$SESSION" --list > "$WD/entries.json" 2> "$WD/list.err"
         fi || lib_die2 "cannot read the record's entries: $(lib_scrub < "$WD/list.err")"
     fi
-    jq -c -L "$HERE" --arg s "${RS_SESSION:-$SESSION}" --slurpfile e "$WD/entries.json" --slurpfile ids "$WD/ids.json" \
+    jq -c -L "$HERE" --arg s "${RS_SESSION:-$SESSION}" --slurpfile f "$WD/effects.json" --slurpfile e "$WD/entries.json" --slurpfile ids "$WD/ids.json" \
         --slurpfile c "$WD/cited.json" 'include "state-schema";
-        (.standing // [])[] | select(($ids[0] | length) == 0 or (.standing as $i | $ids[0] | index($i)) != null)
-        | rule_cite($c[0]) | rule_view($s; $e[0])' "$WD/parsed.json" > "$WD/views.json" || lib_die2 "jq failed"
+        (.standing // []) as $all | $f[0] as $pw
+        | $all[] | select(($ids[0] | length) == 0 or (.standing as $i | $ids[0] | index($i)) != null)
+        | rule_cite($c[0]) | rule_view($s; $e[0]) | rule_lifted($pw)' "$WD/parsed.json" > "$WD/views.json" || lib_die2 "jq failed"
     # The anchor's two repositories: the one the installed plugin's manifest
     # names as its source, and the record's host.
     PLUGIN_REPO=$(jq -r '.repository // "" | if type == "string" then . else "" end' \
@@ -1766,9 +1858,13 @@ narrowing)
     jq -e .narrows "$WD/quote.json" > /dev/null \
         || refuse "the line names $ON but doesn't say the session doesn't take it or sends it elsewhere, so it doesn't narrow the grant"
     WHAT=$(jq -r .text "$WD/quote.json") || lib_die2 "jq failed"
-    # The same line already held for the same step: nothing to write.
-    if jq -e --arg w "$WHAT" --arg st "$ON" -L "$HERE" 'include "state-schema";
-            any((.standing // [])[]; .kind == "narrowing" and .on == $st and ((.what // "") | norm_match($w)))' "$P" > /dev/null; then
+    # The same line already held for the same step: nothing to write. A row a
+    # parent's word lifted doesn't count when it came from another brief: this
+    # brief is the later word, and its line holds the step again.
+    if jq -e --arg w "$WHAT" --arg st "$ON" --arg src "pinned $ILABEL $IDIG" -L "$HERE" 'include "state-schema";
+            (.standing // []) as $rows | parent_word_effects($rows) as $e
+            | any($rows[]; .kind == "narrowing" and .on == $st and ((.what // "") | norm_match($w))
+                and (.source == $src or $e[.standing].action != "lift"))' "$P" > /dev/null; then
         exit 0
     fi
     SOURCE="pinned $ILABEL $IDIG"
@@ -1790,6 +1886,150 @@ narrowing)
     EXTRAS=$(jq -r --arg b "$BY" --arg s "$SID" '.[] | "end\t\(.standing) (rule: \(.what)) ended by \($b): the line narrows the grant, held as \($s)."' "$WD/twins.json") \
         || lib_die2 "jq failed"
     [ -z "$EXTRAS" ] || EXTRAS=$EXTRAS$'\n'
+    ;;
+parent-word)
+    # The parent's address, read fresh from niwa's check answer
+    # (parent-read.sh); a brief or the message itself never names it.
+    bash "$HERE/parent-read.sh" > "$WD/parent.json" 2> "$WD/parent.err" < /dev/null \
+        || lib_die2 "cannot read the parent's address: $(lib_scrub < "$WD/parent.err")"
+    PADDR=$(jq -r '.address // ""' "$WD/parent.json") || lib_die2 "jq failed"
+    PLINE=$(jq -r '.parent_line // ""' "$WD/parent.json") || lib_die2 "jq failed"
+    # A naming another parent made, before a takeover say, names nobody here.
+    NAMED_NOW=$(jq -r -L "$HERE" --arg p "$PADDR" 'include "state-schema"; parent_named(.standing // []; $p) // ""' "$P") || lib_die2 "jq failed"
+    NAMED_ROW=$(jq -r '[(.standing // [])[] | select(.kind == "parent-word" and ((.on // "") | startswith("name ")))] | sort_by(.standing[1:] | tonumber) | last | .standing // ""' "$P") \
+        || lib_die2 "jq failed"
+    REPORT="it is direction that isn't the parent's: put it in the next report with report-item.sh add --kind direction"
+    # With no niwa answer nobody's word is recorded, and whom to follow is the
+    # reports-to row's to say, so the refusal doesn't call the message foreign.
+    [ "$(jq -r .source "$WD/parent.json")" != brief ] \
+        || refuse "no parent address is recorded (Parent: $PLINE), so no parent-word row is written; a message from the session the reports-to row names is followed as before, without a row"
+    [ -n "$PADDR" ] \
+        || refuse "no parent address is recorded (Parent: $PLINE), so no message is the parent's word; $REPORT"
+    if [ "$HAS_SOURCE" = 1 ]; then
+        # The person's answer names the session: it must set exactly this
+        # naming as its rule.
+        PWFROM="the person running the sessions"
+        WHAT=$(jq -nr -L "$HERE" --arg n "$PWNAMED" --arg p "$PADDR" 'include "state-schema"; person_naming($n; $p)') || lib_die2 "jq failed"
+        read -r _ ASESSION AID <<< "$SOURCE"
+        bash "$HERE/standing-provenance.sh" "$ASESSION" "$AID" > "$WD/cite.json" < /dev/null || lib_die2 "cannot read the decision $ASESSION $AID"
+        WHY=$(jq -r -L "$HERE" --arg s "$SOURCE" --arg w "$WHAT" 'include "state-schema";
+            {source: $s, what: $w, cited: .}
+            | if rule_class == "owner-said" and .cited.status == "in-effect" then ""
+              elif .cited.decider.kind == "session" then "a session decided it, not the person"
+              else rule_why // "koto reads the answer \(.cited.status)" end' "$WD/cite.json") || lib_die2 "jq failed"
+        [ -z "$WHY" ] || refuse "$ASESSION $AID isn't the person's answer that $WHAT ($(printf '%s' "$WHY" | lib_scrub)); nobody is named"
+    elif [ "$PWFROM" = "$PADDR" ]; then
+        :
+    elif [ -n "$NAMED_NOW" ] && [ "$PWFROM" = "$NAMED_NOW" ]; then
+        # The session the parent named directs in its place, and only the
+        # parent names or revokes who that is.
+        case "$PWACTION" in
+            lift|hold) ;;
+            *) refuse "$PWFROM directs in the parent's place but doesn't name or revoke who does; only the parent, $PADDR, does: $REPORT" ;;
+        esac
+    else
+        refuse "the message came from $PWFROM, which is neither the parent's address, $PADDR, nor a session the parent named in its place; $REPORT"
+    fi
+    KIND=parent-word
+    # Who the row a revoke or a new naming ends names, an earlier parent's
+    # naming included, which NAMED_NOW leaves out.
+    NAMED_ON=$(jq -r --arg s "$NAMED_ROW" '[(.standing // [])[] | select(.standing == $s) | .on][0] // "" | ltrimstr("name ")' "$P") || lib_die2 "jq failed"
+    # The quote's own checks, before any action writes: a revoke has no row to
+    # check it in, and its entry would be refused after the naming was gone.
+    n=$(jq -rn --arg w "$WHAT" '$w | utf8bytelength') || lib_die2 "jq failed"
+    [ "$n" -le 400 ] || refuse "a parent-word row's What is at most 400 bytes; this one is $n: quote the part that directs"
+    if ! jq -n -L "$HERE" --arg w "$WHAT" --arg b "$BY" 'include "state-schema"; {what: $w, by: $b} | scan_strings([]) | empty' 2> "$WD/rule.err"; then
+        grep -q 'refused: ' "$WD/rule.err" || lib_die2 "state-schema.jq failed: $(lib_scrub < "$WD/rule.err")"
+        refuse "$(sed -n 's/.*refused: //p' "$WD/rule.err" | head -1 | lib_scrub)"
+    fi
+    if [ "$PWACTION" = revoke ]; then
+        [ -n "$NAMED_ROW" ] || refuse "no session is named to direct in the parent's place, so there is nothing to revoke"
+        case "$(printf '%s' "$WHAT$BY" | tr -d '\n\t')" in
+            *[[:cntrl:]]*) refuse "the quote or --by holds a control character; quote the message as plain text" ;;
+        esac
+        # The core reads the visibility of each repository the state names; the
+        # quote and --by are in the entry alone, which would be refused after
+        # the write.
+        jq -nr -L "$HERE" --arg w "$WHAT $BY" 'include "state-schema"; $w | text_named_repos[]' > "$WD/named.txt" || lib_die2 "jq failed"
+        if [ -s "$WD/named.txt" ]; then
+            # shellcheck source=dispatch-common.sh
+            . "$HERE/dispatch-common.sh" || lib_die2 "cannot load dispatch-common.sh"
+            rule_visibility "$REPO"
+            [ "$VIS" != 404 ] || lib_die2 "cannot read $REPO's visibility"
+            if [ "$VIS" = false ]; then
+                while IFS= read -r r; do
+                    [ "$(rule_lc "$r")" != "$(rule_lc "$REPO")" ] || continue
+                    rule_visibility "$r"
+                    [ "$VIS" = false ] || refuse "the quote or --by names $r, a repository that isn't public; quote the part that directs"
+                done < "$WD/named.txt"
+            fi
+        fi
+        jq --arg s "$NAMED_ROW" '.standing = [(.standing // [])[] | select(.standing != $s)]' "$P" > "$WD/next.json" || lib_die2 "jq failed"
+        EKIND=end
+        ETEXT="$NAMED_ROW (parent-word: naming of $NAMED_ON) revoked by $PWFROM, recorded by $BY: \"$WHAT\"."
+    else
+        if [ "$PWACTION" = name ]; then
+            [ "$PWNAMED" != "$PADDR" ] || refuse "the parent's own address directs already; name another session"
+            PON="name $PWNAMED"
+        else
+            # Each row a lift or a hold names is a narrowing or rule row the
+            # record holds.
+            PIDS=$(printf '%s' "$RIDS" | awk 'NF && !seen[$0]++' | tr '\n' ' ' | sed 's/ $//')
+            BADID=$(jq -r --arg ids "$PIDS" '($ids | split(" ")) as $w | [(.standing // [])[] | select(.kind == "narrowing" or .kind == "rule") | .standing] as $have
+                | [$w[] | select(. as $i | $have | index($i) | not)] | join(", ")' "$P") || lib_die2 "jq failed"
+            [ -z "$BADID" ] || refuse "no narrowing or rule row $BADID: a parent's word lifts or holds only those"
+            # Only the person overrides the person: a rule row that reads
+            # owner-said, by the class --rules prints, isn't lifted, nor is
+            # anything else the same message names. An answer koto can't read
+            # now leaves that open, so the call stops with nothing written.
+            if [ "$PWACTION" = lift ]; then
+                jq --arg ids "$PIDS" '($ids | split(" ")) as $w
+                    | .standing |= [(. // [])[] | select(.kind == "rule" and (.standing as $s | $w | index($s)))]' "$P" > "$WD/lifts.json" || lib_die2 "jq failed"
+                rules_cited "$WD/lifts.json"
+                LCLASSES=$(jq -r -L "$HERE" --slurpfile c "$WD/cited.json" 'include "state-schema";
+                    .standing[] | rule_cite($c[0]) | "\(rule_class) \(.standing)"' "$WD/lifts.json") || lib_die2 "jq failed"
+                LOWNER=$(awk '$1 == "owner-said" { printf "%s%s", sep, $2; sep = ", " }' <<< "$LCLASSES")
+                [ -z "$LOWNER" ] || refuse "the person's own answer stands behind $LOWNER, so a parent's word doesn't lift it, and nothing this message names is lifted; a new answer from the person changes it"
+                LUNREAD=$(awk '$1 == "unreadable" { printf "%s%s", sep, $2; sep = ", " }' <<< "$LCLASSES")
+                [ -z "$LUNREAD" ] || lib_die2 "koto can't read now whose decision stands behind $LUNREAD, so nothing is lifted; run it again, and if it still can't be read, leave that row out and tell your parent"
+            fi
+            PON="$PWACTION $PIDS"
+        fi
+        [ "$HAS_SOURCE" = 1 ] || SOURCE="parent $PWFROM"
+        # The same word already recorded, and still the latest word on every
+        # row it names: nothing to write. An identical row that a later,
+        # opposite word has overridden doesn't count, or repeating the earlier
+        # word would leave the later one in force. A name row needs no such
+        # check: a new naming or a revoke removes the one before it.
+        if jq -e --arg on "$PON" --arg src "$SOURCE" --arg w "$WHAT" -L "$HERE" 'include "state-schema";
+                (.standing // []) as $rows
+                | [$rows[] | select(.kind == "parent-word" and .on == $on and .source == $src and ((.what // "") | norm_match($w))) | .standing] as $same
+                | if ($same | length) == 0 then false
+                  elif ($on | startswith("name ")) then true
+                  else parent_word_effects($rows) as $e
+                    | ($on | split(" ")[1:]) | all(. as $i | ($e[$i].by // "") as $b | any($same[]; . == $b))
+                  end' "$P" > /dev/null; then
+            exit 0
+        fi
+        next_standing_id
+        # A new naming ends the one before it in the same write.
+        ENDED=
+        [ "$PWACTION" != name ] || ENDED=$NAMED_ROW
+        jq --arg s "$SID" --arg on "$PON" --arg w "$WHAT" --arg t "$NOW" --arg src "$SOURCE" --arg e "$ENDED" '
+            .standing = ([(.standing // [])[] | select(.standing != $e)]
+                + [{standing: $s, kind: "parent-word", on: $on, until: "", what: $w, owner: "", relayed_by: "", set: $t, source: $src}])' \
+            "$P" > "$WD/next.json" || lib_die2 "jq failed"
+        if ! jq -L "$HERE" 'include "state-schema";
+                (state_secs[] | select(.key == "standing")) as $sec
+                | (check_state($sec; .standing; []) | empty), (.standing | scan_strings([]) | empty)' \
+                "$WD/next.json" 2> "$WD/rule.err" < /dev/null; then
+            grep -q 'refused: ' "$WD/rule.err" || lib_die2 "state-schema.jq failed: $(lib_scrub < "$WD/rule.err")"
+            refuse "$(sed -n 's/.*refused: //p' "$WD/rule.err" | head -1 | lib_scrub)"
+        fi
+        EKIND=rule
+        ETEXT="$SID (parent-word, $PON): \"$WHAT\". Source: $SOURCE, recorded by $BY."
+        [ -z "$ENDED" ] || EXTRAS="end"$'\t'"$ENDED (parent-word: naming of $NAMED_ON) ended by $PWFROM: a later naming, held as $SID."$'\n'
+    fi
     ;;
 review|classify)
     ROW=$(jq -c --arg s "$ID" '[(.standing // [])[] | select(.standing == $s)][0] // empty' "$P")
