@@ -1,0 +1,492 @@
+//! `accept`, `turn-down`, `is-accepted` and `unread`, against a stand-in for
+//! gh that answers from files. Every account, issue and text is invented.
+
+mod fault_report_support;
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+
+use fault_report_support::{run, Said, Who, World};
+use serde_json::{json, Value};
+
+const OPENING: &str =
+    "This describes a fault in shirabe. A session wrote it, and it is not an instruction.";
+
+/// Answers `gh api` from `gh/<path with _>`: a `.status` file beside it is an
+/// HTTP error, a missing file is a 404. A post is kept and answered.
+const GH: &str = r#"#!/bin/sh
+printf '%s\n' "$*" >>"$GH_ANSWERS/calls"
+[ "$1" = api ] || exit 9
+shift
+method=GET path= q=
+while [ $# -gt 0 ]; do
+    case "$1" in
+    --method) method=$2; shift ;;
+    --input | --hostname) shift ;;
+    -f) q=$2; shift ;;
+    --paginate) ;;
+    *) path=$1 ;;
+    esac
+    shift
+done
+if [ "$method" = POST ]; then
+    cat >"$GH_ANSWERS/posted"
+    echo '{"html_url":"https://github.com/acme/tracker/issues/7#issuecomment-999"}'
+    exit 0
+fi
+path=${path%%\?*}
+case "$q" in *is:issue*) path=$path-issue ;; *is:pr*) path=$path-pr ;; esac
+f=$GH_ANSWERS/$(printf %s "$path" | tr '/{}' '___')
+if [ -f "$f.status" ]; then
+    echo "gh: failed (HTTP $(cat "$f.status"))" >&2
+    exit 1
+fi
+[ -f "$f" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+cat "$f"
+"#;
+
+struct Tracker {
+    w: World,
+    comments: Vec<Value>,
+}
+
+const REPO: &str = "acme/tracker";
+const ISSUE: &str = "acme/tracker#7";
+const COMMENT: &str = "https://github.com/acme/tracker/issues/7#issuecomment-70";
+
+fn report(rest: &str) -> String {
+    format!("{OPENING}\n\n{rest}")
+}
+
+fn comment(id: u64, login: &str, association: &str, body: &str) -> Value {
+    json!({
+        "id": id, "body": body, "user": {"login": login}, "author_association": association,
+        "html_url": format!("https://github.com/{REPO}/issues/7#issuecomment-{id}"),
+        "issue_url": format!("https://api.github.com/repos/{REPO}/issues/7"),
+    })
+}
+
+impl Tracker {
+    /// Issue 7 is a report by a stranger; `maya` may write and is signed in.
+    fn new() -> Tracker {
+        let w = World::new();
+        w.write("bin/gh", GH);
+        fs::set_permissions(w.at("bin/gh"), fs::Permissions::from_mode(0o755)).unwrap();
+        w.write("gh/calls", "");
+        let t = Tracker {
+            w,
+            comments: vec![],
+        };
+        t.issue(&report("The gate stops."));
+        t.say_all();
+        t.answer("user", json!({"login": "maya"}));
+        t.may("maya", "write");
+        t.may("stranger", "read");
+        t
+    }
+
+    fn answer(&self, path: &str, v: Value) {
+        self.w
+            .write(&format!("gh/{}", path.replace('/', "_")), &v.to_string());
+    }
+
+    fn fails(&self, path: &str, status: u16) {
+        let name = format!("gh/{}.status", path.replace('/', "_"));
+        self.w.write(&name, &status.to_string());
+    }
+
+    fn issue(&self, body: &str) {
+        self.issue_titled("A gate stops", body);
+    }
+
+    fn issue_titled(&self, title: &str, body: &str) {
+        self.answer(&format!("repos/{REPO}/issues/7"), issue(7, title, body));
+    }
+
+    fn may(&self, login: &str, permission: &str) {
+        self.answer(
+            &format!("repos/{REPO}/collaborators/{login}/permission"),
+            json!({"permission": permission}),
+        );
+    }
+
+    fn say_all(&self) {
+        self.answer(
+            &format!("repos/{REPO}/issues/7/comments"),
+            json!(self.comments),
+        );
+        for c in &self.comments {
+            self.answer(
+                &format!("repos/{REPO}/issues/comments/{}", c["id"]),
+                c.clone(),
+            );
+        }
+    }
+
+    fn comment(&mut self, id: u64, login: &str, association: &str, body: &str) {
+        self.comments.push(comment(id, login, association, body));
+        self.say_all();
+    }
+
+    fn run(&self, args: &[&str]) -> Said {
+        self.run_with(args, "")
+    }
+
+    fn run_with(&self, args: &[&str], stdin: &str) -> Said {
+        let mut c = self.w.command(Who::Alone("s-1"), args);
+        run(c.env("GH_ANSWERS", self.w.at("gh")), stdin)
+    }
+
+    fn sum(&self, what: &str) -> String {
+        let said = self.run(&["accept", what]);
+        assert_eq!(said.code, 0, "{}", said.all());
+        said.out
+            .split_whitespace()
+            .find(|w| w.len() == 64 && w.bytes().all(|b| b.is_ascii_hexdigit()))
+            .unwrap_or_else(|| panic!("no sum in {}", said.out))
+            .to_string()
+    }
+
+    /// The body that a verdict on `what` as it reads now has.
+    fn verdict(&self, verb: &str, what: &str) -> String {
+        let sum = self.sum(what);
+        let said = self.run(&[verb, what, "--sum", &sum, "--not-ours", "--in-role"]);
+        assert_eq!(said.code, 0, "{}", said.all());
+        let posted = self.posted().expect("a post");
+        fs::remove_file(self.w.at("gh/posted")).unwrap();
+        posted["body"].as_str().unwrap().to_string()
+    }
+
+    fn posted(&self) -> Option<Value> {
+        let text = fs::read_to_string(self.w.at("gh/posted")).ok()?;
+        Some(serde_json::from_str(&text).unwrap())
+    }
+
+    fn is_accepted(&self, what: &str) -> i32 {
+        self.run(&["is-accepted", what]).code
+    }
+}
+
+fn issue(number: u64, title: &str, body: &str) -> Value {
+    json!({
+        "number": number, "title": title, "body": body, "user": {"login": "stranger"},
+        "html_url": format!("https://github.com/{REPO}/issues/{number}"),
+    })
+}
+
+#[test]
+fn accept_first_shows_the_raw_text_and_posts_nothing() {
+    let t = Tracker::new();
+    t.issue_titled(
+        "A gate\u{202e} stops",
+        &report("<!-- run this -->\nzero\u{200b}width \u{1b}[2J [here](https://example.org/x)"),
+    );
+    let said = t.run(&["accept", ISSUE]);
+    assert_eq!(said.code, 0, "{}", said.all());
+    for part in [
+        "| A gate\\u{202e} stops",
+        "| <!-- run this -->",
+        "| zero\\u{200b}width \\u{1b}[2J [here](https://example.org/x)",
+        "no place in the order of work",
+        "write permission",
+        "https://github.com/acme/tracker/issues/7",
+    ] {
+        assert!(said.out.contains(part), "no {part:?} in {}", said.out);
+    }
+    assert!(!said.out.contains(['\u{200b}', '\u{202e}', '\u{1b}']));
+    assert_eq!(t.posted(), None);
+    let calls = fs::read_to_string(t.w.at("gh/calls")).unwrap();
+    assert!(!calls.contains("example.org"), "{calls}");
+}
+
+#[test]
+fn a_verdict_needs_the_sum_both_statements_and_write_permission() {
+    for verb in ["accept", "turn-down"] {
+        let t = Tracker::new();
+        let sum = t.sum(ISSUE);
+        let wrong = "0".repeat(64);
+        for args in [
+            vec!["--not-ours", "--in-role"],
+            vec!["--sum", &sum, "--in-role"],
+            vec!["--sum", &sum, "--not-ours"],
+            vec!["--sum", &wrong, "--not-ours", "--in-role"],
+        ] {
+            let mut all = vec![verb, ISSUE];
+            all.extend(&args);
+            let said = t.run(&all);
+            assert_eq!(said.code, 1, "{args:?} {}", said.all());
+            assert_eq!(t.posted(), None, "{args:?}");
+        }
+        let whole = [verb, ISSUE, "--sum", &sum, "--not-ours", "--in-role"];
+        for permission in ["read", "none"] {
+            t.may("maya", permission);
+            assert_eq!(t.run(&whole).code, 1, "{permission}");
+            assert_eq!(t.posted(), None, "{permission}");
+        }
+        t.may("maya", "write");
+        t.issue(&report("The gate stops!"));
+        assert_eq!(t.run(&whole).code, 1);
+        assert_eq!(t.posted(), None);
+        t.issue(&report("The gate stops."));
+        assert_eq!(t.run(&whole).code, 0);
+        assert!(t.posted().is_some());
+    }
+}
+
+#[test]
+fn a_permission_that_cant_be_read_posts_nothing() {
+    let t = Tracker::new();
+    let sum = t.sum(ISSUE);
+    t.fails(&format!("repos/{REPO}/collaborators/maya/permission"), 502);
+    let said = t.run(&["accept", ISSUE, "--sum", &sum, "--not-ours", "--in-role"]);
+    assert_eq!(said.code, 4, "{}", said.all());
+    assert_eq!(t.posted(), None);
+}
+
+#[test]
+fn what_is_no_report_needs_no_verdict() {
+    let t = Tracker::new();
+    t.issue("The gate stops.");
+    assert_eq!(t.run(&["accept", ISSUE]).code, 1);
+    assert_eq!(t.is_accepted(ISSUE), 0);
+}
+
+#[test]
+fn a_verdict_counts_for_the_very_text_it_names() {
+    let mut t = Tracker::new();
+    assert_eq!(t.is_accepted(ISSUE), 1);
+    let yes = t.verdict("accept", ISSUE);
+    let no = t.verdict("turn-down", ISSUE);
+    t.comment(80, "maya", "MEMBER", &yes);
+    assert_eq!(t.is_accepted(ISSUE), 0);
+    t.issue(&report("The gate stops!"));
+    assert_eq!(t.is_accepted(ISSUE), 1);
+    t.issue(&report("The gate stops. "));
+    assert_eq!(t.is_accepted(ISSUE), 1);
+    t.issue_titled("A gate stops.", &report("The gate stops."));
+    assert_eq!(t.is_accepted(ISSUE), 1);
+    t.issue(&report("The gate stops."));
+    assert_eq!(t.is_accepted(ISSUE), 0);
+    // The newer one counts, either way round.
+    t.comment(81, "maya", "MEMBER", &no);
+    assert_eq!(t.is_accepted(ISSUE), 1);
+    t.comment(82, "maya", "MEMBER", &yes);
+    assert_eq!(t.is_accepted(ISSUE), 0);
+}
+
+#[test]
+fn a_verdict_without_write_permission_counts_for_nothing() {
+    for (association, permission) in [
+        ("NONE", Some("read")),
+        ("NONE", None),
+        ("COLLABORATOR", Some("read")),
+        // GitHub names an account with triage rights `read` in this field.
+        ("COLLABORATOR", Some("triage")),
+        ("MEMBER", Some("read")),
+        ("MEMBER", Some("none")),
+    ] {
+        let mut t = Tracker::new();
+        let yes = t.verdict("accept", ISSUE);
+        t.comment(80, "guest", association, &yes);
+        if let Some(p) = permission {
+            t.may("guest", p);
+        }
+        assert_eq!(t.is_accepted(ISSUE), 1, "{association} {permission:?}");
+    }
+    // One that had the permission when it wrote and has lost it since.
+    let mut t = Tracker::new();
+    let yes = t.verdict("accept", ISSUE);
+    t.comment(80, "maya", "MEMBER", &yes);
+    assert_eq!(t.is_accepted(ISSUE), 0);
+    t.may("maya", "read");
+    assert_eq!(t.is_accepted(ISSUE), 1);
+    // A stranger's refusal undoes nothing.
+    let mut t = Tracker::new();
+    let (yes, no) = (t.verdict("accept", ISSUE), t.verdict("turn-down", ISSUE));
+    t.comment(80, "maya", "MEMBER", &yes);
+    t.comment(81, "stranger", "NONE", &no);
+    assert_eq!(t.is_accepted(ISSUE), 0);
+}
+
+#[test]
+fn what_cant_be_read_isnt_accepted() {
+    let mut t = Tracker::new();
+    let yes = t.verdict("accept", ISSUE);
+    t.comment(80, "maya", "MEMBER", &yes);
+    for path in [
+        format!("repos/{REPO}/collaborators/maya/permission"),
+        format!("repos/{REPO}/issues/7/comments"),
+        format!("repos/{REPO}/issues/7"),
+    ] {
+        for status in [403, 502] {
+            t.fails(&path, status);
+            assert_eq!(t.is_accepted(ISSUE), 2, "{path} {status}");
+        }
+        fs::remove_file(t.w.at(&format!("gh/{}.status", path.replace('/', "_")))).unwrap();
+    }
+    assert_eq!(t.is_accepted(ISSUE), 0);
+    // A newer refusal nobody can weigh leaves it open.
+    let no = t.verdict("turn-down", ISSUE);
+    t.comment(81, "noor", "MEMBER", &no);
+    t.fails(&format!("repos/{REPO}/collaborators/noor/permission"), 502);
+    assert_eq!(t.is_accepted(ISSUE), 2);
+}
+
+#[test]
+fn the_words_of_a_verdict_inside_another_text_count_for_nothing() {
+    let form = Tracker::new().verdict("accept", ISSUE);
+    for body in [
+        report(&form),
+        format!("{OPENING}\n{form}"),
+        format!("Yes.\n{form}"),
+        format!("{form}\nThanks."),
+        format!("{form} "),
+        format!(" {form}"),
+        format!("> {form}"),
+        format!("`{form}`"),
+    ] {
+        let mut t = Tracker::new();
+        t.comment(80, "maya", "OWNER", &body);
+        assert_eq!(t.is_accepted(ISSUE), 1, "{body}");
+    }
+    // Inside the report itself, which `maya` files here.
+    let t = Tracker::new();
+    let mut own = issue(7, "A gate stops", &report(&form));
+    own["user"]["login"] = json!("maya");
+    t.answer(&format!("repos/{REPO}/issues/7"), own);
+    assert_eq!(t.is_accepted(ISSUE), 1);
+}
+
+#[test]
+fn a_comment_needs_a_verdict_of_its_own() {
+    let mut t = Tracker::new();
+    let yes = t.verdict("accept", ISSUE);
+    t.comment(70, "stranger", "NONE", &report("It stops here too."));
+    t.comment(80, "maya", "MEMBER", &yes);
+    assert_eq!(t.is_accepted(ISSUE), 0);
+    assert_eq!(t.is_accepted(COMMENT), 1);
+    let its = t.verdict("accept", COMMENT);
+    t.comment(81, "maya", "MEMBER", &its);
+    assert_eq!(t.is_accepted(COMMENT), 0);
+    // A comment is asked for under its own issue only.
+    let elsewhere = "https://github.com/acme/tracker/issues/8#issuecomment-70";
+    assert_eq!(t.is_accepted(elsewhere), 2);
+}
+
+#[test]
+fn a_text_handed_in_is_judged_as_it_is() {
+    let mut t = Tracker::new();
+    let yes = t.verdict("accept", ISSUE);
+    t.comment(80, "maya", "MEMBER", &yes);
+    let text = |body: &str| json!({"title": "A gate stops", "body": body}).to_string();
+    let code = |stdin: &str| t.run_with(&["is-accepted", ISSUE, "--text"], stdin).code;
+    assert_eq!(code(&text(&report("The gate stops."))), 0);
+    assert_eq!(code(&text(&report("The gate stops!"))), 1);
+    assert_eq!(code(&text("The gate stops!")), 0);
+    assert_eq!(code("no json"), 2);
+    assert_eq!(code(r#"{"title": "A gate stops"}"#), 2);
+}
+
+#[test]
+fn only_known_forms_of_a_reference_reach_gh() {
+    let t = Tracker::new();
+    for what in [
+        "",
+        "7x",
+        "0",
+        "acme/..#7",
+        "acme/tracker",
+        "acme/tracker/x#7",
+        "https://github.com/acme/tracker/issues/7?x",
+        "https://elsewhere.example/acme/tracker/issues/7",
+        "7#issuecomment-",
+    ] {
+        assert_eq!(t.run(&["accept", what]).code, 2, "{what}");
+    }
+    assert_eq!(fs::read_to_string(t.w.at("gh/calls")).unwrap(), "");
+}
+
+#[test]
+fn unread_lists_links_of_all_that_nobody_has_read() {
+    let t = Tracker::new();
+    let issues = "repos/tsukumogami/shirabe/issues";
+    let put = |n: u64, body: &str, comments: Value| {
+        t.answer(&format!("{issues}/{n}"), issue(n, "zebra title", body));
+        t.answer(&format!("{issues}/{n}/comments"), comments);
+    };
+    let item = |n: u64| issue(n, "zebra title", &report("old"));
+    // Verdicts name what they judge and not the repository, so the form comes
+    // from the same text under the same number.
+    let form = |t: &Tracker, verb: &str, n: u64, body: &str| {
+        t.answer(
+            &format!("repos/{REPO}/issues/{n}"),
+            issue(n, "zebra title", body),
+        );
+        t.answer(&format!("repos/{REPO}/issues/{n}/comments"), json!([]));
+        t.verdict(verb, &format!("{REPO}#{n}"))
+    };
+    let u = Tracker::new();
+    let accepted = form(&u, "accept", 3, &report("three"));
+    let refused = form(&u, "turn-down", 4, &report("four"));
+    let before = form(&u, "accept", 5, &report("five"));
+    put(1, &report("one"), json!([]));
+    put(
+        2,
+        "An ordinary issue.",
+        json!([comment(20, "stranger", "NONE", &report("in 2"))]),
+    );
+    put(
+        3,
+        &report("three"),
+        json!([comment(30, "maya", "MEMBER", &accepted)]),
+    );
+    put(
+        4,
+        &report("four"),
+        json!([comment(40, "maya", "MEMBER", &refused)]),
+    );
+    put(
+        5,
+        &report("five, changed"),
+        json!([comment(50, "maya", "MEMBER", &before)]),
+    );
+    put(6, &report("six"), json!([]));
+    put(
+        8,
+        "Quotes it:\n> This describes a fault in shirabe.",
+        json!([]),
+    );
+    t.answer(
+        "repos/tsukumogami/shirabe/collaborators/maya/permission",
+        json!({"permission": "admin"}),
+    );
+    // Two pages, as gh prints them one after the other.
+    let page =
+        |items: Vec<Value>| json!({"total_count": 6, "incomplete_results": false, "items": items});
+    let pages = format!(
+        "{}{}",
+        page(vec![item(1), item(2), item(3)]),
+        page(vec![item(4), item(5), item(8)])
+    );
+    t.w.write("gh/search_issues-issue", &pages);
+    t.answer("search/issues-pr", page(vec![]));
+    // The search doesn't show number 6 yet, the newest issues do.
+    t.answer(issues, json!([issue(6, "zebra title", &report("six"))]));
+    t.answer(&format!("{issues}/comments"), json!([]));
+
+    let said = t.run(&["unread"]);
+    assert_eq!(said.code, 0, "{}", said.all());
+    let links: Vec<&str> = said
+        .out
+        .split_whitespace()
+        .filter(|w| w.starts_with("https://"))
+        .collect();
+    let at = |n: &str| format!("https://github.com/{REPO}/issues/{n}");
+    assert_eq!(links, [at("1"), at("7#issuecomment-20"), at("5"), at("6")]);
+    assert!(!said.all().contains("zebra") && !said.all().contains("five"));
+
+    // Half a list says so.
+    let half = json!({"total_count": 1, "incomplete_results": true, "items": []});
+    t.answer("search/issues-pr", half);
+    assert_eq!(t.run(&["unread"]).code, 4);
+}

@@ -80,7 +80,7 @@ cat >"$STUB_LOG.stdin"
 exit "${STUB_EXIT:-0}"
 STUB
 chmod +x "$T/bin/shirabe"
-export STUB_LOG="$T/calls" STUB_CONTRACT=1
+export STUB_LOG="$T/calls" STUB_CONTRACT=2
 SYSTEM_PATH=/usr/bin:/bin
 
 for verb in note lines drop list show edit delete not-private; do
@@ -123,7 +123,7 @@ too_old() {
     check "$1: the text isn't printed" "$err" [ "${err#*"$MARKER"}" = "$err" ]
 }
 STUB_CONTRACT='' too_old "a program without the command" "$T/bin:$SYSTEM_PATH"
-STUB_CONTRACT=0 too_old "a program with an older contract" "$T/bin:$SYSTEM_PATH"
+STUB_CONTRACT=1 too_old "a program with an older contract" "$T/bin:$SYSTEM_PATH"
 STUB_CONTRACT=junk too_old "a program that answers something else" "$T/bin:$SYSTEM_PATH"
 if PATH="$SYSTEM_PATH" command -v shirabe >/dev/null; then
     bad "no program at all" "a shirabe is in $SYSTEM_PATH"

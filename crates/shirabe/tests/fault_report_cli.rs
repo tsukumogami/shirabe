@@ -1187,7 +1187,7 @@ fn a_program_fault_prints_one_fixed_line() {
 fn the_contract_number_is_all_contract_prints() {
     let w = World::new();
     let said = w.run(Who::Terminal, &["contract"]);
-    assert_eq!((said.code, said.out.as_str()), (0, "1\n"));
+    assert_eq!((said.code, said.out.as_str()), (0, "2\n"));
     assert!(!w.at("state").exists());
     let help = w.run(Who::Terminal, &["help"]);
     assert_eq!(help.code, 0);

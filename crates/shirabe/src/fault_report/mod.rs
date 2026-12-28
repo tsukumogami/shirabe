@@ -5,7 +5,8 @@
 //! its canonical form and the digest an approval names; [`settings`] the
 //! person's, a repository's and a task's value; [`asks`] which run will ask
 //! about a line; [`sums`] the checksums of the plugin's files; [`access`] who
-//! may see or handle an entry.
+//! may see or handle an entry; [`accept`] a report that came back as an issue
+//! or a comment.
 //!
 //! No text of a report ever reaches an error. A [`Fault`] is built from words
 //! of this program and, at most, a path of the folder itself; what a parser or
@@ -13,6 +14,7 @@
 //! types that hold a text have no `Debug`, so no `unwrap` or `{:?}` can print
 //! one.
 
+pub mod accept;
 pub mod access;
 pub mod asks;
 pub mod record;
@@ -31,6 +33,8 @@ pub enum Fault {
     Usage(String),
     /// Another command holds the lock.
     Busy,
+    /// GitHub can't be reached or read.
+    Unreachable(String),
     /// Reporting itself failed.
     Broken(String),
 }
@@ -44,17 +48,21 @@ impl Fault {
         Fault::Usage(m.into())
     }
 
+    pub fn unreachable(m: impl Into<String>) -> Fault {
+        Fault::Unreachable(m.into())
+    }
+
     pub fn broken(m: impl Into<String>) -> Fault {
         Fault::Broken(m.into())
     }
 
-    /// The program's exit code for it. 4 is kept for a GitHub that can't be
-    /// reached or read.
+    /// The program's exit code for it.
     pub fn exit(&self) -> u8 {
         match self {
             Fault::Refused(_) => 1,
             Fault::Usage(_) => 2,
             Fault::Busy => 3,
+            Fault::Unreachable(_) => 4,
             Fault::Broken(_) => 5,
         }
     }
@@ -63,7 +71,9 @@ impl Fault {
 impl fmt::Display for Fault {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Fault::Refused(m) | Fault::Usage(m) | Fault::Broken(m) => f.write_str(m),
+            Fault::Refused(m) | Fault::Usage(m) | Fault::Unreachable(m) | Fault::Broken(m) => {
+                f.write_str(m)
+            }
             Fault::Busy => f.write_str("another command is using the kept reports; try again"),
         }
     }

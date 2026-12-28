@@ -47,7 +47,7 @@ set -u
 
 # The contract this script was written for (CONTRACT in
 # crates/shirabe/src/fault_report_cli.rs).
-NEEDS=1
+NEEDS=2
 
 HERE=$(CDPATH='' cd "$(dirname "$0")" && pwd -P) || exit 5
 PLUGIN=$(dirname "$HERE")
