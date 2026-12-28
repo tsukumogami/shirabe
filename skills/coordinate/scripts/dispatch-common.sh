@@ -387,6 +387,9 @@
 #       It sets a TERM trap and toggles `set -m` in the shell that runs it,
 #       so it runs in a subshell of its own, as dc_with_deadline's command
 #       does, never in a caller's shell.
+#       What bash prints itself while it starts the command, such as a line
+#       about its job control, goes nowhere. What the command prints arrives
+#       whole.
 #
 #   dc_job_finished <claude-home> <job-id> <listing-row-json>
 #       0 when the Claude Code background job is finished, by evidence that
@@ -1262,13 +1265,33 @@ dc_with_deadline() {
 # command's own children running; `set -m` is here only to give the command
 # its own process group, so `kill -- -<pid>` reaches all of it. The trap kills
 # and returns; it never waits on a child.
+#
+# Under `set -m` bash's new child can print a line about its process group, and
+# it does so before it applies the command's redirections (shirabe#3546). So
+# the shell's own stderr is /dev/null while the command starts, and the command
+# gets the caller's from a spare descriptor, which `2>&N-` also closes. No
+# { } group here takes a redirection: bash keeps a copy of the caller's stderr
+# for one, which a process the command leaves behind then holds open, and after
+# one the command loses its stdin. A function sees these locals, so the new one
+# has a name of its own.
 # shellcheck disable=SC2329 # run through dc_with_deadline's "$@"
 dc_tree() {
-    local p
-    set -m 2>/dev/null
-    "$@" &
-    p=$!
-    set +m 2>/dev/null
+    local p dc_tree_err=3
+    if : >&2; then
+        while : 2>/dev/null >&"$dc_tree_err"; do dc_tree_err=$((dc_tree_err + 1)); done
+        # bash 3.2 has no {name}>, so eval puts the number in.
+        eval "exec $dc_tree_err>&2 2>/dev/null"
+        set -m
+        "$@" 2>&"$dc_tree_err"- &
+        p=$!
+        set +m
+        exec 2>&"$dc_tree_err"-
+    else # no stderr for bash to print to, or for the command
+        set -m
+        "$@" &
+        p=$!
+        set +m
+    fi
     trap 'kill -TERM -- "-$p" >/dev/null 2>&1; kill -TERM "$p" >/dev/null 2>&1; exit 143' TERM
     wait "$p"
 }
