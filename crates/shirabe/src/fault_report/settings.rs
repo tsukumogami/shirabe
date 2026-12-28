@@ -70,6 +70,10 @@ fn read(path: &Path) -> Contents {
     match file.take(MAX_BYTES + 1).read_to_end(&mut bytes) {
         Ok(n) if n as u64 <= MAX_BYTES => {
             let text = String::from_utf8_lossy(&bytes);
+            // In another encoding it would seem to name nothing.
+            if text.contains('\0') {
+                return Contents::Unreadable;
+            }
             // Some editors put a byte-order mark in front.
             Contents::Text(text.trim_start_matches('\u{feff}').to_string())
         }
@@ -126,8 +130,7 @@ impl Person {
     /// nothing. A name given twice says nothing that can be relied on.
     pub fn read(home: &Path) -> Person {
         let text = match read(&Person::path(home)) {
-            // Saved in another encoding it would seem to name nothing.
-            Contents::Text(t) if !t.contains('\0') => t,
+            Contents::Text(t) => t,
             other => {
                 let (reports, delegate) = match other {
                     Contents::Missing => (Named::Missing, Delegate::Nobody),
@@ -137,15 +140,25 @@ impl Person {
             }
         };
         // Any line that starts with the word is meant for it, `reports: x`
-        // too, which then has no value that can be read.
+        // too, which then has no value that can be read. One whose word goes
+        // on is another name; but where the name itself is missing, that one,
+        // or one without its last letter, may be a slip.
         let given = |name: &str| -> Vec<Option<&str>> {
-            text.lines()
-                .filter(|l| {
-                    let line = l.trim().to_ascii_lowercase();
-                    let goes_on = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-');
+            let goes_on = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-');
+            let (other, meant): (Vec<&str>, Vec<&str>) = text
+                .lines()
+                .map(str::trim)
+                .filter(|l| l.to_ascii_lowercase().starts_with(&name[..name.len() - 1]))
+                .partition(|l| {
+                    let line = l.to_ascii_lowercase();
                     line.strip_prefix(name)
-                        .is_some_and(|rest| !rest.starts_with(goes_on))
-                })
+                        .is_none_or(|rest| rest.starts_with(goes_on))
+                });
+            if meant.is_empty() {
+                return other.iter().map(|_| None).collect();
+            }
+            meant
+                .into_iter()
                 .map(|l| {
                     let (n, v) = l.split_once('=')?;
                     n.trim().eq_ignore_ascii_case(name).then_some(v.trim())

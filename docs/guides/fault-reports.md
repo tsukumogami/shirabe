@@ -39,7 +39,11 @@ can be checked later. When the plugin is a checkout with large build output,
 the line is kept without them. `note --private` works under every setting.
 
 `lines --run <run>` prints what was noted for a run, and `drop <id>` removes a
-line that's dealt with.
+line that's dealt with. Every session can do both, for an ordinary line of
+another session too.
+
+When koto doesn't answer, `note` can take about ten seconds. It keeps the line
+all the same.
 
 ## Looking after what is kept
 
@@ -47,9 +51,9 @@ line that's dealt with.
 |---|---|
 | `list` | Lists every entry with its id, date, run and why it's still there. It shows no text |
 | `show <id>` | Prints the text. This starts the 90 days, see below |
-| `edit <id>` | Replaces the text with the one on standard input |
+| `edit <id>` | Replaces the text with the one on standard input. A private entry can't be edited |
 | `delete <id>` | Deletes the entry |
-| `not-private <id>` | Puts a private finding that nobody is sure about among the ordinary ones. It's refused in a session |
+| `not-private <id>` | Puts a private finding that nobody is sure about among the ordinary ones, where your delegate sees it and it can be edited. It's refused in a session |
 
 In your own terminal these need nothing more. A session has to say for whom it
 acts: `--as person` when you asked for it there, or
@@ -91,7 +95,8 @@ had a part in: one written by it, by a run it started, or for it to ask about.
 Only your own file can name one. The name stands alone on its line, without a
 comment behind it. When the line can't be read that way or stands there twice,
 nobody is your delegate, and private lines are shown only to you and to the
-session that wrote them.
+session that wrote them. `--as person` is then refused in every session that
+doesn't say whether somebody is there.
 
 A repository can be stricter than you, with a header in its `CLAUDE.md`:
 
@@ -114,8 +119,8 @@ Everything is under `$HOME/.local/state/shirabe/reports/`, or under
 Only your account can open the folder and its files. Anything in it that is a
 link or belongs to another account is refused.
 
-`note` keeps nothing in a folder inside a git repository, so that no text ends
-up in a commit. That includes a home folder that is itself a repository, as
+`note` and `edit` write no text into a folder inside a git repository, so that
+none ends up in a commit. That includes a home folder that is itself a repository, as
 some people have for their dotfiles. Set `XDG_STATE_HOME` to a folder outside
 it then, in your terminals and your sessions alike. Other programs keep their
 state there too.
@@ -127,10 +132,11 @@ file modes don't show; `ls -le` prints it.
 
 An entry is deleted 90 days after its text was first shown to you or your
 delegate, with `show` or with `lines`. The next command that you or a session
-runs does it. Listing an entry doesn't start the days. Neither does `lines`
-when whoever wrote the line reads it back, or when a session that isn't your
-delegate reads it. Editing doesn't start them again. An entry whose text nobody
-was shown stays.
+runs does it, unless that command is refused before it opens the folder.
+Listing an entry doesn't start the days. Neither does `lines` when whoever
+wrote the line reads it back, or when a session that isn't your delegate reads
+it. Editing doesn't start them again. An entry whose text nobody was shown
+stays.
 
 The days go by the machine's clock. If it jumps far ahead, the next command
 deletes entries that were already shown. If it's behind for a while, the days
@@ -142,7 +148,7 @@ of an entry can start too early.
 |---|---|
 | 0 | Done |
 | 1 | Refused by a rule; the message says which |
-| 2 | The arguments aren't right |
+| 2 | The arguments or the text aren't right. A text can't be empty or over 256 KiB, and `note` takes one line |
 | 3 | Another command holds the folder. Try again |
 | 5 | A fault in reporting itself, or the `shirabe` program is missing or too old |
 

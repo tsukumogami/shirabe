@@ -7,31 +7,14 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::symlink;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::path::Path;
+use std::process::Command;
 
 use shirabe::fault_report::settings::{when_writing, Delegate, Named, Person, Repo, Task, Value};
 
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new() -> Scratch {
-        static N: AtomicU32 = AtomicU32::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "fault-report-settings-{}-{}",
-            std::process::id(),
-            N.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&dir).expect("a scratch folder");
-        Scratch(dir)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+#[path = "fault_report_support/mod.rs"]
+mod support;
+use support::TempDir;
 
 /// What one of the three places holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,27 +54,27 @@ fn unreadable(path: &Path) {
 }
 
 fn person(case: Case) -> Person {
-    let home = Scratch::new();
-    let path = Person::path(&home.0);
+    let home = TempDir::new();
+    let path = Person::path(home.path());
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     match case.word() {
         Some(w) => fs::write(&path, format!("reports = {w}\n")).unwrap(),
         None if case == Case::Unreadable => unreadable(&path),
         None => {}
     }
-    Person::read(&home.0)
+    Person::read(home.path())
 }
 
 fn repo(case: Case) -> Repo {
-    let root = Scratch::new();
-    fs::create_dir(root.0.join(".git")).unwrap();
-    let path = root.0.join("CLAUDE.md");
+    let root = TempDir::new();
+    fs::create_dir(root.path().join(".git")).unwrap();
+    let path = root.path().join("CLAUDE.md");
     match case.word() {
         Some(w) => fs::write(&path, format!("# Repo\n\n## Fault Reports: {w}\n")).unwrap(),
         None if case == Case::Unreadable => unreadable(&path),
         None => {}
     }
-    Repo::read(&root.0)
+    Repo::read(root.path())
 }
 
 fn task(case: Case) -> Task {
@@ -136,23 +119,31 @@ fn each_kind_of_missing_value_is_told_apart() {
     assert_eq!(person(Case::Misspelled).reports, Named::Misspelled);
     assert_eq!(person(Case::Unreadable).reports, Named::Unreadable);
 
-    let root = Scratch::new();
-    assert_eq!(Repo::read(&root.0.join("nowhere")), Repo::Gone);
-    assert_eq!(Repo::read(&root.0), Repo::Gone, "a folder, no repository");
-    fs::create_dir(root.0.join(".git")).unwrap();
-    assert_eq!(Repo::read(&root.0), Repo::NoFile);
-    let file = root.0.join("CLAUDE.md");
+    let root = TempDir::new();
+    assert_eq!(Repo::read(&root.path().join("nowhere")), Repo::Gone);
+    assert_eq!(
+        Repo::read(root.path()),
+        Repo::Gone,
+        "a folder, no repository"
+    );
+    fs::create_dir(root.path().join(".git")).unwrap();
+    assert_eq!(Repo::read(root.path()), Repo::NoFile);
+    let file = root.path().join("CLAUDE.md");
     fs::write(&file, "# Repo\n\n## Other: ask\n").unwrap();
-    assert_eq!(Repo::read(&root.0), Repo::NoHeader);
+    assert_eq!(Repo::read(root.path()), Repo::NoHeader);
     for wrong in ["allways", "", "never ask"] {
         fs::write(&file, format!("## Fault Reports: {wrong}\n")).unwrap();
-        assert_eq!(Repo::read(&root.0), Repo::Misspelled, "{wrong:?}");
+        assert_eq!(Repo::read(root.path()), Repo::Misspelled, "{wrong:?}");
     }
     fs::write(&file, "## Fault Reports: ask\n## Fault Reports: never\n").unwrap();
-    assert_eq!(Repo::read(&root.0), Repo::Misspelled, "named twice");
+    assert_eq!(Repo::read(root.path()), Repo::Misspelled, "named twice");
     fs::remove_file(&file).unwrap();
     symlink("nowhere", &file).unwrap();
-    assert_eq!(Repo::read(&root.0), Repo::Unreadable, "a link to nothing");
+    assert_eq!(
+        Repo::read(root.path()),
+        Repo::Unreadable,
+        "a link to nothing"
+    );
 }
 
 #[test]
@@ -178,11 +169,44 @@ fn what_cant_be_read_asks_when_writing_and_stops_when_sending() {
 
 #[test]
 fn the_header_is_read_by_the_rules_of_the_other_headers() {
+    // What the shell's reader of these headers makes of the same file.
+    let shell = |file: &Path| {
+        let lib =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/lib/claude-md-header.sh");
+        let out = Command::new("bash")
+            .args([
+                "-c",
+                r#". "$1"; claude_md_header "Fault Reports" "$2""#,
+                "bash",
+            ])
+            .args([&lib, file])
+            .output()
+            .unwrap();
+        match out.status.code() {
+            Some(0) => match String::from_utf8(out.stdout)
+                .unwrap()
+                .trim()
+                .to_lowercase()
+                .as_str()
+            {
+                "never" => Repo::Set(Value::Never),
+                "ask" => Repo::Set(Value::Ask),
+                _ => Repo::Misspelled,
+            },
+            Some(1) => Repo::NoHeader,
+            _ => Repo::Misspelled,
+        }
+    };
     let read = |text: &str| {
-        let root = Scratch::new();
-        fs::create_dir(root.0.join(".git")).unwrap();
-        fs::write(root.0.join("CLAUDE.md"), text).unwrap();
-        Repo::read(&root.0)
+        let root = TempDir::new();
+        fs::create_dir(root.path().join(".git")).unwrap();
+        let file = root.path().join("CLAUDE.md");
+        fs::write(&file, text).unwrap();
+        let got = Repo::read(root.path());
+        if !text.contains('\0') {
+            assert_eq!(got, shell(&file), "the two readers differ: {text:?}");
+        }
+        got
     };
     let never = Repo::Set(Value::Never);
     for text in [
@@ -202,17 +226,26 @@ fn the_header_is_read_by_the_rules_of_the_other_headers() {
     ] {
         assert_eq!(read(text), Repo::NoHeader, "{text:?}");
     }
+    for text in [
+        "## Fault Reports:\n",
+        "## Fault Reports: ask # why\n",
+        "## Fault Reports: ask\n## fault reports: ask\n",
+    ] {
+        assert_eq!(read(text), Repo::Misspelled, "{text:?}");
+    }
+    // Saved in another encoding, its header can't be read.
+    assert_eq!(read("#\0#\0 \0F\0"), Repo::Unreadable);
 }
 
 #[test]
 fn the_persons_file() {
-    let home = Scratch::new();
-    let path = Person::path(&home.0);
+    let home = TempDir::new();
+    let path = Person::path(home.path());
     assert!(path.ends_with(".config/shirabe/fault-reports"));
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     let read = |text: &str| {
         fs::write(&path, text).unwrap();
-        Person::read(&home.0)
+        Person::read(home.path())
     };
     let p = read("# mine\n\nreports=never\ndelegate = lead-example\n");
     assert_eq!(p.reports, Named::Set(Value::Never));
@@ -228,6 +261,12 @@ fn the_persons_file() {
     let p = read("reports = never\nreports_note = x\ndelegate = a\ndelegate-until = b\n");
     assert_eq!(p.reports, Named::Set(Value::Never));
     assert_eq!(p.delegate, Delegate::Named("a".into()));
+    // Alone it may be a slip in the name, and somebody may be meant.
+    let p = read("report = never\ndelegates = a\n");
+    assert_eq!(
+        (p.reports, p.delegate),
+        (Named::Misspelled, Delegate::Unclear)
+    );
     // Saved in another encoding, it can't be read.
     let p = read("r\0e\0p\0o\0r\0t\0s\0=\0n\0e\0v\0e\0r\0");
     assert_eq!(
@@ -255,12 +294,15 @@ fn the_persons_file() {
 
 #[test]
 fn the_repository_of_a_folder_is_the_nearest() {
-    let s = Scratch::new();
-    let inner = s.0.join("outer/inner");
+    let s = TempDir::new();
+    let inner = s.path().join("outer/inner");
     fs::create_dir_all(inner.join("deep")).unwrap();
-    fs::create_dir(s.0.join("outer/.git")).unwrap();
+    fs::create_dir(s.path().join("outer/.git")).unwrap();
     // A worktree's .git is a file.
     fs::write(inner.join(".git"), "gitdir: elsewhere\n").unwrap();
     assert_eq!(Repo::root_of(&inner.join("deep")), Some(inner));
-    assert_eq!(Repo::root_of(&s.0.join("outer")), Some(s.0.join("outer")));
+    assert_eq!(
+        Repo::root_of(&s.path().join("outer")),
+        Some(s.path().join("outer"))
+    );
 }

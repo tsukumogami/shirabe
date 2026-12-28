@@ -8,7 +8,6 @@ use std::fs;
 use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use shirabe::fault_report::record::{
@@ -17,37 +16,28 @@ use shirabe::fault_report::record::{
 use shirabe::fault_report::text::{Text, MAX_BYTES};
 use shirabe::fault_report::Fault;
 
+#[path = "fault_report_support/mod.rs"]
+mod support;
+use support::TempDir;
+
 const MARKER: &str = "zanzibar-quokka-marker";
 const DAY: i64 = 24 * 60 * 60;
 const NOW: i64 = 1_800_000_000;
 
-/// A folder of the test's own, removed when the test ends.
-struct Scratch(PathBuf);
+/// The folder `state` would be, with the store below it.
+struct Scratch(TempDir);
 
 impl Scratch {
     fn new() -> Scratch {
-        static N: AtomicU32 = AtomicU32::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "fault-report-record-{}-{}",
-            std::process::id(),
-            N.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&dir).expect("a scratch folder");
-        Scratch(dir.canonicalize().expect("its real path"))
+        Scratch(TempDir::new())
     }
 
     fn root(&self) -> PathBuf {
-        self.0.join("shirabe/reports")
+        self.0.path().join("shirabe/reports")
     }
 
     fn store(&self) -> Store {
         Store::new(self.root()).with_clock(|| NOW)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 
@@ -152,24 +142,24 @@ fn folder_follows_an_absolute_state_home_only() {
 #[test]
 fn folder_inside_a_repository_is_refused_and_not_made() {
     let s = Scratch::new();
-    fs::create_dir(s.0.join(".git")).unwrap();
+    fs::create_dir(s.0.path().join(".git")).unwrap();
     let got = s.store().open_or_create();
     assert!(matches!(got, Err(Fault::Refused(_))));
-    assert!(!s.0.join("shirabe").exists());
+    assert!(!s.0.path().join("shirabe").exists());
 
     // Through a link too: what counts is where the folder really is.
     let t = Scratch::new();
-    symlink(&s.0, t.0.join("state")).unwrap();
-    let got = Store::new(t.0.join("state/shirabe/reports")).open_or_create();
+    symlink(s.0.path(), t.0.path().join("state")).unwrap();
+    let got = Store::new(t.0.path().join("state/shirabe/reports")).open_or_create();
     assert!(matches!(got, Err(Fault::Refused(_))));
-    assert!(!s.0.join("shirabe").exists());
+    assert!(!s.0.path().join("shirabe").exists());
 }
 
 #[test]
 fn reading_creates_nothing() {
     let s = Scratch::new();
     assert!(s.store().open().ok().unwrap().is_none());
-    assert!(!s.0.join("shirabe").exists());
+    assert!(!s.0.path().join("shirabe").exists());
 }
 
 #[test]
@@ -178,13 +168,13 @@ fn a_link_is_refused_wherever_it_stands() {
     for at in ["shirabe/reports", "shirabe"] {
         let s = Scratch::new();
         let elsewhere = Scratch::new();
-        fs::create_dir_all(s.0.join(at).parent().unwrap()).unwrap();
-        symlink(&elsewhere.0, s.0.join(at)).unwrap();
+        fs::create_dir_all(s.0.path().join(at).parent().unwrap()).unwrap();
+        symlink(elsewhere.0.path(), s.0.path().join(at)).unwrap();
         assert!(
             matches!(s.store().open_or_create(), Err(Fault::Refused(_))),
             "{at}"
         );
-        assert!(files(&elsewhere.0).is_empty(), "{at}");
+        assert!(files(elsewhere.0.path()).is_empty(), "{at}");
     }
     // A folder inside, the lock, a report's folder and its record.
     for at in ["open", "files.lock", "open/ID", "open/ID/report.json"] {
@@ -192,7 +182,7 @@ fn a_link_is_refused_wherever_it_stands() {
         let store = s.store();
         let id = add(&store, Place::Open, "kept");
         let path = s.root().join(at.replace("ID", &id));
-        let moved = s.0.join("moved");
+        let moved = s.0.path().join("moved");
         fs::rename(&path, &moved).unwrap();
         symlink(&moved, &path).unwrap();
         let got = store.open().and_then(|h| h.unwrap().get(&id).map(|_| ()));
@@ -241,6 +231,41 @@ fn a_folder_or_file_open_to_others_is_refused() {
 }
 
 #[test]
+fn the_folder_above_may_be_open_to_a_group_but_not_to_all() {
+    let s = Scratch::new();
+    let store = s.store();
+    add(&store, Place::Open, "kept");
+    let above = s.0.path().join("shirabe");
+    fs::set_permissions(&above, fs::Permissions::from_mode(0o775)).unwrap();
+    assert!(store.open().is_ok());
+    fs::set_permissions(&above, fs::Permissions::from_mode(0o757)).unwrap();
+    assert!(matches!(store.open(), Err(Fault::Refused(_))));
+}
+
+#[test]
+fn a_leftover_inside_an_entry_is_deleted_or_counted() {
+    let s = Scratch::new();
+    let store = s.store();
+    let id = add(&store, Place::Open, "kept");
+    let dir = s.root().join("open").join(&id);
+    let leftover = dir.join(".tmp-0123456789abcdef");
+    let loosened = || fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(&leftover, MARKER).unwrap();
+    loosened();
+    assert_eq!(
+        store.open().ok().unwrap().unwrap().leftovers().ok(),
+        Some(0)
+    );
+    assert!(!leftover.exists());
+    fs::write(&leftover, MARKER).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o500)).unwrap();
+    let left = store.open().ok().unwrap().unwrap().leftovers().ok();
+    let still = usize::from(leftover.exists());
+    loosened();
+    assert_eq!(left, Some(still));
+}
+
+#[test]
 fn a_changed_entry_of_an_older_format_has_the_present_one() {
     let s = Scratch::new();
     let store = s.store();
@@ -252,10 +277,29 @@ fn a_changed_entry_of_an_older_format_has_the_present_one() {
     v["format"] = (FORMAT - 1).into();
     fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
     let held = store.open().ok().unwrap().unwrap();
-    held.change(&id, |r| r.text = text("other", ""))
-        .ok()
-        .unwrap();
+    held.change(&id, |r| {
+        r.text = text("other", "");
+        Ok(())
+    })
+    .ok()
+    .unwrap();
     assert_eq!(read()["format"], FORMAT);
+}
+
+#[test]
+fn a_refused_change_writes_nothing() {
+    let s = Scratch::new();
+    let store = s.store();
+    let id = add(&store, Place::Open, "shown");
+    let held = store.open().ok().unwrap().unwrap();
+    let seen = text("shown", "").digest();
+    let got = held.change(&id, |r| {
+        r.text = text("changed", "");
+        r.set_yes(Approval::new("yes", seen))
+    });
+    assert!(matches!(got, Err(Fault::Refused(_))));
+    drop(held);
+    assert_eq!(title(&store, &id).as_deref(), Some("shown"));
 }
 
 #[test]
@@ -276,7 +320,10 @@ fn a_newer_format_is_refused_and_left_alone() {
         _ => panic!("a newer record was not refused"),
     }
     assert!(matches!(
-        held.change(&id, |r| r.text = text("other", "")),
+        held.change(&id, |r| {
+            r.text = text("other", "");
+            Ok(())
+        }),
         Err(Fault::Refused(_))
     ));
     assert!(matches!(held.remove(&id), Err(Fault::Refused(_))));
@@ -333,6 +380,7 @@ fn two_commands_at_once_lose_nothing() {
                     held.change(&id, |r| {
                         let n: u32 = r.text.title().parse().unwrap();
                         r.text = text(&(n + 1).to_string(), "");
+                        Ok(())
                     })
                     .ok()
                     .unwrap();
@@ -383,7 +431,10 @@ fn act(store: &Store, action: &str, id: &str) -> Result<(), Fault> {
             held.add(place, r, beside).map(|_| ())
         }
         "change" => held
-            .change(id, |r| r.text = text("new", "new body"))
+            .change(id, |r| {
+                r.text = text("new", "new body");
+                Ok(())
+            })
             .map(|_| ()),
         "remove" => held.remove(id),
         "move" => held.not_private(id),
@@ -444,7 +495,7 @@ fn stop_at_every_step(action: &str) {
             .unwrap()
             .change(&id, |r| {
                 let answers = Approval::new("no, no", r.text.digest());
-                r.set_reading(answers).ok().unwrap();
+                r.set_reading(answers)
             })
             .ok()
             .unwrap();
@@ -651,9 +702,12 @@ fn ninety_days_after_it_was_first_shown_an_entry_goes() {
     for id in &shown {
         let held = later(50).open().ok().unwrap().unwrap();
         held.mark_shown(id).ok().unwrap();
-        held.change(id, |r| r.text = text("edited", ""))
-            .ok()
-            .unwrap();
+        held.change(id, |r| {
+            r.text = text("edited", "");
+            Ok(())
+        })
+        .ok()
+        .unwrap();
     }
     let left = |days: i64| {
         let held = later(days).open().ok().unwrap().unwrap();
@@ -792,8 +846,6 @@ fn only_an_unsure_finding_from_shirabe_can_be_moved() {
                 cause_outside,
             });
             r.set_yes(Approval::new("yes", r.text.digest()))
-                .ok()
-                .unwrap();
         })
         .ok()
         .unwrap();
@@ -872,7 +924,7 @@ fn no_error_holds_report_text() {
             fs::write(&path, content).unwrap();
             let held = store.open().ok().unwrap().unwrap();
             said.push(held.get(&id).map(|_| ()).err());
-            said.push(held.change(&id, |_| ()).map(|_| ()).err());
+            said.push(held.change(&id, |_| Ok(())).map(|_| ()).err());
             said.push(held.mark_shown(&id).map(|_| ()).err());
             said.push(held.not_private(&id).err());
             for e in held.list().ok().unwrap() {
@@ -892,8 +944,11 @@ fn no_error_holds_report_text() {
     let held = store.open().ok().unwrap().unwrap();
     let dir = s.root().join("open").join(&id);
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o500)).unwrap();
-    let root = fs::metadata(&s.0).unwrap().uid() == 0;
-    let got = held.change(&id, |r| r.text = text(&format!("{MARKER}2"), MARKER));
+    let root = fs::metadata(s.0.path()).unwrap().uid() == 0;
+    let got = held.change(&id, |r| {
+        r.text = text(&format!("{MARKER}2"), MARKER);
+        Ok(())
+    });
     assert!(root || got.is_err());
     said.push(got.err());
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();

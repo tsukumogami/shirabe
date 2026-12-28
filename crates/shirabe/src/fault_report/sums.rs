@@ -23,8 +23,13 @@ use super::Fault;
 const MAX_FILES: usize = 20_000;
 const MAX_BYTES: u64 = 256 * 1024 * 1024;
 
+/// The form of the file. Raised when a field, the checksum or what is left
+/// out changes, so that a later version can tell the two apart.
+const FORMAT: u64 = 1;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sums {
+    format: u64,
     /// The version the plugin's manifest names.
     pub version: Option<String>,
     /// Checksum by path below the plugin's folder.
@@ -38,6 +43,7 @@ impl Sums {
         walk(plugin, "", &mut files, &mut bytes)
             .map_err(|_| Fault::broken("the plugin's files can't be read"))?;
         Ok(Sums {
+            format: FORMAT,
             version: version(plugin),
             files,
         })

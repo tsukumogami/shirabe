@@ -248,6 +248,10 @@ fn a_line_goes_to_the_run_that_will_ask() {
         ),
     );
     w.write("koto/status-scope-x", r#"{"is_terminal":false}"#);
+    w.write(
+        "koto/hierarchy-scope-x",
+        r#"{"members":[{"name":"scope-x","close_kind":null}],"unreadable":[]}"#,
+    );
     let s = Who::Alone("one");
     let args = ["--run", "prd-x", "--task", "none"];
     let id = w.note(s, &args, "a line\n");
@@ -258,6 +262,28 @@ fn a_line_goes_to_the_run_that_will_ask() {
     let id = w.note(s, &args, "another\n");
     assert!(!w.run(s, &["lines", "--run", "scope-x"]).out.contains(&id));
     assert!(w.run(s, &["lines", "--run", "prd-x"]).out.contains(&id));
+
+    // A cancelled run doesn't ask either, though its status isn't terminal,
+    // and neither may one that koto can't read.
+    w.write("koto/status-scope-x", r#"{"is_terminal":false}"#);
+    let member = |kind: &str| format!(r#"{{"members":[{{"name":"scope-x","close_kind":{kind}}}]"#);
+    let unreadable = r#","unreadable":[{"name":"scope-x"}]}"#;
+    for tree in [
+        member(r#""cancelled""#) + "}",
+        member("null") + unreadable,
+        "{}".to_string(),
+    ] {
+        w.write("koto/hierarchy-scope-x", &tree);
+        let id = w.note(s, &args, "another\n");
+        assert!(
+            w.run(s, &["lines", "--run", "prd-x"]).out.contains(&id),
+            "{tree}"
+        );
+        assert!(
+            !w.run(s, &["lines", "--run", "scope-x"]).out.contains(&id),
+            "{tree}"
+        );
+    }
 
     // koto was only read, and never saw the text.
     let calls = fs::read_to_string(w.at("koto/calls")).unwrap();
@@ -364,6 +390,7 @@ fn a_private_line_keeps_the_plugins_checksums() {
     let sums = fs::read(w.at(&format!("state/shirabe/reports/private/{id}/sums"))).unwrap();
     let sums: serde_json::Value = serde_json::from_slice(&sums).unwrap();
     assert_eq!(sums["version"], "1.2.3");
+    assert_eq!(sums["format"], 1);
     let files = sums["files"].as_object().unwrap();
     assert_eq!(
         files.keys().collect::<Vec<_>>(),
@@ -380,31 +407,65 @@ fn a_private_line_keeps_the_plugins_checksums() {
     };
     assert_eq!(files["scripts/a.sh"], git("echo a\n"));
     assert_eq!(files["link"], git("scripts/a.sh"));
+}
 
-    // A plugin that can't be read costs the checksums, never the finding.
-    let mut c = w.command(Who::Alone("one"), &[]);
-    c = {
-        let mut again = Command::new(c.get_program());
-        again.args([
-            "fault-report",
-            "note",
-            "--private",
-            "--run",
-            "r",
-            "--task",
-            "none",
-        ]);
-        again.arg("--plugin").arg(w.at("nowhere"));
-        for (k, v) in c.get_envs() {
-            again.env(k, v.unwrap_or_default());
-        }
-        again.current_dir(w.at("repo"));
-        again
-    };
-    let said = run(&mut c, "a line\n");
+#[test]
+fn a_plugin_that_cant_be_read_costs_the_checksums_and_not_the_line() {
+    let w = World::new();
+    fs::remove_dir_all(w.at("plugin")).unwrap();
+    let args = ["note", "--private", "--run", "r", "--task", "none"];
+    let said = w.run_with(Who::Alone("one"), &args, "a line\n");
     assert_eq!(said.code, 0, "{}", said.all());
     assert_eq!(w.place(&id_in(&said.out)), Some(Place::Private));
     assert!(said.err.contains("checksums"), "{}", said.err);
+}
+
+#[test]
+fn a_folder_that_is_gone_is_said() {
+    let w = World::new();
+    fs::create_dir(w.at("gone")).unwrap();
+    let c = w.command(Who::Alone("one"), &NOTE);
+    let mut sh = Command::new("sh");
+    sh.args(["-c", r#"rmdir "$PWD" && exec "$@""#, "sh"])
+        .arg(c.get_program())
+        .args(c.get_args())
+        .env_clear()
+        .current_dir(w.at("gone"));
+    for (k, v) in c.get_envs() {
+        sh.env(k, v.unwrap_or_default());
+    }
+    let said = run(&mut sh, "a line\n");
+    assert_eq!(said.code, 0, "{}", said.all());
+    assert!(said.err.contains("is gone"), "{}", said.err);
+}
+
+#[test]
+fn every_verb_has_the_help() {
+    let w = World::new();
+    let want = w.run(Who::Terminal, &["help"]).out;
+    for verb in ["note", "lines", "drop", "list", "show", "edit", "delete"] {
+        assert_eq!(w.run(Who::Terminal, &[verb, "--help"]).out, want, "{verb}");
+    }
+}
+
+#[test]
+fn a_terminal_is_told_that_it_needs_no_role() {
+    let w = World::new();
+    let said = w.run(Who::Terminal, &["list", "--as", "Person"]);
+    assert_eq!(said.code, 2);
+    assert!(said.err.contains("leave out"), "{}", said.err);
+}
+
+#[test]
+fn a_refused_person_is_told_the_reason() {
+    let w = World::new();
+    let list = ["list", "--as", "person"];
+    let said = w.run(Who::Alone("one"), &list);
+    assert!(said.err.contains("nobody is there"), "{}", said.err);
+    w.setting("delegate = lead # mine\n");
+    let said = w.run(Who::Unsaid("one"), &list);
+    assert_eq!(said.code, 1, "{}", said.all());
+    assert!(said.err.contains("`delegate` line"), "{}", said.err);
 }
 
 #[test]
@@ -469,8 +530,8 @@ fn each_way_to_a_starter_is_read_from_koto() {
         ("prd-x", "scope-x", asked_by("another"), false),
         ("decision-x", "explore-x", pair("one", "one"), true),
         ("decision-x", "explore-x", pair("one", "two"), false),
-        // Most runs don't note their branch, so the names decide then.
-        ("decision-x", "explore-x", Vec::new(), true),
+        // A branch that isn't known leaves the question with the run.
+        ("decision-x", "explore-x", Vec::new(), false),
     ];
     for (run, starter, answers, found) in cases {
         let w = World::new();
@@ -481,6 +542,10 @@ fn each_way_to_a_starter_is_read_from_koto() {
         w.write(
             &format!("koto/status-{starter}"),
             r#"{"is_terminal":false}"#,
+        );
+        w.write(
+            &format!("koto/hierarchy-{starter}"),
+            &format!(r#"{{"members":[{{"name":"{starter}","close_kind":null}}],"unreadable":[]}}"#),
         );
         for (file, answer) in &answers {
             w.write(&format!("koto/{file}"), answer);
@@ -808,6 +873,17 @@ fn a_named_pipe_in_the_plugin_stops_no_note() {
 }
 
 #[test]
+fn no_new_text_goes_into_a_folder_inside_a_repository() {
+    let w = World::new();
+    let id = w.keep(Place::Open, by("one", "scope-x"), None);
+    fs::create_dir(w.at("state/.git")).unwrap();
+    let said = w.run_with(Who::Terminal, &["edit", &id], "new\n");
+    assert_eq!(said.code, 1, "{}", said.all());
+    assert!(w.run(Who::Terminal, &["show", &id]).out.contains(MARKER));
+    assert_eq!(w.run(Who::Terminal, &["delete", &id]).code, 0);
+}
+
+#[test]
 fn a_value_that_is_no_value_is_said() {
     let w = World::new();
     let note = |w: &World| {
@@ -1006,6 +1082,14 @@ fn a_line_read_by_whom_it_waits_for_starts_the_90_days() {
     assert!(w.run(Who::Terminal, &lines).out.contains(&id));
     assert!(shown(&id));
     assert!(!shown(&theirs));
+    // Nobody saw what couldn't be printed.
+    let unseen = w.note(Who::Alone("one"), &NOTE[1..], "a line\n");
+    let full = fs::OpenOptions::new().write(true).open("/dev/full");
+    if let Ok(full) = full {
+        let mut c = w.command(Who::Terminal, &lines);
+        assert_eq!(c.stdout(full).output().unwrap().status.code(), Some(5));
+        assert!(!shown(&unseen));
+    }
 
     w.setting("delegate = anchor-boss\n");
     let id = w.note(Who::Alone("one"), &NOTE[1..], "a line\n");
@@ -1050,8 +1134,12 @@ fn every_command_deletes_what_is_over_its_time() {
 fn control_characters_are_shown_as_codes() {
     let w = World::new();
     let s = Who::Alone("one");
-    let id = w.note(s, &NOTE[1..], "red \u{1b}[31m \u{9b}2J \u{202e}back\u{7}\n");
-    let want = "red \\u{1b}[31m \\u{9b}2J \\u{202e}back\\u{7}\n";
+    let id = w.note(
+        s,
+        &NOTE[1..],
+        "red \u{1b}[31m \u{9b}2J \u{202e}back\u{7} a\u{200b}b\n",
+    );
+    let want = "red \\u{1b}[31m \\u{9b}2J \\u{202e}back\\u{7} a\\u{200b}b\n";
     assert_eq!(w.run(Who::Terminal, &["show", &id]).out, want);
     let lines = w.run(s, &["lines", "--run", "scope-x"]).out;
     assert_eq!(lines, format!("{id}  {want}"));

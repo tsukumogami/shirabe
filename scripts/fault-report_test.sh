@@ -11,8 +11,12 @@
 #     script's contract number gives one line naming the version needed and
 #     exit 5, and the program is asked nothing else
 #   the program's exit code is the script's
+#   called through a link the script gives one line and exit 5, and the
+#     program isn't asked
 #   opening-line.txt is one line that says the three things it is there for
 # With the real program and koto:
+#   a child's line waits for its parent, and for the child itself once the
+#     parent is cancelled
 #   a line noted from a run's middle step leaves the run at that step, reads
 #     back with `lines` and goes with `drop`
 #   after note, edit and delete the text is nowhere in koto's store
@@ -231,6 +235,22 @@ check "the list has no text" "$listed" [ "${listed#*"$MARKER"}" = "$listed" ]
 check "and can be read" "" [ "$(bash "$SCRIPT" show "$id" 2>/dev/null)" = "$MARKER three" ]
 bash "$SCRIPT" delete "$id"
 check "and deleted" "$(bash "$SCRIPT" list 2>/dev/null)" [ -z "$(bash "$SCRIPT" list 2>/dev/null)" ]
+# A line goes to the run that will ask: the parent, until that one is cancelled.
+mkdir -p "$T/plugin/skills/scope/koto-templates" "$T/plugin/skills/prd"
+: >"$T/plugin/skills/scope/SKILL.md"
+: >"$T/plugin/skills/prd/SKILL.md"
+printf '  fault_ask:\n' >"$T/plugin/skills/scope/koto-templates/scope.md"
+{ koto init scope-suite --template "$T/steps.md" &&
+    koto init prd-suite --parent scope-suite --template "$T/steps.md"; } >/dev/null 2>"$T/err" ||
+    bad "koto init, a parent and its child" "$(cat "$T/err")"
+from_child() { printf '%s\n' "$MARKER" | "$real" fault-report --plugin "$T/plugin" note --run prd-suite --task none; }
+waits_for() { grep -q "^$2 " <<<"$("$real" fault-report lines --run "$1")"; }
+id=$(from_child)
+check "a child's line waits for its running parent" "$id" waits_for scope-suite "$id"
+koto cancel scope-suite >/dev/null 2>"$T/err" || bad "koto cancel" "$(cat "$T/err")"
+id=$(from_child)
+check "with the parent cancelled it waits for the child" "$id" waits_for prd-suite "$id"
+if waits_for scope-suite "$id"; then bad "and not for the parent" "$id"; else ok "and not for the parent"; fi
 if in_store; then bad "the text never reaches koto's store" "$STORE"; else ok "the text never reaches koto's store"; fi
 
 export HOME="$T/none"

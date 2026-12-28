@@ -18,10 +18,11 @@ use std::time::Instant;
 use clap::Subcommand;
 use serde_json::Value;
 
+use shirabe::dashboard::text::{is_bidi_control, is_zero_width};
 use shirabe::dashboard::time::Timestamp;
 use shirabe::fault_report::asks::{self, Runs, Starters};
 use shirabe::fault_report::record::{
-    id_ok, missing, root_from, Certainty, Entry, Held, Origin, Place, Private, Record, Store,
+    id_ok, missing, root_from, Certainty, Held, Origin, Place, Private, Record, Store,
 };
 use shirabe::fault_report::settings::{self, session_name_ok, Delegate, Named, Person, Repo, Task};
 use shirabe::fault_report::sums::{self, Sums};
@@ -31,8 +32,9 @@ use shirabe::fault_report::Fault;
 use crate::question::{koto, run_mode, session, RunMode};
 
 /// What `scripts/fault-report.sh` and this program agree on: the verbs, their
-/// arguments and the exit codes. Raised when one of them changes, so that a
-/// script never talks to a program that is too old for it.
+/// arguments and the exit codes. Raised when one is added, so that a script
+/// never talks to a program that is too old for it. A script also accepts a
+/// higher number: what an older one uses is never changed or taken away.
 const CONTRACT: u32 = 1;
 
 const HELP: &str = "\
@@ -70,6 +72,7 @@ pub struct Args {
 
 #[derive(Subcommand)]
 enum Verb {
+    #[command(override_help = HELP)]
     Note {
         #[arg(long)]
         private: bool,
@@ -78,36 +81,41 @@ enum Verb {
         #[arg(long)]
         task: Option<std::ffi::OsString>,
     },
+    #[command(override_help = HELP)]
     Lines {
         #[arg(long)]
         run: String,
     },
-    Drop {
-        id: String,
-    },
+    #[command(override_help = HELP)]
+    Drop { id: String },
+    #[command(override_help = HELP)]
     List {
         #[command(flatten)]
         acting: Acting,
     },
+    #[command(override_help = HELP)]
     Show {
         id: String,
         #[command(flatten)]
         acting: Acting,
     },
+    #[command(override_help = HELP)]
     Edit {
         id: String,
         #[command(flatten)]
         acting: Acting,
     },
+    #[command(override_help = HELP)]
     Delete {
         id: String,
         #[command(flatten)]
         acting: Acting,
     },
-    NotPrivate {
-        id: String,
-    },
+    #[command(override_help = HELP)]
+    NotPrivate { id: String },
+    #[command(override_help = HELP)]
     Contract,
+    #[command(override_help = HELP)]
     Help,
 }
 
@@ -184,14 +192,13 @@ fn print(text: &str) -> Result<(), Fault> {
     }
 }
 
-/// A text for a terminal: what would steer one, or turn the reading order
-/// around, is shown as its code.
+/// A text for a terminal: what would steer one, turn the reading order around
+/// or not be seen at all is shown as its code.
 fn shown(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         let steers = c.is_control() && c != '\n' && c != '\t';
-        let turns = matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
-        if steers || turns {
+        if steers || is_bidi_control(c) || is_zero_width(c) {
             out.extend(c.escape_unicode());
         } else {
             out.push(c);
@@ -334,6 +341,8 @@ impl Runs for Koto {
     fn alive(&self, run: &str) -> bool {
         self.ask(|| koto::run(&["status", "--", run]).ok())
             .is_some_and(|s| s.get("is_terminal").and_then(Value::as_bool) == Some(false))
+            // The status of a cancelled run isn't terminal.
+            && self.ask(|| koto::cancelled_if_shown(run).ok().flatten()) == Some(false)
     }
 
     fn one_branch(&self, a: &str, b: &str) -> bool {
@@ -341,9 +350,9 @@ impl Runs for Koto {
             |run: &str| self.ask(|| koto::context_text(run, "session/branch").ok().flatten());
         match (branch(a), branch(b)) {
             (Some(a), Some(b)) => a == b,
-            // Most skills' runs don't note their branch. The names, which
-            // hold the same topic, decide then.
-            _ => true,
+            // A run's branch is written when it is opened, so koto couldn't
+            // be read, and the question stays with the run at hand.
+            _ => false,
         }
     }
 }
@@ -365,16 +374,21 @@ impl Acting {
             (Some("person"), None) => {
                 // Where nothing says whether anybody is there, the session of
                 // the person's delegate isn't taken for the person.
-                let refused = match run_mode() {
-                    RunMode::Unattended => true,
-                    _ if !in_session() => false,
-                    mode => {
-                        session::no_person_turn().is_some()
-                            || (mode != RunMode::Attended && private_lines_hidden()?)
-                    }
-                };
-                if refused {
+                let mode = run_mode();
+                if mode == RunMode::Unattended {
                     return Err(nobody_there());
+                }
+                if in_session() {
+                    if session::no_person_turn().is_some() {
+                        return Err(nobody_there());
+                    }
+                    if mode != RunMode::Attended && may_be_the_delegate()? {
+                        return Err(Fault::refused(
+                            "nothing says that somebody is there, and this session may be the \
+                             delegate; the `delegate` line of the person's settings has to name \
+                             another session clearly, or use a terminal of your own",
+                        ));
+                    }
                 }
                 Ok(Actor::Person)
             }
@@ -389,6 +403,9 @@ impl Acting {
                     ))
                 }
             }
+            _ if own_terminal() => Err(Fault::usage(
+                "in a terminal of your own leave out --as and --session",
+            )),
             _ => Err(Fault::usage(
                 "in a session say for whom: --as person, or --as delegate --session <name>",
             )),
@@ -400,8 +417,9 @@ fn nobody_there() -> Fault {
     Fault::refused("nobody is there in this session to act as the person")
 }
 
-/// Whether the delegate `name` had a part in writing what comes from `origin`.
-fn wrote(name: &str, origin: &Origin) -> bool {
+/// Whether the delegate `name` had a part in what comes from `origin`: wrote
+/// it, started the run it was written in, or is to be asked about it.
+fn had_a_part(name: &str, origin: &Origin) -> bool {
     let session = session::harness_id();
     (session.is_some() && origin.session == session)
         || origin.run == name
@@ -420,7 +438,7 @@ fn allowed(held: &Held, id: &str, actor: &Actor) -> Result<Place, Fault> {
         return Err(missing());
     }
     let (_, record) = held.get(id)?.ok_or_else(missing)?;
-    if wrote(name, &record.origin) {
+    if had_a_part(name, &record.origin) {
         return Err(Fault::refused(
             "this session had a part in writing it, so it's not for it to handle",
         ));
@@ -428,9 +446,10 @@ fn allowed(held: &Held, id: &str, actor: &Actor) -> Result<Place, Fault> {
     Ok(place)
 }
 
-/// Whether private lines are kept from the caller, whose own it still sees:
-/// from the person's delegate, and from a session that can't be told from it.
-fn private_lines_hidden() -> Result<bool, Fault> {
+/// Whether the caller is the person's delegate or can't be told from it.
+/// Private lines are kept from such a caller, but for its own, and so they are
+/// from what runs unattended outside a session, which nobody can place.
+fn may_be_the_delegate() -> Result<bool, Fault> {
     if !in_session() {
         return Ok(run_mode() == RunMode::Unattended);
     }
@@ -541,6 +560,9 @@ fn note(
             "{whose} doesn't clearly say never, ask or always for fault reports, so it counts as ask"
         ));
     }
+    if repo == Repo::Gone {
+        say("the folder this runs in is gone, so what its repository says can't be read and counts as ask");
+    }
     let runs = Koto::new();
     let run = run.unwrap_or_default();
     let (mut started_by, mut asks) = (None, run.clone());
@@ -556,7 +578,7 @@ fn note(
         session: session::harness_id(),
         always: value == settings::Value::Always,
         repo: repo_path.as_deref().map(path),
-        names: Vec::new(),
+        names: None,
         plugin: plugin.map(path),
         // The program's own version can be another one than the plugin's.
         shirabe: plugin.and_then(sums::version),
@@ -591,9 +613,10 @@ fn note(
 
 fn lines(run: &str) -> Result<(), Fault> {
     run_name(run)?;
-    let hide = private_lines_hidden()?;
+    let hide = may_be_the_delegate()?;
     let deciding = delegate_here()?;
     let mut out = String::new();
+    let mut first_seen = Vec::new();
     if let Some(held) = held()? {
         for entry in held.list()? {
             let Ok(record) = &entry.record else { continue };
@@ -601,13 +624,14 @@ fn lines(run: &str) -> Result<(), Fault> {
             if !record.line || !of_run || hidden(record, hide) {
                 continue;
             }
-            // The person or their delegate sees somebody else's text.
-            let shown_first = match &deciding {
-                Some(name) => !wrote(name, &record.origin),
+            // The person or their delegate sees somebody else's text. A line
+            // that names no session counts as the person's own.
+            let anothers = match &deciding {
+                Some(name) => !had_a_part(name, &record.origin),
                 None => own_terminal() && record.origin.session.is_some(),
             };
-            if shown_first {
-                held.mark_shown(&entry.id)?;
+            if anothers && record.first_shown.is_none() {
+                first_seen.push(entry.id.clone());
             }
             let mark = if record.private.is_some() {
                 " (private)"
@@ -624,11 +648,24 @@ fn lines(run: &str) -> Result<(), Fault> {
         // Said whether there are any or not.
         say("private lines of other sessions, if there are any, aren't shown here");
     }
-    print(&out)
+    print(&out)?;
+    // Only now, since the days count from the showing.
+    if first_seen.is_empty() {
+        return Ok(());
+    }
+    if let Some(held) = held()? {
+        for id in &first_seen {
+            // Another command may have deleted it in between.
+            if held.get(id)?.is_some() {
+                held.mark_shown(id)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn drop_line(id: &str) -> Result<(), Fault> {
-    let hide = private_lines_hidden()?;
+    let hide = may_be_the_delegate()?;
     let held = held()?;
     let Some(held) = held else {
         return Err(no_line(id));
@@ -649,14 +686,14 @@ fn no_line(id: &str) -> Fault {
 }
 
 /// Why an entry still lies here.
-fn reason(entry: &Entry) -> String {
-    let mut out = match &entry.record {
+fn reason(place: Place, record: Result<&Record, &Fault>) -> String {
+    let mut out = match record {
         Ok(r) if r.line => "Noted, not looked into".to_string(),
         Ok(_) => "Waiting for you".to_string(),
         Err(why) => format!("Can't be read: {why}"),
     };
-    if entry.place == Place::Private {
-        let private = entry.record.as_ref().ok().and_then(|r| r.private);
+    if place == Place::Private {
+        let private = record.ok().and_then(|r| r.private);
         out.push_str(match private.map(|p| p.certainty) {
             Some(Certainty::Unsure) => " (private, unsure)",
             _ => " (private)",
@@ -679,7 +716,7 @@ fn list(acting: &Acting) -> Result<(), Fault> {
         }
         for entry in held.list()? {
             if let Actor::Delegate(name) = &actor {
-                let own = matches!(&entry.record, Ok(r) if wrote(name, &r.origin));
+                let own = matches!(&entry.record, Ok(r) if had_a_part(name, &r.origin));
                 if own || entry.place == Place::Private {
                     continue;
                 }
@@ -692,7 +729,7 @@ fn list(acting: &Acting) -> Result<(), Fault> {
             out.push_str(&format!(
                 "{}  {date}  {run}  {}\n",
                 entry.id,
-                reason(&entry)
+                reason(entry.place, entry.record.as_ref())
             ));
         }
     }
@@ -730,16 +767,12 @@ fn show(id: &str, acting: &Acting) -> Result<(), Fault> {
     add("shirabe", origin.shirabe.as_deref());
     add("koto", origin.koto.as_deref());
     add("on", origin.os.as_deref());
-    let entry = Entry {
-        id: id.to_string(),
-        place,
-        record: Ok(record),
-    };
-    say(&format!("{}; {}", reason(&entry), about.join(", ")));
-    match &entry.record {
-        Ok(record) => print(&shown(&record.text.to_message())),
-        Err(_) => Ok(()),
-    }
+    say(&format!(
+        "{}; {}",
+        reason(place, Ok(&record)),
+        about.join(", ")
+    ));
+    print(&shown(&record.text.to_message()))
 }
 
 /// The answer for an id when nothing was ever kept.
@@ -760,7 +793,11 @@ fn edit(id: &str, acting: &Acting) -> Result<(), Fault> {
             "a private finding isn't edited; not-private moves an unsure one first",
         ));
     }
-    held.change(id, |record| record.text = text)
+    store()?.outside_repositories()?;
+    held.change(id, |record| {
+        record.text = text;
+        Ok(())
+    })
 }
 
 fn delete(id: &str, acting: &Acting) -> Result<(), Fault> {

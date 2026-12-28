@@ -53,7 +53,10 @@ pub fn asking(run: &str, plugin: &Path, runs: &impl Runs) -> String {
     seen.pop().unwrap_or_default()
 }
 
-/// The run that started `run`: the first of the ways that names one.
+/// The run that started `run`: the first of the ways that names one. Of those
+/// that made a request or dispatched it, only the runs that do so for a part of
+/// their own work count. A run that anything else started, a coordinator's
+/// among them, has a session of its own, and that session is asked.
 pub fn starter(run: &str, runs: &impl Runs) -> Option<String> {
     let named = |name: Option<String>, of: &[&str]| {
         name.filter(|n| of.iter().any(|skill| topic(n, skill).is_some()))

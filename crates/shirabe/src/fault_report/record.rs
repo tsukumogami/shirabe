@@ -5,7 +5,7 @@
 //!
 //! ```text
 //! files.lock               held for one change of files
-//! open/<id>/report.json    a report
+//! open/<id>/report.json    a report, or a line that was private
 //! private/<id>/report.json a private finding, or a private line
 //! noted/<id>.json          an ordinary line
 //! ```
@@ -85,10 +85,11 @@ pub fn root_from(state_home: Option<&OsStr>, home: Option<&OsStr>) -> Result<Pat
 // ---------------------------------------------------------------------------
 // The record
 
-/// Where an entry lies, which is also what it is.
+/// Where an entry lies. Whether it's a line that nobody has looked into says
+/// [`Record::line`]: a private one that was moved is still a line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Place {
-    /// An ordinary report.
+    /// An ordinary report, or a line that was private.
     Open,
     /// A private finding, or a private line.
     Private,
@@ -141,8 +142,8 @@ pub struct Origin {
     pub always: bool,
     pub repo: Option<String>,
     /// The names this machine listed, for a later check of the text. Nothing
-    /// lists them yet: empty means that they weren't collected.
-    pub names: Vec<String>,
+    /// lists them yet, and `None` says so.
+    pub names: Option<Vec<String>>,
     /// The plugin folder the run used.
     pub plugin: Option<String>,
     pub shirabe: Option<String>,
@@ -150,7 +151,8 @@ pub struct Origin {
     pub os: Option<String>,
 }
 
-/// An answer and the digest of the text it covers.
+/// An answer and the digest of the text it covers. It covers nothing else yet:
+/// not the place, the account or whatever else is shown before a text is sent.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Approval {
     pub answer: String,
@@ -377,7 +379,7 @@ impl Store {
             Err(Errno::NOENT) => return Ok(None),
             Err(e) => return Err(unusable(e)),
         };
-        let Some(shirabe) = self.folder(&base, "shirabe", Others::MayRead)? else {
+        let Some(shirabe) = self.folder(&base, "shirabe", Others::NotAllWrite)? else {
             return Ok(None);
         };
         match self.folder(&shirabe, "reports", Others::Nothing)? {
@@ -390,12 +392,7 @@ impl Store {
     /// Refused inside a repository, where a commit could take the texts along.
     pub fn open_or_create(&self) -> Result<Held, Fault> {
         let base = self.base()?;
-        if inside_repository(&self.root)? {
-            return Err(Fault::refused(
-                "the folder for reports would lie inside a repository; \
-                 set XDG_STATE_HOME to a folder outside any",
-            ));
-        }
+        self.outside_repositories()?;
         std::fs::DirBuilder::new()
             .recursive(true)
             .mode(0o700)
@@ -403,9 +400,21 @@ impl Store {
             .map_err(|_| Fault::broken("the folder for reports can't be made"))?;
         let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
         let base = fs::open(base, flags, Mode::empty()).map_err(unusable)?;
-        let shirabe = self.made_folder(&base, "shirabe", Others::MayRead)?;
+        let shirabe = self.made_folder(&base, "shirabe", Others::NotAllWrite)?;
         let root = self.made_folder(&shirabe, "reports", Others::Nothing)?;
         self.hold(root)
+    }
+
+    /// Refuse a folder inside a repository. For every command that brings a
+    /// text into it.
+    pub fn outside_repositories(&self) -> Result<(), Fault> {
+        if inside_repository(&self.root)? {
+            return Err(Fault::refused(
+                "the folder for reports lies inside a repository; \
+                 set XDG_STATE_HOME to a folder outside any",
+            ));
+        }
+        Ok(())
     }
 
     /// The folder that holds `shirabe/reports`.
@@ -497,12 +506,12 @@ impl Store {
         let mode = Mode::from_raw_mode(stat.st_mode).bits() & 0o777;
         let denied = match others {
             Others::Nothing => 0o077,
-            Others::MayRead => 0o002,
+            Others::NotAllWrite => 0o002,
             Others::Anything => 0,
         };
         if mode & denied != 0 {
             let must = match (others, kind) {
-                (Others::MayRead, _) => "nobody else may write to it",
+                (Others::NotAllWrite, _) => "not every account may write to it",
                 (_, FileType::Directory) => "it must be 0700",
                 _ => "it must be 0600",
             };
@@ -518,8 +527,12 @@ impl Store {
 #[derive(Clone, Copy)]
 enum Others {
     Nothing,
-    /// `shirabe/` holds other state too and isn't this module's alone.
-    MayRead,
+    /// `shirabe/` holds other state too and isn't this module's alone, so its
+    /// mode is what the account's umask made it. With 002, where each account
+    /// has a group of its own, the group can write to it, and refusing that
+    /// would lock those people out. What a group could put there in place of
+    /// `reports` belongs to another account and is refused for that.
+    NotAllWrite,
     /// For what is about to go: a mode that was loosened, by a copy or a
     /// restore, doesn't keep a text beyond its time.
     Anything,
@@ -648,7 +661,7 @@ impl Held {
                     continue;
                 };
                 if place != Place::Noted {
-                    if let Ok(Some(entry)) = self.store.folder(&dir, id, Others::Nothing) {
+                    if let Ok(Some(entry)) = self.store.folder(&dir, id, Others::Anything) {
                         for name in names(&entry).unwrap_or_default() {
                             if name.starts_with(TEMPORARY) {
                                 let _ = self.delete(&entry, &name);
@@ -690,7 +703,17 @@ impl Held {
             let Some(dir) = self.place(place)? else {
                 continue;
             };
-            count += names(&dir)?.iter().filter(|n| is_leftover(n)).count();
+            for name in names(&dir)? {
+                if is_leftover(&name) {
+                    count += 1;
+                } else if let Some(id) = place.id(&name).filter(|_| place != Place::Noted) {
+                    // One that can't be opened is listed as such.
+                    if let Ok(Some(entry)) = self.store.folder(&dir, id, Others::Anything) {
+                        let inside = names(&entry).unwrap_or_default();
+                        count += inside.iter().filter(|n| n.starts_with(TEMPORARY)).count();
+                    }
+                }
+            }
         }
         Ok(count)
     }
@@ -839,6 +862,7 @@ impl Held {
         beside: &[(&str, &[u8])],
     ) -> Result<String, Fault> {
         if record.private.is_some() != (place == Place::Private)
+            || (place == Place::Noted && !record.line)
             || (place == Place::Noted && !beside.is_empty())
         {
             return Err(Fault::broken("the entry doesn't fit its place"));
@@ -912,11 +936,15 @@ impl Held {
         Ok(out)
     }
 
-    /// Change the record of `id`, written whole.
-    pub fn change(&self, id: &str, f: impl FnOnce(&mut Record)) -> Result<(), Fault> {
+    /// Change the record of `id`, written whole, or not at all when `f` refuses.
+    pub fn change(
+        &self,
+        id: &str,
+        f: impl FnOnce(&mut Record) -> Result<(), Fault>,
+    ) -> Result<(), Fault> {
         let (place, dir) = self.find(id)?.ok_or_else(missing)?;
         let mut record = self.load(place, &dir, id)?;
-        f(&mut record);
+        f(&mut record)?;
         self.store_record(place, &dir, id, &record)
     }
 
