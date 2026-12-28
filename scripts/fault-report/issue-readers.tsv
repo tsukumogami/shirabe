@@ -16,11 +16,14 @@ scripts/ablation/ablation.py	graphql	1	none	-	-	the harness's own stand-in for g
 references/topic-derivation.md	verb-work	1	marks	-	for-work	what the verb prints: the issue a skill's topic is taken from, before a slug is picked
 scripts/check-disabled-cases.sh	issue-view	1	none	-	-	-
 scripts/daily-script-cases.sh	api-issues	1	none	-	-	titles are compared with the watch's own title; only the number and the date come out
+scripts/lib/misbehavior-graphql-stub.sh	api-comments	1	none	-	-	a stand-in for gh in the suites, which answers from fixture files; no tracker is read
+scripts/lib/misbehavior-graphql-stub.sh	api-issues	1	none	-	-	a stand-in for gh in the suites, which answers from fixture files; no tracker is read
 scripts/macos-floor-report.sh	issue-list	1	none	-	-	titles are compared with the report's own title; only the number comes out
 scripts/macos-floor-watchdog.sh	api-comments	1	none	-	-	searched for the watchdog's own marker; only the number is printed, in a CI job
 scripts/macos-floor-watchdog.sh	api-issues	3	none	-	-	titles and bodies are compared with the watchdog's own; only the number is printed, in a CI job
 scripts/misbehavior.sh	api-comments	2	shared-none	-	-	only finding records are printed, and only those confirmed, with a sum of the text, by an account that may write or the reader's own
 scripts/misbehavior.sh	api-issues	2	shared-none	-	-	only the finding record in the body is printed, and only when a confirmed comment holds its sum
+scripts/misbehavior.sh	graphql	4	shared-none	-	-	one request, named again in three error lines; of the comments only the opener and the account are compared, and only repositories and numbers come out
 scripts/misbehavior.sh	pr-comments	1	shared-none	-	-	reviews are counted by state and head
 scripts/misbehavior.sh	search-issues	1	shared-none	-	-	numbers and labels of findings are taken; no title or body is printed
 scripts/review-packet.sh	issue-view	3	marks	-	for-work	the packet's issue section, which a reviewer reads
