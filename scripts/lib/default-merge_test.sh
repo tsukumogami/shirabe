@@ -313,6 +313,12 @@ answers "a file main deleted and the branch edited" changed conflict 20
 on_work chmod +x t.txt
 compare
 answers "a changed mode on a file main deleted" changed conflict unknown
+on_work rm t.txt
+compare
+answers "a file the merge conflicted in, deleted since" changed conflict 2
+[ "$OWN_DIFF_WHY" = "merging the default branch conflicts in it, and it is deleted now" ] \
+    && ok "own_difference: a deleted file isn't called put together by hand" \
+    || bad "own_difference: a deleted file's reason is [$OWN_DIFF_WHY]"
 
 # What the lines and the replay tell apart.
 branch conflict

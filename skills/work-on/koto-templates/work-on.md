@@ -7793,8 +7793,11 @@ no panel retry is left. When the edit can't be
 judged here, the line `held: can't be judged in place: ...` says why. After a merge
 of the default branch it names the file and what differs: your own change to it is
 another one now, replaying the merge gives another text, the merge conflicted in
-it, or the two couldn't be compared. The lines the default branch brought in were
-reviewed where they came from, so don't rework or revert those.
+it, or the two couldn't be compared. A test whose text the merge left as the panels
+judged it is held for one of these too, when what the default branch changed there
+was dropped: put those lines back, or leave the test as it is for the panels. The
+lines the default branch brought in were reviewed where they came from, so don't
+rework or revert those.
 
 In that case, and for every other hold, submit `counting_status: declined`: the run
 returns to `implementation`, where a weakening edit is reworked or reverted, and goes
@@ -8123,6 +8126,18 @@ An exit 2 from a read that may pass on a second try is
 `pr_status: creation_failed_escalate` with the printed lines in `pr_url`, which
 becomes the run's failure reason.
 
+Before you write the body, ask whether a merge of the default branch took out a
+change of this branch's own that the panels had judged:
+
+```bash
+"{{PLUGIN_ROOT}}/skills/work-on/scripts/panel-scope.sh" --late-gone "{{SESSION_NAME}}"
+```
+
+It prints nothing, or a line for each such test: `this branch has no change of its
+own in <file> after the merge; the panels had judged one`. That doesn't stop the
+run. Look whether those lines are in the default branch now. If they aren't, restore
+them, or name the file in the pull request's body with the reason they're gone.
+
 Push with `git push -u origin {{BRANCH}}`. `pr_precheck` read the branch and it is already interpolated above; do not recover it again.
 
 `gh pr create` stays with you, permanently: its successful exit is the externally visible event -- reviewers notified, a number allocated, automation triggered -- and closing the pull request afterwards undoes its state and not the notifications.
@@ -8396,6 +8411,17 @@ check run the token can't see. That never passes the gate: if every other
 check is green, submit `ci_outcome: failing_unresolvable` naming the
 unreadable check, since a person who can see it, or a token that can read
 checks, is what settles it. Never strip or swap the token to read checks.
+
+When you merge the default branch here, run this before you push the merge:
+
+```bash
+"{{PLUGIN_ROOT}}/skills/work-on/scripts/panel-scope.sh" --late-gone "{{SESSION_NAME}}"
+```
+
+It prints a line for each test the panels had judged in which this branch has no
+change of its own left after the merge. That doesn't stop the run. Look whether those
+lines are in the default branch now. If they aren't, restore them, or name the file
+in the pull request's body with the reason they're gone.
 
 While checks are still running the state holds on `ci_passing`; tick again once
 they finish. If the gate fails, fix what you can. Before you push, run again here

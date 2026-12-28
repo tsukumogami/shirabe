@@ -497,7 +497,10 @@ late_since() {
     if [ -z "$FOLDED_DEFAULT" ]; then
         mb=$(default_merge_base)
         if [ -n "$mb" ] && ! git merge-base --is-ancestor "$mb" "$at" && ! git merge-base --is-ancestor HEAD "$mb"; then
-            late_no "a merge of the default branch since $p judged can't be set aside cleanly"; return
+            # merge-tree names the tree, then each file the merge conflicts in.
+            why=$(git merge-tree --write-tree --name-only --no-messages "$at" "$mb" 2>"$WORK/late.git" \
+                | LC_ALL=C awk 'NR > 1 && NF { printf "%s%s", sep, $0; sep = ", " }')
+            late_no "a merge of the default branch since $p judged can't be set aside cleanly${why:+: it conflicts in $why}"; return
         fi
     fi
     from=$FOLDED_BASE
@@ -592,6 +595,54 @@ late_merge_since() {
     echo "$kind"
 }
 
+# late_brought <commit>: the commits the merges since then brought in, one per line:
+# of each merge on the way from the commit to HEAD, the parents that aren't on that
+# way. Returns 1 when git could not say, or when a merge has two parents on it, so
+# that neither is known to be what came in.
+late_brought() {
+    local line c rc on
+    git rev-list --merges --parents --ancestry-path "$1..HEAD" > "$WORK/late.parents" || return 1
+    while IFS= read -r line; do
+        on=""
+        for c in ${line#* }; do
+            rc=0
+            git merge-base --is-ancestor "$1" "$c" || rc=$?
+            case "$rc:$on" in 0:) on=1 ;; 1:*) printf '%s\n' "$c" ;; *) return 1 ;; esac
+        done
+    done < "$WORK/late.parents"
+}
+
+# late_kept <commit> <item>: 0 when the branch's own change to the test is the same as
+# at the commit, asked of own_difference with each commit a merge brought in since
+# in the default branch's place. It is for when the default branch can't answer:
+# this clone's copy is behind what was merged, or has HEAD already. Otherwise
+# OWN_DIFF_WHY says what differs.
+late_kept() {
+    local c
+    late_brought "$1" > "$WORK/late.brought" || { OWN_DIFF_WHY="what was merged can't be read"; return 1; }
+    while IFS= read -r c; do
+        own_difference . "$1" "$HEAD" "$c" "$2"
+        [ "$OWN_DIFF" = same ] || return 1
+    done < "$WORK/late.brought"
+}
+
+# late_came_in <commit> <item>: sets LATE_CAME_IN to a commit merged since that has the
+# test's very text, or to nothing. Returns 0 when there is one and the branch had no
+# change of its own in the test at either commit, so that one reader may judge what
+# came in. Compared with a default branch that is behind, it would read as the branch's.
+late_came_in() {
+    local c now rc=0
+    LATE_CAME_IN=""
+    now=$(git rev-parse -q --verify "HEAD:$2") && late_brought "$1" > "$WORK/late.brought" || return 1
+    while IFS= read -r c; do
+        [ "$(git rev-parse -q --verify "$c:$2")" != "$now" ] || LATE_CAME_IN=$c
+    done < "$WORK/late.brought"
+    [ -n "$LATE_CAME_IN" ] || return 1
+    late_kept "$1" "$2" || rc=1
+    OWN_DIFF_WHY="it has the text the merge brought in, which no panel has judged"
+    return "$rc"
+}
+
 # late_merged <panel> <item> <commit>: how a merge bears on a test due for the
 # panel that judged at <commit>. Prints one `<answer>\t<bases>\t<why>` row:
 #
@@ -603,13 +654,24 @@ late_merge_since() {
 # This is the one place that asks own_difference. Returns 1 when git could not
 # say what was merged.
 late_merged() {
-    local p="$1" item="$2" at="$3" kind why merge
+    local p="$1" item="$2" at="$3" kind why merge tip was now kept="" behind=1
     kind=$(late_merge_since "$at") || return 1
     [ "$kind" != none ] || { printf 'late\t-\t-\n'; return 0; }
-    own_difference . "$at" "$HEAD" "$(default_branch_tip)" "$item"
-    if [ "$OWN_DIFF:$OWN_DIFF_MAIN" = same:touched ]; then
+    tip=$(default_branch_tip)
+    [ "$kind" = other ] || git merge-base --is-ancestor HEAD "$tip" || behind=""
+    own_difference . "$at" "$HEAD" "$tip" "$item"
+    if [ -n "$behind" ] && was=$(git rev-parse -q --verify "$at:$item") \
+        && now=$(git rev-parse -q --verify "HEAD:$item") && [ "$was" = "$now" ]; then
+        kept=no
+        ! late_kept "$at" "$item" || kept=yes
+    fi
+    if [ "$kept" = yes ]; then
+        printf 'late\t-\t-\n'
+    elif [ -z "$kept" ] && [ "$OWN_DIFF:$OWN_DIFF_MAIN" = same:touched ]; then
         printf 'read\t%s %s\t-\n' "$OWN_DIFF_THEN" "$OWN_DIFF_NOW"
-    elif [ "$OWN_DIFF" = same ] || [ "$kind:$OWN_DIFF_MAIN" = main:untouched ]; then
+    elif [ -z "$kept" ] && { [ "$OWN_DIFF" = same ] || [ "$kind:$OWN_DIFF_MAIN" = main:untouched ]; }; then
+        printf 'late\t-\t-\n'
+    elif [ -n "$behind" ] && [ -z "$kept" ] && late_came_in "$at" "$item"; then
         printf 'late\t-\t-\n'
     else
         merge="the default branch was merged"
@@ -620,6 +682,88 @@ late_merged() {
         printf 'no\t-\t%s since %s judged %s, and one reader can'"'"'t stand in for the panels: %s%s\n' \
             "$merge" "$p" "$item" "$OWN_DIFF_WHY" "$why"
     fi
+}
+
+# late_touched <commit>: what the default branch changed since the commit, on
+# stdout: `<commit><TAB>file<TAB><path>` rows, or one `all` row when that can't be
+# told, so that every test is asked about. With no merge since, neither. Behind what
+# was merged, or with HEAD on it already, the default branch can't say, and each
+# commit that came in does. Returns 1 when git could not say what was merged.
+late_touched() {
+    local at="$1" kind tip c from to
+    kind=$(late_merge_since "$at") || return 1
+    [ "$kind" != none ] || return 0
+    tip=$(default_branch_tip)
+    printf '%s\n' "$tip" > "$WORK/late.tips"
+    if [ "$kind" = other ] || git merge-base --is-ancestor HEAD "$tip"; then
+        late_brought "$at" > "$WORK/late.tips" || { printf '%s\tall\t\n' "$at"; return 0; }
+    fi
+    while IFS= read -r c; do
+        # Two merge bases come out as two lines, which diff-tree refuses.
+        from=$(git merge-base --all "$at" "$c") && to=$(git merge-base --all HEAD "$c") \
+            && git diff-tree -r -z --no-renames --name-only "$from" "$to" > "$WORK/late.paths" 2>"$WORK/late.git" \
+            || { printf '%s\tall\t\n' "$at"; continue; }
+        tr '\0' '\n' < "$WORK/late.paths" | LC_ALL=C awk -v at="$at" '{ print at "\tfile\t" $0 }'
+    done < "$WORK/late.tips"
+}
+
+# late_undone <panel> <items-file>: takes out of $WORK/judged, due_items's rows,
+# each judgment a merge has undone since: the test's text is the one that was judged,
+# but what the default branch changed there isn't in it, as when a conflict was
+# settled for the branch's side alone (late_merged answers `no`). A judgment made at
+# or after the merge stays, so a test isn't due for ever. Git is asked once for each
+# commit judged at which files came in changed, and late_merged only about a test
+# among those whose row would count, once for all panels. Returns 1 when git could
+# not say.
+late_undone() {
+    local at item content row
+    touch "$WORK/late.asked" "$WORK/late.touched"
+    LC_ALL=C awk -F '\t' 'FILENAME == ARGV[1] { sub(/^\t+/, ""); now[$1 "\t" $2]; next }
+        $1 != "observation" && ($1 "\t" $2) in now && !seen[$0]++ { print $3 "\t" $1 "\t" $2 }' \
+        "$2" "$WORK/judged" > "$WORK/late.matching" || return 1
+    LC_ALL=C awk -F '\t' 'FILENAME == ARGV[1] { known[$1]; next } !($1 in known) && !seen[$1]++ { print $1 }' \
+        "$WORK/late.touched" "$WORK/late.matching" > "$WORK/late.commits" || return 1
+    while IFS= read -r at; do
+        printf '%s\tseen\t\n' "$at" >> "$WORK/late.touched"
+        # A commit that is gone or not in HEAD's history counts for nothing anyway.
+        is_commit "$at" && git merge-base --is-ancestor "$at" HEAD || continue
+        late_touched "$at" >> "$WORK/late.touched" || return 1
+    done < "$WORK/late.commits"
+    LC_ALL=C awk -F '\t' 'FILENAME == ARGV[1] { asked[$1 "\t" $2 "\t" $3]; next }
+        FILENAME == ARGV[2] { if ($2 == "all") all[$1]; else if ($2 == "file") file[$1 "\t" $3]; next }
+        !($0 in asked) && ($1 in all || ($1 "\t" $2) in file)' \
+        "$WORK/late.asked" "$WORK/late.touched" "$WORK/late.matching" > "$WORK/late.ask" || return 1
+    while IFS=$'\t' read -r at item content; do
+        row=$(late_merged "$1" "$item" "$at") || return 1
+        printf '%s\t%s\t%s\t%s\n' "$at" "$item" "$content" "${row%%$'\t'*}" >> "$WORK/late.asked"
+    done < "$WORK/late.ask"
+    LC_ALL=C awk -F '\t' 'FILENAME == ARGV[1] { if ($4 == "no") gone[$2 "\t" $3 "\t" $1]; next } !($0 in gone)' \
+        "$WORK/late.asked" "$WORK/judged" > "$WORK/late.standing" && cp "$WORK/late.standing" "$WORK/judged"
+}
+
+# late_own_gone: the --late-gone lines, one for each test that was judged with a
+# change of the branch's own in it and has none now, after a merge. Nothing holds on
+# it: the default branch may have the very same lines, or they were lost in
+# the merge, which only a look at the file tells. A judgment whose commit is gone
+# says nothing, and neither does a head the default branch has already.
+late_own_gone() {
+    local tip now at item kind was rc=0
+    tip=$(default_branch_tip)
+    [ -n "$tip" ] || return 0
+    git merge-base --is-ancestor HEAD "$tip" || rc=$?
+    [ "$rc" -ne 0 ] || return 0
+    now=$(git merge-base HEAD "$tip") || return 1
+    jq -r '[((.judgments // {})[][] | "\(.judged_at)\t\(.item)"),
+            ((.late_edits // [])[] | .head as $h | .items[] | "\($h)\t\(.item)")] | unique | .[]' \
+        "$WORK/ledger.json" > "$WORK/late.once" || return 1
+    while IFS=$'\t' read -r at item; do
+        [ "$item" != observation ] && is_commit "$at" && git merge-base --is-ancestor "$at" HEAD || continue
+        [ "$(git ls-tree --full-tree "$now" -- "$item")" = "$(git ls-tree --full-tree HEAD -- "$item")" ] || continue
+        kind=$(late_merge_since "$at") && was=$(git merge-base "$at" "$tip") || return 1
+        [ "$kind" != none ] && [ "$(git ls-tree --full-tree "$was" -- "$item")" != "$(git ls-tree --full-tree "$at" -- "$item")" ] || continue
+        printf 'this branch has no change of its own in %s after the merge; the panels had judged one\n' "$item"
+    done < "$WORK/late.once" | LC_ALL=C sort -u
+    return "${PIPESTATUS[0]}"
 }
 
 # late_read_at <item>: sets LATE_READ_AT to the newest commit in HEAD's history
@@ -897,7 +1041,8 @@ late_question() {
 # late_closed <exit>: the `closed:` lines for late_question's answer: LATE_WHY,
 # and when the way is closed, the reason of every other test a merge sends to the
 # panels, once for each test. late_question stops at the first reason it meets,
-# and each of those tests needs its own.
+# and each of those tests needs its own. A default branch that may be behind gets a
+# line that says what to do about it.
 late_closed() {
     printf 'closed: %s\n' "$LATE_WHY"
     [ "$1" -eq 1 ] && [ -s "$WORK/late.merged" ] || return 0
@@ -905,6 +1050,9 @@ late_closed() {
         $3 != "no" { next }
         FNR == NR { if ($5 == ENVIRON["WHY"]) said[$2]; next }
         !($2 in said) { said[$2]; print "closed: " $5 }' "$WORK/late.merged" "$WORK/late.merged"
+    # On a line of its own, since test-change.sh cuts a long one at its end.
+    ! LC_ALL=C grep -q "this clone has only an older copy of" "$WORK/late.merged" \
+        || echo "closed: if this clone's default branch is behind what was merged, run git fetch, then this step again"
 }
 
 # ------------------------------------------------------------- the packet ---
@@ -998,6 +1146,12 @@ EOF_MERGED
             continue
         fi
         printf '\n### Edited: %s\n\nSince %s, where its content was %s.\n\n' "$item" "$at" "$blob"
+        if late_came_in "$at" "$item"; then
+            printf 'These lines came in with a merge of %s; the change itself did not write them.\n' "$LATE_CAME_IN"
+            git merge-base --is-ancestor "$LATE_CAME_IN" "$(default_branch_tip)" 2>"$WORK/late.git" \
+                || echo "The default branch as this clone has it doesn't hold that commit, so it may be another branch's."
+            printf 'Judge them as a change nobody has read.\n\n'
+        fi
         late_diff "$at" "$item" > "$WORK/late.text" && [ -s "$WORK/late.text" ] || return 1
         late_fenced
     done < "$WORK/late.diffs"
@@ -1161,6 +1315,7 @@ late_main() {
             exit "$rc" ;;
         --late-plan) late_plan; exit 0 ;;
         --late-record) late_record; exit 0 ;;
+        --late-gone) late_own_gone || die 65 "git could not say what a merge left of the judged tests"; exit 0 ;;
     esac
     die 67 "unrecognised mode [$MODE]"
 }

@@ -160,6 +160,63 @@ main_at HEAD
 at_both counts "has_head_left_alone: what was merged leaves the judged test alone"
 main_at "$BASE"
 
+# As it is today, not as a goal: a test only main changed is still due when this
+# clone's main can't say so, and one reader settles it.
+NOT_THEIRS="The default branch as this clone has it doesn't hold that commit"
+# one_reader <name>: status names the commands, and a reader's corrects counts.
+one_reader() {
+    is_open "$1" "$U"
+    judged_as corrects
+    counts "$1: and one reader settles it"
+    cp "$W/ledger.kept" "$STORE/$S/verdict_ledger.json"
+}
+# in_packet <name> <words>: the packet last written has the words.
+in_packet() {
+    [ "$FIXTURE_BAD" -eq 0 ] || return
+    if grep -qF -- "$2" "$W/packet"; then ok "$1"; else bad "$1" "no [$2] in: $(cat "$W/packet")"; fi
+}
+
+case_of behind_never_own
+on_main "another wording" reword "$U"
+merged
+CAME=$(git rev-parse main)
+main_at "$BASE"
+cp "$STORE/$S/verdict_ledger.json" "$W/ledger.kept"
+at_both one_reader "behind_never_own: today a test only main changed is due while this clone's main is behind"
+in_packet "behind_never_own: the packet names the merged commit" "These lines came in with a merge of $CAME"
+in_packet "behind_never_own: and says it may be another branch's" "$NOT_THEIRS"
+in_packet "behind_never_own: and asks for a judgment of the lines" "Judge them as a change nobody has read."
+
+case_of has_head_never_own
+on_main "another wording" reword "$U"
+merged
+main_at HEAD
+cp "$STORE/$S/verdict_ledger.json" "$W/ledger.kept"
+at_both one_reader "has_head_never_own: today a test only main changed is due once main has the head"
+if grep -qF -- "$NOT_THEIRS" "$W/packet"; then
+    bad "has_head_never_own: the packet doesn't call it another branch's" "$(cat "$W/packet")"
+else
+    ok "has_head_never_own: the packet doesn't call it another branch's"
+fi
+gone "has_head_never_own: and nothing is named" ""
+main_at "$BASE"
+
+# What the reader may settle there is only text that came in: not a dropped line of
+# main's, and not a change of the branch's own that the merge took out.
+case_of behind_strategy_ours
+on_main "a line" comment "$T"
+merged -s ours
+main_at "$BASE"
+same_text
+at_both sent_back "behind_strategy_ours: merge -s ours drops main's line and this clone's main is behind" "$BY_DIFFERENCE"
+at_both sent_back "behind_strategy_ours: and the way out is named" "if this clone's default branch is behind what was merged, run git fetch, then this step again"
+
+case_of behind_mains_side
+on_main "a check" add_check "$T"
+settled theirs
+main_at "$BASE"
+at_both sent_back "behind_mains_side: the branch's own change was taken out and this clone's main is behind" "it has the text the merge brought in, which no panel has judged"
+
 # ----------------------------------------------- the branch's own change gone ---
 
 case_of mains_side

@@ -1073,6 +1073,7 @@ make a copy the script's full path and this rule.
   `scripts/late-test-edit-head_test.sh`,
   `scripts/late-test-edit-git-fails_test.sh`,
   `scripts/late-test-edit-merge_test.sh`,
+  `scripts/late-test-edit-undone_test.sh`,
   `scripts/late-test-edit-doubts_test.sh` and
   `scripts/late-test-edit-forms_test.sh` are its harnesses.
 - `scripts/review-level.sh init|set|set-from-facts|facts|check|slice|report|level` — the run's

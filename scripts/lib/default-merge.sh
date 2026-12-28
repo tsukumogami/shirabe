@@ -378,7 +378,9 @@ _own_difference() {
     fi
 
     if [ "$replay" = conflict ]; then
-        _od_say changed conflict "$lines" "merging the default branch conflicts in it, so its text was put together by hand"
+        why="so its text was put together by hand"
+        [ "${_od_mode[4]}" != none ] || why="and it is deleted now"
+        _od_say changed conflict "$lines" "merging the default branch conflicts in it, $why"
     elif cmp -s "$_od_dir/before" "$_od_dir/after"; then
         case "$replay" in
             clean) _od_say same "" "" "" ;;

@@ -3063,6 +3063,7 @@
         "skills/work-on/scripts/late-test-edit-head_test.sh",
         "skills/work-on/scripts/late-test-edit-git-fails_test.sh",
         "skills/work-on/scripts/late-test-edit-merge_test.sh",
+        "skills/work-on/scripts/late-test-edit-undone_test.sh",
         "skills/work-on/scripts/late-test-edit-doubts_test.sh",
         "skills/work-on/scripts/late-test-edit-forms_test.sh"
       ],

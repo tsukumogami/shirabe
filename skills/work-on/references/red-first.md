@@ -323,6 +323,24 @@ replays the merge from the judged commit. `own_difference` in
   or of a default branch this clone has only an older copy of, ends here too when it
   changed the file.
 
+A merge can also leave the test's text just as it was judged and drop what the
+default branch changed there: a conflict settled with `--ours`, or `git merge -s ours`.
+The text alone would still count as judged. So a judgment stops counting when a merge
+came after it, the default branch changed the file and `own_difference` doesn't
+answer that the branch's own change is the same. The panels then judge the test again.
+A judgment made at or after the merge counts as before, for the same text too. When
+this clone's default branch is behind what was merged, or already has HEAD, it can't
+answer for what came in, and `own_difference` is asked about each merged commit
+instead. A test only the merge changed is still due then, since nobody can tell whose
+lines those are. One reader settles it, from a packet that names the merged commit.
+With a default branch that is behind, `git fetch` and another look clear it as well.
+
+The opposite is no hold. When a merge leaves a judged test with no change of the
+branch's own, because the default branch has the same lines or because they were
+lost, `panel-scope.sh --late-gone` names the test. The run asks it before it writes
+the pull request and after a later merge, and whoever drives it looks which of the
+two it was.
+
 This is asked only when something was merged between the judged commit and HEAD.
 With no merge in between, an edit is a late edit under the conditions above. The
 reader runs on Opus in both cases, since its one answer stands in for up to three
