@@ -103,6 +103,16 @@ C=$(GIT_DIR="$W/none" GIT_INDEX_FILE="$W/none" "$SCRATCH" make HEAD)
 eq "make: a git hook's variables don't change the repository" new "$(cat "$C/file")"
 run remove "$C"
 
+# The worktree is at the older commit and has a change in its index.
+git -C "$R" worktree add -q --detach "$W/linked" "$OLD"
+echo staged > "$W/linked/file" && git -C "$W/linked" add file
+INDEX="$(git -C "$W/linked" rev-parse --absolute-git-dir)/index"
+BEFORE=$(cksum < "$INDEX")
+C=$(cd "$W/linked" && "$SCRATCH" make HEAD)
+eq "make: from a linked worktree" "file old $BEFORE" "$(files "$C") $(cat "$C/file") $(cksum < "$INDEX")"
+run remove "$C"
+git -C "$R" worktree remove --force "$W/linked"
+
 C=$(GIT_LITERAL_PATHSPECS=1 "$SCRATCH" make HEAD)
 eq "make: a setting for how git reads paths doesn't empty the copy" "$(tracked HEAD)" "$(files "$C")"
 run remove "$C"
