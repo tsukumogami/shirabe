@@ -25,6 +25,10 @@
 #   an explicit --worktree-root                 the worktree is there, and a
 #     re-run without the flag reuses it
 #   a worktree under the old .git default       still reused
+#   --github-issues                             an issue that is a fault report
+#     nobody accepted, or can't be told, exits 67 with no branch and no
+#     worktree; ordinary and accepted ones are cut, and so is a node whose
+#     GitHub read failed before
 #
 # Usage: node-cut_test.sh
 # Exit codes: 0 all pass, 1 a failure
@@ -56,7 +60,9 @@ kv() { printf '%s\n' "$1" | sed -n "s/^$2=//p"; }
 
 # --- usage ------------------------------------------------------------------------
 
-for args in "T pr-x" "t Pr-x" "t 1x" "t" "t pr-x --nope y"; do
+for args in "T pr-x" "t Pr-x" "t 1x" "t" "t pr-x --nope y" \
+    "t pr-x --repo a/b" "t pr-x --github-issues 1" "t pr-x --repo a --github-issues 1" \
+    "t pr-x --repo a/b --github-issues --web" "t pr-x --repo a/b --github-issues 1,,2"; do
     # shellcheck disable=SC2086
     out=$(cd "$REPO" && bash "$CUT" $args 2>/dev/null); rc=$?
     if [ "$rc" -eq 64 ] && [ -z "$out" ]; then
@@ -216,6 +222,70 @@ if [ "$rc" -eq 0 ] && [ "$(kv "$OUT" cut)" = reused ] && [ "$(kv "$OUT" worktree
     pass "a node worktree under the old .git default is still reused"
 else
     fail "old-default reuse: rc=$rc out=[$OUT]"
+fi
+
+# --- a node of GitHub issues: a fault report nobody accepted isn't cut ----------------------
+
+# shellcheck source=../../../scripts/lib/gh-issue-testlib.sh
+. "$SCRIPT_DIR/../../../scripts/lib/gh-issue-testlib.sh"
+GHD="$CT_WORK/issue-gh"
+gh_issue_stand_in "$GHD"
+cut_issues() { # cut_issues <node>: OUT, ERR and rc
+    OUT=$(cd "$REPO" && bash "$CUT" t "$1" --repo acme/widgets --github-issues 7,8 2>"$CT_WORK/cut.err"); rc=$?
+    ERR=$(cat "$CT_WORK/cut.err")
+}
+made() { # made <node>: what the call left behind
+    git -C "$REPO" show-ref --verify --quiet "refs/heads/impl/t-$1" && printf 'branch '
+    [ ! -e "$(dirname "$REPO")/$(basename "$REPO")-node-worktrees/t-$1" ] || printf 'worktree'
+}
+for status in 1 2 127; do
+    gh_issue_report "$GHD" 8 "$status"
+    cut_issues "pr-report-$status"
+    want=refused=unreadable
+    [ "$status" != 1 ] || want=refused=not-accepted
+    if [ "$rc" -eq 67 ] && [ "${OUT%%$'\n'*}" = "$want" ] && [ "$(kv "$OUT" issue)" = "acme/widgets#8" ] \
+        && [ -z "$(made "pr-report-$status")" ]; then
+        pass "the node's second issue is a fault report, verdict $status: $want, no branch and no worktree"
+    else
+        fail "fault report, verdict $status: rc=$rc out=[$OUT] left=[$(made "pr-report-$status")]"
+    fi
+    case "$(kv "$OUT" next)" in
+        *'pass it to the role that accepts fault reports'*) pass "verdict $status: next= says who to pass it to" ;;
+        *) fail "verdict $status: next= doesn't name the role: [$OUT]" ;;
+    esac
+    case "$OUT$ERR" in *REPORT-T*) fail "verdict $status: text of the report is printed" ;; *) pass "verdict $status: nothing of the report is printed" ;; esac
+done
+gh_issue_report "$GHD" 8 0
+cut_issues pr-accepted
+if [ "$rc" -eq 0 ] && [ "$(kv "$OUT" cut)" = new ] && grep -q 'issue view 7 --repo acme/widgets' "$GHD/calls.log"; then
+    pass "an ordinary issue and an accepted fault report are cut, each asked about in the node's repository"
+else
+    fail "ordinary and accepted: rc=$rc out=[$OUT] err=[$ERR]"
+fi
+gh_issue_report "$GHD" 8 1
+cut_issues pr-accepted
+if [ "$rc" -eq 67 ]; then
+    pass "a worktree that exists is no way around the question"
+else
+    fail "a re-run with an unaccepted report: rc=$rc out=[$OUT]"
+fi
+
+# A GitHub read that fails is never a yes; the same call goes on once it works.
+gh_issue_text_clear "$GHD"
+gh_issue_text_fail "$GHD" 7
+cut_issues pr-later
+if [ "$rc" -eq 67 ] && [ "${OUT%%$'\n'*}" = refused=unreadable ] && [ -z "$(made pr-later)" ] \
+    && [[ "$(kv "$OUT" next)" == *'try again'* ]]; then
+    pass "a GitHub read that fails cuts nothing and says to try again"
+else
+    fail "a failed read: rc=$rc out=[$OUT] left=[$(made pr-later)]"
+fi
+gh_issue_text_clear "$GHD"
+cut_issues pr-later
+if [ "$rc" -eq 0 ] && [ "$(kv "$OUT" cut)" = new ]; then
+    pass "and the same call cuts the node once GitHub answers"
+else
+    fail "after a failed read: rc=$rc out=[$OUT] err=[$ERR]"
 fi
 
 echo

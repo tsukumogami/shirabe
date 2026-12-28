@@ -27,11 +27,13 @@ scripts/review-packet.sh	verb-work	1	marks	-	for-work	nothing is read here: the 
 scripts/unit-claim.sh	graphql	1	shared-none	skills/roadmap/scripts/roadmap-issues.sh,skills/execute/scripts/claim-check.sh,skills/execute/SKILL.md,skills/execute/koto-templates/execute.md,skills/work-on/scripts/issue-take.sh,skills/work-on/scripts/work-on-open.sh,skills/work-on/SKILL.md	starts:skills/execute/scripts/claim-check.sh,skills/work-on/scripts/issue-take.sh,skills/work-on/scripts/work-on-open.sh,skills/roadmap/scripts/roadmap-issues.sh=reads	-
 skills/decision/references/phases/phase-0-context.md	verb	1	marks	-	reads	what the verb prints: the issue, and the comments when asked for
 skills/deliver/scripts/deliver-open.sh	may-start	1	none	-	starts	no session is opened for the issue --issue= names
+skills/execute/scripts/child-open.sh	may-start	1	none	-	starts	no child is opened
 skills/execute/scripts/claim-check.sh	may-start	1	none	-	starts	the issue is left out of the spawn
 skills/execute/scripts/held/held-open.sh	issue-view	1	shared	skills/execute/scripts/held/held-take.sh=mentions	starts:skills/execute/scripts/held/held-take.sh	the title goes onto the draft pull request it opens, and it prints none of it; held-take.sh refuses a report nobody accepted before it calls it; /coordinate's take-check.sh and roadmap-held.sh call it directly too, don't pass that refusal, and nothing marks the title there
 skills/execute/scripts/held/held-read.sh	graphql	1	shared-none	skills/execute/scripts/held/held-open.sh,skills/execute/scripts/held/held-take.sh,skills/execute/scripts/held/held-check.sh,skills/work-on/scripts/issue-take.sh	starts:skills/execute/scripts/held/held-take.sh,skills/work-on/scripts/issue-take.sh,skills/execute/scripts/held/held-open.sh=reads,skills/execute/scripts/held/held-check.sh=reads	held-open.sh opens a pull request and can't refuse, being shared with /coordinate; held-take.sh refuses before it calls it
 skills/execute/scripts/held/held-take.sh	may-start	1	none	-	starts	no held pull request is opened
 skills/execute/scripts/merge-verdict.sh	graphql	1	none	-	-	-
+skills/execute/scripts/node-cut.sh	may-start	1	none	-	starts	no branch and no worktree is made
 skills/explore/SKILL.md	verb-work	3	marks	-	for-work	what the verb prints: the issue, and the comments when asked for
 skills/explore/references/phases/phase-0-setup.md	verb	1	marks	-	reads	a linked issue, read for context
 skills/explore/references/phases/phase-0-setup.md	verb-work	1	marks	-	for-work	what the verb prints: the issue, and the comments when asked for

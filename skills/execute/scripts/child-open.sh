@@ -9,6 +9,11 @@
 # that event. The child itself is the one `koto init` would open: the same
 # template, variables, directory and dispatcher.
 #
+# A work item that is a GitHub issue (ISSUE_SOURCE=github) is asked about
+# first, for a new child and an attached one: no child opens on a fault report
+# nobody accepted (scripts/lib/fault-marking.sh). gh reads ISSUE_NUMBER in the
+# repository of the directory this runs in, as the child does.
+#
 # Usage:
 #   child-open.sh <session> --template <path> [--var <NAME>=<value>]...
 #                 [--attach-live] --dispatched-by <session>
@@ -22,15 +27,22 @@
 #   recorded=<path>   the last line of stderr after refused=var_mismatch on
 #                     PLAN_DOC, and only then: the PLAN path the child was
 #                     opened with (child-open-wording.tsv);
+#   refused=not-accepted
+#                     exit 2: the issue is a fault report nobody accepted;
+#                     `issue=` and `next=` follow;
+#   refused=unreadable
+#                     exit 2: whether it is one can't be told; `issue=`,
+#                     `reason=` and `next=` follow. Neither refusal writes
+#                     anything, so the same call can be made again;
 #   error=usage       exit 64: an unknown option, a --var that isn't
-#                     <NAME>=<value>, or an argument missing. Nothing is
-#                     opened;
+#                     <NAME>=<value>, an argument missing, or a GitHub item
+#                     whose ISSUE_NUMBER is no number. Nothing is opened;
 #   failed=jq_missing exit 127: jq isn't on PATH. Nothing is opened.
 #
 # The values reach koto in a private file koto-open.sh removes; none is ever
 # run or put on another command line.
 #
-# Requires: bash 3.2+, jq, koto.
+# Requires: bash 3.2+, jq, koto, and gh for a GitHub item.
 set -uo pipefail
 
 PROG=child-open
@@ -52,6 +64,8 @@ TEMPLATE=""
 DISPATCHER=""
 ATTACH=""
 PAIRS=()
+GITHUB=""
+NUMBER=""
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -63,6 +77,10 @@ while [ "$#" -gt 0 ]; do
                 --var)
                     [[ "$2" =~ $RE_VAR ]] || usage_error "--var needs <NAME>=<value>, got: $2"
                     PAIRS+=("${2%%=*}" "${2#*=}")
+                    case "$2" in
+                        ISSUE_SOURCE=github) GITHUB=1 ;;
+                        ISSUE_NUMBER=*) NUMBER="${2#*=}" ;;
+                    esac
                     ;;
             esac
             shift ;;
@@ -78,11 +96,34 @@ done
 [[ "$SESSION" =~ $RE_SESSION ]] || usage_error "the session name must match $RE_SESSION"
 [ -n "$TEMPLATE" ] || usage_error "--template is required"
 [[ "$DISPATCHER" =~ $RE_SESSION ]] || usage_error "--dispatched-by is required and must match $RE_SESSION"
+[ -z "$GITHUB" ] || [[ "$NUMBER" =~ ^[1-9][0-9]*$ ]] \
+    || usage_error "ISSUE_SOURCE=github needs an ISSUE_NUMBER that is a number"
 
 if ! command -v jq >/dev/null 2>&1; then
     printf 'failed=jq_missing\n'
     printf '%s: jq is not on PATH; nothing was opened\n' "$PROG" >&2
     exit 127
+fi
+
+if [ -n "$GITHUB" ]; then
+    MAY=2
+    REFUSAL="run child-open.sh again from a whole plugin folder"
+    # shellcheck source=../../../scripts/lib/fault-marking.sh
+    if . "$HERE/../../../scripts/lib/fault-marking.sh"; then
+        MAY=0
+        fault_may_start "$NUMBER" || MAY=$?
+        REFUSAL=$(fault_refusal "$MAY" "$NUMBER")
+    fi
+    if [ "$MAY" -ne 0 ]; then
+        if [ "$MAY" -eq 1 ]; then
+            printf 'refused=not-accepted\nissue=%s\n' "$NUMBER"
+        else
+            printf "refused=unreadable\nissue=%s\nreason=whether %s may start work can't be told\n" "$NUMBER" "$NUMBER"
+        fi
+        printf 'next=%s\n' "$REFUSAL"
+        printf '%s: %s; nothing was opened\n' "$PROG" "$REFUSAL" >&2
+        exit 2
+    fi
 fi
 
 ARGS_DIR=$(bash "$KOTO_OPEN" --alloc-dir) || {

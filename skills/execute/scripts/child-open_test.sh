@@ -20,6 +20,10 @@
 #                  other variable, and for any other code, koto's own message
 #                  comes through with koto's exit code and no recorded= line,
 #                  and nothing is sent;
+#   a report       with ISSUE_SOURCE=github an issue that is a fault report
+#                  nobody accepted, or can't be told, is refused before koto
+#                  runs, and the same call opens it later; an ordinary or
+#                  accepted one opens, and an outline item asks GitHub nothing;
 #   the event      a helper that is missing, fails or is noisy changes neither
 #                  the output nor the exit code, and one that hangs is still
 #                  running when the result line is out.
@@ -66,8 +70,10 @@ ktg_on_exit 'cd / && rm -rf "$T"'
 # --- the plugin tree -------------------------------------------------------------
 
 PLUGIN="$T/plugin"
-mkdir -p "$PLUGIN/scripts" "$PLUGIN/skills/execute/scripts" "$PLUGIN/skills/work-on/koto-templates"
+mkdir -p "$PLUGIN/scripts/lib" "$PLUGIN/scripts/fault-report" "$PLUGIN/skills/execute/scripts" "$PLUGIN/skills/work-on/koto-templates"
 cp "$REPO_ROOT/scripts/koto-open.sh" "$PLUGIN/scripts/"
+cp "$REPO_ROOT/scripts/lib/fault-marking.sh" "$PLUGIN/scripts/lib/"
+cp "$REPO_ROOT/scripts/fault-report/opening-line.txt" "$PLUGIN/scripts/fault-report/"
 for f in child-open.sh child-open-wording.tsv; do
     [ ! -f "$SCRIPT_DIR/$f" ] || cp "$SCRIPT_DIR/$f" "$PLUGIN/skills/execute/scripts/"
 done
@@ -241,6 +247,66 @@ STUB_RC=2 STUB_RESPONSE='{"code":"var_mismatch","command":"init","error":"koto w
     stub "${GOOD[@]}" --attach-live
 check "a mismatch on another variable names no recorded plan" \
     "2|refused=var_mismatch|koto words|0" "$RC|$OUT|$ERR|$(events)"
+
+# --- a fault report ------------------------------------------------------------------
+
+# shellcheck source=../../../scripts/lib/gh-issue-testlib.sh
+. "$REPO_ROOT/scripts/lib/gh-issue-testlib.sh"
+GHD="$T/gh"
+OLD_PATH=$PATH
+gh_issue_stand_in "$GHD"
+GITHUB=(c1 --template "$TEMPLATE" --var ISSUE_SOURCE=github --var ISSUE_NUMBER=7 --dispatched-by execute-p)
+koto_ran() { if [ -f "$STUB_ARGS" ]; then echo koto; else echo no koto; fi; }
+
+stub "${GITHUB[@]}"
+check "an ordinary GitHub issue opens" "0|opened=new|koto|1" "$RC|$OUT|$(koto_ran)|$(events)"
+for status in 1 2 127; do
+    for attach in '' --attach-live; do
+        gh_issue_report "$GHD" 7 "$status"
+        stub "${GITHUB[@]}" ${attach:+"$attach"}
+        want=refused=unreadable
+        [ "$status" != 1 ] || want=refused=not-accepted
+        check "a fault report, verdict $status${attach:+, $attach}: $want before koto runs" "2|$want|no koto|0" \
+            "$RC|${OUT%%$'\n'*}|$(koto_ran)|$(events)"
+        case "$OUT" in
+            *$'\nissue=7\n'*'next='*'pass it to the role that accepts fault reports'*) pass "verdict $status: the issue and the role are named" ;;
+            *) fail "verdict $status: the refusal names neither the issue nor the role: [$OUT]" ;;
+        esac
+        check "verdict $status: nothing of the report is printed" "" "$(printf '%s\n' "$OUT$ERR" | grep REPORT-T)"
+    done
+done
+gh_issue_report "$GHD" 7 1 judged
+stub "${GITHUB[@]}"
+check "a judged report without its opening line is refused too" "2|refused=not-accepted|no koto" "$RC|${OUT%%$'\n'*}|$(koto_ran)"
+gh_issue_report "$GHD" 7 0
+stub "${GITHUB[@]}"
+check "an accepted fault report opens" "0|opened=new|koto|1" "$RC|$OUT|$(koto_ran)|$(events)"
+
+# A read that fails says to try again, and a second run goes on.
+gh_issue_text_clear "$GHD"
+gh_issue_text_fail "$GHD" 7
+stub "${GITHUB[@]}"
+check "an issue GitHub doesn't answer for is refused, never taken as accepted" "2|refused=unreadable|no koto|0" \
+    "$RC|${OUT%%$'\n'*}|$(koto_ran)|$(events)"
+case "$OUT" in
+    *'next='*'try again'*) pass "and next= says to try again" ;;
+    *) fail "next= doesn't say to try again: [$OUT]" ;;
+esac
+gh_issue_text_clear "$GHD"
+stub "${GITHUB[@]}"
+check "the same call opens once GitHub answers" "0|opened=new|koto|1" "$RC|$OUT|$(koto_ran)|$(events)"
+
+stub c1 --template "$TEMPLATE" --var ISSUE_SOURCE=github --var ISSUE_NUMBER=--web --dispatched-by execute-p
+check "a GitHub item without a number is a usage error" "64|error=usage|no koto" "$RC|$OUT|$(koto_ran)"
+stub c1 --template "$TEMPLATE" --var ISSUE_SOURCE=github --dispatched-by execute-p
+check "a GitHub item with no ISSUE_NUMBER is a usage error" "64|error=usage|no koto" "$RC|$OUT|$(koto_ran)"
+rm -f "$GHD/calls.log"
+stub c1 --template "$TEMPLATE" --var ISSUE_SOURCE=plan_outline --var ISSUE_NUMBER=7 --dispatched-by execute-p
+check "an outline item opens and asks GitHub nothing" "0|opened=new|no call" \
+    "$RC|$OUT|$([ -s "$GHD/calls.log" ] && echo call || echo no call)"
+PATH=$OLD_PATH
+
+# --- any other refusal --------------------------------------------------------------
 
 STUB_RC=1 STUB_RESPONSE='{"code":"lock_contention","command":"init","error":"the session is locked"}' \
     stub "${GOOD[@]}"

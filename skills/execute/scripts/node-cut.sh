@@ -14,7 +14,12 @@
 # worktree (locally, or only on the remote after a resume elsewhere) gets a
 # worktree on the branch as it stands.
 #
+# A node whose work items are GitHub issues is asked about before anything is
+# made: no branch and no worktree come from a fault report nobody accepted
+# (scripts/lib/fault-marking.sh).
+#
 # Usage: node-cut.sh <slug> <node-id> [--repo-dir <dir>] [--worktree-root <dir>]
+#                    [--repo <owner/repo> --github-issues <n>[,<n>...]]
 #
 #   <slug>           ^[a-z0-9-]+$
 #   <node-id>        plan-to-tasks.sh's node-name pattern ^[a-z][a-z0-9-]*$
@@ -33,6 +38,11 @@
 #                    worktree is found again by its branch (git worktree
 #                    list), wherever it lives, so one an earlier version made
 #                    under <git-common-dir>/shirabe-node-worktrees is reused.
+#   --repo, --github-issues
+#                    the node's repository and work items, both together, for a
+#                    node whose ISSUE_SOURCE is `github`. Each issue is asked
+#                    about, and the first that may not start work stops the
+#                    cut, also when the worktree already exists.
 #
 # Output (stdout), one key=value per line:
 #   worktree=<absolute path>
@@ -40,21 +50,25 @@
 #   base=<sha>        the default-branch tip the branch was cut from (on a
 #                     fresh cut only)
 #   cut=new|reused|attached
+# With exit 67 instead: refused=not-accepted, or refused=unreadable when it
+# can't be told, then issue=<owner/repo>#<n> and next=<what to do>.
 #
 # Exit codes:
 #   0   the worktree is ready
 #   64  usage error: a slug or node id outside its pattern, a bad directory
 #   65  the default branch could not be fetched
 #   66  git worktree add failed
+#   67  one of --github-issues is a fault report nobody accepted, or it can't
+#       be told; nothing was made, so the same call can be made again
 #
-# Requires: bash 3.2+, git.
+# Requires: bash 3.2+, git, and gh and jq for --github-issues.
 set -uo pipefail
 
 PROG=node-cut
 
 usage_error() {
     echo "$PROG: $*" >&2
-    echo "usage: node-cut.sh <slug> <node-id> [--repo-dir <dir>] [--worktree-root <dir>]" >&2
+    echo "usage: node-cut.sh <slug> <node-id> [--repo-dir <dir>] [--worktree-root <dir>] [--repo <owner/repo> --github-issues <n>[,<n>...]]" >&2
     exit 64
 }
 
@@ -63,23 +77,48 @@ SLUG="$1"; NODE="$2"; shift 2
 [[ $SLUG =~ ^[a-z0-9-]+$ ]] || usage_error "slug [$SLUG] is outside ^[a-z0-9-]+\$"
 [[ $NODE =~ ^[a-z][a-z0-9-]*$ ]] || usage_error "node id [$NODE] is outside ^[a-z][a-z0-9-]*\$"
 
-REPO_DIR=""; WT_ROOT=""
+HERE=$(CDPATH='' cd "$(dirname "$0")" && pwd -P) || exit 64
+REPO_DIR=""; WT_ROOT=""; REPO=""; ISSUES=""
 SEEN=" "
 while [ $# -gt 0 ]; do
     case "$1" in
-        --repo-dir|--worktree-root)
+        --repo-dir|--worktree-root|--repo|--github-issues)
             [ $# -ge 2 ] || usage_error "$1 needs a value"
             case "$SEEN" in *" $1 "*) usage_error "$1 given more than once" ;; esac
             SEEN="$SEEN$1 "
             case "$1" in
                 --repo-dir) REPO_DIR="$2" ;;
                 --worktree-root) WT_ROOT="$2" ;;
+                --repo) REPO="$2" ;;
+                --github-issues) ISSUES="$2" ;;
             esac
             shift 2
             ;;
         *) usage_error "unexpected argument [$1]" ;;
     esac
 done
+
+if [[ $SEEN == *" --repo "* || $SEEN == *" --github-issues "* ]]; then
+    [[ $REPO =~ ^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$ ]] \
+        || usage_error "--github-issues needs --repo <owner/repo>"
+    [[ $ISSUES =~ ^[1-9][0-9]*(,[1-9][0-9]*)*$ ]] \
+        || usage_error "--repo needs --github-issues, issue numbers joined by commas"
+    # shellcheck source=../../../scripts/lib/fault-marking.sh
+    . "$HERE/../../../scripts/lib/fault-marking.sh" || {
+        printf 'refused=unreadable\nissue=%s#%s\nnext=run node-cut.sh again from a whole plugin folder\n' "$REPO" "${ISSUES%%,*}"
+        exit 67
+    }
+    for n in ${ISSUES//,/ }; do
+        may=0
+        fault_may_start "$REPO#$n" || may=$?
+        [ "$may" -ne 0 ] || continue
+        refused=unreadable
+        [ "$may" -ne 1 ] || refused=not-accepted
+        printf 'refused=%s\nissue=%s\nnext=%s\n' "$refused" "$REPO#$n" "$(fault_refusal "$may" "$REPO#$n")"
+        echo "$PROG: $REPO#$n may not start work ($refused); nothing was made" >&2
+        exit 67
+    done
+fi
 
 if [ -n "$REPO_DIR" ]; then
     cd -- "$REPO_DIR" || usage_error "no directory [$REPO_DIR]"
