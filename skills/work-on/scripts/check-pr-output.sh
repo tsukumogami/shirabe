@@ -146,7 +146,8 @@
 #           skipped exit 0, none timed out), `timed out` (one timed out) or
 #           `failed`. A command is skipped when its outcome is
 #           skipped-no-signoff, which wasn't started, or definition-changed,
-#           which no run here can settle, so neither is a pass or a failure.
+#           which no run in the working tree can settle, so neither is a
+#           pass or a failure.
 #           With neither source, only the ids and the reason are asked for;
 #         - when the next result passed with commands skipped, each of them
 #           appears as a code span holding its id followed by `skipped`, so

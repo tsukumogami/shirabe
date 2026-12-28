@@ -573,9 +573,10 @@ VE_RERUN="[]"
 # carry_text <file>: the file as one JSON string, or null when there is none.
 # One that can't be read is an empty string, which parses as nothing. It is
 # always one value: jq prints one of its own before it fails on such a file.
-# jq's own error goes to stderr ahead of this reader's reason, here and where a
-# record is parsed below. That is meant: it names the file and what is wrong
-# with it, which the reason doesn't.
+# jq's own error, when it has one, goes to stderr ahead of this reader's reason.
+# That is meant: for a file that can't be opened it names the file and why,
+# which the reason doesn't. A file that opens and doesn't parse gets a parse
+# error without its name, or none.
 carry_text() {
     local text
     if [ -e "$1" ] || [ -L "$1" ]; then

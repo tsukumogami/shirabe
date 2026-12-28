@@ -132,10 +132,7 @@ the record, or a record that can't be read, never counts as passed. (At exit 1
 or 13 with no readable record, every unit runs in the working tree instead,
 with the command the map has at the merge-base, except a unit whose suite list
 entry has another command on the branch, or whose list can't be read: that one
-isn't run, and is recorded as `definition-changed`. A unit that an earlier
-attempt found changed does run, but its pass there is recorded as
-`definition-changed` too, until the local runner passes it: "A unit the
-commit changes" in `skills/work-on/references/verification-map.md`.) The run may then rest
+isn't run, and is recorded as `definition-changed`.) The run may then rest
 the changed unit, and only that one, on its hosted job at the same commit,
 for one of two changes, never both in one pull request:
 
@@ -147,6 +144,12 @@ A commit that takes a path away, changes the unit's `run` or any other field,
 or removes the unit gets no such leave, and neither does one that changes the
 hosted job's workflow. The job has to have passed, and its log has to show
 that it ran the unit.
+
+When a later attempt gets no answer from the runner, a unit that an earlier one
+found changed runs in the working tree. A pass there is recorded as
+`definition-changed` too, and no hosted job settles that record: the runner's
+own pass does ("A unit the commit changes" in
+`skills/work-on/references/verification-map.md`).
 
 A changed command isn't run on this machine at all, so one that fails shows
 only in that job. The job starts the entry through the same suite list, as the

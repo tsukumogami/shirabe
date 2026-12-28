@@ -391,6 +391,9 @@ verify s-again-damaged
 is "the first attempt's record can't be read: no unit ends as an ordinary pass" \
     'all($r[]; .outcome == "definition-changed" and .local_ci.record == null)'
 rc_is "the first attempt's record can't be read" 1
+if grep -qF "could not read $(dirname "$RESULT")/attempts/1/result.json" "$WORKDIR/start.out"; then
+    pass "the first attempt's record can't be read: --start names the file"
+else fail "the first attempt's record can't be read: --start says [$(cat "$WORKDIR/start.out")]"; fi
 
 # --- an earlier head ----------------------------------------------------------------------
 
@@ -463,6 +466,10 @@ follow s-full-fix-2 s-full '{round: 2, fresh: true}'
 printf '{"round": 1, "sess' > "$KOTO_STUB_STORE/s-full/fix_rounds.jsonl"
 verify s-full-fix-2
 is "which rounds came before can't be read: no unit ends as an ordinary pass" 'all($r[]; .outcome == "definition-changed")'
+rm "$KOTO_STUB_STORE/s-full/fix_rounds.jsonl"
+follow s-full-fix-4 s-full '{round: 2, fresh: true}'
+verify s-full-fix-4
+is "the original run doesn't name its rounds: no unit ends as an ordinary pass" 'all($r[]; .outcome == "definition-changed")'
 follow s-full-fix-3 s-full '{from: null}'
 verify s-full-fix-3
 is "the round names no run: no unit ends as an ordinary pass" 'all($r[]; .outcome == "definition-changed")'

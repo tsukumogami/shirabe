@@ -402,7 +402,8 @@ cv_changed_message() {
     [ -z "$here" ] || echo "check-verification: $here ran and passed here, but the local runner did not pass it:" \
         "it counts once the local runner does, with this attempt's result moved aside if the head is the same," \
         "or once the merge-base is another. A commit that takes the change back isn't enough without one of the two." \
-        "An earlier record that can't be read also holds it, until that record is moved aside." >&2
+        "An earlier record that can't be read also holds it, until that record is moved aside with" \
+        "each result that recorded a unit definition-changed because of it." >&2
 }
 
 # cv_held_closed_message: exit 4's line when the closed route leaves a held

@@ -703,9 +703,10 @@
 #     or a timed-out run is recorded as for any other command. The runner's own
 #     pass ends it, also when a later commit took the change back, since a run
 #     here can't show that it did. So does another merge-base. A record that
-#     can't be read holds at any merge-base until it is moved aside or the
-#     runner passes the unit, and a key of the round that can't be read holds
-#     until it can. A unit the runner reports not run here gets no pass from
+#     can't be read holds at any merge-base until the runner passes the unit,
+#     or until it is moved aside with each result that recorded the unit
+#     definition-changed because of it. A key of the round that can't be read
+#     holds until it can, and so do the results made meanwhile. A unit the runner reports not run here gets no pass from
 #     it.
 # A unit that runs here after falling back has no GitHub sign-in, as it would
 # have none under the runner, so a test that reaches the real gh doesn't spend
@@ -743,9 +744,10 @@
 #                     not run, or passed only in the working tree after an
 #                     earlier attempt had found the change: a coverage unit
 #                     whose definition the commit changes (above). Neither a
-#                     pass nor a failure: the verdict holds on it, and only its
-#                     hosted job can settle it (verification-changed.sh says
-#                     when); a fix round never carries it;
+#                     pass nor a failure: the verdict holds on it. With a
+#                     record of the runner's, its hosted job can settle it
+#                     (verification-changed.sh says when), and without one only
+#                     the runner's own pass; a fix round never carries it;
 #   timed-out-limit   stopped at its timeout_secs (or the run's budget), with
 #                     no failure before the stop: none in its suite summary
 #                     and no failure line in its log;
@@ -1757,7 +1759,9 @@ entry_edited() {
             && new=$(vc_list_blob "$HEAD_SHA" "$list" git -C "$ROOT") \
             && printf '%s %s\n' "$old" "$new") || return 0
         old=$(entry_command "${blobs%% *}" "$entry")
-        new=$(entry_command "${blobs#* }" "$entry")
+        # The same file on both sides is read once: --start has 30 seconds.
+        if [ "${blobs%% *}" = "${blobs#* }" ]; then new=$old
+        else new=$(entry_command "${blobs#* }" "$entry"); fi
         if [ "$old" != "$new" ] || [ "$old" = unreadable ]; then return 0; fi
     done <<EOF
 $refs
@@ -2414,6 +2418,7 @@ $EARLIER_RUNS}"
                    elif .outcome == "passed" and (.local_ci | type) == "object" and (.local_ci | has("fallback") | not)
                    then {id, changed: false} else empty end] end
             else null end' "$f") || row=null
+        [ "$row" != null ] || echo "run-verification: could not read $f, an earlier attempt's record: a unit that no newer record speaks of counts as changed" >&2
         rows="$rows$row
 "
     done < <(ls -dt "${files[@]}")
@@ -2573,7 +2578,10 @@ carry() {
                     || { EARLIER_RUNS=$from; EARLIER_UNREAD=1
                          note "could not read which rounds follow $from, so a unit that passes only in the working tree counts as definition-changed"; }
                 ;;
-            1) ;;
+            1)
+                EARLIER_UNREAD=1
+                note "$from has no fix_rounds.jsonl, so the rounds between it and $SESSION aren't known, and a unit that passes only in the working tree counts as definition-changed"
+                ;;
             *) carry_unread "koto context exists $from fix_rounds.jsonl exited $rc"; return 0 ;;
         esac
         grep -Eq '^[A-Za-z0-9._][A-Za-z0-9._-]*$' <<<"$prev" || prev=$from

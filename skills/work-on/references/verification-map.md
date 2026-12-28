@@ -782,8 +782,9 @@ the round's result holds the same checks a full run's would. Each of them then:
   with the same `argv` and the round's diff doesn't select it; `carried_from` names the
   parent session and the carry base. A coverage unit whose suite-list entry has another
   command at the head than at the merge-base, or whose list can't be read on one of the
-  two sides, isn't carried: the parent's pass says nothing of the new command. It goes to
-  the local runner instead;
+  two sides, isn't carried: the parent's pass says nothing of the new command. Nor is one
+  that an earlier attempt found changed, as [A unit the commit
+  changes](#a-unit-the-commit-changes) says. Both go to the local runner instead;
 - runs when the round's diff selects it, and an `each` row's command gets
   `SHIRABE_VERIFY_BASE=<carry base>` in its environment, so
   `scripts/check-skill.sh --changed` picks suites from the round's diff rather than the
@@ -803,8 +804,9 @@ attempt before it decides, or the check is carried. One that HUP, INT or TERM st
 usually leaves a result with no commands, and it counts as an attempt that was to run the
 check only while that `result.json` is in place. `--start` reuses the result until then, so
 the way on is to move it aside. The launcher names on stderr, with the reason, each check it
-doesn't carry for one of these causes or for its suite-list entry (`not carried`), and each
-one these attempts make it run without that variable (`not narrowed to the round's changes`).
+doesn't carry for one of these causes, for its suite-list entry or for an earlier attempt's
+finding (`not carried`), and each one these attempts make it run without that variable (`not
+narrowed to the round's changes`).
 
 A round that touches shared code reruns the full selection. When the round's diff holds
 a path outside one skill's directory (anything not under `skills/<name>/`) or a path no
@@ -838,7 +840,7 @@ before it.
   | `passed` | The command exited 0 inside its limit. |
   | `carried` | It didn't run: the session is a fix round, the run it follows passed this check (same `check`, same `argv`) at the carry base, the round's own diff doesn't select it, that diff touches no shared code, and no attempt at this commit shows otherwise. See **A fix round's carry**. |
   | `skipped-no-signoff` | It didn't run: the row is `signoff_only`, its id is a coverage unit, and the local runner reported the unit not run here (exit 0, 1, 13 or 16, a readable record whose lines for the unit hold no failure and no pass). `exit_status` is `null`, `log` is the runner's log, and `local_ci.reason` holds the runner's reasons. |
-  | `definition-changed` | It didn't run: it is a coverage unit whose definition the commit changes, so the local runner started it under neither definition (exit 16, or 1 when another unit failed); or the runner gave no answer for it and its suite-list entry has another command at the head, or the list can't be read, and then `local_ci.record` is `null`. Or it did run, and passed, in the working tree, after an earlier attempt with the same merge-base had found it changed or left a record that can't be read; `local_ci.record` is `null` then too, and `local_ci.fallback` says why it ran here. `exit_status` is `null`, `log` is the runner's log, and `local_ci.reason` names what changed, or says that an earlier attempt found it. See [A unit the commit changes](#a-unit-the-commit-changes). |
+  | `definition-changed` | It didn't run: it is a coverage unit whose definition the commit changes, so the local runner started it under neither definition (exit 16, or 1 when another unit failed); or the runner gave no answer for it and its suite-list entry has another command at the head, or the list can't be read, and then `local_ci.record` is `null`. Or it did run, and passed, in the working tree, after an earlier attempt with the same merge-base had found it changed or left a record that can't be read; `local_ci.record` is `null` then too, and `local_ci.fallback` says why it ran here. `exit_status` is `null`, `log` is the runner's log, or the command's own when it ran, and `local_ci.reason` names what changed, or says that an earlier attempt found it. See [A unit the commit changes](#a-unit-the-commit-changes). |
   | `timed-out-limit` | The supervisor stopped it at its `timeout_secs` (or at the run's budget), and nothing shows a failure before the stop: its suite summary, if it wrote one, lists no failed suite, and its log has no failure line. `timed_out` is `true`. |
   | `timed-out-inside` | It exited nonzero inside its limit, its row declares `timeout_form`, its log reports at least one failure line, and every failure line matches the form. `timed_out` is `false`. |
   | `failed` | Anything else: a nonzero exit that isn't `timed-out-inside`, a stop at the limit whose summary lists a failed suite or whose log has a failure line, a runaway, or a command that never started. The `runaway` and `not_started` flags still say which of the last two it was, and neither is ever a timeout. |
@@ -994,7 +996,8 @@ the unit runs in the working tree, but under its old definition, so a pass there
 `definition-changed`, with no record for a hosted job to settle. That holds for an attempt at
 the same head, at another head of the same session, and, in a fix round, of the original run
 and of every round before it, also when the round carries nothing. Only results still on disk
-count: a session keeps its newest 10 heads. A failure or a timeout there counts as it is. For
+count, and the notes attempts leave beside them (`attempts/<n>/units.json`), so moving a
+result aside doesn't end it: a session keeps its newest 10 heads. A failure or a timeout there counts as it is. For
 each unit the newest record that speaks of it decides, and one that can't be read is treated
 like a `definition-changed` one. Only what was recorded `definition-changed` is remembered: a
 unit recorded `failed`, because another of its lines failed or the record couldn't be used,
@@ -1007,9 +1010,11 @@ that job.
 The way out is the runner's own pass: later attempts then start from it. That is so also when
 a later commit takes the change back, since a run in the working tree can't show that it did.
 A runner that reports the unit not run here, for want of a container runtime, say, gives no
-pass. On a host like that the hold lasts until the merge-base is another one. A record that can't
-be read holds at any merge-base, until it is moved aside or the runner passes the unit. A fix
-round whose keys don't say which runs came before it holds every unit until they do.
+pass (a unit that is `signoff_only` is then skipped, as elsewhere). On a host like that the hold lasts until the merge-base is another one. A record that can't
+be read holds at any merge-base, until the runner passes the unit, or until it is moved aside
+with each result that recorded the unit `definition-changed` because of it. A fix round whose
+keys don't say which runs came before it holds every unit until they do, and so do the results
+made meanwhile. Without koto on the `PATH`, only the session's own results are read.
 
 At exit 16 nothing passes without a line that says so. With a record that can't be read,
 every unit of the call is `failed`; a unit the record has no line for is `failed`; and a
