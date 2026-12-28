@@ -155,6 +155,8 @@ eq "make: without a HOME for the record it is refused" 2 "$RC"
 mkdir "$R/tmp-inside"
 OUT=$(TMPDIR="$R/tmp-inside" "$SCRATCH" make HEAD 2>&1); RC=$?
 eq "make: a TMPDIR inside a repository is refused" 2 "$RC"
+OUT=$(GIT_CEILING_DIRECTORIES="$R" TMPDIR="$R/tmp-inside" "$SCRATCH" make HEAD 2>&1); RC=$?
+eq "make: a TMPDIR inside a repository is refused, whatever GIT_CEILING_DIRECTORIES says" 2 "$RC"
 rmdir "$R/tmp-inside"
 OUT=$(TMPDIR=/ "$SCRATCH" make HEAD 2>&1); RC=$?
 eq "make: a TMPDIR of / is refused" 2 "$RC"
@@ -198,6 +200,8 @@ eq "list: works without a HOME" "$(tracked HEAD)" "$OUT"
 eq "list: leaves nothing" "" "$(left)"
 
 echo "--- remove refuses"
+# These cases share one copy, and each puts right what it broke, so the first
+# failure names the cause.
 # refused <name> <path> <folder that must stay whole> [<words>]
 refused() {
     local before after

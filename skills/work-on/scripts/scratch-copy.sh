@@ -17,8 +17,7 @@
 #           work tree aren't touched. The copy isn't a git repository. A test
 #           that needs the folders left out, or work that needs the history,
 #           uses a tracked worktree (git worktree add) instead. --list prints
-#           the files the copy would hold and makes none: it shows what is left
-#           out without writing anything.
+#           the files the copy would hold and leaves nothing behind.
 #           A submodule becomes an empty folder.
 #           Names that differ only in letter case fail on a disk that ignores it.
 #           <dir> needs a work tree, so a bare repository is refused.
@@ -73,9 +72,11 @@ EOF
 }
 
 # A git hook sets the first four for its own repository, and they would win over
-# -C. The others change which attributes or files git picks.
+# -C. The others change which attributes or files git picks, or whether it sees
+# a repository around a folder.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_ATTR_SOURCE \
-    GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS
+    GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS \
+    GIT_CEILING_DIRECTORIES
 # The repository's own hooks don't run for a copy.
 git() { command git -c core.hooksPath=/dev/null "$@"; }
 
@@ -122,7 +123,7 @@ selected() {
 LEFT_OUT=".claude and .niwa are left out, and a test that needs them uses a tracked worktree (git worktree add)"
 
 make_copy() {
-    local repo=. list="" top gitdir commit tmp inside token id copy_id path
+    local repo=. list="" top gitdir commit tmp inside token box_id copy_id path
     while :; do
         case "${1:-}" in
             --repo)
@@ -188,11 +189,12 @@ make_copy() {
     rm -f -- "$BOX/index" || fail "can't remove the temporary index"
 
     token=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n') && [ "${#token}" -eq 32 ] || fail "can't make a token"
-    id=$(identity "$BOX") && [ -n "$id" ] || fail "can't read the device and inode of $BOX"
+    box_id=$(identity "$BOX") && [ -n "$box_id" ] || fail "can't read the device and inode of $BOX"
     copy_id=$(identity "$BOX/copy") && [ -n "$copy_id" ] || fail "can't read the device and inode of $BOX/copy"
     printf '%s\n' "$token" >"$BOX/mark" || fail "can't write the mark"
     RECORD="$RECORDS/${BOX##*/}"
-    printf '%s\n%s\n%s\n%s\n' "$BOX/copy" "$id" "$copy_id" "$token" >"$RECORD" || fail "can't write the record $RECORD"
+    # remove reads these lines in this order.
+    printf '%s\n%s\n%s\n%s\n' "$BOX/copy" "$box_id" "$copy_id" "$token" >"$RECORD" || fail "can't write the record $RECORD"
 
     printf '%s\n' "$BOX/copy" || fail "can't print the path"
     trap - EXIT
@@ -201,7 +203,8 @@ make_copy() {
 # --- remove ------------------------------------------------------------------
 
 # doubt <why> -- refuses, unless the folder around the copy is gone by now:
-# another removal or the system's cleaning took it, and only the record is left.
+# another removal or the system's cleaning took it, or somebody moved it, and
+# the record is all that is left here.
 # Unless that folder's own parent can be searched, nobody can tell: a disk may
 # be missing, or a permission.
 doubt() {
@@ -273,7 +276,9 @@ remove_copy() {
         [ -z "$found" ] || refuse "nothing was deleted, since the copy holds something make didn't put there; leave it and report the path: $found"
     fi
 
-    # What counts is that each is gone, whichever removal took it.
+    # What counts is that each is gone, whichever removal took it. The order
+    # matters when a removal is cut off: the mark has to be there as long as any
+    # of the copy is, and the record goes last.
     if [ -n "$mark" ]; then
         rm -rf -- "$copy" || ! present "$copy" ||
             fail "couldn't delete all of $copy; put right what rm names above, then run remove again"
