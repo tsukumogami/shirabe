@@ -596,7 +596,9 @@ decision <session> <12-digit id>           the owner's answer choosing an option
 
 The schema reads a sixth form, `imported <owner/repo>#<n>`, which only the
 legacy importer writes, on a rule row it moved from that GitHub record; it
-reads as inferred and unconfirmed, and `--source` refuses it (64).
+reads as inferred and unconfirmed, and `--source` refuses it (64). A seventh,
+`parent <address>`, is a parent-word row's alone (Parent-word rows, below):
+the schema refuses it on any other row, and `--standing rule` refuses it (64).
 
 A path is relative, with no `.` or `..` segment and no leading `-`; a commit
 is 40 hex. A rule takes no `--on` or `--until` (64), and `--owner` or
@@ -697,6 +699,52 @@ reviewed: record a person's word on one with `--review <id>
 confirm|change|retire` (`change` with `--what-file`, the person's words
 written to a file the same way, or `--rule-kind`), and its kind with `--classify <id>
 standing|one-time|snapshot`.
+
+**Parent-word rows.** A Standing row of kind `parent-word` is a message from
+the session's parent that changes what a brief row says. Its What is the
+message, quoted; its Source is `parent <address>`, the session name the
+message's sender label showed; its On is what the message does: `lift s<n>
+[s<m> ...]` (narrowing or rule rows it lifts), `hold s<n> ...` (rows it puts
+back in force) or `name <address>` (a session the parent names to direct in
+its place); Owner, Relayed by and Until are blank. When the person running the
+sessions named that session, the row's Source is `decision <session> <id>`,
+their answer, and its What the rule the answer set. The latest parent-word row
+naming a row decides it, so the parent's later word wins over its earlier
+one. A lifted row reads status `lifted` in `--rules`, with `lifted_by`, and a
+lifted narrowing row stops holding its step at the next posture read.
+
+Write one with `state-stored-set.sh --parent-word lift|hold --id s<n> ...`,
+`--parent-word name --named <address>` or `--parent-word revoke`, each with
+`--from <sender address> --what-file <file> --by <you>`, the message written
+to a file with the Write tool as for a narrowing line. The writer reads the
+parent's address fresh from niwa's check answer (`parent-read.sh`) and
+refuses an empty quote, a session with no recorded parent address (niwa
+absent, no answer, a parent with no session name, or no parent), and a sender
+that is neither the parent's address nor the address the latest `name` row
+names. The named session may lift or hold; only the parent names or revokes. A
+new naming ends the old one, and one made in an earlier parent's place doesn't
+count. The person names a session through a koto question
+(`references/loop.md`, When your parent is replaced): `--parent-word name
+--named <address> --source "decision <session> <id>" --by <you>`, with no
+`--from` or `--what-file`, writes it only when that decision is the person's
+answer, in effect, choosing the option whose rule names this session in this
+parent's place. A person revokes any naming with `--end <its id>`. A write refused for its sender, or
+because niwa answered with no parent address, is direction that isn't the
+parent's: report it (`references/loop.md`). One refused for its form (an
+empty quote, one over 400 bytes, one holding a control character, a token or a
+home path or naming a repository that isn't public, an id that isn't a
+narrowing or rule row) is still the parent's word: fix the call and write it again. A lift naming a
+rule row that reads `owner-said` is refused whole, whatever else it names: the
+person's own answer stands behind that row, and only a new answer from them
+changes it, so tell your parent. When koto can't read a decision a lifted rule
+row cites, the lift stops (exit 2) with nothing written: run it again, and if
+it still can't be read, leave that row out and tell your parent.
+Parent-word rows
+aren't handed over, nor copied into the next rotation, the run that takes
+this one over or a new run a restart carries the record into, so a narrowing
+or rule row one of them lifted is in force there until that run's parent lifts
+it. The start report lists those set since the last start under "Parent's word
+since the last start", after the Parent line.
 
 A `decision` row's class is read from the decision it cites, through
 `standing-provenance.sh`, which makes read calls only (`koto decisions show`,
