@@ -298,7 +298,7 @@ done
 # A long one is cut with a line that names the read that marks.
 { cat "$ROOT/report.md"; awk 'BEGIN { for (i = 0; i < 400; i++) printf "%079d\n", i }'; } > "$ROOT/report-long.md"
 GH_BODY="$ROOT/report-long.md" run "$STORE" code --session s --issue 12 --issue-repo ""
-if [ "$CODE" -eq 0 ] && grep -q '^\[truncated: kept .* read the rest with scripts/fault-report.sh issue, which marks it\]$' "$OUT"; then
+if [ "$CODE" -eq 0 ] && grep -q '^\[truncated: kept .* read the rest with "/.*/fault-report.sh" issue '"'#12'"', which marks it\]$' "$OUT"; then
     pass "code: a long fault report is cut, naming the read that marks"
 else
     fail "code: a long fault report: exit $CODE: $(grep '^.truncated' "$OUT")"

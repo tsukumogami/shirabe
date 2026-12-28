@@ -168,7 +168,27 @@ gh issue view 7
 EOF
 holds "a comment, a message, a write, a test, an eval, a local file and coordinate's files need no row"
 
+# A crafted line may not stall the check, which reads whatever a change adds.
+tree
+awk 'BEGIN { printf "gh "; for (i = 0; i < 400; i++) printf "--ab "; print "x" }' | put scripts/flags.sh
+"$CHECK" --root "$R" >/dev/null 2>&1 &
+pid=$!
+i=0
+while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+if kill "$pid" 2>/dev/null; then bad "a line of many flags is read at once" "still running after ten seconds"
+else ok "a line of many flags is read at once"; fi
+wait "$pid" 2>/dev/null
+
 # ---- marking ----------------------------------------------------------------
+
+tree
+put scripts/says.sh <<'EOF'
+gh issue view 7 --json body --jq .body
+echo "read the rest with \"$P/fault-report.sh\" or 'fault-report.sh' issue 7"
+EOF
+row scripts/says.sh issue-view 1 marks - "the body"
+row scripts/says.sh verb 1 marks - "a line that names the verb"
+fails "a script that reads by itself and only names the verb" "scripts/says.sh is listed as marking and doesn't"
 
 tree
 put scripts/bare.sh <<'EOF'

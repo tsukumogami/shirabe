@@ -88,7 +88,7 @@ print_issue() {
         # gh takes any host, and may send it a token.
         case "$ref" in
             https://github.com/* | "https://${GH_HOST:-github.com}/"*) ;;
-            *) issue_failed 2 "the address isn't on the host gh is set to" ;;
+            *) issue_failed 2 "the address isn't on github.com or the host in GH_HOST; give owner/repo#7 instead" ;;
         esac
         set -- "$ref"
     else

@@ -100,7 +100,7 @@ GH = r'''(?:(?:(?<![\w/.-])|(?<=bin/))gh["']?|\b\w*gh_(?:read|get|call|json|try)
 # A word such as `failed` after the command makes it a message about it.
 NOT_SAID = r'(?!\s+(?:\(|\S+\s+(?:failed|exited)\b|(?:failed|exited|returned|did|reads?|on|call|calls|and|or)\b))'
 # Flags with their values, which gh takes before either word of a command.
-FLAGS = (r'''(?:-{1,2}[\w-]+(?:=[^\s,|;&]+|''' + GAP + r'''(?!-|(?:issue|pr|search|view|list|ls|status|issues|prs)\b)'''
+FLAGS = (r'''(?:-[\w-]+(?:=[^\s,|;&]+|''' + GAP + r'''(?!-|(?:issue|pr|search|view|list|ls|status|issues|prs)\b)'''
          + r'''(?:"[^"\n]*"|'[^'\n]*'|[^\s,|;&]+))?''' + GAP + ')*')
 CMD = re.compile(GH + GAP + FLAGS + r'(?:(issue)' + GAP + FLAGS + r'(view|list|ls|status)\b|(search)' + GAP + FLAGS
                  + r'(?:issues|prs)\b|(pr)' + GAP + FLAGS + r'(?:view|list|ls)\b)' + NOT_SAID)
@@ -284,9 +284,11 @@ def run_by_coordinate(script):
                for p in FILES)
 
 
-def marks(path):
+def marks(path, form='verb'):
+    """Whether the file marks. A script that reads by itself has to use the
+    library: naming the verb elsewhere marks nothing of what it read."""
     text = '\n'.join(lines_of(path))
-    if VERB.search(text):
+    if form == 'verb' and VERB.search(text):
         return True
     return (not path.endswith('.md') and 'lib/fault-marking.sh' in text
             and bool(MARKS.search(text)))
@@ -351,7 +353,7 @@ for key, (where, count, handling, callers, text) in sorted(rows.items()):
         if path.endswith('.md') and form != 'verb':
             fail(where, '%s tells a session to read with %s, which marks nothing: name '
                  '`fault-report.sh issue` instead' % (path, form))
-        elif not marks(path):
+        elif not marks(path, form):
             fail(where, '%s is listed as marking and doesn\'t' % path)
         continue
     if asks and text == '-':
