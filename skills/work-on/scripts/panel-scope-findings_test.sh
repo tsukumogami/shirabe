@@ -325,6 +325,20 @@ plan scrutiny
 record scrutiny "$(reverifier '"test_edits":[{"path":"tests/u_test.sh","judgment":"weakens","reason":"line 4 hides a failure"}]')"
 expect_recorded "weakens on a test with only added lines"
 expect_verdict "weakens on a test with only added lines" 1 "the edit to tests/u_test.sh weakens the test: line 4 hides a failure"
+AGAIN=$(finding "the edit to tests/u_test.sh weakens the test: line 4 hides a failure" '.id // empty')
+edit tests/u_test.sh 4 four
+plan scrutiny
+FIELDS="\"answers\":[{\"id\":\"$AGAIN\",\"record\":\"reverified\",\"reason\":\"changed\"}],\"test_edits\":[$T_OK,{\"path\":\"tests/u_test.sh\",\"judgment\":\"weakens\",\"reason\":\"line 4 hides a failure\"}]"
+record scrutiny "$(reverifier "$FIELDS")"
+expect_recorded "one entry that answers a finding reverified and raises it again"
+expect_verdict "a finding answered and raised again stays open" 1 "line 4 hides a failure"
+
+# A seat's own weakens counts on any test too, and its reason is kept whole.
+fixture seat-weakens
+REASON=$(head -c 1000 /dev/zero | tr '\0' 'r')
+FIELDS="\"test_edits\":[$T_OK,{\"path\":\"tests/u_test.sh\",\"judgment\":\"weakens\",\"reason\":\"$REASON\"}]"
+seats_round scrutiny "$(seats3 "$FIELDS")"
+expect_verdict "a seat's weakens on a test with only added lines" 1 "the edit to tests/u_test.sh weakens the test: $REASON"
 
 # The observation pair, the same two ways.
 fixture pair
@@ -393,7 +407,8 @@ expect_verdict "a finding under an old scope" 1 "seen under an old scope"
 echo "--- 7: a round that is still refused says what keeps its findings"
 
 # refused <label> <json> <text>...: exit 65, the ledger byte-identical, and a
-# message that says nothing was recorded and holds each text, in any case.
+# message that names the round file, says nothing was recorded and holds each
+# text, in any case.
 refused() {
     local label="$1" want missing=""
     cp "$LEDGER" "$WORKDIR/ledger.before"
@@ -401,7 +416,7 @@ refused() {
     shift 2
     if [ "$RC" -eq 65 ]; then pass "$label: exit 65"; else fail "$label: exit $RC, expected 65 ($ERR)"; fi
     if cmp -s "$WORKDIR/ledger.before" "$LEDGER"; then pass "$label: the ledger is byte-identical"; else fail "$label: the ledger changed"; fi
-    for want in "nothing was recorded" "$@"; do
+    for want in "[$WORKDIR/round.json]" "nothing was recorded" "$@"; do
         grep -qiF -- "$want" <<<"$ERR" || missing="$missing [$want]"
     done
     if [ -z "$missing" ]; then pass "$label: the message names the next step"; else fail "$label: the message lacks$missing: $ERR"; fi
@@ -421,6 +436,8 @@ refused "two findings with one id" \
     "word their summaries apart" "--record"
 refused "a re-verifier the round didn't plan" \
     "$(reverifier '"findings":[{"severity":"blocking","summary":"from nobody"}]')" "--record"
+FIELDS="\"test_edits\":[$T_OK,{\"path\":\"../t_test.sh\",\"judgment\":\"weakens\"}]"
+refused "weakens on an unsafe path" "$(seats3 "$FIELDS")" "unsafe path" "--record"
 record scrutiny "$(seats3 "\"test_edits\":[$T_OK]" '"findings":[{"severity":"blocking","summary":"the first loop skips the last row","path":"src/a.sh","lines":"3-5"},{"severity":"blocking","summary":"the second loop skips the last row","path":"src/a.sh","lines":"9-12"}]')"
 expect_recorded "the two-range finding split in two"
 expect_eq "both halves are kept, each with its range" \
@@ -430,9 +447,37 @@ expect_eq "both halves are kept, each with its range" \
 edit tests/t_test.sh 3 three
 plan scrutiny
 refused "a seat the round kept" \
-    '[{"seat":"intent","run":"scrutiny-r2-intent","findings":[{"severity":"blocking","summary":"from a kept seat"}]}]' "--record"
+    '[{"seat":"intent","run":"scrutiny-r2-intent","findings":[{"severity":"blocking","summary":"from a kept seat"}]}]' "[scrutiny-r2-reverifier]" "--record"
 refused "an observation judgment with no pair" \
     "$(reverifier "\"test_edits\":[$T_OK],\"observations\":{\"judgment\":\"not_shown\"}")" "no complete pair" "--record"
+
+echo "--- 8: the re-verifier is asked for every fault it notices"
+
+# says <label> <file> <phrase it holds> <phrase it doesn't>: line breaks and
+# runs of spaces read as one space.
+says() {
+    local text
+    text=$(tr -s '[:space:]' ' ' < "$2")
+    if grep -qF -- "$3" <<<"$text" && ! grep -qF -- "$4" <<<"$text"; then
+        pass "$1"
+    else
+        fail "$1: $2 lacks [$3] or still holds [$4]"
+    fi
+}
+PLUGIN="$SCRIPT_DIR/../../.."
+says "the phase text takes findings in any round" "$PLUGIN/skills/work-on/references/phases/phase-4a-scrutiny.md" \
+    'It may carry `findings` in any round' 'may carry `findings` only when'
+says "the seat prompt asks for any fault noticed" "$PLUGIN/references/review-seat-commissioning.md" \
+    "never hold back a fault you noticed" "and no other test"
+mkdir -m 700 "$WORKDIR/scratch"
+PACKET=$(cd "$REPO" && PATH="$SHIM_BIN:$PATH" "$PLUGIN/scripts/review-packet.sh" recheck --session "$SESSION" \
+    --panel scrutiny --seat reverifier --scratch "$WORKDIR/scratch" 2>"$WORKDIR/stderr")
+if [ -f "$PACKET" ]; then
+    says "the packet of a round with no fix review asks for any fault noticed" "$PACKET" \
+        "return any fault you notice" "and no other test"
+else
+    fail "the recheck packet was not built: $(cat "$WORKDIR/stderr")"
+fi
 
 echo
 echo "Results: $PASS_COUNT passed, $FAIL_COUNT failed"

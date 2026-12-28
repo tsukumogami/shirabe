@@ -235,14 +235,13 @@ A re-verifier entry holds `answers`, each an id and a record kind. In a
 non-full round the re-verifier may answer only `holds` or `reverified`:
 dismissing a finding is the raising seat's call, made in a full round where
 that seat is handed its own unclosed findings and may answer `dismissed` with
-a reason. Only when the scope planned a fix-diff review may the entry also
-carry `findings`, raised by `reviewer/fix-review`. The script derives the
-writer kind from the entry's shape. `--record` refuses, before writing, an
-unknown id, a `dismissed` from the re-verifier or without a reason, a run the
+a reason. In any round the entry may also carry `findings`, raised by
+`reviewer/fix-review`, whether or not the scope planned a fix-diff
+review. The script derives the writer kind from the entry's shape. `--record`
+refuses, before writing, an unknown id, a `dismissed` from the re-verifier or without a reason, a run the
 scope didn't mint or one already recorded, two findings of one run with the
-same id (asking for distinct summaries), fix-diff findings the scope didn't
-plan, and an inactive rule id. It then writes a marker, `reverified.<panel>`,
-holding the new revision and the run, and `--recorded` and `--verdict` count
+same id (asking for distinct summaries), and an inactive rule id. It then
+writes a marker, `reverified.<panel>`, holding the new revision and the run, and `--recorded` and `--verdict` count
 the `reverifier` decision as recorded only when that marker is newer than the
 scope.
 

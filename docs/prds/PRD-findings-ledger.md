@@ -241,7 +241,9 @@ it.
 **R11. One run per panel.** A non-full round makes at most one reviewer run
 per panel: the panel's re-verifier (seat `reverifier`, a name no real seat
 uses), given every due finding by id and, when R10 places it there, the fix
-diff to review. It answers only `holds` or `reverified`. A round with no due
+diff to review. It answers only `holds` or `reverified`, and any other fault
+it notices is a new finding, blocking or advisory, raised by `fix-review`,
+whether or not R10 placed a review there. A round with no due
 finding and no fix-diff review spawns nothing; it carries the panel's
 verdict when no blocking finding is unclosed, and otherwise blocks at
 `--verdict` with no run. So a non-full retry makes at most three reviewer
