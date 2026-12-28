@@ -19,6 +19,9 @@ use clap::Subcommand;
 use serde_json::Value;
 
 use shirabe::dashboard::time::Timestamp;
+use shirabe::fault_report::access::{
+    allowed, delegate_here, had_a_part, hidden, may_be_the_delegate, own_terminal, Actor, Caller,
+};
 use shirabe::fault_report::asks::{self, Runs, Starters};
 use shirabe::fault_report::record::{
     id_ok, missing, root_from, Certainty, Held, Origin, Place, Private, Record, Store,
@@ -26,7 +29,8 @@ use shirabe::fault_report::record::{
 use shirabe::fault_report::settings::{self, session_name_ok, Delegate, Named, Person, Repo, Task};
 use shirabe::fault_report::sums::{self, Sums};
 use shirabe::fault_report::text::{Text, MAX_BYTES};
-use shirabe::fault_report::Fault;
+use shirabe::fault_report::{hidden_character, Fault};
+use shirabe::harness_record::harness_id;
 
 use crate::question::{koto, run_mode, session, RunMode};
 
@@ -191,34 +195,6 @@ fn print(text: &str) -> Result<(), Fault> {
     }
 }
 
-/// Whether `c` leaves nothing to see or turns the reading order around: the
-/// characters Unicode ignores by default when it shows a text, and with them
-/// the line and paragraph separators, the blank Braille pattern and the marks
-/// around annotations.
-fn hidden_character(c: char) -> bool {
-    matches!(
-        c,
-        '\u{ad}'
-            | '\u{34f}'
-            | '\u{61c}'
-            | '\u{115f}'..='\u{1160}'
-            | '\u{17b4}'..='\u{17b5}'
-            | '\u{180b}'..='\u{180f}'
-            | '\u{200b}'..='\u{200f}'
-            | '\u{2028}'..='\u{202e}'
-            | '\u{2060}'..='\u{206f}'
-            | '\u{2800}'
-            | '\u{3164}'
-            | '\u{fe00}'..='\u{fe0f}'
-            | '\u{feff}'
-            | '\u{ffa0}'
-            | '\u{fff0}'..='\u{fffb}'
-            | '\u{1bca0}'..='\u{1bca3}'
-            | '\u{1d173}'..='\u{1d17a}'
-            | '\u{e0000}'..='\u{e0fff}'
-    )
-}
-
 /// A text for a terminal: what would steer one, and every
 /// [`hidden_character`], is shown as its code.
 fn shown(text: &str) -> String {
@@ -267,16 +243,6 @@ fn store() -> Result<Store, Fault> {
 
 fn now() -> i64 {
     Timestamp::now().unix_seconds()
-}
-
-/// Whether a harness session runs this, by the variable that names it.
-fn in_session() -> bool {
-    std::env::var_os("CLAUDE_CODE_SESSION_ID").is_some_and(|v| !v.is_empty())
-}
-
-/// Whether the person themself runs this, in a terminal of their own.
-fn own_terminal() -> bool {
-    !in_session() && run_mode() != RunMode::Unattended
 }
 
 /// How long all that is asked of koto for one line may take, but for the call
@@ -388,123 +354,43 @@ impl Runs for Koto {
 // ---------------------------------------------------------------------------
 // Who asks
 
-enum Actor {
-    Person,
-    /// The session the person's own settings name, by that name.
-    Delegate(String),
+/// This process, for the rules in [`access`].
+struct Here;
+
+impl Caller for Here {
+    fn in_session(&self) -> bool {
+        std::env::var_os("CLAUDE_CODE_SESSION_ID").is_some_and(|v| !v.is_empty())
+    }
+
+    fn session(&self) -> Option<String> {
+        harness_id()
+    }
+
+    fn attended(&self) -> bool {
+        run_mode() == RunMode::Attended
+    }
+
+    fn unattended(&self) -> bool {
+        run_mode() == RunMode::Unattended
+    }
+
+    fn person_can_answer(&self) -> bool {
+        session::no_person_turn().is_none()
+    }
+
+    fn holds(&self, name: &str) -> Option<bool> {
+        session::caller_holds(name).ok().flatten()
+    }
+
+    fn delegate(&self) -> Result<Delegate, Fault> {
+        Ok(Person::read(&home()?).delegate)
+    }
 }
 
 impl Acting {
     fn actor(&self) -> Result<Actor, Fault> {
-        match (self.role.as_deref(), self.session.as_deref()) {
-            (None, None) if own_terminal() => Ok(Actor::Person),
-            (None, None) if !in_session() => Err(nobody_there()),
-            (Some("person"), None) => {
-                // Where nothing says whether anybody is there, the session of
-                // the person's delegate isn't taken for the person.
-                let mode = run_mode();
-                if mode == RunMode::Unattended {
-                    return Err(nobody_there());
-                }
-                if in_session() {
-                    if session::no_person_turn().is_some() {
-                        return Err(nobody_there());
-                    }
-                    if mode != RunMode::Attended && may_be_the_delegate()? {
-                        return Err(Fault::refused(
-                            "nothing says that somebody is there, and this session may be the \
-                             delegate; the `delegate` line of the person's settings has to name \
-                             another session clearly, or use a terminal of your own",
-                        ));
-                    }
-                }
-                Ok(Actor::Person)
-            }
-            (Some("delegate"), Some(name)) => {
-                // One answer for every way of not being it.
-                let named = Person::read(&home()?).delegate == Delegate::Named(name.into());
-                if named && matches!(session::caller_holds(name), Ok(Some(true))) {
-                    Ok(Actor::Delegate(name.to_string()))
-                } else {
-                    Err(Fault::refused(
-                        "the person's settings don't name this session as their delegate",
-                    ))
-                }
-            }
-            _ if own_terminal() => Err(Fault::usage(
-                "in a terminal of your own leave out --as and --session",
-            )),
-            _ => Err(Fault::usage(
-                "in a session say for whom: --as person, or --as delegate --session <name>",
-            )),
-        }
+        Actor::of(self.role.as_deref(), self.session.as_deref(), &Here)
     }
-}
-
-fn nobody_there() -> Fault {
-    Fault::refused("nobody is there in this session to act as the person")
-}
-
-/// Whether the delegate `name` had a part in what comes from `origin`: wrote
-/// it, started the run it was written in, or is to be asked about it.
-fn had_a_part(name: &str, origin: &Origin) -> bool {
-    let session = session::harness_id();
-    (session.is_some() && origin.session == session)
-        || origin.run == name
-        || origin.asks == name
-        || origin.started_by.as_deref() == Some(name)
-}
-
-/// The entry `id`, if `actor` may handle it. To a delegate a private one,
-/// a damaged one too, is no entry at all.
-fn allowed(held: &Held, id: &str, actor: &Actor) -> Result<Place, Fault> {
-    let place = held.place_of(id)?.ok_or_else(missing)?;
-    let Actor::Delegate(name) = actor else {
-        return Ok(place);
-    };
-    if place == Place::Private {
-        return Err(missing());
-    }
-    let (_, record) = held.get(id)?.ok_or_else(missing)?;
-    if had_a_part(name, &record.origin) {
-        return Err(Fault::refused(
-            "this session had a part in writing it, so it's not for it to handle",
-        ));
-    }
-    Ok(place)
-}
-
-/// Whether the caller is the person's delegate or can't be told from it.
-/// Private lines are kept from such a caller, but for its own, and so they are
-/// from what runs unattended outside a session, which nobody can place.
-fn may_be_the_delegate() -> Result<bool, Fault> {
-    if !in_session() {
-        return Ok(run_mode() == RunMode::Unattended);
-    }
-    Ok(match Person::read(&home()?).delegate {
-        Delegate::Nobody => false,
-        Delegate::Named(name) => !matches!(session::caller_holds(&name), Ok(Some(false))),
-        Delegate::Unclear => true,
-    })
-}
-
-/// The delegate's name, when this session is known to be the delegate.
-fn delegate_here() -> Result<Option<String>, Fault> {
-    if !in_session() {
-        return Ok(None);
-    }
-    Ok(match Person::read(&home()?).delegate {
-        Delegate::Named(name) if matches!(session::caller_holds(&name), Ok(Some(true))) => {
-            Some(name)
-        }
-        _ => None,
-    })
-}
-
-fn hidden(record: &Record, hide: bool) -> bool {
-    let session = session::harness_id();
-    let own = session.is_some() && record.origin.session == session;
-    record.private.is_some() && hide && !own
 }
 
 /// The open folder. `None` when nothing was ever kept; no command but `note`
@@ -536,7 +422,7 @@ fn note(
     let task = Task::parse(&task);
     match &run {
         Some(run) => run_name(run)?,
-        None if own_terminal() => {}
+        None if own_terminal(&Here) => {}
         None => return Err(Fault::usage("--run is missing: the run this session is in")),
     }
     let text = read_text()?;
@@ -603,7 +489,7 @@ fn note(
         run,
         started_by,
         asks,
-        session: session::harness_id(),
+        session: harness_id(),
         always: value == settings::Value::Always,
         repo: repo_path.as_deref().map(path),
         names: None,
@@ -641,22 +527,22 @@ fn note(
 
 fn lines(run: &str) -> Result<(), Fault> {
     run_name(run)?;
-    let hide = may_be_the_delegate()?;
-    let deciding = delegate_here()?;
+    let hide = may_be_the_delegate(&Here)?;
+    let deciding = delegate_here(&Here)?;
     let mut out = String::new();
     let mut first_seen = Vec::new();
     if let Some(held) = held()? {
         for entry in held.list()? {
             let Ok(record) = &entry.record else { continue };
             let of_run = record.origin.asks == run || record.origin.run == run;
-            if !record.line || !of_run || hidden(record, hide) {
+            if !record.line || !of_run || hidden(record, hide, &Here) {
                 continue;
             }
             // The person or their delegate sees somebody else's text. A line
             // that names no session counts as the person's own.
             let anothers = match &deciding {
-                Some(name) => !had_a_part(name, &record.origin),
-                None => own_terminal() && record.origin.session.is_some(),
+                Some(name) => !had_a_part(name, &record.origin, &Here),
+                None => own_terminal(&Here) && record.origin.session.is_some(),
             };
             if anothers && record.first_shown.is_none() {
                 first_seen.push(entry.id.clone());
@@ -706,13 +592,13 @@ fn start_days(ids: &[String]) -> Result<(), Fault> {
 }
 
 fn drop_line(id: &str) -> Result<(), Fault> {
-    let hide = may_be_the_delegate()?;
+    let hide = may_be_the_delegate(&Here)?;
     let held = held()?;
     let Some(held) = held else {
         return Err(no_line(id));
     };
     match held.get(id) {
-        Ok(Some((_, record))) if record.line && !hidden(&record, hide) => held.remove(id),
+        Ok(Some((_, record))) if record.line && !hidden(&record, hide, &Here) => held.remove(id),
         Err(Fault::Usage(m)) => Err(Fault::Usage(m)),
         _ => Err(no_line(id)),
     }
@@ -757,7 +643,7 @@ fn list(acting: &Acting) -> Result<(), Fault> {
         }
         for entry in held.list()? {
             if let Actor::Delegate(name) = &actor {
-                let own = matches!(&entry.record, Ok(r) if had_a_part(name, &r.origin));
+                let own = matches!(&entry.record, Ok(r) if had_a_part(name, &r.origin, &Here));
                 if own || entry.place == Place::Private {
                     continue;
                 }
@@ -792,7 +678,7 @@ fn date(seconds: i64) -> String {
 fn show(id: &str, acting: &Acting) -> Result<(), Fault> {
     let actor = acting.actor()?;
     let held = held()?.ok_or_else(|| absent(id))?;
-    allowed(&held, id, &actor)?;
+    allowed(&held, id, &actor, &Here)?;
     let (place, record) = held.get(id)?.ok_or_else(missing)?;
     drop(held);
     let origin = &record.origin;
@@ -833,7 +719,7 @@ fn edit(id: &str, acting: &Acting) -> Result<(), Fault> {
     let actor = acting.actor()?;
     let text = read_text()?;
     let held = held()?.ok_or_else(|| absent(id))?;
-    if allowed(&held, id, &actor)? == Place::Private {
+    if allowed(&held, id, &actor, &Here)? == Place::Private {
         return Err(Fault::refused(
             "a private finding isn't edited; not-private moves an unsure one first",
         ));
@@ -848,7 +734,7 @@ fn edit(id: &str, acting: &Acting) -> Result<(), Fault> {
 fn delete(id: &str, acting: &Acting) -> Result<(), Fault> {
     let actor = acting.actor()?;
     let held = held()?.ok_or_else(|| absent(id))?;
-    allowed(&held, id, &actor)?;
+    allowed(&held, id, &actor, &Here)?;
     held.remove(id)
 }
 
@@ -866,7 +752,7 @@ fn not_private(plugin: Option<&Path>, id: &str) -> Result<(), Fault> {
     if !id_ok(id) {
         return Err(absent(id));
     }
-    if !own_terminal() {
+    if !own_terminal(&Here) {
         let script = plugin
             .unwrap_or(Path::new("."))
             .join("scripts/fault-report.sh");

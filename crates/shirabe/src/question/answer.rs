@@ -10,103 +10,17 @@
 //! The record is looked for where koto reads it, under `.claude/projects/` in
 //! the account's home as the system's user database gives it (not `HOME`).
 
-use std::ffi::CStr;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
-use std::path::PathBuf;
 
 use serde_json::{json, Value};
 
 use crate::question_guard::QUESTION_TOOL;
 
+pub use shirabe::harness_record::{account_home, record_path};
+
 /// The longest record line read (koto's own bound).
 const MAX_LINE: u64 = 16 << 20;
-
-/// The account's home directory from the user database, never from `$HOME`,
-/// as koto finds it.
-///
-/// A debug build reads `KOTO_TEST_ACCOUNT_HOME` first, the variable a debug
-/// koto reads, so the two read the same place. It exists so the test suites
-/// put the harness records they make in a temporary directory instead of the
-/// real `~/.claude/projects`, which other tools read. It counts only when it
-/// names an existing absolute directory, and is ignored otherwise; nothing
-/// falls back to `$HOME`. Release builds compile it out, so an installed
-/// shirabe trusts only the user database. No other code reads the variable.
-pub fn account_home() -> Option<PathBuf> {
-    #[cfg(debug_assertions)]
-    if let Some(dir) = std::env::var_os("KOTO_TEST_ACCOUNT_HOME").map(PathBuf::from) {
-        if dir.is_absolute() && std::fs::metadata(&dir).is_ok_and(|m| m.is_dir()) {
-            return Some(dir);
-        }
-    }
-    // SAFETY: getpwuid_r writes into the buffers we own; the returned pointer
-    // aliases `pwd`, which outlives the read.
-    unsafe {
-        let uid = libc::getuid();
-        let mut pwd: libc::passwd = std::mem::zeroed();
-        let mut buf = vec![0 as libc::c_char; 16 * 1024];
-        let mut result: *mut libc::passwd = std::ptr::null_mut();
-        let rc = libc::getpwuid_r(uid, &mut pwd, buf.as_mut_ptr(), buf.len(), &mut result);
-        if rc != 0 || result.is_null() || pwd.pw_dir.is_null() {
-            return None;
-        }
-        let dir = CStr::from_ptr(pwd.pw_dir).to_str().ok()?;
-        if dir.is_empty() {
-            return None;
-        }
-        Some(PathBuf::from(dir))
-    }
-}
-
-/// The harness record of session `sid`: `<home>/.claude/projects/*/<sid>.jsonl`.
-pub fn record_path(home: &std::path::Path, sid: &str) -> Option<PathBuf> {
-    if sid.is_empty() || sid.contains('/') || sid.contains("..") {
-        return None;
-    }
-    newest_record(
-        &home.join(".claude").join("projects"),
-        &format!("{sid}.jsonl"),
-    )
-}
-
-/// The record of harness session `sid` exactly as koto finds it for a
-/// typed reply: the one regular file `<home>/.claude/projects/<dir>/<sid>.jsonl`,
-/// with `<dir>` a real directory. `None` when there is none or more than
-/// one, where koto refuses too.
-pub fn single_record(home: &std::path::Path, sid: &str) -> Option<PathBuf> {
-    if sid.is_empty() || sid.contains('/') || sid.contains("..") {
-        return None;
-    }
-    let root = std::fs::canonicalize(home.join(".claude").join("projects")).ok()?;
-    let name = format!("{sid}.jsonl");
-    let mut found = std::fs::read_dir(&root)
-        .ok()?
-        .flatten()
-        .map(|e| e.path())
-        .filter(|d| std::fs::symlink_metadata(d).is_ok_and(|m| m.is_dir()))
-        .map(|d| d.join(&name))
-        .filter(|c| std::fs::symlink_metadata(c).is_ok_and(|m| m.is_file()));
-    let one = found.next()?;
-    found.next().is_none().then_some(one)
-}
-
-/// The newest `<projects>/*/<name>` by modification time. A session's record
-/// can sit under more than one project directory (a resume from another
-/// working directory leaves an older copy behind), and the copy the harness
-/// is writing now is the one last modified, whatever its directory is named.
-/// Equal times fall back to the path, so the choice is stable.
-pub fn newest_record(projects: &std::path::Path, name: &str) -> Option<PathBuf> {
-    std::fs::read_dir(projects)
-        .ok()?
-        .filter_map(Result::ok)
-        .map(|e| e.path().join(name))
-        .filter_map(|p| {
-            let m = std::fs::metadata(&p).ok()?;
-            m.is_file().then(|| (m.modified().ok(), p))
-        })
-        .max()
-        .map(|(_, p)| p)
-}
 
 /// The latest question-tool call in the record whose question at some
 /// position has `header`: `(call id, 1-based position)`.
@@ -395,6 +309,8 @@ fn each_result(path: &std::path::Path, call: &str, mut f: impl FnMut(&Value)) ->
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
 
     fn scratch(rows: &[&str]) -> PathBuf {
@@ -477,39 +393,5 @@ mod tests {
         assert_eq!(shares_text(&path, "c1", 4), None);
         assert_eq!(shares_text(&path, "c3", 1), None);
         std::fs::remove_file(&path).unwrap();
-    }
-}
-
-#[cfg(test)]
-mod newest_record_tests {
-    use super::newest_record;
-    use std::time::{Duration, SystemTime};
-
-    #[test]
-    fn the_newest_copy_wins_over_the_last_by_name() {
-        let base = std::env::temp_dir().join(format!("shirabe-newest-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        let (older, newer) = (base.join("z-project"), base.join("a-project"));
-        std::fs::create_dir_all(&older).unwrap();
-        std::fs::create_dir_all(&newer).unwrap();
-        let (o, n) = (older.join("sid.jsonl"), newer.join("sid.jsonl"));
-        std::fs::write(&o, "old\n").unwrap();
-        std::fs::write(&n, "new\n").unwrap();
-        let now = SystemTime::now();
-        std::fs::File::options()
-            .write(true)
-            .open(&o)
-            .unwrap()
-            .set_modified(now - Duration::from_secs(3600))
-            .unwrap();
-        std::fs::File::options()
-            .write(true)
-            .open(&n)
-            .unwrap()
-            .set_modified(now)
-            .unwrap();
-        let got = newest_record(&base, "sid.jsonl");
-        std::fs::remove_dir_all(&base).unwrap();
-        assert_eq!(got, Some(n));
     }
 }
