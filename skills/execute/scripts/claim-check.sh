@@ -15,9 +15,9 @@
 #       entry per issue, {task, issue, claim, holders, next}. claim is free,
 #       own, held, contested, done, needs-assignment (free, in a repository
 #       where the login can't assign issues: unit-claim.sh's exit 14),
-#       not-accepted (free or own, but a fault report nobody accepted, or one
-#       whose acceptance can't be told: scripts/lib/fault-marking.sh) or
-#       unreadable; holders is an array of
+#       not-accepted (free or own, but a fault report nobody accepted:
+#       scripts/lib/fault-marking.sh) or unreadable (a failed read, that one's
+#       included); holders is an array of
 #       logins; next is the way forward unit-claim.sh printed, "" for free and
 #       own. --plan runs skills/plan/scripts/plan-to-tasks.sh on the PLAN;
 #       --tasks takes its output. A task with no GitHub issue (a plan outline
@@ -31,7 +31,7 @@
 #       whose issue exec/claims.json reads held, contested, done,
 #       needs-assignment, not-accepted or unreadable
 #       is left out, so is a GitHub issue's task exec/claims.json doesn't name
-#       (claim=unread), and so is every task that waits on a left-out task other
+#       (claim=unread: nobody asked whether it may start), and so is every task that waits on a left-out task other
 #       than a done one, transitively. A done issue's name is dropped from the
 #       waits_on of the tasks after it: its work is finished. One line per
 #       left-out task goes to stderr, for the run's report:
@@ -170,7 +170,17 @@ while read -r NAME NUM; do
             NEXT=
             may=0
             fault_may_start "$REF" || may=$?
-            [ "$may" -eq 0 ] || { CLAIM=not-accepted; NEXT=$(fault_refusal "$may" "$REF"); }
+            case "$may" in
+                0) ;;
+                1) CLAIM=not-accepted; NEXT=$(fault_refusal 1 "$REF") ;;
+                *)
+                    RC=2
+                    CLAIM=unreadable
+                    NEXT=$(fault_refusal "$may" "$REF")
+                    echo "$PROG: whether $REF may start work can't be told" >&2
+                    echo "next=$NEXT" >&2
+                    ;;
+            esac
             ;;
     esac
     jq -c --arg t "$NAME" --arg i "$REF" --arg c "$CLAIM" --arg h "$HOLDERS" --arg n "$NEXT" \

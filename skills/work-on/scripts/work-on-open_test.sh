@@ -963,13 +963,14 @@ for spec in '{}' '{"assignees":["me"]}'; do
     claim_open
     declined "a fault report that isn't accepted, claim $spec" "refused=not-accepted
 issue=acme/widgets#7
-next=acme/widgets#7 is a fault report that is not accepted, so no work starts from it; pass it to the role that accepts fault reports"
+next=acme/widgets#7 is a fault report, a session's account of a fault in shirabe, and nobody has accepted it, so no work starts from it; pass it to the role that accepts fault reports"
     for verdict in 2 127; do
         gh_issue_report "$CLAIM_GH" 7 "$verdict"
         claim_open
-        declined "a fault report whose verdict can't be told ($verdict), claim $spec" "refused=not-accepted
+        declined "a fault report whose verdict can't be told ($verdict), claim $spec" "refused=unreadable
 issue=acme/widgets#7
-next=acme/widgets#7 starts no work now: GitHub or the shirabe program did not say whether it is a fault report that may; try again, and only if that stays so and it is a fault report, pass it to the role that accepts fault reports"
+reason=whether acme/widgets#7 may start work can't be told
+next=acme/widgets#7 starts no work now: it could not be told whether it is a fault report that nobody has accepted, because GitHub or the shirabe program gave no answer; try again, and only if that stays so and it is a fault report, a session's account of a fault in shirabe, pass it to the role that accepts fault reports"
     done
 done
 gh_issue_report "$CLAIM_GH" 7 1 judged
@@ -982,7 +983,7 @@ claim_open --var ISSUE_NUMBER=007 --var ARTIFACT_PREFIX=issue_7
 eq "a zero in front of the number doesn't pass the check by" "2|refused=not-accepted|" "$RC|$(sed -n 1p <<<"$OUT")|$KOTO_CALLS"
 gh_issue_text_fail "$CLAIM_GH" 7
 claim_open
-eq "an issue that can't be read starts no work" "2|refused=not-accepted|" "$RC|$(sed -n 1p <<<"$OUT")|$KOTO_CALLS"
+eq "an issue that can't be read starts no work" "2|refused=unreadable|" "$RC|$(sed -n 1p <<<"$OUT")|$KOTO_CALLS"
 gh_issue_text_clear "$CLAIM_GH"
 gh_issue_report "$CLAIM_GH" 7 0
 claim_open

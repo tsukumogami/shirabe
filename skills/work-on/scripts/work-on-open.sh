@@ -71,10 +71,11 @@
 #     (below triage permission): `refused=needs-assignment`, `issue=` and
 #     `next=`, exit 2; the person gets the issue assigned to that login the
 #     repository's way first, and an issue already assigned to it opens;
-#   - free or the login's own, but a fault report that isn't accepted, or one
-#     whose acceptance can't be told (scripts/lib/fault-marking.sh, one more
-#     gh read): `refused=not-accepted`, `issue=` and `next=`, exit 2;
-#   - unreadable (a failed read, which is never taken as free):
+#   - free or the login's own, but a fault report that isn't accepted
+#     (scripts/lib/fault-marking.sh, one more gh read):
+#     `refused=not-accepted`, `issue=` and `next=`, exit 2;
+#   - unreadable (a failed read, which is never taken as free, or no answer to
+#     whether the issue is an unaccepted fault report):
 #     `refused=unreadable`, `issue=`, `reason=` and `next=`, exit 2.
 #
 # Each makes no koto call, so no session exists afterwards, and under
@@ -605,7 +606,11 @@ refuse_unaccepted() {
     fault_may_start "$1" || may=$?
     [ "$may" -ne 0 ] || return 0
     refusal=$(fault_refusal "$may" "$1")
-    printf 'refused=not-accepted\nissue=%s\nnext=%s\n' "$1" "$refusal"
+    if [ "$may" -eq 1 ]; then
+        printf 'refused=not-accepted\nissue=%s\nnext=%s\n' "$1" "$refusal"
+    else
+        printf "refused=unreadable\nissue=%s\nreason=whether %s may start work can't be told\nnext=%s\n" "$1" "$1" "$refusal"
+    fi
     echo "$PROG: $refusal; no session was opened" >&2
     return 1
 }

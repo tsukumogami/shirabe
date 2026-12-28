@@ -741,7 +741,8 @@ if reach "$S" deferral_approval; then
         && ! koto status "$S-r2" > /dev/null 2>"$WORKDIR/status.err" \
         && pass "--continue-waiting under a different dispatcher is refused and opens no successor" \
         || fail "--continue-waiting --dispatched-by scratch exited $RC: $(cat "$WORKDIR/cont.out" "$WORKDIR/cont.err")"
-    # The issue became a fault report while the run waited.
+    # The issue became a fault report while the run waited. This gh answers no
+    # question about a verdict, so whether it is accepted can't be told.
     cp "$WORKDIR/issues/2.json" "$WORKDIR/issue-2.json"
     jq --rawfile line "$PLUGIN_ROOT/scripts/fault-report/opening-line.txt" '.body = $line + .body' "$WORKDIR/issue-2.json" > "$WORKDIR/issues/2.json"
     toks '["x"]'
@@ -749,7 +750,7 @@ if reach "$S" deferral_approval; then
         --var "VERIFICATION_DEFERRAL_REASON=the fixture has no CI" --dispatched-by manager --continue-waiting "$TOKS" > "$WORKDIR/cont.out" 2>"$WORKDIR/cont.err"
     RC=$?
     cp "$WORKDIR/issue-2.json" "$WORKDIR/issues/2.json"
-    [ "$RC" = 2 ] && grep -qx refused=not-accepted "$WORKDIR/cont.out" && grep -q '^next=.*pass it to the role that accepts fault reports' "$WORKDIR/cont.out" \
+    [ "$RC" = 2 ] && grep -qx refused=unreadable "$WORKDIR/cont.out" && grep -q '^next=.*pass it to the role that accepts fault reports' "$WORKDIR/cont.out" \
         && ! koto status "$S-r2" > /dev/null 2>"$WORKDIR/status.err" \
         && pass "--continue-waiting on an issue that is a fault report is refused and opens no successor" \
         || fail "--continue-waiting on a fault report exited $RC: $(cat "$WORKDIR/cont.out" "$WORKDIR/cont.err")"
@@ -875,12 +876,13 @@ else
         && pass "under a leg, a different dispatcher is refused with nothing rewound" \
         || fail "--continue-waiting under a leg --dispatched-by scratch exited $RC: $(cat "$WORKDIR/cont.out" "$WORKDIR/cont.err")"
 
-    # The issue became a fault report while the run waited.
+    # The issue became a fault report while the run waited. This gh answers no
+    # question about a verdict, so whether it is accepted can't be told.
     cp "$WORKDIR/issues/2.json" "$WORKDIR/issue-2.json"
     jq --rawfile line "$PLUGIN_ROOT/scripts/fault-report/opening-line.txt" '.body = $line + .body' "$WORKDIR/issue-2.json" > "$WORKDIR/issues/2.json"
     cont_leg "$S" "$R2" manager
     cp "$WORKDIR/issue-2.json" "$WORKDIR/issues/2.json"
-    [ "$RC" = 2 ] && grep -qx refused=not-accepted "$WORKDIR/cont.out" && [ "$(cur "$S")" = done_waiting ] \
+    [ "$RC" = 2 ] && grep -qx refused=unreadable "$WORKDIR/cont.out" && [ "$(cur "$S")" = done_waiting ] \
         && [ "$(legof "$R2" '"\(.disposition)|\(.bound_child)"')" = "open|null" ] \
         && pass "under a leg, an issue that is a fault report is refused with nothing rewound or attached" \
         || fail "--continue-waiting under a leg on a fault report exited $RC: $(cat "$WORKDIR/cont.out" "$WORKDIR/cont.err")"

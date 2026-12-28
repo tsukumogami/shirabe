@@ -180,13 +180,13 @@ for spec in '{}' '{"assignees":["me"]}'; do
     gh_issue_report "$GHD" 42 1
     open_run "$spec"
     eq "not accepted, claim $spec: done_blocked at take_issue" done_blocked "$(state)"
-    eq "  ... failure_reason says who to pass it to" "take_issue: acme/widgets#42 is a fault report that is not accepted, so no work starts from it; pass it to the role that accepts fault reports" "$(ctx failure_reason)"
+    eq "  ... failure_reason says who to pass it to" "take_issue: acme/widgets#42 is a fault report, a session's account of a fault in shirabe, and nobody has accepted it, so no work starts from it; pass it to the role that accepts fault reports" "$(ctx failure_reason)"
     eq "  ... no write" "" "$(gh_issue_writes "$GHD")"
     for verdict in 2 127; do
         gh_issue_report "$GHD" 42 "$verdict"
         open_run "$spec"
         eq "can't be told ($verdict), claim $spec: the run holds at take_issue" take_issue "$(state)"
-        eq "  ... work/take_read says why" "next=acme/widgets#42 starts no work now: GitHub or the shirabe program did not say whether it is a fault report that may; try again, and only if that stays so and it is a fault report, pass it to the role that accepts fault reports" "$(ctx work/take_read | tail -1)"
+        eq "  ... work/take_read says why" "next=acme/widgets#42 starts no work now: it could not be told whether it is a fault report that nobody has accepted, because GitHub or the shirabe program gave no answer; try again, and only if that stays so and it is a fault report, a session's account of a fault in shirabe, pass it to the role that accepts fault reports" "$(ctx work/take_read | tail -1)"
         eq "  ... no write" "" "$(gh_issue_writes "$GHD")"
     done
 done

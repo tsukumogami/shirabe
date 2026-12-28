@@ -334,7 +334,6 @@ skills/plan/scripts/render-template.sh	if ! echo "$input" | jq -e '.' >/dev/null
 skills/plan/scripts/render-template.sh	if ! echo "$input" | jq -e '.complexity' >/dev/null 2>&1; then	1	1	Field-presence predicate; jq exits 1 on a null result and the branch names the missing field.	PLAN-skill-preflight-checks.md#issue-17
 skills/plan/scripts/render-template.sh	if ! echo "$input" | jq -e '.goal' >/dev/null 2>&1; then	1	1	Field-presence predicate; jq exits 1 on a null result and the branch names the missing field.	PLAN-skill-preflight-checks.md#issue-17
 skills/scope/scripts/check-citations.sh	git rev-parse --is-inside-work-tree >/dev/null 2>&1 \	1	128	Work-tree predicate guarding the git grep sweep below; the || branch calls die_incomplete "not inside a git work tree", which is the actionable form of what was discarded.	PLAN-skill-preflight-checks.md#issue-17
-skills/work-on/references/scripts/extract-context.sh	issue_body=$(gh issue view "$issue" ${repo_args[@]+"${repo_args[@]}"} --json body --jq '.body' 2>/dev/null) || {	1	1	Handled: the block emits json_failed "Failed to fetch issue", naming the issue's repository when it is another one, and exits, so the caller gets a structured failure. Re-adjudicated unchanged when the call gained --repo for an issue in another repository.	shirabe#1030
 # shirabe#304 -- /work-on retry clearing. Each retry path removes the keys
 # its re-entry re-reads. Both redirects are deliberate: the block prints its
 # own diagnostic, and `exists` is read for its exit status, not its text.
@@ -538,6 +537,10 @@ skills/execute/scripts/ci-fix-tests.sh	git merge-base --is-ancestor "$other" "$M
 # question about koto's status answer; any failure to answer it leaves the
 # open on the same refusal it already gives.
 skills/scope/scripts/scope-open.sh	if printf '%s' "$status" | jq -e 'type == "object" and .code == "session_unlocated" and .reason == "no_local_copy"' >/dev/null 2>&1; then	1	non-zero	A predicate on koto's status answer: a false result, output that isn't JSON, or jq missing all fall through to the generic failed-read refusal (failed=waiting, exit 70), so nothing opens and only the clearer message is lost.	shirabe#2278
+# shirabe#3555 -- whether a finished run's issue, carried into the run that
+# replaces it, is asked about first. A failed status read asks.
+skills/scope/scripts/scope-open.sh	&& [ "$("${KOTO_BIN:-koto}" status "$SESSION" </dev/null 2>/dev/null | jq -r .is_terminal 2>/dev/null)" != false ]; then	1	non-zero	Asks whether the session is live. Any failure, of koto or of jq, gives no `false`, so the finished run's issue is asked about before anything changes, and koto's own refusal is printed by the open that follows.	shirabe#3555
+skills/deliver/scripts/deliver-open.sh	&& [ "$("${KOTO_BIN:-koto}" status "$SESSION" </dev/null 2>/dev/null | jq -r .is_terminal 2>/dev/null)" != false ]; then	1	non-zero	Asks whether the session is live. Any failure, of koto or of jq, gives no `false`, so the finished run's issue is asked about before anything changes, and koto's own refusal is printed by the open that follows.	shirabe#3555
 # panel-scope.sh's due-item reads: no failure below reads as less review --
 # the script refuses, or a fix-diff review stays planned.
 skills/work-on/scripts/panel-scope.sh	sed 's/$/^{commit}/' "$WORK/judged.at" | git cat-file --batch-check='%(objectname)' > "$WORK/judged.commit" 2>/dev/null \	1	non-zero	A judged_at that names no commit here is a "missing" line on stdout with exit 0, which leaves the judgment uncounted. Any failure refuses (65, or 2 under --due-items) saying git could not look the commits up, so no test is read as due or as judged.	shirabe#3074

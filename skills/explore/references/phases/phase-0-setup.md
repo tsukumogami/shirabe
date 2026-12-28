@@ -125,8 +125,8 @@ codebase. Then proceed to Phase 1.
 
 Read the issue (`"${CLAUDE_PLUGIN_ROOT}/scripts/fault-report.sh" issue <N> --for-work`)
 and record what it looks like before any research has run. When the command
-refuses, the issue is a fault report nobody accepted: pass the refusal on and end
-the exploration here. Otherwise the assessment is an input to the crystallize
+refuses, the issue is a fault report nobody accepted, or that can't be told now:
+pass the refusal on and end the exploration here. Otherwise the assessment is an input to the crystallize
 step, not a decision: whatever it says, this step ends at Phase 1. Nothing here edits a label, stops the skill, or
 sends the author to another command.
 

@@ -6740,7 +6740,7 @@ Obtain the issue context for a plan-backed task. Behavior differs by ISSUE_SOURC
 
 - If ISSUE_SOURCE is `github`: read the GitHub issue with
   `"{{PLUGIN_ROOT}}/scripts/fault-report.sh" issue $ISSUE_NUMBER --for-work` and write it to koto context as `context.md`. Then proceed to setup_plan_backed.
-  When it exits 1 the issue is a fault report nobody accepted: submit `status: blocked` with its message as the detail.
+  When it exits 1 the issue is a fault report nobody accepted, or that can't be told now, and any other failure hands no text on either: submit `status: blocked` with its message as the detail.
 - If ISSUE_SOURCE is `plan_outline`: the PLAN doc is already available via the
   PLAN_DOC variable. When PLAN_DOC_MOVED is set, the PLAN's checkout moved after
   this child was opened and PLAN_DOC_MOVED is where the PLAN is now: read the

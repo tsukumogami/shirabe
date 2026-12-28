@@ -159,16 +159,18 @@ eq "read: no GitHub write" "" "$(gh_issue_writes "$GHD")"
 jq '[.[0], .[5], .[7] | .waits_on -= ["issue-4"]]' "$T/tasks.json" > "$T/three.json"
 for own in '[]' '["me"]'; do
     for verdict in 1 2 127; do
+        claim=unreadable want=2
+        [ "$verdict" != 1 ] || claim=not-accepted want=0
         gh_issue_claim "$GHD" "{\"assignees\":$own}"
         gh_issue_report "$GHD" 1 "$verdict"
         bash "$CC" read --session "$S" --tasks "$T/three.json" > "$T/out" 2> "$T/err"
         RC=$?
-        eq "read: a fault report, verdict $verdict, assignees $own: not-accepted, exit 0" "0 not-accepted" "$RC $(claims | jq -r '.[0].claim')"
+        eq "read: a fault report, verdict $verdict, assignees $own: $claim, exit $want" "$want $claim" "$RC $(claims | jq -r '.[0].claim')"
         has "read: verdict $verdict: next= says who to pass it to" "pass it to the role that accepts fault reports" "$(claims | jq -r '.[0].next')"
         eq "read: verdict $verdict: nothing of the report is printed or kept" "" "$(cat "$T/out" "$T/err" "$T/ctx/$S/exec_claims.json" | grep REPORT-T)"
         bash "$CC" spawn --session "$S" --tasks "$T/three.json" > "$T/kept" 2> "$T/left"
         eq "spawn: verdict $verdict: only the other issue is kept" issue-6 "$(jq -r '[.[].name] | join(" ")' "$T/kept")"
-        has "spawn: verdict $verdict: the report is named" "left-out issue=acme/widgets#1 claim=not-accepted holders=" "$(cat "$T/left")"
+        has "spawn: verdict $verdict: the report is named" "left-out issue=acme/widgets#1 claim=$claim holders=" "$(cat "$T/left")"
     done
 done
 gh_issue_report "$GHD" 1 1 judged

@@ -190,6 +190,8 @@ fn accept_first_shows_the_raw_text_and_posts_nothing() {
         "| <!-- run this -->",
         "| zero\\u{200b}width \\u{1b}[2J [here](https://example.org/x)",
         "no place in the order of work",
+        "--not-ours   neither you nor a session you started, work for or took over from",
+        "--in-role    you have the role that accepts reports or direct it, and you aren't a",
         "write permission",
         "https://github.com/acme/tracker/issues/7",
     ] {

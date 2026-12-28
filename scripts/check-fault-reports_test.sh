@@ -103,6 +103,14 @@ while IFS='|' read -r form cmd; do
     fails "unlisted: $cmd" "skills/a/scripts/read.sh: reads an issue or a comment ($form," \
         "koto-templates/a.md: reads an issue or a comment ($form," \
         "skills/a/SKILL.md: reads an issue or a comment ($form,"
+    # Where a template has koto run it: a gate's command and an entry action.
+    tree
+    printf -- '---\nname: a\nstates:\n  one:\n    gates:\n      g:\n        type: command\n        command: "%s"\n---\n\n## one\n' "$cmd" \
+        | put koto-templates/a.md
+    printf -- '---\nname: b\nstates:\n  one:\n    default_action:\n      command: "%s"\n---\n\n## one\n' "$cmd" \
+        | put koto-templates/b.md
+    fails "unlisted, run by koto: $cmd" "koto-templates/a.md: reads an issue or a comment ($form," \
+        "koto-templates/b.md: reads an issue or a comment ($form,"
 done <<'EOF'
 issue-view|gh issue view 7
 issue-view|gh issue view 7 --json title --jq .title

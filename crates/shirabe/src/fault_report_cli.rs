@@ -886,6 +886,12 @@ fn decide(word: Word, what: &str, decision: &Decision) -> Result<(), Fault> {
          workers may have written it. Accepting says that the report describes a fault to look\n\
          at. It gives it no place in the order of work.\n\
          \n\
+         A verdict takes the sum above, as --sum <sum>, and two statements:\n\
+         --not-ours   neither you nor a session you started, work for or took over from\n\
+         {:13}wrote the report\n\
+         --in-role    you have the role that accepts reports or direct it, and you aren't a\n\
+         {:13}run that was refused this issue\n\
+         \n\
          The raw text is the {lines} lines below that start with \"| \"; what a window wraps\n\
          belongs to the line before it. HTML comments and the targets of links stand in it as\n\
          they were written; characters that can't be seen ({hidden} in it) are shown as codes\n\
@@ -895,6 +901,8 @@ fn decide(word: Word, what: &str, decision: &Decision) -> Result<(), Fault> {
         field(&link),
         field(&author),
         reading.sum(),
+        "",
+        "",
     ))
 }
 
