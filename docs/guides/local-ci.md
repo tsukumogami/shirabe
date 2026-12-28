@@ -160,10 +160,10 @@ commands is the check.
 
 An empty `run`, or a `!` in `paths`, is a map error, which exits 2, and
 `/work-on` then runs the unit in the working tree with the command the map has
-at the merge-base. That command reads the suite list as the branch has it, so
-a unit whose entry has another command there, or whose list can't be read,
-isn't run: it is recorded as `definition-changed`, and no hosted job can settle
-it. The conditions are listed in
+at the merge-base. The hosted job starts the suite list's command as the branch
+has it, so a unit whose entry has another command there, or whose list can't be
+read, isn't run: it is recorded as `definition-changed`, and no hosted job can
+settle it. The conditions are listed in
 `skills/work-on/references/verification-map.md` (A unit the commit changes).
 
 What is compared is the unit as it would run on each side: here, under the
@@ -444,7 +444,8 @@ merge-base: the skip is held, and the verdict doesn't pass until the check's
 hosted job does, or a new commit is verified. A runner that is
 missing, refuses the call or leaves no readable record still sends the
 command to the working tree, flag or not, unless the branch changes the
-command of its suite list entry. shirabe's map marks the seven
+command of its suite list entry or that list can't be read. shirabe's map
+marks the seven
 default commands that exist only for sign-off this way: `pre-action-hook`,
 `question-guard`, `shirabe-pre-commit`, `handoff-brief`,
 `question-commands`, `pending` and `check-rustfmt`.

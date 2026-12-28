@@ -79,7 +79,11 @@
 #                             `bash` is not one. The drift check reads the
 #                             unit as run by the job that runs <file>, and
 #                             scripts/local-ci.sh runs the units of one list
-#                             in one tree, as that job does.
+#                             in one tree, as that job does. /work-on matches
+#                             the form for itself: unit_entries in
+#                             skills/work-on/scripts/run-verification.sh and
+#                             vc_compare in verification-changed.sh beside it
+#                             have to follow a change to it.
 #       need(<cond>; <msg>), is_int, env_shape, plain
 #                             the helpers the four are written with. `plain`
 #                             is a string with no control character, NUL

@@ -410,8 +410,8 @@ verify s-emptied-map
 rc_is "an emptied run the runner refuses the map for: alpha's old command passed" 0
 if grep -qx alpha "$REC"; then pass "an emptied run: alpha's old command ran"
 else fail "an emptied run: the working tree ran only [$(tr '\n' ' ' < "$REC")]"; fi
-# With the entry's command changed as well, the working tree would start the
-# branch's command under the merge-base's name. The runner gave no answer for
+# With the entry's command changed as well, the hosted job starts the branch's
+# command, and a run here would not show it. The runner gave no answer for
 # it, so nothing says what became of the check.
 # refused_map: the branch as edited, with a runner that refuses its map (exit 2,
 # no record), and the verdict.
@@ -442,6 +442,35 @@ list_edit 's/scripts\/alpha.sh$/true/'
 refused_map
 rc_is "a changed command the runner gave no answer for" 1
 says_not "a changed command the runner gave no answer for" "verification_status: hosted_of_record"
+# A `commands` row may start the check itself, with only the unit's `run` naming
+# the list, as cargo-test's does in shirabe's map. The run in the working tree
+# would pass then, while the hosted job starts the branch's command.
+git checkout -q main
+printf '#!/bin/sh\necho alpha-itself >> "$REC"\n' > scripts/itself.sh
+chmod +x scripts/itself.sh
+map_edit '.commands.alpha.run = ["scripts/itself.sh"]'
+AS_IS=1 commit "a row that starts the check itself"
+fresh itself-same
+echo '# a comment' >> "$LIST"
+refused_map
+rc_is "a row that starts the check itself, its entry unchanged" 0
+if grep -qx alpha-itself "$REC"; then pass "a row that starts the check itself: it ran in the working tree"
+else fail "a row that starts the check itself: the working tree ran only [$(tr '\n' ' ' < "$REC")]"; fi
+fresh itself-command
+list_edit 's/scripts\/alpha.sh$/true/'
+refused_map
+rc_is "a row that starts the check itself, and a changed command" 1
+is "a row that starts the check itself, and a changed command: only that unit is held back" \
+    '$r.alpha.outcome == "definition-changed" and $r.alpha.local_ci.record == null and $r.beta.outcome == "passed" and $r.gamma.outcome == "passed"'
+fresh itself-emptied
+map_edit '(.coverage[] | select(.id == "alpha") | .run) = []'
+list_edit 's/scripts\/alpha.sh$/true/'
+refused_map
+rc_is "a row that starts the check itself, an emptied run and a changed command" 1
+if grep -qx alpha-itself "$REC"; then fail "an emptied run and a changed command: the row's own command ran"
+else pass "an emptied run and a changed command: the row's own command did not run"; fi
+git checkout -q main
+git reset -q --hard HEAD~1
 # The same with a runner that fails and leaves no record to say why.
 fresh norecord-command
 list_edit 's/scripts\/alpha.sh$/true/'

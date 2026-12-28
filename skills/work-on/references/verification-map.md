@@ -961,9 +961,10 @@ another unit failed. The changed unit isn't started in the working tree instead,
 the old definition could be run there. The exception is a run that exits 1 or 13 and leaves no
 readable record: nothing says then that a unit changed, and every unit of the call runs in the
 working tree, held to its old command. A unit whose suite-list entry has another command at
-the head than at the merge-base is held back even then, since the working tree would start the
-new one: it is `definition-changed` with no record, which no hosted job can settle. So is a unit
-whose list can't be read on one of the two sides.
+the head than at the merge-base is held back even then: it is `definition-changed` with no
+record, which no hosted job can settle. The hosted job starts the new command, and a run here
+wouldn't show that. The entry is the one the unit's `run` names, also when its `commands` row
+starts the check itself. A unit whose list can't be read on one of the two sides is held back too.
 
 At exit 16 nothing passes without a line that says so. With a record that can't be read,
 every unit of the call is `failed`; a unit the record has no line for is `failed`; and a
@@ -1056,14 +1057,15 @@ skip closes the route, and so does a branch shared with other work items (a chil
 | changes the command of one unit's entry, and beside it the `paths` of another unit or the command of an entry no changed unit names | exit 1: a pull request for each |
 | removes an entry from `paths`, or reorders them | exit 1. So a renamed script that the unit's `paths` name can be settled only while its old path stays in. Taking that path out is this exit in any pull request, with the ways out below the table |
 | changes the unit's `run`, `env`, tools or any other field | exit 1 |
-| empties the unit's `run`, or adds an exclusion (`!`) to its `paths` | the runner refuses the whole map (exit 2), so every unit of the call runs in the working tree, with the command the merge-base's map gives it. That command reads the suite list as the branch has it, so a unit whose entry has another command there, or whose list can't be read, isn't run: it is `definition-changed`, and exits 1 |
+| empties the unit's `run`, or adds an exclusion (`!`) to its `paths` | the runner refuses the whole map (exit 2), so every unit of the call runs in the working tree, with the command the merge-base's map gives it. The hosted job starts the suite list's command as the branch has it, so a unit whose entry has another command there, or whose list can't be read, isn't run: it is `definition-changed`, and exits 1 |
 | removes the unit | exit 1 |
 | deletes, renames or switches off one of several jobs that run the unit's entry | exit 1 |
 | goes into a base other than the default branch, or its base changed after the job's run | the hosted read refuses it |
 
 With the route closed the ways out are a commit that answers the message, landing the
 definition's change on the default branch first, or `blocked`. A re-run at the same head would
-refuse the unit again, so none is offered unless a check timed out beside it.
+refuse the unit again, so none is offered unless a check timed out beside it. A unit held back
+because the runner gave no answer is compared once the runner answers, in a run at a new head.
 
 ## Verdicts
 

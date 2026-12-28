@@ -635,12 +635,13 @@
 #     so each such unit runs here the same way, and its record gets
 #     `local_ci: {fallback: <reason>}`. A sign-off-only command falls back
 #     here too: nobody knows whether this host could have signed it off. The
-#     exception is a unit that starts one entry of a suite list whose command
-#     differs between the merge-base and the head, or can't be read on one of
-#     them (entry_edited): the entry is read from the branch's list, so a run
-#     here would start the branch's command and report it as the merge-base's.
-#     It doesn't run: outcome definition-changed, exit_status null, and
-#     `local_ci.record` null, with which no hosted job can settle it.
+#     exception is a unit that stands for an entry of a suite list whose
+#     command differs between the merge-base and the head, or can't be read on
+#     one of them (entry_edited). The hosted job starts the branch's command. A
+#     run here would start that one too and report it as the merge-base's, or,
+#     where the row starts the check itself, pass while nobody is shown the
+#     change. It doesn't run: outcome definition-changed, exit_status null,
+#     and `local_ci.record` null, with which no hosted job can settle it.
 # A unit that runs here after falling back has no GitHub sign-in, as it would
 # have none under the runner, so a test that reaches the real gh doesn't spend
 # the account's hourly quota. The variables gh takes a token from are unset, and
@@ -1648,32 +1649,51 @@ entry_command() {
     jq -r . <<<"$out"
 }
 
-# entry_edited <index>: 0 when the unit starts an entry of a suite list and the
-# commit changes that entry's command, or nothing shows that it doesn't; 1 when
-# it doesn't, or the unit starts something else. The form of `run` it looks for
+# unit_entries <index>: the suite list entries the unit stands for, each as a
+# line of JSON, [<list>, <entry>]; nothing when it names none, 1 when that can't
+# be read. An entry counts when the unit's `run` names it, in the map at the
+# merge-base or at the head, or its `commands` row does: the row may start the
+# check itself, and then only `run` says what the hosted job starts. The form
 # is list_ref's in scripts/local-ci/units.sh, which is not here in a repository
 # without the local runner: a change to that form has to reach both, and the
 # stricter one vc_compare asks for (verification-changed.sh).
-entry_edited() {
-    local ref list entry blobs old new
-    ref=$(jq -r --argjson i "$1" '.invocations[$i].argv
-        | if length == 5 and (.[0] | ltrimstr("./")) == "scripts/run-suites.sh" and .[1] == "--list" and .[3] == "--only"
-          then "\(.[2] | ltrimstr("./"))\n\(.[4])" else empty end' "$RUN") || return 0
-    [ -n "$ref" ] || return 1
-    list=${ref%%
-*}
-    entry=${ref#*
+unit_entries() {
+    local id old new row
+    id=$(jq -r --argjson i "$1" '.invocations[$i].id' "$RUN") \
+        && row=$(jq -c --argjson i "$1" '.invocations[$i].argv' "$RUN") \
+        && old=$(git -C "$ROOT" show "$MB:$MAP_PATH" | jq -c --arg id "$id" '.coverage[] | objects | select(.id == $id) | .run') \
+        && [ -n "$old" ] || return 1
+    # A map the head broke or deleted names nothing, and the runner refuses it.
+    new=$(git -C "$ROOT" show "$HEAD_SHA:$MAP_PATH" 2>/dev/null \
+        | jq -c --arg id "$id" '.coverage[]? | objects | select(.id == $id) | .run' 2>/dev/null) || new=""
+    printf '%s\n' "$row" "$old" "$new" | jq -c 'arrays
+        | select(length == 5 and all(.[]; type == "string") and (.[0] | ltrimstr("./")) == "scripts/run-suites.sh"
+                 and .[1] == "--list" and .[3] == "--only")
+        | [(.[2] | ltrimstr("./")), .[4]]'
 }
-    # shellcheck source=verification-changed.sh
-    blobs=$(. "$LIB_DIR/verification-changed.sh" \
-        && old=$(vc_list_blob "$MB" "$list" git -C "$ROOT") \
-        && new=$(vc_list_blob "$HEAD_SHA" "$list" git -C "$ROOT") \
-        && printf '%s %s\n' "$old" "$new") || return 0
-    old=${blobs%% *}
-    new=${blobs#* }
-    old=$(entry_command "$old" "$entry")
-    new=$(entry_command "$new" "$entry")
-    [ "$old" != "$new" ] || [ "$old" = unreadable ]
+
+# entry_edited <index>: 0 when the commit changes the command of a suite list
+# entry the unit stands for, or nothing shows that it doesn't; 1 when it
+# doesn't, or the unit names no entry.
+entry_edited() {
+    local refs ref list entry blobs old new
+    refs=$(unit_entries "$1") || return 0
+    while IFS= read -r ref; do
+        [ -n "$ref" ] || continue
+        list=$(jq -r '.[0]' <<<"$ref")
+        entry=$(jq -r '.[1]' <<<"$ref")
+        # shellcheck source=verification-changed.sh
+        blobs=$(. "$LIB_DIR/verification-changed.sh" \
+            && old=$(vc_list_blob "$MB" "$list" git -C "$ROOT") \
+            && new=$(vc_list_blob "$HEAD_SHA" "$list" git -C "$ROOT") \
+            && printf '%s %s\n' "$old" "$new") || return 0
+        old=$(entry_command "${blobs%% *}" "$entry")
+        new=$(entry_command "${blobs#* }" "$entry")
+        if [ "$old" != "$new" ] || [ "$old" = unreadable ]; then return 0; fi
+    done <<EOF
+$refs
+EOF
+    return 1
 }
 
 # unit_fallback <index> <reason> <the runner's exit, or null>: the runner gave
@@ -1686,7 +1706,7 @@ unit_fallback() {
     fi
     unit_record "$1" definition-changed null "$(jq -cn --arg why "$2" --argjson e "$3" \
         '{exit: $e, outcome: "definition-changed", record: null,
-          reason: "the commit changes the command of its suite list entry, or one of the two can not be read, so a run in the working tree would start the changed command and could not stand for this check, and the local runner did not compare the two (\($why))"}')"
+          reason: "the commit changes the command of its suite list entry, or one of the two can not be read, so a run in the working tree could not stand for this check, and the local runner did not compare the two (\($why))"}')"
 }
 
 # run_units <logdir>: run every coverage unit of run.json (an invocation with
