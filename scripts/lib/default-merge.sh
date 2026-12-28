@@ -31,7 +31,7 @@
 #
 # Callers run under `set -u`; no function here exits the shell, and each always
 # returns 0, but for default_branch_tip, which returns 1 when git couldn't say, and
-# ask_merge_base, which returns what git does.
+# ask_merge_base, whose returns its own comment lists.
 
 FOLDED_BASE=""
 FOLDED_DEFAULT=""
