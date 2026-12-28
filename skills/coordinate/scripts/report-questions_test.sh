@@ -455,6 +455,8 @@ VIA=progress run "progress none w1" "$PLAIN" "$(holding w1 '{"entry_point":"/shi
 eq "plain progress from a worker whose request koto can't read here: koto's list is read" "0 questions 1, list read 1" "$(crossed)"
 VIA=progress run "progress none w1" "$PLAIN" "$(holding w1 '{"entry_point":"/shirabe:work-on","return_path":"leg req-1:deliver"}')"
 eq "plain progress from a worker whose leg its request doesn't have: koto's list is read" "0 questions 1, list read 1" "$(crossed)"
+VIA=progress run "progress none w1" "$PLAIN" "$(holding w1 '{"entry_point":"/shirabe:coordinate","return_path":"leg req-1:work-on"}')"
+eq "plain progress from a nested coordinator, whose own worker may be on another machine: koto's list is read" "1" "$(lists)"
 TARGET=
 VIA=progress run "progress none w1" "$PLAIN" "$WORKER"
 eq "plain progress before any wait_target: koto's list is read" "0 questions 1, list read 1" "$(crossed)"
@@ -505,10 +507,23 @@ opens_none "a decision phrasing in a quoted line" "$(printf 'Checkpoint 1.\n> Pl
 for head in '**Questions:**' '## Questions' 'questions:' '**Open questions**' 'Question 1:' 'Questions for you:' \
     '## Questions for the coordinator' 'Two questions for you:' 'Questions (2):' 'Question(s):' 'Questions.' '### Questions & blockers' \
     'I have two questions that need your answer before I go on with the loader:' '**My questions about the pin and the loader so far**' \
-    '- Open questions:' '1. **Questions**'; do
+    '- Open questions:' '1. **Questions**' 'Checkpoint 1: two questions for you:' 'Checkpoint 1 reached: loader written. Questions:' \
+    '## Checkpoint 1: questions' '**Checkpoint 1: questions for you**' '## Questions for the coordinator about the loader: pinning' \
+    'open_questions:' 'No blocking questions:' 'No open questions: none yet' 'Questions: none yet' 'Questions: none.'; do
     opens_none "a numbered item under $head" "$(printf 'Checkpoint 1.\n%s\n1. Pin v2 or v1\n' "$head")" 1
 done
 opens_none "a question after Question:" "$(printf 'Checkpoint 1.\nQuestion: pin v2 or v1\n')" 1
+# A line that only speaks of a question can't be told from one that asks.
+for text in 'I have two questions for you before I go on: pin v2 or v1' 'Questions about the loader pin before I go on: pin v2 or v1' \
+    'Question - pin v2 or v1 for the loader' 'Question 1 - pin v2 or v1, I need to know' 'No blocking question: pin v2 or v1' \
+    'No open questions but one question is left on the pin' 'Q1: pin v2 or v1' '| Case | Question | Owner |' \
+    'Checkpoint 1 reached: the questions view is written and its tests pass.' '- Renamed questions'; do
+    opens_none "the line [$text]" "$(printf 'Checkpoint 1.\n%s\n' "$text")" 1
+done
+for text in 'I have two questions for you.' 'Questions for the coordinator on this checkpoint' '- Questions for you'; do
+    reads "an item under [$text]" "$(printf 'Checkpoint 1.\n%s\n1. Pin v2 or v1\n' "$text")"
+    eq "  ... and it's counted as unplaced" "0 none, yes" "$RC $(word), $([ "$(unplaced)" -ge 1 ] && echo yes)"
+done
 opens_none "two items under a heading in another form" "$(printf 'Checkpoint 1.\n## Questions\n\n- Pin v2 or v1,\nfor the loader\n- Drop v1 or keep it\n\nNext: tests.\n')" 3
 # beside <label> <text> <taken> <n>: the questions taken, and the rest counted.
 beside() {
@@ -521,9 +536,10 @@ for item in '2.Drop v1 or keep it' 'b) Drop v1 or keep it' 'Drop v1 or keep it';
 done
 beside "a quoted question above one on a line of its own" "$(printf '> Drop v1?\nPin v2?\n')" "Pin v2?" 1
 beside "a question inside a line above one on a line of its own" "$(printf 'Pin v2? I go on with v1.\nWhich store?\n')" "Which store?" 1
-# A sentence that only speaks of questions is plain.
+# Words that say there are none are plain.
 OPEN="$QA:w1"
-for text in 'Checkpoint 1 reached: the questions view is written and its tests pass.' '- Renamed questions' 'Questions: none' \
+for text in 'Questions: none' 'Checkpoint 1: loader written. Questions: none.' 'Loader written, no open questions.' 'There are no questions for you right now; tests run.' \
+    'open_questions: none' "$(printf '## Questions\nNo open questions.')" "$(printf -- '- No open questions.\n- Next: tests')" "$(printf 'Questions: none.\n\n1. Next: tests')" \
     'No questions.' 'No open questions' '## No open questions' 'No further questions for you.' 'No open questions:' '**Questions:** none so far.' "$(printf '## Questions\n\nNone.\n\nNext: tests.')"; do
     VIA=progress run "progress none w1" "$(printf 'Checkpoint 1.\n%s\n' "$text")" "$WORKER"
     eq "progress that asks nothing [$(printf '%s' "$text" | tr '\n' ' ')]: without koto's list" "0 none, list read 0" "$(crossed)"

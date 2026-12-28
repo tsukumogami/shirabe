@@ -346,7 +346,7 @@ if snap_load plain; then
     eq "4 text: a question outside the asked shape is read and opened" "decision_open, read 1, Should the loader pin v2?" \
         "$(state), read $(lists_read), $(ctx coord/questions.json | jq -r '.[0].text')"
 fi
-for HEAD in 'Questions for you:' '## Questions for the coordinator' 'Questions (2):'; do
+for HEAD in 'Questions for you:' '## Questions for the coordinator' 'Questions (2):' 'Checkpoint 1: two questions for you:' 'open_questions:'; do
     snap_load plain || continue
     step "$(progress_with "$(printf 'Checkpoint 1.\n%s\n1. Pin v2 or v1\n' "$HEAD")")"
     eq "4 text: a question under [$HEAD] has the list read and is counted" "wait, read 1, none, unplaced:1" \
@@ -380,6 +380,15 @@ if empty_run bymessage; then
         "$(state), read $(lists_read), $(ctx coord/questions.json | jq -r 'map(.identity // .text) | join(" ")')"
 else
     bad "4 message path: reach wait" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null)"
+fi
+# A nested coordinator has a leg, but a question it passed up is its own
+# worker's, which may be on another machine: its messages have the list read.
+if snap_load plain; then
+    (cd "$WD" && bash "$PS/state-holding.sh" --session "$S" --topic feat-1 --read) |
+        jq -c '.entry_point = "/shirabe:coordinate"' > "$T/nested.json"
+    write_as_agent state-holding.sh --topic feat-1 --row-file "$T/nested.json" || bad "4 nested coordinator: write its holding" "$(cat "$T/w.err")"
+    step "$PROGRESS"
+    eq "4 nested coordinator: a plain progress has the list read" "wait, read 1" "$(state), read $(lists_read)"
 fi
 
 # The plugin changes while a run stands in the middle of a message: the script

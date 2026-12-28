@@ -319,12 +319,13 @@ open questions (`koto decisions open`) may take 120 and a foreground action is s
 A checkpoint message (the `progress` event) that asks nothing is answered `none` without that
 list (shirabe#3560): reading it costs more the more runs the host keeps, and the message has no
 use for it. The check is on the text alone, and wider than the extraction. A message is plain
-only when no line of it, quoted and fenced ones included, holds a question mark, a questions
-heading, a decision phrasing, a question identity or a coordinator's fixed line. A questions
-heading is any line with the word in it that ends in a colon, is a markdown heading or is all bold,
-or a short one that stands alone or goes on after its colon, unless it says there are none. A
+only when no line of it, quoted and fenced ones included, holds a question mark, the word
+`question`, a decision phrasing, a question identity or a coordinator's fixed line. Words that say
+there are none (`no open questions`, `Questions: none`) don't count, unless an item stands right
+under them. The word alone is enough on purpose: a list of heading forms always misses the next
+one, and a status line that only mentions a question costs no more than the read it cost before. A
 question written with none of these (`I need a decision on the pin.`) can't be told from a plain
-sentence: it counts as plain, and the extraction would have found nothing in it either. Five facts
+sentence: it counts as plain, and the extraction would have found nothing in it either. Six facts
 of the run have to hold as well:
 
 - the session log has the message as a `progress` event, not a `report` that was demoted to one,
@@ -334,10 +335,12 @@ of the run have to hold as well:
 - the run continues no other. `unentered` holds only what is addressed to the run by name, and a
   worker taken over from an earlier run may still address that one. The record has no lasting
   mark for such a worker, since a re-brief moves its holding's `dispatched`, so a run that
-  continues another reads the list for every message;
+  continues another reads the list for every message, and gains nothing for as long as it lasts;
 - the worker's holding names a request leg, and koto reads that request here. `unentered` is read
-  from this machine's store alone, while the list covers every machine. Only a leg shows that the
-  worker is on this one, so a message-path worker's messages read the list.
+  from this machine's store alone, while the list covers every machine. A leg is opened only for a
+  worker on this one, so a message-path worker's messages read the list and gain nothing;
+- the worker is no coordinator itself. A question a nested coordinator passed up was raised by a
+  worker of its own, and the leg says nothing about that worker's machine.
 
 Anything else, and any check that fails, reads the list. A question raised in koto beside a plain
 message stays open there. The next `leg` tick lists it in `unentered`, and from then on every
@@ -348,7 +351,8 @@ A checkpoint message may ask something in a shape no question can be taken from:
 quoted or fenced, as anything but a numbered item under `Questions:`, or under a heading in
 another form.
 The list is read, such a line opens no entry, and the verdict ends `unplaced:<n>`, the number of
-these lines, also when other questions of the message were taken. Opening an entry from them
+these lines, also when other questions of the message were taken. A line that only mentions a
+question is counted with them, since the text doesn't tell the two apart. Opening an entry from them
 would turn every link with a `?` and every quoted line into
 a decision. The coordinator has the message in front of it and, when it does ask something, has
 the worker send it again on numbered lines under `Questions:`.
