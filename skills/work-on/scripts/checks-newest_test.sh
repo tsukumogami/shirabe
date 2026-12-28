@@ -786,6 +786,7 @@ across() {
     [ -z "${4-}" ] || job_ 100 one completed "$4" 1 -190
 }
 ODD='on: {pull_request: {types: [ready_for_review]}}'
+AS_LIST="; to have it read, put each event on a line of its own and its types in a plain list, like \`types: [opened, ready_for_review]\`"
 across "$QUIET" completed failure failure
 expect_list "ready doesn't start the workflow, a later run skipped every job, and the one from before ready failed: it fails" 'any(.[]; .name == "one" and .bucket == "fail")'
 expect_says "ready doesn't start the workflow: the message names both runs and the way on" "one (one): failure in run 100; the later run 101 skipped every job, so run 100 still decides; repeat that run, or push again, for a new result"
@@ -803,7 +804,7 @@ for c in failure cancelled success; do
     across "$ODD" completed "$c" "$c"
     expect_list "triggers that can't be told, a later run skipped every job, and the one from before ready ended as $c: not passed" "$STUCK"
 done
-expect_says "triggers that can't be told: the message names the file, the later run and the way on" "one: its triggers can't be told from $WF/one.yml (its \`on:\` gives an event's settings on one line), so it isn't known whether marking the pull request ready starts it; the later run 101 skipped every job, so it doesn't settle that; push again for a new result"
+expect_says "triggers that can't be told: the message names the file, the later run and the way on" "one: its triggers can't be told from $WF/one.yml (its \`on:\` isn't in a plain form$AS_LIST), so it isn't known whether marking the pull request ready starts it; the later run 101 skipped every job, so it doesn't settle that; push again for a new result"
 expect_verdict "triggers that can't be told, and a later run skipped every job: the merge verdict stops" "error:execute:ci"
 across "$ODD" in_progress null
 expect_list "triggers that can't be told, a later run skipped every job, and the one from before ready is going: not passed" "$STUCK"
@@ -1177,35 +1178,198 @@ fixture; workflow gate.yml 'on:
 run_ 100 gate.yml -200 completed success; run_ 101 gate.yml 3 completed success; check gate gate.yml 100 pass -190
 jq -c 'if .id == 101 then .event = "pull_request_target" else . end' "$FIX/runs.list" > "$FIX/edit" && mv "$FIX/edit" "$FIX/runs.list"
 expect_list "only pull_request_target starts on ready and its run is listed: pull_request's older result counts" "$GREEN"
-# Forms the reader can't place ready_for_review in, alone and beside a plain
-# list of pull_request_target's that has it.
-PLACE="gate: its triggers can't be told from $WF/gate.yml (its \`on:\` names ready_for_review outside a \`types:\` list this script can read), so it isn't known"
-TARGET='
-  pull_request_target:
-    types: [ready_for_review]'
-unplaced() {
-    trigger "$1" stuck "$2"
-    expect_says "$1: the message names the file and the reason" "$PLACE"
-    trigger "$1, beside pull_request_target's plain list" stuck "$2$TARGET"
+# odd <label> <part named as odd> <text>: a form the reader doesn't take as
+# plain, for each of the two events (EVENT in the text), alone and beside a plain
+# list of the other event's. The answer is unknown each time, never no.
+odd() {
+    local event other text part
+    for event in pull_request pull_request_target; do
+        other=pull_request_target; [ "$event" = pull_request ] || other=pull_request
+        text=${3//EVENT/$event}; part=${2//EVENT/$event}
+        trigger "$1, $event" stuck "$text"
+        expect_says "$1, $event: the message names the file and what to write" "gate: its triggers can't be told from $WF/gate.yml ($part$AS_LIST), so it isn't known"
+        trigger "$1, $event, beside a plain list of $other's" stuck "$text
+  $other:
+    types: [ready_for_review]"
+    done
 }
-unplaced "a map on the line after on" 'on:
-  { pull_request: { types: [opened, ready_for_review] } }'
-unplaced "a map on the line after pull_request" 'on:
-  pull_request:
+ITS="its EVENT isn't in a plain form"
+BLOCK="its \`on:\` isn't in a plain form"
+odd "a map on the line after on" "$BLOCK" 'on:
+  { EVENT: { types: [opened, ready_for_review] } }'
+odd "a map on the line after the event" "$ITS" 'on:
+  EVENT:
     { types: [opened, ready_for_review] }'
-unplaced "a list that goes on in a less indented line" 'on:
-  pull_request:
+odd "a map on the event's line" "$ITS" 'on:
+  EVENT: { types: [opened, ready_for_review] }'
+odd "a list that goes on in a less indented line" "$BLOCK" 'on:
+  EVENT:
     types: [opened,
   ready_for_review]'
-unplaced "a list cut off after ready_for_review" 'on:
-  pull_request:
+odd "a list cut off after ready_for_review" "$BLOCK" 'on:
+  EVENT:
     types: [ready_for_review,
   synchronize]'
-trigger "a branch named ready_for_review" stuck 'on:
+odd "a list that goes on at the start of a line" "$BLOCK" 'on:
+  EVENT:
+    types: [opened,
+ready_for_review]'
+odd "a map that goes on at the start of a line" "$BLOCK" 'on: {
+EVENT: { types: [opened, ready_for_review] }
+}'
+odd "an alias at the start of a line" "$ITS" 'env:
+  R: &r ready_for_review
+on:
+  EVENT:
+    types: [
+      opened,
+      *r
+    ]'
+odd "an alias named with a digit" "$ITS" 'env:
+  R: &1 ready_for_review
+on:
+  EVENT:
+    types: [opened, *1]'
+odd "an alias for the event's settings" "$ITS" 'x: &x {types: [ready_for_review]}
+on:
+  EVENT: *x'
+odd "a merge key" "$ITS" 'x: &x
+  types: [ready_for_review]
+on:
+  EVENT:
+    <<: *x'
+odd "an anchor" "$ITS" 'on:
+  EVENT: &x
+    types: [ready_for_review]'
+odd "a tag" "$ITS" 'on:
+  EVENT:
+    types: !!seq [ready_for_review]'
+odd "a # in quotes before the types" "$ITS" 'on:
+  EVENT: { paths-ignore: ["docs/C #/**"], types: [opened, ready_for_review] }'
+odd "an escape in the type" "$ITS" 'on:
+  EVENT:
+    types: [opened, "ready_for\u005freview"]'
+odd "an escape in the event's name" "$BLOCK" 'on:
+  "\u0070ull_request":
+    types: [ready_for_review]
+  workflow_dispatch:'
+odd "an explicit key" "$BLOCK" 'on:
+  ? EVENT
+  : types: [ready_for_review]'
+odd "a block of text as the types" "$ITS" 'on:
+  EVENT:
+    types: |
+      ready_for_review'
+odd "a quote left open in another event" "its push isn't in a plain form" "on:
+  push:
+    branches: ['a
+      ', b]
+  EVENT:
+    types: [ready_for_review]"
+odd "types twice" "$ITS" 'on:
+  EVENT:
+    types: [ready_for_review]
+    types: [opened]'
+odd "a list without a type" "$ITS" 'on:
+  EVENT:
+    types: []'
+odd "a star as the type" "$ITS" 'on:
+  EVENT:
+    types: ["*"]'
+odd "null as the types" "$ITS" 'on:
+  EVENT:
+    types: null'
+odd "a next-line character in a comment" "it has a character that some readers take for a line break" "on:
+  EVENT: # a"$'\xc2\x85'"jobs:
+    types: [ready_for_review]"
+trigger "an event twice" stuck 'on:
+  pull_request:
+    types: [ready_for_review]
+  pull_request:'
+expect_says "an event twice: the message says so" "(its \`on:\` names an event more than once$AS_LIST)"
+trigger "no on at the start of a line" stuck '{on: {pull_request: {types: [ready_for_review]}}}'
+expect_says "no on at the start of a line: the message says so" "(it doesn't have exactly one \`on:\` at the start of a line$AS_LIST)"
+# The plain forms, each with the answer it still gives.
+trigger "a list on the event's line" held 'on:
+  pull_request:
+    types: [opened, "ready_for_review"]'
+trigger "a list with dashes level with its key" held 'on:
+  pull_request:
+    types:
+    - opened
+    - ready_for_review'
+trigger "one type without a list" held 'on:
+  pull_request:
+    types: ready_for_review'
+trigger "a list whose bracket closes level with its key" held 'on:
+  pull_request:
+    types: [
+      opened,
+      ready_for_review
+    ]
+  push:'
+trigger "a comma at the end of the list" held 'on:
+  pull_request:
+    types: [
+      opened,
+      ready_for_review,
+    ]'
+trigger "comments on every line" held "on: # one
+  # two
+  pull_request: # don't
+    # three
+    types: [opened, # four
+      ready_for_review] # five"
+trigger "a # in quotes in a list of paths" held 'on:
+  pull_request:
+    paths-ignore: ["docs/C #/**"]
+    types: [ready_for_review]'
+trigger "a schedule with its dash level with its key" held "on:
+  schedule:
+  - cron: '0 0 * * *'
+  pull_request:
+    types: [ready_for_review]"
+trigger "text that looks like an event in another event's description" held 'on:
+  workflow_call:
+    inputs:
+      a:
+        description: >-
+          pull_request: { "x
+        type: string
+  pull_request:
+    types: [ready_for_review]'
+trigger "a list of types without ready_for_review" green 'on:
+  pull_request:
+    types: [opened, synchronize]'
+trigger "no types" green 'on:
+  pull_request:
+  push:
+    branches: [main]'
+trigger "branches and paths with wildcards" green 'on:
+  pull_request:
+    branches: ["**", "!old/*", releases/**]
+    paths:
+      - "**.sh"
+      - src/*'
+trigger "an empty map" green 'on:
+  pull_request: {}
+  push: {branches: [main]}'
+trigger "a list of events over several lines" green 'on: [push,
+  pull_request]'
+trigger "a string on the next line" green 'on:
+  pull_request'
+trigger "inputs with quotes and lists" green "on:
+  workflow_dispatch:
+    inputs:
+      a:
+        description: 'Say \"x\" # y'
+        options: [a, b]
+  pull_request:"
+trigger "a branch named ready_for_review" green 'on:
   pull_request:
     branches: [ready_for_review]'
 trigger "a form the reader doesn't know" stuck "$ODD"
-expect_says "a form the reader doesn't know: the message names the file and the reason" "gate: its triggers can't be told from $WF/gate.yml (its \`on:\` gives an event's settings on one line), so it isn't known"
+expect_says "a form the reader doesn't know: the message names the file and the reason" "gate: its triggers can't be told from $WF/gate.yml (its \`on:\` isn't in a plain form$AS_LIST), so it isn't known"
 fixture; workflow gate.yml "$ODD"; run_ 100 gate.yml -200 completed success; run_ 101 gate.yml 3 completed success; check gate gate.yml 101 pass
 expect_list "triggers that can't be told, with a run from after ready: its result counts" "$GREEN"
 fixture 30; workflow gate.yml "$ODD"; run_ 100 gate.yml -200 completed success; check gate gate.yml 100 pass -190
