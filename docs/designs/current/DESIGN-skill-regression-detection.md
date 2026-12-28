@@ -469,7 +469,6 @@ and uploads a new record.
 
 ```json
 {
-  "id": 34,
   "name": "handoff-execute-contract",
   "grader": "script",
   "handoff": "execute",
@@ -498,7 +497,7 @@ case has no `prompt` or `expectations`.
   "assertions": {"passed": 2, "graded": 2},
   "pass_rate": 1.0,
   "models": ["script"],
-  "scenario_set": "sha256:<hex over the script cases' ids and run commands>",
+  "scenario_set": "sha256:<hex over the script cases' ids, or names where a case has no id, and run commands>",
   "cases": [{"name": "handoff-execute-contract", "verdict": "pass"}],
   "measured_at": "0.40.0"
 }

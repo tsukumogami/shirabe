@@ -9,8 +9,11 @@ The pull request gate (scripts/check-skill.sh) runs this on every changed
 skill. It checks the file the eval harness reads without running it:
 
   - the file parses as JSON and is an object with an `evals` list;
-  - no two entries share an `id`: an id names one scenario, so a repeat is
-    refused, naming both entries. Entries without an `id` aren't compared;
+  - no two entries share a `name`: a scenario is selected and recorded by its
+    name, so a repeat is refused, naming both entries;
+  - no two entries share an `id`, the number older entries carry: a repeat is
+    refused the same way. A new entry takes no `id`, and entries without one
+    aren't compared;
   - every entry declares its `grader`: `"script"` for a case
     scripts/lib/script-cases.py runs, or `"description"` for a case that
     describes a behaviour in prose and never runs. A missing grader, or any
@@ -369,6 +372,7 @@ def check(path, skill_md):
     handoffs = {}
     edges = {}
     ids = {}
+    names = {}
 
     for index, entry in enumerate(evals):
         where = "%s: %s" % (path, label(index, entry))
@@ -384,9 +388,15 @@ def check(path, skill_md):
                 ids[key] = label(index, entry)
         if not non_empty_string(entry.get("name")):
             problems.append("%s: missing or empty `name`" % where)
-        elif "," in entry["name"]:
-            # scripts/run-evals.sh --scenario takes a comma-separated list.
-            problems.append("%s: `name` can't contain a comma" % where)
+        else:
+            if entry["name"] in names:
+                problems.append("%s: repeated name %s, also on %s"
+                                % (where, json.dumps(entry["name"]), names[entry["name"]]))
+            else:
+                names[entry["name"]] = label(index, entry)
+            if "," in entry["name"]:
+                # scripts/run-evals.sh --scenario takes a comma-separated list.
+                problems.append("%s: `name` can't contain a comma" % where)
         if entry.get("grader") == "script":
             # A script-graded case runs a command, not a prompt: it needs the
             # command and the skill it hands off to, and no criteria.

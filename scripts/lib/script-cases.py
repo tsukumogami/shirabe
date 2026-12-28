@@ -65,8 +65,12 @@ runs its own cases against its own scripts.
 
 A script case:
 
-  {"id": 34, "name": "handoff-execute-contract", "grader": "script",
+  {"name": "handoff-execute-contract", "grader": "script",
    "handoff": "execute", "run": "scripts/check-handoff.sh deliver execute"}
+
+`name` is what tells one case from another and what --scenario selects. Older
+cases also carry a number in `id`; a new one takes none. Wherever this text
+shows an <id>, a case without one has its name alone there: `PASS <name>`.
 
 Before anything runs, `run` is split into words on spaces and checked:
 
@@ -164,13 +168,14 @@ Summary (--summary-out <file>), schema script-cases-summary/v1:
                          "assertions": {"passed", "graded"},
                          "scenario_set": "sha256:<hex>",
                          "uncovered": true|false, "exempt"?: "<reason>",
-                         "cases": [{"id", "name", "verdict", "reason"?}],
-                         "refused": [{"id", "name"}]}}}
+                         "cases": [{"id"?, "name", "verdict", "reason"?}],
+                         "refused": [{"id"?, "name"}]}}}
 
 One assertion is one script case: `graded` is the number of script cases run
 and `passed` the number that passed. pass_rate is null when no script case
 ran. scenario_set is the SHA-256 of the script cases' ids and run commands,
-one "<id><TAB><run>" line per case in file order, joined with newlines.
+one "<id><TAB><run>" line per case in file order, joined with newlines; a case
+with no id has `name:` and its name as a JSON string in the id's place.
 uncovered is true for a skill an UNCOVERED line names, and `exempt` is there
 only for an exempt one, whatever the selection. Descriptions appear in neither
 `cases` nor `refused`.
@@ -262,6 +267,21 @@ def label(value):
     if not isinstance(value, str):
         value = json.dumps(value)
     return strip_controls(value).replace("\n", " ").replace("\t", " ") or "?"
+
+
+def number_and_name(case):
+    """A case as its output lines name it: `<id> <name>`, or the name alone
+    when it has no id."""
+    if case.get("id") is None:
+        return label(case.get("name"))
+    return "%s %s" % (label(case["id"]), label(case.get("name")))
+
+
+def recorded(case):
+    """The keys that name a case in the summary: no `id` when it has none."""
+    if case.get("id") is None:
+        return {"name": case.get("name")}
+    return {"id": case["id"], "name": case.get("name")}
 
 
 def tracked_files(root=ROOT):
@@ -736,7 +756,14 @@ def _seconds(value):
 
 
 def scenario_set(script_cases):
-    lines = ["%s\t%s" % (json.dumps(c.get("id")), c.get("run")) for c in script_cases]
+    """The digest over the script cases. A case with an id keeps the line it
+    always had, so stored digests still match. `name:` starts no JSON value, so
+    a name never gives the line of an id."""
+    def key(case):
+        if case.get("id") is None:
+            return "name:" + json.dumps(case.get("name"))
+        return json.dumps(case["id"])
+    lines = ["%s\t%s" % (key(c), c.get("run")) for c in script_cases]
     return "sha256:" + hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
 
 
@@ -871,8 +898,7 @@ def print_coverage(skill, state, detail):
 
 def judge_case(case, index):
     """Run one script case; return its summary result and the lines to print."""
-    cid, name = case.get("id"), case.get("name")
-    result = {"id": cid, "name": name}
+    result = recorded(case)
     argv, problem = containment(case.get("run"), index)
     timeout = DEFAULT_TIMEOUT
     if argv is not None:
@@ -883,12 +909,12 @@ def judge_case(case, index):
         passed, status, text = execute(argv, timeout)
     if passed:
         result["verdict"] = "pass"
-        lines = ["PASS %s %s" % (label(cid), label(name))]
+        lines = ["PASS %s" % number_and_name(case)]
     else:
         output = tail_lines(text)
         result["verdict"] = "fail"
         result["reason"] = "\n".join([status] + output)
-        lines = ["FAIL %s %s: %s" % (label(cid), label(name), status)]
+        lines = ["FAIL %s: %s" % (number_and_name(case), status)]
         lines.extend("    " + line for line in output)
     return result, lines
 
@@ -924,8 +950,8 @@ def run_case(skill, case, index, pool, future=None):
     print("\n".join(lines))
     sys.stdout.flush()
     if took is not None:
-        sys.stderr.write("script-cases: took %s %s %s: %.1f s\n"
-                         % (skill, label(case.get("id")), label(case.get("name")), took))
+        sys.stderr.write("script-cases: took %s %s: %.1f s\n"
+                         % (skill, number_and_name(case), took))
         sys.stderr.flush()
     return result, ran
 
@@ -940,9 +966,8 @@ def never_queued():
 def no_result(case, why):
     """judge_case()'s answer for a case that ended with no verdict."""
     status = "did not run: " + label(why)
-    cid, name = case.get("id"), case.get("name")
-    return ({"id": cid, "name": name, "verdict": "fail", "reason": status},
-            ["FAIL %s %s: %s" % (label(cid), label(name), status)])
+    return (dict(recorded(case), verdict="fail", reason=status),
+            ["FAIL %s: %s" % (number_and_name(case), status)])
 
 
 def timed_case(skill, case, index, times_fd, stop_file):
@@ -951,7 +976,7 @@ def timed_case(skill, case, index, times_fd, stop_file):
     Not for a case that ended once a stop was on: the stop may have ended it.
     Standard output has a line as the case starts and the same one as it ends.
     """
-    named = "%s %s %s" % (skill, label(case.get("id")), label(case.get("name")))
+    named = "%s %s" % (skill, number_and_name(case))
     if times_fd is not None:
         with PRINTING:
             sys.stdout.write("script case started: %s\n" % named)
@@ -1017,7 +1042,7 @@ def run_for(skill, listing, jobs=1, times_fd=None, stop_file=None):
     if listing:
         for name, cases in selected:
             for case in cases:
-                print("%s %s %s" % (name, label(case.get("id")), label(case.get("name"))))
+                print("%s %s" % (name, number_and_name(case)))
         return 0
     index = {}
     if selected:
@@ -1104,15 +1129,14 @@ def run_skill(skill, suite, index, scenario, pool, futures=None):
             print("REFUSED #%d ?: not a JSON object; %s" % (position + 1, GRADED_REFUSAL))
             entry["refused"].append({"id": None, "name": None})
             continue
-        cid, name = case.get("id"), case.get("name")
         if is_description(case):
             # Prose about a behaviour, never run and never counted.
-            print("DESCRIBED %s %s" % (label(cid), label(name)))
+            print("DESCRIBED %s" % number_and_name(case))
             described += 1
             continue
         if case.get("grader") != "script":
-            print("REFUSED %s %s: %s" % (label(cid), label(name), GRADED_REFUSAL))
-            entry["refused"].append({"id": cid, "name": name})
+            print("REFUSED %s: %s" % (number_and_name(case), GRADED_REFUSAL))
+            entry["refused"].append(recorded(case))
             continue
         entry["cases_run"] += 1
         future = None if futures is None else futures.get(position) or never_queued()
