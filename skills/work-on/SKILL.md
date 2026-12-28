@@ -985,8 +985,9 @@ make a copy the script's full path and this rule.
   can read checks it runs `gh pr checks` and passes its stderr and exit
   status through unchanged. A `--json` list is judged by
   `scripts/checks-newest.sh` first, so a check from a workflow run counts
-  only when that run is its workflow's newest; `SHIRABE_CHECKS_WAIT_LIMIT` (seconds, 7200) ends the wait for
-  a run or a check that isn't listed. `scripts/checks-newest_test.sh` is its
+  only when that run is the newest of its workflow that didn't skip every job;
+  `SHIRABE_CHECKS_WAIT_LIMIT` (seconds, 7200) ends the wait for a run or a check
+  that isn't listed. `scripts/checks-newest_test.sh` is its
   harness. Where GitHub refuses the check read (a fine-grained token on some
   repositories, #1132) it builds the same list from the Actions jobs at the
   head and the commit's statuses, and lists each required check neither

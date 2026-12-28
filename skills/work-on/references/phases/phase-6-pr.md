@@ -392,8 +392,8 @@ back `unreadable`: it may be a check run the token can't see, so it never
 passes. With every other check green, submit `ci_outcome: failing_unresolvable`
 naming it. Never strip or swap the token to read checks.
 
-A check from a workflow run counts only when that run is its workflow's newest.
-When waiting can't
+A check from a workflow run counts only when that run is the newest of its
+workflow that didn't skip every job. When waiting can't
 settle one (the wait for its run ran out, that run ended without it, a
 workflow file's triggers can't be told, or GitHub refuses a read this needs),
 koto ends the run at `done_blocked` without asking you, and a line on stderr
