@@ -140,7 +140,8 @@ pub struct Origin {
     /// Whether *always* applied then. Missing counts as no.
     pub always: bool,
     pub repo: Option<String>,
-    /// The names this machine listed, for a later check of the text.
+    /// The names this machine listed, for a later check of the text. Nothing
+    /// lists them yet: empty means that they weren't collected.
     pub names: Vec<String>,
     /// The plugin folder the run used.
     pub plugin: Option<String>,
@@ -274,6 +275,8 @@ impl Record {
             ));
         }
         let mut record: Record = serde_json::from_slice(bytes).map_err(|_| damaged())?;
+        // Written again, it has the present form.
+        record.format = FORMAT;
         match place {
             Place::Private => {
                 // Nobody said how sure it is, so it stays where it is.
@@ -364,7 +367,9 @@ impl Store {
     }
 
     /// Open the folder, take its lock and delete what is over its time.
-    /// `None` when there is no folder; none is made.
+    /// `None` when there is no folder; none is made. One that has come to lie
+    /// inside a repository is opened all the same, or nobody could delete
+    /// what is in it.
     pub fn open(&self) -> Result<Option<Held>, Fault> {
         let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
         let base = match fs::open(self.base()?, flags, Mode::empty()) {
@@ -677,7 +682,8 @@ impl Held {
     }
 
     /// How many leftovers of deleted or unfinished entries are still there
-    /// though this command tried to delete them.
+    /// though this command tried to delete them. No list shows them, so a
+    /// text could stay past its time without anybody knowing.
     pub fn leftovers(&self) -> Result<usize, Fault> {
         let mut count = 0;
         for place in Place::ALL {

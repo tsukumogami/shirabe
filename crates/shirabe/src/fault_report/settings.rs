@@ -126,7 +126,8 @@ impl Person {
     /// nothing. A name given twice says nothing that can be relied on.
     pub fn read(home: &Path) -> Person {
         let text = match read(&Person::path(home)) {
-            Contents::Text(t) => t,
+            // Saved in another encoding it would seem to name nothing.
+            Contents::Text(t) if !t.contains('\0') => t,
             other => {
                 let (reports, delegate) = match other {
                     Contents::Missing => (Named::Missing, Delegate::Nobody),
@@ -139,7 +140,12 @@ impl Person {
         // too, which then has no value that can be read.
         let given = |name: &str| -> Vec<Option<&str>> {
             text.lines()
-                .filter(|l| l.trim().to_ascii_lowercase().starts_with(name))
+                .filter(|l| {
+                    let line = l.trim().to_ascii_lowercase();
+                    let goes_on = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-');
+                    line.strip_prefix(name)
+                        .is_some_and(|rest| !rest.starts_with(goes_on))
+                })
                 .map(|l| {
                     let (n, v) = l.split_once('=')?;
                     n.trim().eq_ignore_ascii_case(name).then_some(v.trim())

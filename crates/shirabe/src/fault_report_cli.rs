@@ -40,7 +40,8 @@ shirabe fault-report: note a fault in shirabe, and look after what was noted.
 A text is read from standard input. Nothing is sent anywhere.
 
   note [--private] --run <run> --task <never|ask|always|none>
-                       keep one line; --task is what the written task says
+                       keep one line; --task is what the written task says.
+                       In a terminal of your own --run can be left out
   lines --run <run>    print the lines noted for a run
   drop <id>            remove a line that is dealt with
   list                 list what is kept, without its text
@@ -340,6 +341,8 @@ impl Runs for Koto {
             |run: &str| self.ask(|| koto::context_text(run, "session/branch").ok().flatten());
         match (branch(a), branch(b)) {
             (Some(a), Some(b)) => a == b,
+            // Most skills' runs don't note their branch. The names, which
+            // hold the same topic, decide then.
             _ => true,
         }
     }
@@ -438,6 +441,19 @@ fn private_lines_hidden() -> Result<bool, Fault> {
     })
 }
 
+/// The delegate's name, when this session is known to be the delegate.
+fn delegate_here() -> Result<Option<String>, Fault> {
+    if !in_session() {
+        return Ok(None);
+    }
+    Ok(match Person::read(&home()?).delegate {
+        Delegate::Named(name) if matches!(session::caller_holds(&name), Ok(Some(true))) => {
+            Some(name)
+        }
+        _ => None,
+    })
+}
+
 fn hidden(record: &Record, hide: bool) -> bool {
     let session = session::harness_id();
     let own = session.is_some() && record.origin.session == session;
@@ -518,6 +534,7 @@ fn note(
             matches!(repo, Repo::Misspelled | Repo::Unreadable),
             "this repository's CLAUDE.md",
         ),
+        (task == Task::Misspelled, "the written task"),
     ];
     for (_, whose) in unclear.iter().filter(|(is, _)| *is) {
         say(&format!(
@@ -541,9 +558,8 @@ fn note(
         repo: repo_path.as_deref().map(path),
         names: Vec::new(),
         plugin: plugin.map(path),
-        shirabe: plugin
-            .and_then(sums::version)
-            .or_else(|| Some(env!("SHIRABE_VERSION").to_string())),
+        // The program's own version can be another one than the plugin's.
+        shirabe: plugin.and_then(sums::version),
         koto: runs.version(),
         os: Some(std::env::consts::OS.to_string()),
     };
@@ -576,6 +592,7 @@ fn note(
 fn lines(run: &str) -> Result<(), Fault> {
     run_name(run)?;
     let hide = private_lines_hidden()?;
+    let deciding = delegate_here()?;
     let mut out = String::new();
     if let Some(held) = held()? {
         for entry in held.list()? {
@@ -583,6 +600,14 @@ fn lines(run: &str) -> Result<(), Fault> {
             let of_run = record.origin.asks == run || record.origin.run == run;
             if !record.line || !of_run || hidden(record, hide) {
                 continue;
+            }
+            // The person or their delegate sees somebody else's text.
+            let shown_first = match &deciding {
+                Some(name) => !wrote(name, &record.origin),
+                None => own_terminal() && record.origin.session.is_some(),
+            };
+            if shown_first {
+                held.mark_shown(&entry.id)?;
             }
             let mark = if record.private.is_some() {
                 " (private)"
@@ -671,7 +696,10 @@ fn list(acting: &Acting) -> Result<(), Fault> {
             ));
         }
     }
-    if out.is_empty() {
+    if matches!(actor, Actor::Delegate(_)) {
+        // Said whether there are any or not.
+        say("private entries, and those this session had a part in, aren't listed here; the person sees them all with list in a terminal");
+    } else if out.is_empty() {
         say("nothing is kept");
     }
     print(&out)

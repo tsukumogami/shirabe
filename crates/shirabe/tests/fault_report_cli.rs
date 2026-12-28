@@ -407,6 +407,91 @@ fn a_private_line_keeps_the_plugins_checksums() {
     assert!(said.err.contains("checksums"), "{}", said.err);
 }
 
+#[test]
+fn each_way_to_a_starter_is_read_from_koto() {
+    let link = |run: &str, target: &str, via: &str| {
+        let link = format!(r#"{{"holder":"{run}","target":"{target}","via":"{via}"}}"#);
+        format!(r#"{{"members":[{{"name":"{run}","joined_by":[{link}]}}]}}"#)
+    };
+    let asked_by = |key: &str| {
+        vec![
+            (
+                "status-prd-x".to_string(),
+                r#"{"is_terminal":false,"leg":{"request_id":"req-1"}}"#.to_string(),
+            ),
+            (
+                "request-req-1".to_string(),
+                format!(r#"{{"{key}":"scope-x"}}"#),
+            ),
+        ]
+    };
+    let branch = |run: &str, name: &str| {
+        [
+            (format!("keys-{run}"), r#"["session/branch"]"#.to_string()),
+            (format!("key-{run}-session_branch"), name.to_string()),
+        ]
+    };
+    let pair = |a: &str, b: &str| {
+        [branch("decision-x", a), branch("explore-x", b)]
+            .concat()
+            .to_vec()
+    };
+    let tree = |run: &str, target: &str, via: &str| {
+        vec![(format!("hierarchy-{run}"), link(run, target, via))]
+    };
+    let cases = [
+        (
+            "prd-x",
+            "scope-x",
+            tree("prd-x", "scope-x", "parent_workflow"),
+            true,
+        ),
+        (
+            "prd-x",
+            "scope-x",
+            tree("prd-x", "scope-x", "chain/parent"),
+            true,
+        ),
+        (
+            "prd-x",
+            "scope-x",
+            tree("prd-x", "scope-x", "another way"),
+            false,
+        ),
+        (
+            "prd-x",
+            "execute-x",
+            tree("prd-x", "execute-x", "dispatched-by link"),
+            true,
+        ),
+        ("prd-x", "scope-x", asked_by("requested_by"), true),
+        ("prd-x", "scope-x", asked_by("coordinator_of_record"), true),
+        ("prd-x", "scope-x", asked_by("another"), false),
+        ("decision-x", "explore-x", pair("one", "one"), true),
+        ("decision-x", "explore-x", pair("one", "two"), false),
+        // Most runs don't note their branch, so the names decide then.
+        ("decision-x", "explore-x", Vec::new(), true),
+    ];
+    for (run, starter, answers, found) in cases {
+        let w = World::new();
+        w.write("plugin/scripts/skill-session.sh", "--faults\n");
+        for skill in ["prd", "scope", "execute", "decision", "explore"] {
+            w.write(&format!("plugin/skills/{skill}/SKILL.md"), "");
+        }
+        w.write(
+            &format!("koto/status-{starter}"),
+            r#"{"is_terminal":false}"#,
+        );
+        for (file, answer) in &answers {
+            w.write(&format!("koto/{file}"), answer);
+        }
+        let args = ["--run", run, "--task", "none"];
+        let id = w.note(Who::Alone("one"), &args, "a line\n");
+        let lines = w.run(Who::Alone("one"), &["lines", "--run", starter]);
+        assert_eq!(lines.out.contains(&id), found, "{run} {answers:?}");
+    }
+}
+
 /// The commands on one entry, as a delegate gives them.
 fn on_entry<'a>(verb: &'a str, id: &'a str) -> Vec<&'a str> {
     vec![verb, id, "--as", "delegate", "--session", "anchor-boss"]
@@ -430,8 +515,17 @@ fn a_named_delegate_looks_after_the_reports() {
         asks: "anchor-boss".into(),
         ..by("one", "scope-x")
     };
-    let own = [by("boss", "scope-x"), by("one", "anchor-boss"), asked]
-        .map(|o| w.keep(Place::Open, o, None));
+    let started = Origin {
+        started_by: Some("anchor-boss".into()),
+        ..by("one", "scope-x")
+    };
+    let own = [
+        by("boss", "scope-x"),
+        by("one", "anchor-boss"),
+        asked,
+        started,
+    ]
+    .map(|o| w.keep(Place::Open, o, None));
     for own in &own {
         assert!(!w.run(boss, &list).out.contains(own));
         for verb in ["show", "edit", "delete"] {
@@ -441,6 +535,12 @@ fn a_named_delegate_looks_after_the_reports() {
         }
         assert_eq!(w.place(own), Some(Place::Open));
     }
+    // It hears of the rest in the same words, whether there is any or not.
+    let with = w.run(boss, &list).err;
+    assert!(with.contains("aren't listed here"), "{with}");
+    let none = World::new();
+    none.setting("delegate = anchor-boss\n");
+    assert_eq!(none.run(boss, &list).err, with);
 
     // A session that isn't the one named, and one that only says it is.
     let other = |who, name| {
@@ -722,14 +822,37 @@ fn a_value_that_is_no_value_is_said() {
     w.write("repo/CLAUDE.md", "## Fault Reports: never (see policy)\n");
     assert!(note(&w).contains("CLAUDE.md"));
     w.setting("reports = never\n");
-    let args = [&NOTE[..]].concat();
-    let said = w.run_with(Who::Alone("one"), &args, "a line\n");
+    let said = w.run_with(Who::Alone("one"), &NOTE, "a line\n");
     assert_eq!(
         (said.code, said.err.lines().count()),
         (1, 1),
         "{}",
         said.err
     );
+}
+
+#[test]
+fn a_task_value_that_is_no_value_is_said() {
+    let w = World::new();
+    let args = ["note", "--run", "scope-x", "--task", "nevr"];
+    let said = w.run_with(Who::Alone("one"), &args, "a line\n");
+    assert_eq!(said.code, 0, "{}", said.all());
+    assert!(said.err.contains("the written task"), "{}", said.err);
+    assert!(!said.err.contains("nevr"));
+}
+
+#[test]
+fn only_the_plugins_own_version_is_noted() {
+    let w = World::new();
+    let version = || {
+        let id = w.note(Who::Alone("one"), &NOTE[1..], "a line\n");
+        let held = w.store().open().unwrap().unwrap();
+        let (_, record) = held.get(&id).unwrap().unwrap();
+        record.origin.shirabe
+    };
+    assert_eq!(version().as_deref(), Some("1.2.3"));
+    fs::remove_file(w.at("plugin/.claude-plugin/plugin.json")).unwrap();
+    assert_eq!(version(), None);
 }
 
 #[test]
@@ -864,6 +987,63 @@ fn only_showing_the_text_starts_the_90_days() {
     assert!(!shown(&id));
     assert_eq!(w.run(Who::Alone("boss"), &on_entry("show", &id)).code, 0);
     assert!(shown(&id));
+}
+
+#[test]
+fn a_line_read_by_whom_it_waits_for_starts_the_90_days() {
+    let w = World::new();
+    let shown = |id: &str| {
+        let held = w.store().open().unwrap().unwrap();
+        let (_, record) = held.get(id).unwrap().unwrap();
+        record.first_shown.is_some()
+    };
+    let lines = ["lines", "--run", "scope-x"];
+    let theirs = w.note(Who::Terminal, &NOTE[1..], "my own\n");
+    let id = w.note(Who::Alone("one"), &NOTE[1..], "a line\n");
+    // Another session's look is a reader's.
+    assert!(w.run(Who::Alone("two"), &lines).out.contains(&id));
+    assert!(!shown(&id));
+    assert!(w.run(Who::Terminal, &lines).out.contains(&id));
+    assert!(shown(&id));
+    assert!(!shown(&theirs));
+
+    w.setting("delegate = anchor-boss\n");
+    let id = w.note(Who::Alone("one"), &NOTE[1..], "a line\n");
+    let own = w.note(Who::Alone("boss"), &NOTE[1..], "a line\n");
+    let said = w.run(Who::Alone("boss"), &lines).out;
+    assert!(said.contains(&id) && said.contains(&own));
+    assert!(shown(&id));
+    assert!(!shown(&own));
+}
+
+#[test]
+fn every_command_deletes_what_is_over_its_time() {
+    let nowhere = "0123456789abcdef";
+    let lines = ["lines", "--run", "scope-x"];
+    let mut commands: Vec<Vec<&str>> = vec![NOTE.to_vec(), lines.to_vec(), vec!["list"]];
+    for verb in ["drop", "show", "edit", "delete", "not-private"] {
+        commands.push(vec![verb, nowhere]);
+    }
+    for never in [false, true] {
+        for args in &commands {
+            let w = World::new();
+            if never {
+                w.setting("reports = never\n");
+            }
+            let id = w.keep(Place::Open, by("one", "scope-x"), None);
+            let then = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs() as i64
+                - 91 * 24 * 3600;
+            let past = w.store().with_clock(move || then);
+            past.open().unwrap().unwrap().mark_shown(&id).unwrap();
+            let entry = w.at("state/shirabe/reports/open").join(&id);
+            assert!(entry.exists());
+            w.run_with(Who::Terminal, args, "a line\n");
+            assert!(!entry.exists(), "{args:?} with never: {never}");
+        }
+    }
 }
 
 #[test]

@@ -4,7 +4,8 @@
 //! A run whose starter is alive and asks the question itself is passed by, so
 //! its lines belong to the starter, and so on upwards. Whatever can't be found
 //! out leaves the question with the run at hand: it is then asked once too
-//! often, never not at all.
+//! often, never not at all. For that the question has to count the lines of
+//! the runs its run started too, by `Origin::started_by`.
 
 use std::path::Path;
 

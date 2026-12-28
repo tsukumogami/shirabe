@@ -241,6 +241,24 @@ fn a_folder_or_file_open_to_others_is_refused() {
 }
 
 #[test]
+fn a_changed_entry_of_an_older_format_has_the_present_one() {
+    let s = Scratch::new();
+    let store = s.store();
+    let id = add(&store, Place::Open, "kept");
+    let path = s.root().join("open").join(&id).join("report.json");
+    let read =
+        || -> serde_json::Value { serde_json::from_slice(&fs::read(&path).unwrap()).unwrap() };
+    let mut v = read();
+    v["format"] = (FORMAT - 1).into();
+    fs::write(&path, serde_json::to_vec(&v).unwrap()).unwrap();
+    let held = store.open().ok().unwrap().unwrap();
+    held.change(&id, |r| r.text = text("other", ""))
+        .ok()
+        .unwrap();
+    assert_eq!(read()["format"], FORMAT);
+}
+
+#[test]
 fn a_newer_format_is_refused_and_left_alone() {
     let s = Scratch::new();
     let store = s.store();

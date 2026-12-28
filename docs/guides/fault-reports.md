@@ -19,10 +19,14 @@ start the command, type the line, and end with Enter and Ctrl-D:
 scripts/fault-report.sh note --run <koto run> --task none
 ```
 
+There `--run` can be left out, when the line belongs to no run.
+
 A session writes the line to a file of its own, hands that over with `< file`
-and deletes the file right after. The file belongs outside any repository and
-any folder kept for the job, since what lies there can be copied on. With `echo "..." |` in front, the text would be part of a command,
-which other programs on the machine can read while it runs.
+and deletes the file right after. The file belongs in a new folder from
+`mktemp -d`, which only your account can open: outside any repository and any
+folder kept for the job, since what lies there can be copied on. With
+`echo "..." |` in front, the text would be part of a command, which other
+programs on the machine can read while it runs.
 
 `--task` is what the task the session was given says about fault reports:
 `never`, `ask`, `always`, or `none` when it says nothing. It can't be left
@@ -83,10 +87,11 @@ counts as `ask`, and `note` says so when it keeps a line.
 
 `delegate` names the koto session that may list, read, edit and delete entries
 in your place. It doesn't see private ones, and it can't handle an entry it
-had a part in writing. Only your own file can name one. The name stands alone
-on its line, without a comment behind it. When the line can't be read that way
-or stands there twice, nobody is your delegate, and private lines are shown
-only to you and to the session that wrote them.
+had a part in: one written by it, by a run it started, or for it to ask about.
+Only your own file can name one. The name stands alone on its line, without a
+comment behind it. When the line can't be read that way or stands there twice,
+nobody is your delegate, and private lines are shown only to you and to the
+session that wrote them.
 
 A repository can be stricter than you, with a header in its `CLAUDE.md`:
 
@@ -106,9 +111,14 @@ you can.
 
 Everything is under `$HOME/.local/state/shirabe/reports/`, or under
 `$XDG_STATE_HOME/shirabe/reports/` when that variable holds an absolute path.
-Only your account can open the folder and its files. A folder inside a git
-repository is refused, so that no text ends up in a commit, and so is anything
-in it that is a link or belongs to another account.
+Only your account can open the folder and its files. Anything in it that is a
+link or belongs to another account is refused.
+
+`note` keeps nothing in a folder inside a git repository, so that no text ends
+up in a commit. That includes a home folder that is itself a repository, as
+some people have for their dotfiles. Set `XDG_STATE_HOME` to a folder outside
+it then, in your terminals and your sessions alike. Other programs keep their
+state there too.
 
 On macOS a folder above it can hand down an access list of its own, which the
 file modes don't show; `ls -le` prints it.
@@ -116,9 +126,11 @@ file modes don't show; `ls -le` prints it.
 ## 90 days
 
 An entry is deleted 90 days after its text was first shown to you or your
-delegate. The next command that you or a session runs does it. Listing an
-entry, or reading your own line back with `lines`, doesn't start the days, and
-editing doesn't start them again. An entry whose text nobody was shown stays.
+delegate, with `show` or with `lines`. The next command that you or a session
+runs does it. Listing an entry doesn't start the days. Neither does `lines`
+when whoever wrote the line reads it back, or when a session that isn't your
+delegate reads it. Editing doesn't start them again. An entry whose text nobody
+was shown stays.
 
 The days go by the machine's clock. If it jumps far ahead, the next command
 deletes entries that were already shown. If it's behind for a while, the days

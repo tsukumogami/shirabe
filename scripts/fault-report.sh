@@ -9,7 +9,8 @@
 # Usage: fault-report.sh <verb> [arguments]
 #
 #   note [--private] --run <run> --task <never|ask|always|none>
-#                      keep one line from standard input; prints its id
+#                      keep one line from standard input; prints its id. In
+#                      a terminal of your own --run can be left out
 #   lines --run <run>  print the lines noted for a run
 #   drop <id>          remove a line that is dealt with
 #   list | show <id> | edit <id> | delete <id>

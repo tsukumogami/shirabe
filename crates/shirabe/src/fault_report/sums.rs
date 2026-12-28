@@ -4,7 +4,9 @@
 //!
 //! A checksum is git's for a file's bytes, the one a published tag lists
 //! (`git hash-object --no-filters`). A symbolic link has the checksum of the
-//! path it names and is never followed.
+//! path it names and is never followed. It's computed here and not by git,
+//! which may be missing or be another program of that name on the caller's
+//! PATH.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -16,7 +18,8 @@ use sha1::{Digest, Sha1};
 
 use super::Fault;
 
-/// The most files and bytes a plugin folder may hold to be noted.
+/// The most files and bytes a plugin folder may hold to be noted: many times
+/// what a published version has, and still read within a few seconds.
 const MAX_FILES: usize = 20_000;
 const MAX_BYTES: u64 = 256 * 1024 * 1024;
 

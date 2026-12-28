@@ -217,7 +217,6 @@ fn the_persons_file() {
     let p = read("# mine\n\nreports=never\ndelegate = lead-example\n");
     assert_eq!(p.reports, Named::Set(Value::Never));
     assert_eq!(p.delegate, Delegate::Named("lead-example".into()));
-    // Twice the same name: neither is taken on trust.
     // An editor's byte-order mark and another case change nothing.
     let p = read("\u{feff}Reports = Never\nDelegate = lead\n");
     assert_eq!(p.reports, Named::Set(Value::Never));
@@ -225,7 +224,18 @@ fn the_persons_file() {
     let p = read("\u{feff}delegate = lead\nreports: never\n");
     assert_eq!(p.delegate, Delegate::Named("lead".into()));
     assert_eq!(p.reports, Named::Misspelled);
+    // Another name that begins alike is another name.
+    let p = read("reports = never\nreports_note = x\ndelegate = a\ndelegate-until = b\n");
+    assert_eq!(p.reports, Named::Set(Value::Never));
+    assert_eq!(p.delegate, Delegate::Named("a".into()));
+    // Saved in another encoding, it can't be read.
+    let p = read("r\0e\0p\0o\0r\0t\0s\0=\0n\0e\0v\0e\0r\0");
+    assert_eq!(
+        (p.reports, p.delegate),
+        (Named::Unreadable, Delegate::Unclear)
+    );
 
+    // Twice the same name: neither is taken on trust.
     let p = read("reports = always\nreports = never\ndelegate = a\ndelegate = b\n");
     assert_eq!((p.value(), p.delegate), (Value::Ask, Delegate::Unclear));
     assert_eq!(read("reports = ask\n").delegate, Delegate::Nobody);
