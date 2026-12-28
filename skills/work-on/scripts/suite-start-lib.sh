@@ -312,14 +312,15 @@ ss_input() {
 }
 
 suite_start_run() {
-    local limit="$1" log="$2" start n=0
+    local limit="$1" log="$2" start n=0 record="" gate=""
     shift 2
     SS_TIMED_OUT=false SS_ENDED=false SS_EXIT=0
     start=$(date +%s)
+    [ -z "$LCI_SLOT" ] || record=$(ss_command_file) gate=$(ss_gate_file)
     SS_HOLD=true
     # Opened for reading and writing first, since opening one end alone waits
     # for the other. 98 and 99 are out of the way of descriptors a caller uses.
-    [ -z "$LCI_SLOT" ] || exec 99<>"$(ss_gate_file)" 98<"$(ss_gate_file)"
+    [ -z "$LCI_SLOT" ] || exec 99<>"$gate" 98<"$gate"
     # Job control gives the command a process group whose id is its pid. It is
     # on for the launch alone.
     set -m
@@ -333,7 +334,7 @@ suite_start_run() {
     SS_GROUPS=$pid
     if [ -n "$LCI_SLOT" ]; then
         # The ps in there may outlive this script, so it gets no end of the pipe.
-        printf '%s\n%s\n' "$pid" "$(exec 98<&- 99>&-; lci_proc_start "$pid")" > "$(ss_command_file)"
+        (exec 98<&- 99>&-; echo "$pid"; lci_proc_start "$pid") > "$record"
         echo go >&99
         exec 98<&- 99>&-
     fi
