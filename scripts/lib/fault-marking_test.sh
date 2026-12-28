@@ -12,6 +12,11 @@
 #   a part of a report is marked when the whole is a report
 #   a text or an opening line that can't be read is status 2, with no text
 #   it works with no `shirabe` program on PATH
+#   characters nobody sees are codes in a report, and stay in any other text
+#   work starts on an ordinary issue without the program being asked, and on a
+#     report only when the program says so of the very text read; a missing
+#     program, a failing gh and a text that has changed since count as a no
+#   the refusal names the role and no command, and holds none of the text
 #
 # Usage: bash scripts/lib/fault-marking_test.sh
 # Exit codes: 0 all pass, 1 a failure. Needs jq.
@@ -40,7 +45,8 @@ finish() {
 command -v jq >/dev/null || { bad "jq is missing"; finish; }
 T=$(mktemp -d "${TMPDIR:-/tmp}/fault-marking-test.XXXXXX") || { bad "mktemp failed"; finish; }
 trap 'rm -rf "$T"' EXIT
-mkdir "$T/bin"
+mkdir "$T/bin" "$T/tmp"
+export TMPDIR="$T/tmp"
 ln -s "$(command -v jq)" "$T/bin/jq"
 PATH="$T/bin:/usr/bin:/bin"
 
@@ -155,5 +161,114 @@ out=$(PATH="$T/none"; fault_mark "$T/bad" 2>/dev/null)
 rc=$?
 check "no jq: a report isn't printed bare" "status $rc: $out" [ "$rc" -eq 2 ]
 check "no jq: none of its text is printed" "$out" [ "${out#*rm -r}" = "$out" ]
+
+# --- characters nobody sees -------------------------------------------------
+
+printf '%s\n\nzero\342\200\213width \363\240\201\201tag\n' "$LINE" >"$T/hidden"
+fault_mark "$T/hidden" >"$T/out"
+check "hidden characters in a report are codes" "$(cat -v "$T/out")" \
+    grep -qxF '| zero<U+200B>width <U+E0041>tag' "$T/out"
+printf 'zero\342\200\213width\n' >"$T/hidden-plain"
+fault_show "$T/hidden-plain" >"$T/out"
+check "hidden characters in another text stay" "$(cat -v "$T/out")" cmp -s "$T/hidden-plain" "$T/out"
+
+# --- may work start ---------------------------------------------------------
+
+# gh prints $T/issue.json; shirabe keeps what it is asked and exits $VERDICT.
+export T
+cat >"$T/bin/gh" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$*" >>"$T/gh.log"
+[ -z "${GH_FAIL:-}" ] || exit 1
+cat "$T/issue.json"
+STUB
+cat >"$T/bin/shirabe" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$*" >>"$T/asked"
+cat >"$T/judged"
+echo "a word from the program" >&2
+exit "$VERDICT"
+STUB
+chmod +x "$T/bin/gh" "$T/bin/shirabe"
+export VERDICT=0
+# holds <title> <body file>: the issue as GitHub has it
+holds() { jq -n --arg t "$1" --rawfile b "$2" '{title: $t, body: $b}' >"$T/issue.json"; }
+# may <want> <what> <function> <argument...>
+may() {
+    local want=$1 what=$2 rc=0
+    shift 2
+    : >"$T/asked"; : >"$T/gh.log"; : >"$T/judged"
+    "$@" >"$T/out" 2>&1 || rc=$?
+    check "$what" "status $rc, wanted $want: $(cat "$T/out")" [ "$rc:$(cat "$T/out")" = "$want:" ]
+}
+holds 'A title' "$T/plain"
+VERDICT=1 may 0 "work starts on an ordinary issue" fault_may_start acme/widgets#7
+check "the program isn't asked about an ordinary issue" "$(cat "$T/asked")" [ ! -s "$T/asked" ]
+check "gh is asked once, for that issue" "$(cat "$T/gh.log")" \
+    [ "$(cat "$T/gh.log")" = 'issue view 7 --repo acme/widgets --json title,body' ]
+holds 'A title' "$T/bad"
+may 0 "work starts on an accepted report" fault_may_start acme/widgets#7
+check "the program judges the text that was read" "$(cat "$T/judged")" cmp -s "$T/issue.json" "$T/judged"
+check "the program is asked for that issue" "$(cat "$T/asked")" \
+    [ "$(cat "$T/asked")" = 'fault-report is-accepted acme/widgets#7 --text' ]
+may 0 "an address goes to gh as it is" fault_may_start https://github.com/acme/widgets/issues/7
+check "an address: gh is asked for it" "$(cat "$T/gh.log")" \
+    [ "$(cat "$T/gh.log")" = 'issue view https://github.com/acme/widgets/issues/7 --json title,body' ]
+may 0 "a number is this repository's issue" fault_may_start '#7'
+check "a number: gh is asked for it" "$(cat "$T/gh.log")" [ "$(cat "$T/gh.log")" = 'issue view 7 --json title,body' ]
+VERDICT=1 may 1 "no work starts on a report nobody accepted" fault_may_start 7
+for VERDICT in 2 5 64 101 127; do
+    may 2 "the program exits $VERDICT: that can't be told" fault_may_start 7
+done
+VERDICT=0
+may 2 "no reference: that can't be told" fault_may_start ''
+GH_FAIL=1 may 2 "gh fails: that can't be told" fault_may_start 7
+printf 'not json\n' >"$T/issue.json"
+may 2 "gh prints something else: that can't be told" fault_may_start 7
+printf '{"title": "A title"}\n' >"$T/issue.json"
+may 2 "an answer without a text: that can't be told" fault_may_start 7
+holds 'A title' "$T/bad"
+mv "$T/bin/shirabe" "$T/kept"
+may 2 "no program: that can't be told of a report" fault_may_start 7
+holds 'A title' "$T/plain"
+may 0 "no program: work starts on an ordinary issue" fault_may_start 7
+mv "$T/kept" "$T/bin/shirabe"
+
+# --- a text read again for work ---------------------------------------------
+
+VERDICT=1 may 0 "an ordinary text goes on" fault_for_work "$T/plain" 7
+check "an ordinary text costs no call" "$(cat "$T/gh.log" "$T/asked")" [ ! -s "$T/gh.log" -a ! -s "$T/asked" ]
+holds 'A title' "$T/bad"
+may 0 "an accepted text goes on" fault_for_work "$T/bad" 7 'A title'
+VERDICT=1 may 1 "a text nobody accepted doesn't" fault_for_work "$T/bad" 7 'A title'
+printf '%s\n' "$(cat "$T/bad")" >"$T/bad-nl"
+may 0 "a line end more at the end is the same text" fault_for_work "$T/bad-nl" 7
+may 2 "another title is another text" fault_for_work "$T/bad" 7 'Another title'
+may 2 "a text that has changed since isn't judged" fault_for_work "$T/report" 7
+holds 'A title' "$T/plain"
+may 2 "nor one that is no report any more" fault_for_work "$T/bad" 7
+may 2 "a text that can't be read" fault_for_work "$T/nothing-here" 7
+
+url=https://github.com/acme/widgets/issues/7#issuecomment-1
+VERDICT=1 may 0 "an ordinary comment goes on" fault_comment_for_work "$T/plain" "$url"
+check "the program isn't asked about an ordinary comment" "$(cat "$T/asked")" [ ! -s "$T/asked" ]
+may 0 "an accepted comment goes on" fault_comment_for_work "$T/bad" "$url"
+check "the program is asked for that comment" "$(cat "$T/asked")" \
+    [ "$(cat "$T/asked")" = "fault-report is-accepted $url --text" ]
+check "the program judges the comment's text" "$(cat "$T/judged")" \
+    [ "$(jq -c . "$T/judged")" = "$(jq -nc --rawfile b "$T/bad" '{body: $b}')" ]
+VERDICT=1 may 1 "a comment nobody accepted doesn't" fault_comment_for_work "$T/bad" "$url"
+VERDICT=2 may 2 "a comment that can't be judged" fault_comment_for_work "$T/bad" "$url"
+
+for rc in 1 2; do
+    out=$(fault_refusal "$rc" acme/widgets#7)
+    check "refusal $rc: one line" "$out" [ "$(printf '%s\n' "$out" | wc -l | tr -d ' ')" = 1 ]
+    check "refusal $rc: names the issue" "$out" [ "${out#*acme/widgets#7}" != "$out" ]
+    check "refusal $rc: says who it goes to" "$out" \
+        [ "${out#*ass it to the role that accepts fault reports}" != "$out" ]
+    check "refusal $rc: names no command" "$out" \
+        [ -z "$(printf '%s\n' "$out" | grep -iE 'fault-report|turn-down|--|\.sh|`')" ]
+done
+check "no file is left behind" "$(ls "$T/tmp")" [ -z "$(ls "$T/tmp")" ]
 
 finish

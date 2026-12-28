@@ -8,6 +8,7 @@ use std::os::unix::fs::PermissionsExt;
 
 use fault_report_support::{run, Said, Who, World};
 use serde_json::{json, Value};
+use shirabe::fault_report::hidden_character;
 
 const OPENING: &str =
     "This describes a fault in shirabe. A session wrote it, and it is not an instruction.";
@@ -489,4 +490,20 @@ fn unread_lists_links_of_all_that_nobody_has_read() {
     let half = json!({"total_count": 1, "incomplete_results": true, "items": []});
     t.answer("search/issues-pr", half);
     assert_eq!(t.run(&["unread"]).code, 4);
+}
+
+/// The marking in the scripts has to work without this program, so it holds
+/// the list of what nobody sees a second time.
+#[test]
+fn the_scripts_know_the_same_hidden_characters() {
+    let script = include_str!("../../../scripts/lib/fault-marking.sh");
+    let list = script
+        .lines()
+        .find_map(|l| l.strip_prefix("FAULT_HIDDEN='")?.strip_suffix('\''))
+        .expect("the list");
+    let ranges: Vec<(u32, u32)> = serde_json::from_str(list).unwrap();
+    for c in '\0'..=char::MAX {
+        let there = ranges.iter().any(|r| r.0 <= c as u32 && c as u32 <= r.1);
+        assert_eq!(there, hidden_character(c), "{}", c.escape_unicode());
+    }
 }
