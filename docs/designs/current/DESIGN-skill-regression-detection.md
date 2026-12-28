@@ -338,7 +338,8 @@ Key assumptions:
   rather than passing.
 - `eval-pass-rates.py` can accept a script measurement: `models:
   ["script"]`, no session model, one run, a scenario set hashed over the
-  script cases' ids and commands, and a per-case `cases` list.
+  script cases' ids (names, for cases that have no id) and commands, and a
+  per-case `cases` list.
 - No release since v0.24.0 has an asset, so the first release after this
   lands has no baseline for any skill. That release still stops on any
   failing case; it just can't call the failure a drop.

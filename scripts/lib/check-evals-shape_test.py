@@ -20,6 +20,7 @@ Needs git. koto is needed only by test_verdicts_are_the_same_with_koto_on_path,
 which runs the checker again with koto on PATH and fails without it.
 """
 
+import importlib.util
 import json
 import os
 import re
@@ -32,6 +33,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(HERE, "check-evals-shape.py")
 RUNNER = os.path.join(HERE, "script-cases.py")
+RECORD = os.path.join(HERE, "eval-pass-rates.py")
 ROOT = os.path.dirname(os.path.dirname(HERE))
 _TMP = tempfile.TemporaryDirectory()
 
@@ -43,6 +45,13 @@ _GIT = shutil.which("git")
 if _GIT:
     os.symlink(_GIT, os.path.join(NOKOTO_BIN, "git"))
 NOKOTO_PATH = NOKOTO_BIN + os.pathsep + "/usr/bin" + os.pathsep + "/bin"
+
+
+def constant(path, name):
+    spec = importlib.util.spec_from_file_location("loaded", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return getattr(module, name)
 
 
 def env(koto=False):
@@ -155,6 +164,10 @@ class ReleaseSubsetTest(ShapeCase):
         rc, out = self.check([scenario("plan,a")])
         self.assertEqual(rc, 1, out)
         self.assertIn("`name` can't contain a comma", out)
+
+    def test_the_release_record_holds_names_to_the_same_rule(self):
+        self.assertEqual(constant(SCRIPT, "CASE_NAME").pattern,
+                         constant(RECORD, "CASE_NAME_RE").pattern)
 
     def test_a_name_with_other_characters_fails(self):
         # Two of these would be reported under one name, or not recorded.
@@ -987,13 +1000,14 @@ class RealTreeTest(unittest.TestCase):
         for skill, name, needles in (
                 ("deliver", "handoff-scope-contract",
                  ["`scope`", "skills/deliver/koto-templates/deliver.md",
-                                 "gate scope_leg in state scope_run"]),
+                  "gate scope_leg in state scope_run"]),
                 ("deliver", "handoff-execute-contract",
                  ["`execute`", "skills/deliver/koto-templates/deliver.md",
-                                 "gate exec_leg in state execute_run"]),
-                ("execute", "handoff-work-on-contract", ["`work-on`", "`default_template: ../../work-on/koto-templates/"
-                                 "work-on.md` reference in state spawn_and_await of "
-                                 "skills/execute/koto-templates/execute.md"])):
+                  "gate exec_leg in state execute_run"]),
+                ("execute", "handoff-work-on-contract",
+                 ["`work-on`", "`default_template: ../../work-on/koto-templates/"
+                  "work-on.md` reference in state spawn_and_await of "
+                  "skills/execute/koto-templates/execute.md"])):
             with self.subTest(case=name):
                 # Every case naming the same target goes, so the target is left
                 # with none: a skill may keep more than one case per target.

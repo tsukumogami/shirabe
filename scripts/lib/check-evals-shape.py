@@ -10,12 +10,12 @@ skill. It checks the file the eval harness reads without running it:
 
   - the file parses as JSON and is an object with an `evals` list;
   - no two entries share a `name`: a scenario is selected and recorded by its
-    name, so a repeat is refused, naming both entries. It holds only letters,
+    name, so a repeat is refused, naming both entries. A name holds only letters,
     digits, `.`, `_` and `-`: a report cuts a name at its first `: `, and the
     release record (scripts/lib/eval-pass-rates.py) takes no others;
   - no two entries share an `id`, the number older entries carry: a repeat is
-    refused the same way. A new entry takes no `id`, and entries without one
-    aren't compared;
+    refused the same way. A new entry takes no `id`, since two open branches
+    can pick the same next number, and entries without one aren't compared;
   - every entry declares its `grader`: `"script"` for a case
     scripts/lib/script-cases.py runs, or `"description"` for a case that
     describes a behaviour in prose and never runs. A missing grader, or any
@@ -126,7 +126,8 @@ import re
 import sys
 
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]*$")
-# CASE_NAME_RE in scripts/lib/eval-pass-rates.py.
+# Equal to CASE_NAME_RE in scripts/lib/eval-pass-rates.py, and matched with
+# fullmatch as it is there.
 CASE_NAME = re.compile(r"[A-Za-z0-9._-]+")
 HANDOFF_SCRIPT = "scripts/check-handoff.sh"
 TEMPLATED = re.compile(r"\{\{[A-Za-z_][A-Za-z0-9_]*\}\}")
