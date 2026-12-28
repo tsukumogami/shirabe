@@ -22,8 +22,8 @@
 //! - **F1**: every cross-repo identifier is routed through [`redacted_label`]
 //!   before it reaches a diagnostic; a private (or unresolvable) ref surfaces
 //!   only its opaque node id.
-//! - **F5 / R21**: the `gh` reads are read-only; any unresolvable PR/upstream
-//!   is folded into not-merged / not-terminal (fail closed).
+//! - **F5 / R21**: the `gh` reads are read-only; an unresolvable PR never
+//!   counts as merged, nor an unresolvable upstream as terminal (fail closed).
 
 use crate::coordination::{
     decide_gate, decide_visibility_guard, parse_cross_repo_ref, redacted_label, CrossRepoRef,
@@ -153,7 +153,8 @@ pub enum MergeGateOutcome {
     Refused(Vec<String>),
     /// A hard input error (malformed reference, gh auth failure).
     InputError(String),
-    /// The gate blocked; each reason names the offending (redacted) node.
+    /// The gate blocked. Each reason names the offending (redacted) node, except
+    /// the one that counts the pull requests that could not be read.
     Blocked(Vec<String>),
 }
 
@@ -170,8 +171,8 @@ pub enum MergeGateOutcome {
 ///    indexed repo is [`MergeGateOutcome::Refused`] before any merge state is
 ///    read.
 /// 3. Recomputes each indexed PR's live merge state via `gh` (F4): `Closed` =>
-///    merged, `Open`/any error => not-merged (fail closed). An auth failure is a
-///    hard input error.
+///    merged, `Open` => not-merged, any error => unread, which blocks too (fail
+///    closed). An auth failure is a hard input error.
 /// 4. Verifies each upstream terminal via [`verify_cross_repo_upstream_terminal`].
 /// 5. Routes the resolved statuses through the pure [`decide_gate`] core and
 ///    maps `Pass`/`Block` onto the outcome.
@@ -246,11 +247,13 @@ pub fn run_merge_gate(
     let mut pr_statuses: Vec<GatePrStatus> = Vec::with_capacity(refs.len());
     for (reference, number) in &refs {
         // F4: recompute live merge state through the read-only issue client.
-        // `Closed` => merged; `Open` => not merged; ANY error => not merged
-        // (fail closed). The PR body is never consulted.
-        let merged = match client.fetch_issue_state(&reference.owner, &reference.repo, *number) {
-            Ok(IssueState::Closed) => true,
-            Ok(IssueState::Open) => false,
+        // `Closed` => merged; `Open` => not merged; any error but a missing
+        // login => unread, which blocks too (fail closed). The PR body is never
+        // consulted.
+        let read = client.fetch_issue_state(&reference.owner, &reference.repo, *number);
+        let (merged, unread) = match read {
+            Ok(IssueState::Closed) => (true, false),
+            Ok(IssueState::Open) => (false, false),
             Err(ClientError::Auth) => {
                 return MergeGateOutcome::InputError(
                     "gh is not authenticated; cannot recompute live PR state. \
@@ -258,8 +261,8 @@ pub fn run_merge_gate(
                         .to_string(),
                 );
             }
-            // Any other read failure: fail closed to not-merged.
-            Err(_) => false,
+            // Any other read failure: fail closed, reported as unread.
+            Err(_) => (false, true),
         };
 
         // Node id mirrors the sync render's opaque identity (`pr-<number>`); it
@@ -268,6 +271,7 @@ pub fn run_merge_gate(
         pr_statuses.push(GatePrStatus {
             label: redacted_label(reference, *number, &node_id, resolver),
             merged,
+            unread,
         });
     }
 
@@ -435,6 +439,70 @@ mod tests {
                 assert!(reasons.iter().any(|r| r.contains("196")));
             }
             other => panic!("expected Blocked, got {:?}", other),
+        }
+    }
+
+    // run_merge_gate: every failed read but a missing login is counted as
+    // unread, beside the PR that is known to be open. No repository name or
+    // number of an unread PR appears.
+    #[test]
+    fn run_merge_gate_unread_prs_are_counted_not_named() {
+        let client = MockIssueStateClient::new()
+            .with_issue("acme", "a", 71, Err(ClientError::Forbidden))
+            .with_issue("acme", "b", 72, Err(ClientError::NotFound))
+            .with_issue("acme", "c", 73, Err(ClientError::RateLimit))
+            .with_issue("acme", "d", 74, Err(ClientError::Network))
+            .with_issue(
+                "acme",
+                "e",
+                75,
+                Err(ClientError::Malformed("x".to_string())),
+            )
+            .with_issue("acme", "f", 76, Ok(IssueState::Open));
+        let prs: Vec<String> = ["a#71", "b#72", "c#73", "d#74", "e#75", "f#76"]
+            .iter()
+            .map(|r| format!("acme/{}", r.replace('#', ":docs/x.md#")))
+            .collect();
+        for visibility in [Visibility::Public, Visibility::Private] {
+            let resolver = StubResolver(visibility);
+            let outcome = run_merge_gate(
+                &prs,
+                &[],
+                "private",
+                ReviewPosture::Ready,
+                &client,
+                &resolver,
+            );
+            match outcome {
+                MergeGateOutcome::Blocked(reasons) => {
+                    assert_eq!(reasons.len(), 2, "two reasons expected: {:?}", reasons);
+                    assert!(reasons[0].contains("76 is not merged"), "{}", reasons[0]);
+                    assert!(reasons[1].starts_with("5 indexed"), "{}", reasons[1]);
+                    for hidden in ["acme", "71", "72", "73", "74", "75"] {
+                        assert!(!reasons[1].contains(hidden), "{}", reasons[1]);
+                    }
+                }
+                other => panic!("expected Blocked, got {:?}", other),
+            }
+        }
+    }
+
+    // run_merge_gate: a missing login stays an input error.
+    #[test]
+    fn run_merge_gate_missing_login_is_input_error() {
+        let client =
+            MockIssueStateClient::new().with_issue("acme", "a", 71, Err(ClientError::Auth));
+        let outcome = run_merge_gate(
+            &["acme/a:docs/x.md#71".to_string()],
+            &[],
+            "",
+            ReviewPosture::Ready,
+            &client,
+            &StubResolver(Visibility::Public),
+        );
+        match outcome {
+            MergeGateOutcome::InputError(msg) => assert!(msg.contains("gh auth login")),
+            other => panic!("expected InputError, got {:?}", other),
         }
     }
 

@@ -229,6 +229,10 @@ pub struct GatePrStatus {
     /// resolved the PR as merged/closed at gate time; `false` for open *and*
     /// for any unresolvable read (fail closed).
     pub merged: bool,
+    /// `true` when the live read failed, so it isn't known whether the PR is
+    /// merged. Such a PR blocks whatever `merged` holds, and is counted in one
+    /// reason of its own that names neither the PR nor its repository.
+    pub unread: bool,
 }
 
 /// One upstream's *live-resolved* terminal status, as the merge-last gate sees
@@ -276,19 +280,30 @@ impl GateDecision {
 /// This function is the F4 firewall expressed in the type system: its inputs are
 /// resolved statuses, not PR bodies. A coordination PR body that *claims* a PR
 /// merged cannot influence the result, because a claim has no representation in
-/// [`GatePrStatus`] — the only field the decision reads is the live `merged`
-/// flag the caller obtained from `gh`. Unresolvable reads are folded into
-/// `merged == false` / `terminal == false` by the caller (fail closed), so an
-/// unresolvable node blocks here exactly like an unmerged one.
+/// [`GatePrStatus`] — the decision reads only what the caller's live `gh` read
+/// gave: the `merged` flag, or that the read failed (`unread`). A PR that
+/// couldn't be read blocks like an unmerged one (fail closed), but all of them
+/// share one reason that gives their number, because "not merged" would claim
+/// something the gate doesn't know. An unresolvable upstream is folded into
+/// `terminal == false` by the caller.
 pub fn decide_gate(prs: &[GatePrStatus], upstreams: &[GateUpstreamStatus]) -> GateDecision {
     let mut reasons: Vec<String> = Vec::new();
     for pr in prs {
-        if !pr.merged {
+        if !pr.merged && !pr.unread {
             reasons.push(format!(
                 "indexed PR {} is not merged (live status); merge-last gate blocked",
                 pr.label
             ));
         }
+    }
+    let unread = prs.iter().filter(|pr| pr.unread).count();
+    if unread > 0 {
+        reasons.push(format!(
+            "{} indexed pull request(s) could not be read, so it isn't known whether they are \
+             merged; merge-last gate blocked. If this stays after a new run, the token in use \
+             needs read access to pull requests in every indexed repository.",
+            unread
+        ));
     }
     for up in upstreams {
         if !up.terminal {
@@ -690,6 +705,14 @@ mod tests {
         GatePrStatus {
             label: label.to_string(),
             merged,
+            unread: false,
+        }
+    }
+
+    fn unread_pr(label: &str) -> GatePrStatus {
+        GatePrStatus {
+            unread: true,
+            ..pr(label, false)
         }
     }
 
@@ -739,25 +762,54 @@ mod tests {
         }
     }
 
-    /// An unresolvable PR — folded by the caller into `merged == false` (fail
-    /// closed) — blocks the gate exactly like an unmerged one. The pure core
-    /// sees only the resolved flag, so "unresolvable" and "open" are the same
-    /// blocking input here; the fail-closed mapping lives at the call site.
+    /// PRs that couldn't be read block, and one reason counts them all without
+    /// naming any.
     #[test]
-    fn gate_blocks_when_pr_unresolvable_fail_closed() {
-        // `merged: false` is what the caller emits for an unresolvable read.
-        let prs = [pr("pr-unresolvable", false)];
-        let decision = decide_gate(&prs, &[]);
-        assert!(
-            !decision.passed(),
-            "an unresolvable (=> not-merged) PR must block: {:?}",
-            decision
-        );
-        match decision {
-            GateDecision::Block(reasons) => {
-                assert!(reasons.iter().any(|r| r.contains("pr-unresolvable")));
+    fn gate_counts_unread_prs_in_one_reason() {
+        for (prs, count) in [
+            (vec![unread_pr("pr-71")], "1 "),
+            (vec![unread_pr("pr-71"), unread_pr("acme/a:x.md#72")], "2 "),
+        ] {
+            match decide_gate(&prs, &[]) {
+                GateDecision::Block(reasons) => {
+                    assert_eq!(reasons.len(), 1, "one reason expected: {:?}", reasons);
+                    assert!(reasons[0].starts_with(count), "{}", reasons[0]);
+                    assert!(reasons[0].contains("could not be read"), "{}", reasons[0]);
+                    assert!(!reasons[0].contains("is not merged"), "{}", reasons[0]);
+                    for hidden in ["71", "72", "acme"] {
+                        assert!(!reasons[0].contains(hidden), "{}", reasons[0]);
+                    }
+                }
+                GateDecision::Pass => panic!("an unread PR must block"),
             }
-            GateDecision::Pass => unreachable!(),
+        }
+    }
+
+    /// A PR that couldn't be read blocks even if its `merged` flag were set.
+    #[test]
+    fn gate_blocks_on_unread_whatever_the_merged_flag() {
+        let status = GatePrStatus {
+            merged: true,
+            ..unread_pr("pr-71")
+        };
+        assert!(!decide_gate(&[status], &[]).passed());
+    }
+
+    /// An unmerged PR and an unread one give both reasons.
+    #[test]
+    fn gate_reports_unread_beside_unmerged() {
+        let prs = [
+            pr("pr-open", false),
+            unread_pr("pr-71"),
+            pr("pr-done", true),
+        ];
+        match decide_gate(&prs, &[]) {
+            GateDecision::Block(reasons) => {
+                assert_eq!(reasons.len(), 2, "two reasons expected: {:?}", reasons);
+                assert!(reasons[0].contains("pr-open is not merged"));
+                assert!(reasons[1].starts_with("1 indexed pull request(s) could not be read"));
+            }
+            GateDecision::Pass => panic!("expected Block"),
         }
     }
 
