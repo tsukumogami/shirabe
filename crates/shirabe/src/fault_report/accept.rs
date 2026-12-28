@@ -362,17 +362,17 @@ impl Tracker {
         all_told.then_some(false)
     }
 
-    /// The same, with the comments read only when they can matter.
-    pub fn is_report(&mut self, what: &Reference, reading: &Reading) -> Result<bool, Fault> {
-        if is_report(&reading.body) {
-            return Ok(true);
-        }
-        if reading.comments == Some(0) {
-            return Ok(false);
+    /// Whether a text is a report, and where it stands: `None` for no report.
+    /// The comments are read once, and only when they can matter.
+    pub fn judge(&mut self, what: &Reference, reading: &Reading) -> Result<Option<State>, Fault> {
+        if !is_report(&reading.body) && reading.comments == Some(0) {
+            return Ok(None);
         }
         let comments = self.comments(what.issue)?;
-        self.known(&comments, what, &reading.body)
-            .ok_or_else(|| unread_from("the permission of a verdict's author"))
+        let known = self
+            .known(&comments, what, &reading.body)
+            .ok_or_else(|| unread_from("the permission of a verdict's author"))?;
+        Ok(known.then(|| self.weigh(&comments, what, &reading.sum())))
     }
 
     /// What `comments`, those of its issue, say about a text.
@@ -400,11 +400,6 @@ impl Tracker {
             }
         }
         State::Unread
-    }
-
-    pub fn state(&mut self, what: &Reference, reading: &Reading) -> Result<State, Fault> {
-        let comments = self.comments(what.issue)?;
-        Ok(self.weigh(&comments, what, &reading.sum()))
     }
 
     /// Post a verdict on `reading`, for an account that may write. Returns the

@@ -270,6 +270,6 @@ fault_comment_for_work() {
 fault_refusal() {
     case "$1" in
         1) printf '%s is a fault report that is not accepted, so no work starts from it; pass it to the role that accepts fault reports\n' "$2" ;;
-        *) printf '%s may be a fault report, and whether it is accepted cannot be told now, so no work starts from it; pass it to the role that accepts fault reports\n' "$2" ;;
+        *) printf '%s starts no work now: GitHub or the shirabe program did not say whether it is a fault report that may; try again, and only if that stays so and it is a fault report, pass it to the role that accepts fault reports\n' "$2" ;;
     esac
 }

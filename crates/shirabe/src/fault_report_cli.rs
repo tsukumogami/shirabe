@@ -835,11 +835,11 @@ fn decide(word: Word, what: &str, decision: &Decision) -> Result<(), Fault> {
     }
     let mut tracker = Tracker::of(&reference);
     let (reading, author, link) = tracker.read(&reference)?;
-    if !tracker.is_report(&reference, &reading)? {
+    let Some(state) = tracker.judge(&reference, &reading)? else {
         return Err(Fault::refused(
             "this isn't a fault report, so it needs no verdict",
         ));
-    }
+    };
     if let Some(sum) = sum {
         if *sum != reading.sum() {
             return Err(Fault::refused(
@@ -850,7 +850,7 @@ fn decide(word: Word, what: &str, decision: &Decision) -> Result<(), Fault> {
         return print(&format!("{}\n", field(&posted)));
     }
 
-    let state = match tracker.state(&reference, &reading)? {
+    let state = match state {
         State::Accepted => "accepted",
         State::TurnedDown => "turned down",
         State::Unread => "nobody has read this text yet",
@@ -914,10 +914,7 @@ fn is_accepted(what: &str, given: bool) -> ExitCode {
         } else {
             tracker.read(&reference)?.0
         };
-        if !tracker.is_report(&reference, &reading)? {
-            return Ok(None);
-        }
-        tracker.state(&reference, &reading).map(Some)
+        tracker.judge(&reference, &reading)
     };
     match state() {
         Ok(yes @ (None | Some(State::Accepted))) => {

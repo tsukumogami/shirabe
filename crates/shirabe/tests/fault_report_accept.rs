@@ -363,6 +363,29 @@ fn an_ordinary_issue_without_comments_costs_one_call() {
 }
 
 #[test]
+fn the_comments_are_read_once() {
+    for body in ["The gate stops.".to_string(), report("The gate stops.")] {
+        let mut t = Tracker::new();
+        let said = t.verdict("accept", ISSUE);
+        t.comment(80, "maya", "MEMBER", &said);
+        t.issue(&body);
+        let reads = || {
+            fs::read_to_string(t.w.at("gh/calls"))
+                .unwrap()
+                .lines()
+                .filter(|l| l.contains("/issues/7/comments"))
+                .count()
+        };
+        let before = reads();
+        t.is_accepted(ISSUE);
+        assert_eq!(reads() - before, 1, "is-accepted: {body}");
+        let before = reads();
+        t.run(&["accept", ISSUE]);
+        assert_eq!(reads() - before, 1, "accept: {body}");
+    }
+}
+
+#[test]
 fn the_shown_text_says_how_many_lines_it_has() {
     let t = Tracker::new();
     let said = t.run(&["accept", ISSUE]);

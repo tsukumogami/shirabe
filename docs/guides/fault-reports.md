@@ -175,7 +175,7 @@ No work starts from a report before it's accepted. `/work-on`, `/execute`,
 `/scope`, `/deliver` and `/explore` refuse such an issue before they open a
 session or a pull request for it, and say to pass it to the role that accepts reports. They
 also refuse when they can't tell, for instance when GitHub can't be read or the
-`shirabe` program is missing. An ordinary issue starts as before.
+`shirabe` program is missing. Then try again first. An ordinary issue starts as before.
 
 ## Accepting a report
 

@@ -969,7 +969,7 @@ next=acme/widgets#7 is a fault report that is not accepted, so no work starts fr
         claim_open
         declined "a fault report whose verdict can't be told ($verdict), claim $spec" "refused=not-accepted
 issue=acme/widgets#7
-next=acme/widgets#7 may be a fault report, and whether it is accepted cannot be told now, so no work starts from it; pass it to the role that accepts fault reports"
+next=acme/widgets#7 starts no work now: GitHub or the shirabe program did not say whether it is a fault report that may; try again, and only if that stays so and it is a fault report, pass it to the role that accepts fault reports"
     done
 done
 gh_issue_report "$CLAIM_GH" 7 1 judged
