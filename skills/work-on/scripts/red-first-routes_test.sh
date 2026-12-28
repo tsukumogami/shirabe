@@ -125,9 +125,9 @@ export PATH="$WORKDIR/bin:$PATH"
 
 REPORT="Running \`./greet.sh ''\` prints \`Hello, !\` instead of \`error: name required\`."
 MARKER="error: name required"
-jq -n --arg b "$REPORT" '{body: $b, labels: [{name: "bug"}]}' > "$GH_ISSUES/1.json"
-jq -n '{body: "Add a --shout flag that prints the greeting in capitals.", labels: [{name: "enhancement"}]}' > "$GH_ISSUES/2.json"
-jq -n '{body: "Tidy up greet.sh.", labels: []}' > "$GH_ISSUES/3.json"
+jq -n --arg b "$REPORT" '{title: "An issue", body: $b, labels: [{name: "bug"}]}' > "$GH_ISSUES/1.json"
+jq -n '{title: "An issue", body: "Add a --shout flag that prints the greeting in capitals.", labels: [{name: "enhancement"}]}' > "$GH_ISSUES/2.json"
+jq -n '{title: "An issue", body: "Tidy up greet.sh.", labels: []}' > "$GH_ISSUES/3.json"
 FIXES="greet.sh prints Hello for an empty name instead of error: name required"
 
 # ==============================================================================

@@ -142,6 +142,7 @@ gh_issue_stand_in "$T/gh"
 mkdir -p "$ROOT/scripts"
 cp "$SCRIPT_DIR/../../../scripts/unit-claim.sh" "$ROOT/scripts/"
 cp -R "$SCRIPT_DIR/../../../scripts/lib" "$ROOT/scripts/lib"
+cp -R "$SCRIPT_DIR/../../../scripts/fault-report" "$ROOT/scripts/fault-report"
 # The root with no runner still carries the take, which isn't what it tests.
 cp "$SCRIPT_DIR/issue-take.sh" "$NORUNNER/skills/work-on/scripts/"
 cp -R "$ROOT/scripts" "$NORUNNER/scripts"
