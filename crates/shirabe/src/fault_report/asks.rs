@@ -32,7 +32,8 @@ pub trait Runs {
     fn starters(&self, run: &str) -> Starters;
     /// Whether the run is there and hasn't ended.
     fn alive(&self, run: &str) -> bool;
-    /// Whether both runs belong to one branch, as far as they say so.
+    /// Whether both runs are known to belong to one branch. An unknown branch
+    /// gives no.
     fn one_branch(&self, a: &str, b: &str) -> bool;
 }
 

@@ -93,8 +93,9 @@ counts as `ask`, and `note` says so when it keeps a line.
 in your place. It doesn't see private ones, and it can't handle an entry it
 had a part in: one written by it, by a run it started, or for it to ask about.
 Only your own file can name one. The name stands alone on its line, without a
-comment behind it. When the line can't be read that way or stands there twice,
-nobody is your delegate, and private lines are shown only to you and to the
+comment behind it. When the line can't be read that way, stands there twice or
+starts with a name that is almost right, such as `delegates`, nobody is your
+delegate, and private lines are shown only to you and to the
 session that wrote them. `--as person` is then refused in every session that
 doesn't say whether somebody is there.
 

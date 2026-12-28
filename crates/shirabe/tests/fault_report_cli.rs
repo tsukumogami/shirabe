@@ -421,29 +421,10 @@ fn a_plugin_that_cant_be_read_costs_the_checksums_and_not_the_line() {
 }
 
 #[test]
-fn a_folder_that_is_gone_is_said() {
-    let w = World::new();
-    fs::create_dir(w.at("gone")).unwrap();
-    let c = w.command(Who::Alone("one"), &NOTE);
-    let mut sh = Command::new("sh");
-    sh.args(["-c", r#"rmdir "$PWD" && exec "$@""#, "sh"])
-        .arg(c.get_program())
-        .args(c.get_args())
-        .env_clear()
-        .current_dir(w.at("gone"));
-    for (k, v) in c.get_envs() {
-        sh.env(k, v.unwrap_or_default());
-    }
-    let said = run(&mut sh, "a line\n");
-    assert_eq!(said.code, 0, "{}", said.all());
-    assert!(said.err.contains("is gone"), "{}", said.err);
-}
-
-#[test]
 fn every_verb_has_the_help() {
     let w = World::new();
     let want = w.run(Who::Terminal, &["help"]).out;
-    for verb in ["note", "lines", "drop", "list", "show", "edit", "delete"] {
+    for verb in VERBS {
         assert_eq!(w.run(Who::Terminal, &[verb, "--help"]).out, want, "{verb}");
     }
 }
@@ -955,6 +936,7 @@ fn a_folder_that_is_gone_makes_always_an_ask() {
     let said = run(&mut c, "a line\n");
     assert_eq!(said.code, 0, "{}", said.all());
     assert!(!always(&w, &id_in(&said.out)));
+    assert!(said.err.contains("is gone"), "{}", said.err);
 }
 
 #[test]
@@ -1089,7 +1071,28 @@ fn a_line_read_by_whom_it_waits_for_starts_the_90_days() {
         let mut c = w.command(Who::Terminal, &lines);
         assert_eq!(c.stdout(full).output().unwrap().status.code(), Some(5));
         assert!(!shown(&unseen));
+        let full = fs::OpenOptions::new().write(true).open("/dev/full");
+        let mut c = w.command(Who::Terminal, &["show", &unseen]);
+        assert_eq!(
+            c.stdout(full.unwrap()).output().unwrap().status.code(),
+            Some(5)
+        );
+        assert!(!shown(&unseen));
     }
+    // Printed, but the days can't be started: that's what is said.
+    let noted = w.at("state/shirabe/reports/noted");
+    let mode = |m| fs::set_permissions(&noted, fs::Permissions::from_mode(m)).unwrap();
+    mode(0o500);
+    // Root writes there all the same.
+    if fs::write(noted.join("probe"), "").is_err() {
+        let said = w.run(Who::Terminal, &lines);
+        assert_eq!(said.code, 5, "{}", said.all());
+        assert!(said.out.contains(&unseen));
+        assert!(said.err.contains("was printed"), "{}", said.err);
+    } else {
+        fs::remove_file(noted.join("probe")).unwrap();
+    }
+    mode(0o700);
 
     w.setting("delegate = anchor-boss\n");
     let id = w.note(Who::Alone("one"), &NOTE[1..], "a line\n");

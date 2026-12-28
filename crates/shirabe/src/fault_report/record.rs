@@ -964,8 +964,8 @@ impl Held {
         self.replace(&holder, &name, &bytes)
     }
 
-    /// The entry `id`, whose text a person or a delegate is about to see. The
-    /// first time starts its 90 days; a later one doesn't move them.
+    /// The entry `id`, whose text a person or a delegate is shown. The first
+    /// time starts its 90 days; a later one doesn't move them.
     pub fn mark_shown(&self, id: &str) -> Result<(Place, Record), Fault> {
         let (place, dir) = self.find(id)?.ok_or_else(missing)?;
         let mut record = self.load(place, &dir, id)?;

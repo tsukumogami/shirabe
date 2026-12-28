@@ -350,8 +350,9 @@ impl Runs for Koto {
             |run: &str| self.ask(|| koto::context_text(run, "session/branch").ok().flatten());
         match (branch(a), branch(b)) {
             (Some(a), Some(b)) => a == b,
-            // A run's branch is written when it is opened, so koto couldn't
-            // be read, and the question stays with the run at hand.
+            // A run's branch is written when it is opened. Where it's missing,
+            // koto couldn't be read or the opening was cut short, and the
+            // question stays with the run at hand.
             _ => false,
         }
     }
@@ -649,19 +650,32 @@ fn lines(run: &str) -> Result<(), Fault> {
         say("private lines of other sessions, if there are any, aren't shown here");
     }
     print(&out)?;
-    // Only now, since the days count from the showing.
-    if first_seen.is_empty() {
+    start_days(&first_seen)
+}
+
+/// Start the 90 days of `ids`, whose texts were printed. Only then, since a
+/// text that couldn't be printed wasn't shown.
+fn start_days(ids: &[String]) -> Result<(), Fault> {
+    if ids.is_empty() {
         return Ok(());
     }
-    if let Some(held) = held()? {
-        for id in &first_seen {
-            // Another command may have deleted it in between.
-            if held.get(id)?.is_some() {
-                held.mark_shown(id)?;
+    let start = || -> Result<(), Fault> {
+        if let Some(held) = held()? {
+            for id in ids {
+                // Another command may have deleted it in between.
+                if held.get(id)?.is_some() {
+                    held.mark_shown(id)?;
+                }
             }
         }
-    }
-    Ok(())
+        Ok(())
+    };
+    start().map_err(|_| {
+        Fault::broken(
+            "the text was printed, but its 90 days couldn't be started; \
+             the next lines or show does it",
+        )
+    })
 }
 
 fn drop_line(id: &str) -> Result<(), Fault> {
@@ -752,7 +766,7 @@ fn show(id: &str, acting: &Acting) -> Result<(), Fault> {
     let actor = acting.actor()?;
     let held = held()?.ok_or_else(|| absent(id))?;
     allowed(&held, id, &actor)?;
-    let (place, record) = held.mark_shown(id)?;
+    let (place, record) = held.get(id)?.ok_or_else(missing)?;
     drop(held);
     let origin = &record.origin;
     let mut about = vec![format!("written {}", date(record.written))];
@@ -772,7 +786,11 @@ fn show(id: &str, acting: &Acting) -> Result<(), Fault> {
         reason(place, Ok(&record)),
         about.join(", ")
     ));
-    print(&shown(&record.text.to_message()))
+    print(&shown(&record.text.to_message()))?;
+    if record.first_shown.is_some() {
+        return Ok(());
+    }
+    start_days(&[id.to_string()])
 }
 
 /// The answer for an id when nothing was ever kept.
