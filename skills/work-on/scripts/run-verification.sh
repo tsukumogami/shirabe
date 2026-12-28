@@ -497,9 +497,10 @@
 #   - the result has no record of it: it runs, unless the attempt's run.json
 #     shows it wasn't to run it, in which case an older attempt decides;
 #   - the attempt has no result (it was cut off, or the result was moved
-#     aside, or dropped by a start that no longer let it stand): the checks its run.json says it was to run run again. The ones it
-#     only carried, and an attempt stopped before its first command, say
-#     nothing, so an older attempt decides;
+#     aside, or dropped by a start that no longer let it stand): each check
+#     its run.json lists as one to run runs again. A check it only carried,
+#     and an attempt stopped before its first command, say nothing, so an
+#     older attempt decides;
 #   - a result or ledger that can't be read, a result the ledger doesn't name
 #     or gives other facts, or an attempt with neither a result nor a run.json
 #     (one made before each kept its own copy): every check still undecided
@@ -510,7 +511,9 @@
 # found, unless the attempt that decided had run it on that same base. What
 # shows an attempt is its files here and its ledger line: with the whole head
 # directory moved aside before the attempt was archived, neither is left, and
-# the check is carried. --start says on stderr which checks it doesn't carry, and why.
+# the check is carried. --start names on stderr, with the reason, each check it
+# doesn't carry ("not carried") and each one that loses only its base ("not
+# narrowed to the round's changes").
 # A round that touches shared code reruns the full selection: when the
 # round's diff holds a path outside one skill's directory (not under
 # skills/<name>/) or a path no map entry matches, nothing is carried, since
@@ -2271,7 +2274,7 @@ carry_history() {
            | {check, why, had: (if any($open[]; .check == $c and .base != null)
                                 then "not narrowed to the round\u0027s changes" else "not carried" end)}]
         | unique | group_by([.had, .why])[]
-        | "\(.[0].had): \(map(.check) | join(", ")) (\(.[0].why)); running in full"')
+        | "\(.[0].had): \(map(.check) | join(", ")) (\(.[0].why)); to be run in full"')
     while IFS= read -r line; do
         [ -z "$line" ] || note "$line"
     done <<<"$why"

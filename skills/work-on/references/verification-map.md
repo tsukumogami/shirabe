@@ -792,8 +792,9 @@ a timeout, a skipped sign-off or any other outcome makes it run again, without t
 variable unless the attempt had the same one. So does an attempt that was to run it and
 has no result (cut off, or its result moved aside), and one that can't be read or
 disagrees with the ledger. An attempt that only carried the check, or was stopped before
-its first command, says nothing of it. The launcher names on stderr each check it
-doesn't carry, and why.
+its first command, says nothing of it. The launcher names on stderr, with the reason,
+each check it doesn't carry (`not carried`) and each one it runs without that variable
+though the round would have set it (`not narrowed to the round's changes`).
 
 A round that touches shared code reruns the full selection. When the round's diff holds
 a path outside one skill's directory (anything not under `skills/<name>/`) or a path no
