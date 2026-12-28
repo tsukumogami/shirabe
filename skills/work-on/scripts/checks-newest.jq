@@ -24,55 +24,73 @@ def bucket: if . == "SUCCESS" then "pass"
 
 # ---- the triggers ----------------------------------------------------------
 # listens($event), on a workflow file's text: {on: yes|no|unknown, sync, why},
-# sync saying whether a push starts it too. It reads `on:` as a string, a list
-# or a map, quoted or not, and calls any other form unknown, with why. Every
-# mention of ready_for_review in `on:` has to be in an event's `types:` list that
-# was read in full; when one isn't, both events are unknown.
+# sync saying whether a push starts it too. It answers yes or no only when all of
+# `on:` is in a plain form: a string, a list of events, or a map with each event
+# on a line of its own. Any other form is unknown, for both events, with why.
 def indent: capture("^(?<i> *)").i | length;
 def dark($why): {on: "unknown", sync: false, why: $why};
-def reads($event):
-    [ gsub("\r"; "") | split("\n")[] | select(test("^\\s*(#|$)") | not) | sub("\\s+#.*$"; "") ] as $l
-    | {on: "no", sync: false} as $no
-    | if any($l[]; contains("ready_for_review")) | not then $no
-      else [ range($l | length) | select($l[.] | test("^(on|\"on\"|'on')\\s*:")) ] as $at
-        | if ($at | length) != 1 then dark("it doesn't have exactly one `on:` at the start of a line")
-          else $l[$at[0] + 1:] as $rest
-            | ([ range($rest | length) | select($rest[.] | test("^[^\\s\\-\\]]")) ] | first // ($rest | length)) as $end
-            | ([$l[$at[0]]] + $rest[:$end]) as $b
-            | if any($b[]; test("\t|<<\\s*:|[:\\-\\[,]\\s*[*&][A-Za-z_]")) then dark("its `on:` has a tab, an anchor, an alias or a merge key")
-              elif any($b[]; contains("ready_for_review")) | not then $no
-              else ([ $b[1:][] | indent ] | first // 0) as $first
-                | $no + {seen: ([ $b[] | scan("ready_for_review") ] | length),
-                         events: ([ $b[1:][] | select(indent == $first) | capture("^ *[\"']?(?<k>[A-Za-z_]+)[\"']?\\s*:").k ] | unique)} as $no
-                | [ range(1; $b | length) | select($b[.] | test("^ +[\"']?" + $event + "[\"']?\\s*:")) ] as $e
-                | if any($b[]; test("^\\S+\\s*:\\s*\\{|^ +[\"']?pull_request(_target)?[\"']?\\s*:\\s*\\S")) then dark("its `on:` gives an event's settings on one line")
-                  elif ($e | length) == 0 then $no
-                  elif ($e | length) > 1 then dark("its `on:` has \($event) more than once")
-                  else ($b[$e[0]] | indent) as $in
-                    | $b[$e[0] + 1:] as $r
-                    | $r[:([ range($r | length) | select(($r[.] | indent) <= $in) ] | first // ($r | length))] as $s
-                    | [ range($s | length) | select($s[.] | test("^ +[\"']?types[\"']?\\s*:")) ] as $t
-                    | if ($t | length) == 0 then $no
-                      elif ($t | length) > 1 then dark("its \($event) has `types:` more than once")
-                      else ($s[$t[0]] | indent) as $ti
-                        | $s[$t[0] + 1:] as $m
-                        | ([$s[$t[0]] | sub("^[^:]*:"; "")]
-                           + $m[:([ range($m | length) | select(($m[.] | indent) < $ti or ($m[.] | test("^ *[\"']?[A-Za-z_-]+[\"']?\\s*:"))) ]
-                                  | first // ($m | length))] | join(" ")) as $v
-                        | if ($v | test("^[\\[\\]A-Za-z_,\"' \\-]*$") | not) or ($v | test("[A-Za-z_]") | not) then dark("the `types:` of its \($event) isn't a plain list of names")
-                          else [$v | scan("[A-Za-z_]+")] as $types
-                            | $no + {named: (if ($v | contains("[")) == ($v | contains("]")) then [ $types[] | select(. == "ready_for_review") ] | length else 0 end),
-                               on: (if $types | index("ready_for_review") != null then "yes" else "no" end),
-                               sync: ($types | index("synchronize") != null), only: ($types | unique == ["ready_for_review"])} end
-                      end
-                  end
+def odd($what): dark("\($what); to have it read, put each event on a line of its own and its types in a plain list, like `types: [opened, ready_for_review]`");
+# A line with each quoted text replaced by Q.
+def bare: gsub("\"[^\"]*\"|'[^']*'"; "Q");
+# Lines without an escape, a tab character, a quote left open, a merge key, or a
+# value that starts as an anchor, an alias, a tag, a block of text or a `? ` key.
+def simple: all(.[]; (test("[\\\\\t]") | not) and (bare | test("['\"]|<<|(^|[:,\\[{-]) *([*&!|>]|\\?( |$))") | not));
+# Lines whose brackets and braces are all closed.
+def closed: (map(bare) | join(" ")) as $t | all(["[", "]"], ["{", "}"]; . as $p | ($t | split($p[0]) | length) == ($t | split($p[1]) | length));
+# An event's lines as its keys, each with the lines of its value.
+def parts: . as $s
+    | ((.[0] // "") | indent) as $k
+    | [ range($s | length) | select($s[.] | indent == $k and test("^ *[\"']?[a-z-]+[\"']?\\s*:")) ] as $at
+    | [ range($at | length) as $i | $s[$at[$i]:($at[$i + 1] // ($s | length))]
+        | {key: (.[0] | capture("^ *[\"']?(?<k>[a-z-]+)").k), value: ([ (.[0] | sub("^[^:]*:\\s*"; "")), .[1:][] ] | map(sub("^ +"; "")))} ];
+# The lines less each block of text: what a `key: |` or `key: >` has indented
+# under it, which is never read as settings.
+def without_text: reduce .[] as $x ({in: null, out: []};
+    if .in != null and ($x | indent) > .in then .
+    elif $x | test("^ *[\"']?[A-Za-z0-9_-]+[\"']?: +[|>][-+0-9]*$") then {in: ($x | indent), out: (.out + [$x | sub("[|>][-+0-9]*$"; "text")])}
+    else {in: null, out: (.out + [$x])} end) | .out;
+# Whether an event {event, value, lines} is in a plain form. pull_request and
+# pull_request_target take keys that each have one name or a list of names.
+def plain: (.event | IN("pull_request", "pull_request_target")) as $ours
+    | ([ .value, (.lines | if $ours then . else without_text end)[] ] | simple and closed)
+    and (($ours | not)
+         or (.lines | length == 0) and (.value | IN("", "{}", "null", "~"))
+         or .value == "" and (.lines | length as $n | parts
+             | ([ .[].value | length ] | add) == $n and ([ .[].key ] | length == (unique | length))
+               # A type is a word: `*` or an empty list isn't one.
+               and all(.[] | select(.key == "types").value; join(" ") | gsub("[][,\"' -]"; " ") | test("^[A-Za-z_ ]*[A-Za-z_][A-Za-z_ ]*$") and (test("\\bnull\\b") | not))
+               and all(.[].value; map(bare)
+                       | if .[0] == "" then length > 1 and all(.[1:][]; test("^- +[^][{}:, ]+$"))
+                         else (length == 1 and (.[0] | test("^[^][{}:, ]+$"))) or (join(" ") | test("^\\[[^][{}:]*\\]$")) end)));
+def listens($event):
+    {on: "no", sync: false} as $no
+    | test("[\u0085\u2028\u2029]") as $breaks
+    | [ gsub("\r\n?"; "\n") | split("\n")[] | select(test("^\\s*(#|$)") | not)
+        | sub("^(?<a>(?:[^'\"]|'[^']*'|\"[^\"]*\")*?)\\s#.*$"; .a) | sub("\\s+$"; "") ] as $l
+    | [ range($l | length) | select($l[.] | test("^(on|\"on\"|'on')\\s*:")) ] as $at
+    | if $breaks then odd("it has a character that some readers take for a line break")
+      elif ($at | length) != 1 then odd("it doesn't have exactly one `on:` at the start of a line")
+      else ($l[$at[0]] | sub("^[^:]*:\\s*"; "")) as $value
+        | $l[$at[0] + 1:] as $rest
+        # The block ends at the next key at the start of a line.
+        | $rest[:([ range($rest | length) | select($rest[.] | test("^[\"']?[A-Za-z_][A-Za-z0-9_-]*[\"']?\\s*:")) ] | first // ($rest | length))] as $b
+        | (($b[0] // "") | indent) as $in
+        | [ range($b | length) | select($b[.] | indent == $in and (test("^ *- ") | not)) ] as $at
+        | if ([ $value, $b[] ] | simple) and (([ $value, $b[] ] | map(bare) | join(" "))
+              | test("^ *([A-Za-z_]+|\\[[A-Za-z_, ]*\\]|( *- +[A-Za-z_]+)+)$")) then $no
+          elif $value != "" or $in == 0 or $at[0] != 0 or any($b[]; indent < $in)
+               or any($at[]; $b[.] | test("^ +[\"']?[a-z_]+[\"']?\\s*:") | not) then odd("its `on:` isn't in a plain form")
+          else [ range($at | length) as $i | $b[$at[$i]:($at[$i + 1] // ($b | length))]
+                 | {event: (.[0] | capture("^ +[\"']?(?<k>[a-z_]+)").k), value: (.[0] | sub("^[^:]*:\\s*"; "")), lines: .[1:]} ] as $events
+            | first($events[] | select(plain | not)) // null
+            | if . != null then odd("its \(.event) isn't in a plain form")
+              elif ([ $events[].event ] | length != (unique | length)) then odd("its `on:` names an event more than once")
+              else [ $events[] | select(.event == $event) | .lines | parts[] | select(.key == "types") | .value[] | scan("[A-Za-z_]+") | ascii_downcase ] as $types
+                | {on: (if $types | index("ready_for_review") != null then "yes" else "no" end),
+                   sync: ($types | index("synchronize") != null), only: ($types | unique == ["ready_for_review"])}
               end
           end
       end;
-def listens($event):
-    reads($event) as $r
-    | ([ $r.events[]? as $e | reads($e).named // 0 ] | add // 0) as $named
-    | if ($r.seen // 0) > $named then dark("its `on:` names ready_for_review outside a `types:` list this script can read") else $r end;
 
 # ---- the conditions on drafts ----------------------------------------------
 # on_drafts, on a workflow file's text: what an `if:` in it says about drafts, or

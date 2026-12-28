@@ -557,21 +557,24 @@ CALLS='jobs:
     if: github.ref == github.event.x
     uses: ./.github/workflows/part.yml'
 calling() { fixture; workflow lint.yml "$QUIET
-$CALLS"; workflow part.yml "$1"; run_ 300 lint.yml -200 completed success; check "$2" lint.yml 300 skipping -190; }
+$CALLS"; workflow part.yml "on: workflow_call
+$1"; run_ 300 lint.yml -200 completed success; check "$2" lint.yml 300 skipping -190; }
 calling "$DRAFTS" "call / lint"
 expect_list "a job the draft skipped in a called workflow: not passed" "$STUCK"
 expect_says "a job the draft skipped in a called workflow: the message names that file" "$WF/part.yml has a condition on drafts"
 calling 'jobs:
   deep:
     uses: "./.github/workflows/deep.yml"' "call / deep / lint"
-workflow deep.yml "$DRAFTS"
+workflow deep.yml "on: workflow_call
+$DRAFTS"
 expect_list "a job the draft skipped two calls down: not passed" "$STUCK"
 edit files '(.data.repository[].entries[] | select(.name == "deep.yml") | .object) |= (.text = null | .isTruncated = true)'
 expect_list "a called workflow's file cut short: not passed" "$STUCK"
 expect_says "a called workflow's file cut short: the message says so" "GitHub gave $WF/deep.yml cut short or not at all"
 calling 'jobs:
   deep: {uses: ./.github/workflows/deep.yml}' "call / deep / lint"
-workflow deep.yml "$DRAFTS"
+workflow deep.yml "on: workflow_call
+$DRAFTS"
 expect_list "a job the draft skipped, the call on one line: not passed" "$STUCK"
 calling "$DRAFTS" call
 expect_list "the call itself skipped, with no condition on drafts: it counts" "$GREEN"
