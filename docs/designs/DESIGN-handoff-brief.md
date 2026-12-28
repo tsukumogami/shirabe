@@ -581,7 +581,9 @@ Code compares with its window within a few K.
 - the window in force, from `CLAUDE_CODE_AUTO_COMPACT_WINDOW` when it is set
   to an integer, and `invalid` when it is set to anything else;
 - the assistant turns so far, and what each of the latest five compactions
-  left: the input total of the first assistant turn after it.
+  left: the input total of the first assistant turn after it, or `noturn` when
+  another compaction followed before any turn. For the newest one `noturn` says
+  that no new message has begun since, so what it left isn't known yet.
 
 It reads only usage integers and record types, and prints no transcript
 text. It works from any directory, including the workspace root, since it
@@ -597,6 +599,16 @@ recovers when the stretch is over:
 |---|---|---|
 | three within 30 turns | can't continue | continue, with advice |
 | five within 240 turns | can't continue | continue |
+
+The row for three within 30 turns is read first: when those three all left the
+session above the limit, an older compaction with room doesn't clear it.
+
+What the newest compaction left isn't known until a new message begins. A
+message that began before the compaction still writes its size from before it,
+and three or five judged on that would stop a session whose compaction had just
+freed the room. So until then neither row stops a session: three within 30 turns
+gives the advice, five within 240 a plain continue. The hard stop applies as
+always.
 
 The advice tells the session to do its large reads through local agents that
 return short answers, and says when it ends. It is a second line under
@@ -679,6 +691,13 @@ session's own status lines travel with its report, and the two lines aren't
 dropped to get an answer, since the older check stops on pace alone. The hard
 stop still holds: whoever reads a refused report compares `context_tokens`
 with `hard_stop` by hand.
+
+The unknown newest size needs no new key or word. `turns` equals the newest
+boundary exactly while no new message has begun, so the check finds it in an
+older reader's report too, where the old size stands. The reader prints `noturn`
+in that place, which an older check refuses as a last entry. That refusal ends
+with the next message, and without it the older check would stop the session on
+the old size.
 
 The pace holds against the transcripts on hand. On this workspace's host,
 82 transcripts carry at least one boundary and 32 carry a gap between two.

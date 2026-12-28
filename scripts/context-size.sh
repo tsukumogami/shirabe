@@ -33,17 +33,23 @@
 #   turns           the assistant turns so far.
 #   after_tokens    what each of the latest five boundaries at most left: the
 #                   input total of the first assistant turn after it, in the
-#                   order of boundary_turns, or `noturn` when the next
-#                   boundary came before any turn. `none` with no boundary.
-#                   A message that began before the boundary carries the
-#                   size from before it, so its figure stands only until
-#                   a new message comes.
+#                   order of boundary_turns. `none` with no boundary.
+#                   `noturn` has two meanings. Before the last entry: the
+#                   next boundary came before any turn. As the last entry: no
+#                   new message has begun since the newest boundary, so what
+#                   it left isn't known yet. A message that began before the
+#                   boundary carries the size from before it, which is never
+#                   printed there. turns equals the newest of boundary_turns
+#                   exactly then. An earlier entry can still hold such a size,
+#                   when the next boundary came before a new message.
 #
 # turns and after_tokens come last, so a report without them is one an older
 # context-size.sh printed. An older thrash-check.sh doesn't know them and
 # refuses the report with exit 2 and no status, which is not a stop: the
 # session's own status lines stand. Don't drop the two lines to get an answer
-# from it: the older check stops a session on pace alone.
+# from it: the older check stops a session on pace alone. A check that knows the
+# lines but not a last `noturn` refuses that report the same way, until the next
+# message.
 #
 # An assistant turn is one message id. Claude Code writes one record per
 # content block, so several records can share an id; they count as one turn,
@@ -126,6 +132,8 @@ fi
 # refuses a report with any other number of them.
 # `first` is the message the latest boundary's size comes from. `stale` says it
 # began before that boundary, so the first message that didn't takes its place.
+# With no turn since the latest boundary, its size is noturn, whatever a message
+# from before it says.
 # shellcheck disable=SC2016
 PROGRAM='
 def whole: type == "number" and . >= 0 and . == floor and . < 1e15;
@@ -158,6 +166,7 @@ reduce (inputs | fromjson? | select(type == "object")) as $r
         elif .stale and ($seen | not) then .first = $id | .stale = false | .after[-1] = .last
         else . end)
    else . end)
+| (if (.bounds | length) > 0 and .bounds[-1] == .turns then .after[-1] = "noturn" else . end)
 | [(if .last == null then "null" else (.last | tostring) end),
    (.bounds | length | tostring), (.turns | tostring)]
   + (.bounds | map(tostring)) + (.after[-5:] | map(tostring))

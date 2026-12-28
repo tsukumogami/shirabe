@@ -313,7 +313,7 @@
     {"id": "context-size",
      "run": ["scripts/run-suites.sh","--list","scripts/ci/build-and-test.list","--only","build-and-test@context-size"],
      "class": "linux-bound",
-     "reason": "scripts/context-size_test.sh and scripts/thrash-check_test.sh. No floor list names them, so no macOS run of them exists; hosted CI runs them on Linux only.",
+     "reason": "scripts/context-size_test.sh and scripts/thrash-check_test.sh. Hosted CI runs this unit on Linux only. On macOS both suites run from the shipped-scripts floor list.",
      "tools": ["jq","rustc"],
      "suites_inputs": ["rust","cargo-cache","koto"],
      "list_setup": [

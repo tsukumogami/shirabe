@@ -1095,10 +1095,14 @@ after_tokens: 61204 58990
 - `turns` is the assistant turns so far.
 - `after_tokens` is what each of the latest five compactions at most left: the
   input total of the first assistant turn after it, in the order of
-  `boundary_turns`. It is `noturn` for one that another compaction followed
-  before any turn, and the whole line is `none` when there is no boundary. A
-  message that began before the boundary carries the size from before it, so
-  its figure stands only until a new message comes.
+  `boundary_turns`. The whole line is `none` when there is no boundary.
+  `noturn` has two meanings. Before the last entry, another compaction followed
+  that one before any turn. As the last entry, no new message has begun since
+  the newest compaction, so what it left isn't known yet: a message that began
+  before the compaction carries the size from before it, and the reader doesn't
+  print that there. `turns` equals the newest of `boundary_turns` exactly then.
+  An earlier entry can still hold such a size, when the next compaction came
+  before a new message.
 
 An assistant turn is one message id. Claude Code writes a record per content
 block, so records sharing an id count as one turn, and the figure comes from
@@ -1125,7 +1129,9 @@ what the session sent. It has three answers:
   `hard_stop`. `reason: thrash` with the turns: the last three compactions fall
   within 30 assistant turns, or the last five within 240, and every one of
   them left the session above half its window (140,000 of 280,000, and
-  140,000 when the window isn't an integer). A `noturn` counts as above.
+  140,000 when the window isn't an integer). A `noturn` before the last entry
+  counts as above. While no new message has begun since the newest compaction,
+  what that one left isn't known, and this reason never prints.
 - `status: continue` and an `advice:` line, exit 0: the last three fall within
   30 turns, but not all of them are known to have left the session above that
   limit. A replacement isn't known to gain enough room to be worth the
@@ -1157,6 +1163,11 @@ sent:
 - An older check that knows the two lines may still have the lower limit, 3/8
   of the window, and stop a session this one lets go on. Go by the status lines
   the session sent then too.
+- An older check that knows the two lines refuses a `noturn` as the last entry
+  of `after_tokens`, with exit 2. The refusal ends with the session's next
+  message, so reading again after one turn is enough.
+- An older reader prints the size from before the compaction in that place.
+  The check sees from `turns` that no new message has begun and doesn't use it.
 
 A refusal leaves the hard stop unchecked too, so when the report has a
 `hard_stop` line, compare `context_tokens` with it by hand.
@@ -1170,13 +1181,15 @@ whole number of at most fifteen digits, the `boundaries` count differs from
 the turns listed, the turns are out of order, a `hard_stop` line doesn't
 match whether the window is an integer, only one of `turns` and
 `after_tokens` is there, `turns` is below the newest boundary, `after_tokens`
-doesn't hold one entry for each of the latest five boundaries at most, or the
-report is over 65,536 bytes or holds a NUL byte. The size and the NUL test are taken on the bytes
+doesn't hold one entry for each of the latest five boundaries at most, or ends
+in `noturn` with `turns` above the newest boundary, or the report is over 65,536 bytes or holds a NUL byte. The size and the NUL test are taken on the bytes
 received, before any line is read.
 
 The values are the design's (`docs/designs/DESIGN-handoff-brief.md`, Decision
-4): three within 30, and five within 240, both sit far from the tightest
-healthy three-boundary span, 284 turns. Two replacement-sized starts were
+4). Three within 30 sits far below the tightest healthy span of three, 284
+turns. Five within 240 is compared by turns per gap, since the two spans hold a
+different number of compactions: at most 60 for each gap on average, less than
+half the 142 of that healthy span. Two replacement-sized starts were
 measured, 100,802 and 103,851 tokens, about 3/8 of a 280,000 window, and a
 stop is worth the handover only when the replacement gains an eighth of the
 window or more, which puts the limit at half. The hard stop is 1.25

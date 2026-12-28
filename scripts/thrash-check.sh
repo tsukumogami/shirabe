@@ -18,7 +18,12 @@
 # of a 280000 window, so the limit is half the window (140000 of 280000), or
 # 140000 when the window isn't an integer. A compaction that left more than the
 # limit counts as near the window, and so does one with no turn before the next
-# (`noturn` in after_tokens).
+# (`noturn` before the last entry of after_tokens).
+#
+# What the newest compaction left isn't known until a new message begins, and
+# that never stops a session on its pace. turns then equals the newest boundary,
+# and context-size.sh prints `noturn` as the last entry. An older one prints the
+# size from before the compaction there, which this check doesn't use.
 #
 # A session can't continue when:
 #   - its newest compaction is at most 30 turns old, and its last three fall
@@ -50,7 +55,8 @@
 # It parses integers only: every figure is 0 or a positive whole number of at
 # most fifteen digits with no sign or leading zero, boundary_turns is `none`
 # or such numbers separated by single spaces, and after_tokens is the same for
-# the latest five boundaries at most, where any but the last can be `noturn`.
+# the latest five boundaries at most, where any can be `noturn`, the last only
+# while turns equals the newest boundary.
 # A report line it can't use is refused with its line number and cause, never
 # its text.
 #
@@ -66,8 +72,9 @@
 #      turns out of order, a hard_stop with a window that isn't an integer or
 #      none with one that is, turns without after_tokens or the reverse, a
 #      turns figure below the newest boundary, an after_tokens line with the
-#      wrong number of entries, a report over 65,536 bytes or holding a NUL
-#      byte, or an empty path argument
+#      wrong number of entries, or one that ends in `noturn` with turns above
+#      the newest boundary, a report over 65,536 bytes or holding a NUL byte,
+#      or an empty path argument
 #
 # bash 3.2.
 
@@ -184,8 +191,8 @@ while IFS= read -r line || [ -n "$line" ]; do
         now_line=$n
         ;;
     after_tokens)
-        if [ "$val" != "none" ] && [[ ! $val =~ ^((noturn|0|[1-9][0-9]{0,14})\ )*(0|[1-9][0-9]{0,14})$ ]]; then
-            refuse "line $n: after_tokens is not none or integers and noturn separated by single spaces, an integer last"
+        if [ "$val" != "none" ] && [[ ! $val =~ ^(noturn|0|[1-9][0-9]{0,14})(\ (noturn|0|[1-9][0-9]{0,14}))*$ ]]; then
+            refuse "line $n: after_tokens is not none or integers and noturn separated by single spaces"
         fi
         after=$val
         after_line=$n
@@ -246,7 +253,7 @@ fi
 
 # How many of the latest compactions in a row, the newest first, left the
 # session near its window. An older report doesn't say, so none did.
-near=0
+near=0 size=""
 if [ -n "$after" ]; then
     limit=$DEFAULT_LIMIT
     if is_int "$window"; then
@@ -268,6 +275,13 @@ if [ -n "$after" ]; then
             near=0
         fi
     done
+    # No new message since the newest compaction: what it left isn't known, and
+    # a size in its place is from before it.
+    if [ -n "$prev" ] && [ "$now" -eq "$prev" ]; then
+        near=0
+    elif [ "$size" = "noturn" ]; then
+        refuse "line $after_line: after_tokens ends in noturn but turns is above the newest boundary"
+    fi
 fi
 
 thrash="" advice=""
