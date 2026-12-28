@@ -316,19 +316,20 @@ koto runs the script in the background with a limit of 300 seconds, because its 
 open questions (`koto decisions open`) may take 120 and a foreground action is stopped at 30
 (shirabe#2270). So a report takes one tick to start the read and one after it ends.
 
-A checkpoint message (the `progress` event) that asks nothing is answered `none` without that
-list (shirabe#3560): reading it costs more the more runs the host keeps, and the message has no
-use for it. The check is on the text alone, and wider than the extraction. A message is plain
-only when no line of it, quoted and fenced ones included, holds a question mark, the word
-`question` or a `Q1:` in front, a decision phrasing, a question identity or a coordinator's fixed
-line. A line that ends by saying there are none (`no open questions`, `Questions: none`) doesn't
-count, unless an item stands right under it with no blank line between, or any text when it ends
-in a colon. When more text follows those words on the line, it counts. Only in a plain list, where
-that line is an item itself, is the next item passed over. The word alone is enough on purpose: a
-list of heading forms always misses the next one, and a status line that only mentions a question
-costs no more than the read it cost before. A question written with none of these (`I need a
-decision on the pin.`) can't be told from a plain sentence: it counts as plain, and the extraction
-would have found nothing in it either. Six facts of the run have to hold as well:
+A checkpoint message (the `progress` event) that asks nothing is answered `none` without that list
+(shirabe#3560): reading it costs more the more runs the host keeps, and the message has no use for
+it. The check is on the text alone, and wider than the extraction. A message is plain only when no
+line of it, quoted and fenced ones included, holds a question mark, the word `question` or a `Q1` or
+`Q:` in front (behind marks or a list number too), a decision phrasing, a question identity or a
+coordinator's fixed line. Two shapes with the word in them don't count, each only when a blank line
+or the end of the message follows: a line that says there are none and nothing else (`No open
+questions.`, `Questions: none`), and a bare questions heading with only that or a word for nothing
+(`None.`, `n/a`) under it. What stands after that blank line is judged on its own. The rule is this
+narrow on purpose: a list of heading forms, or of ways to say there are none inside a longer line,
+always misses the next one, and a line that only mentions a question costs no more than the read it
+cost before. A question written with none of these (`I need a decision on the pin.`) can't be told
+from a plain sentence: it counts as plain, and the extraction would have found nothing in it either.
+Six facts of the run have to hold as well:
 
 - the session log has the message as a `progress` event, not a `report` that was demoted to one,
   and `report_facts` found its holding and refused no pull request;

@@ -96,11 +96,13 @@
 # A line of a checkpoint message that seems to ask something, though no question
 # was taken from it, opens no entry, beside a taken one too, and the verdict
 # ends `unplaced:<n>`, n the number of such lines: one with a question mark or a
-# decision phrasing, each line under a questions heading, and any other line
-# with the word `question` in it or `Q1` in front, a heading with nothing under
-# it included. A line that ends by saying there are none (`no open questions`,
-# `Questions: none`) asks nothing, but an item right under it does (no blank
-# line between), and so does any line right under one that ends in a colon. A
+# decision phrasing, each line under a questions heading up to a blank line and
+# each list item after it, and any other line
+# with the word `question` in it or `Q1` or `Q:` in front, a heading with nothing
+# under it included. Two shapes ask nothing, each only with a blank line or the
+# end of the message after it: a line that says there are none and nothing else
+# (`No open questions.`, `Questions: none`), and a bare questions heading with
+# only that or a word for nothing (`None.`, `n/a`) under it. A
 # line that only speaks of a question is counted too, since it can't be told
 # from one that asks. A question written with none of these can't be told from a
 # plain sentence.
@@ -362,70 +364,86 @@ FIXED=0
 if [[ $FIRST =~ $RE_ESC ]] || [[ $FIRST =~ $RE_WDR ]] || grep -qaE "$RE_ESC_LINES|$RE_WDR_LINES" "$T/report"; then FIXED=1; fi
 # The lines of a checkpoint message that seem to ask something and weren't taken
 # above (see the header). It isn't a list of known headings: any line with the
-# word `question` in it seems to ask something, unless it ends by saying that
-# there are none, and so does one that starts `Q1` or `Q:`. An item right under a
-# line that says there are none counts too, and anything right under one that
-# ends in a colon.
+# word `question` in it does, and so does one with `Q1` or `Q:` in front. Two
+# shapes alone are exempt (exempt, below); with any other such line the count is
+# never 0: the line itself is counted, or what stands under it.
 if [ "${REPORT%% *}" = progress ] && [ "$FIXED" = 0 ]; then
     phrase_lines decision "$T/report" > "$T/asks" || fail "the phrasing list can't be read"
     cut -f1 "$T/all.raw" > "$T/taken" || fail "cannot read the report's lines"
-    UNPLACED=$(LC_ALL=C awk '
+    # A NUL would end the line in some awks and not in others.
+    UNPLACED=$(tr '\000' '\001' < "$T/report" | LC_ALL=C awk '
         function count(l) { if (!(l in taken) && !(l in seen)) { seen[l] = 1; n++ } }
         function close_part() { if (head && !under) count(head); head = 0 }
-        # none <text>: whether the text only says that there is nothing.
-        function none(s) { return s ~ /^(none|no|nothing|n\/a|0|-)([ \t]+(so far|yet|open|now|for now|right now|at this time|at the moment|for you|from me))?[.!]?$/ }
-        # heading <text> <raw>: 1 when the line heads questions, 2 when it only
-        # speaks of one, 0 when it does neither. Sets says when it speaks of
-        # questions only to end by saying that there are none.
-        function heading(t, raw,    u, w, words) {
-            says = 0; u = " " t
-            if (sub(NO "$", " ", u) || sub(NONE "$", " ", u)) says = (u !~ /question/)
-            if (u !~ /question/ && u !~ /^ [(]?q([0-9]+([^a-z0-9]|$)|[.:)])/) return 0
-            if (t ~ /:$/ || raw ~ /^[ \t>]*#/ || raw ~ /^[ \t>]*(([-*+]|[0-9]+[.)])[ \t]+)?(\*\*|__).*(\*\*|__)[ \t]*$/) return 1
-            w = u; gsub(/[^a-z0-9]+/, " ", w); sub(/^ /, "", w); sub(/ $/, "", w)
-            return (split(w, words, " ") <= 4 && t !~ /:/ && raw !~ ITEM) ? 1 : 2
+        # The raw line decides, so a line of markup alone (a code fence) is not blank.
+        function blank(i) { return i > last || raw[i] ~ /^[ \t]*$/ }
+        # none: nothing but a word for nothing. nil: nothing but a sentence that
+        # there are no questions; one that ends in a colon announces something.
+        # A - alone on its line is an empty item or underlines a heading.
+        function none(s) { return s != "-" && s ~ ("^" NOTHING "$") }
+        function nil(s) { return s ~ ("^" LEAD "(no|zero)" KIND " questions?" TAIL STOP "$") || s ~ ("^" KIND2 "question(s|[(]s[)])?" TAIL ":[ ]*" NOTHING "$") }
+        # speaks: the word, or a label (Q1, Q:) behind marks, tags and up to five
+        # short leads (`1.`, `[x]`, `| 1 |`). One anchored step at a time: a single
+        # pattern for all of it takes minutes on a long line of dashes.
+        function speaks(s,    k, q) {
+            if (s ~ /question/) return 1
+            q = "^q([0-9]+([^a-z0-9]|$)| *[.:)])"
+            gsub(/<\/?[a-z][a-z0-9]* /, " ", s)   # a tag, its > already gone
+            sub(/^[^a-z0-9]+/, "", s)
+            for (k = 0; k < 5 && s !~ q; k++)
+                if (!sub(/^([0-9]+|[a-z])[^a-z0-9]+/, "", s) && !sub(/^[a-z0-9]+[.)][^a-z0-9]*/, "", s)) break
+            return s ~ q
+        }
+        # exempt: the line says there are none, or is a bare questions heading
+        # with only that under it; and a blank line or the end follows.
+        function exempt(i,    j) {
+            if (nil(text[i])) return blank(i + 1)
+            if (text[i] !~ ("^" KIND2 "questions?" TAIL ":?$")) return 0
+            for (j = i + 1; j <= last && blank(j); j++) continue
+            return j <= last && (none(text[j]) || nil(text[j])) && blank(j + 1)
+        }
+        # heads: whether what stands under the line belongs to it.
+        function heads(i,    w, words) {
+            if (nil(text[i]) || text[i] ~ /:$/ || raw[i] ~ /^[ \t>]*#/ || raw[i] ~ /^[ \t>]*(([-*+]|[0-9]+[.)])[ \t]+)?(\*\*|__).*(\*\*|__)[ \t]*$/) return 1
+            w = text[i]; gsub(/[^a-z0-9]+/, " ", w); sub(/^ /, "", w); sub(/ $/, "", w)
+            return split(w, words, " ") <= 4 && text[i] !~ /:/ && raw[i] !~ ITEM
         }
         BEGIN {
             ITEM = "^[ \t>]*([-*+][ \t]|[0-9]+[.)]|[A-Za-z][.)][ \t])"
-            tail = "( (so far|yet|open|now|for now|right now|here|at this time|at this point|at the moment|for (you|me|us|the coordinator)|from (you|me|us|my side)))*[ \t]*"
-            # `no open questions` and `questions: none`, at the end of a line
-            NO = "[^a-z0-9](no|zero|without)( (any|more|open|new|further|other|pending|blocking|outstanding|unresolved|unanswered))* questions?" tail "[.!)]*:?"
-            NONE = "question(s|[(]s[)])?" tail ":[ \t]*(none|no|nothing|n/a|0|-)" tail "[.!)]*"
+            STOP = "[.!]?"
+            TAIL = "( (so far|yet|open|now|for now|right now|here|at this time|at this point|at the moment|for (you|me|us|the coordinator)|from (you|me|us|my side)))*"
+            LEAD = "((there are|i have|we have|still|currently) )?"
+            KIND = "( (more|open|new|further|other|pending|blocking|outstanding|unresolved|unanswered))*"
+            KIND2 = "((my|more|open|new|further|other|pending|blocking|outstanding|unresolved|unanswered) )*"
+            NOTHING = "(none|no|nothing|n/a|0|-)" TAIL STOP
         }
         FILENAME == ARGV[1] { taken[$1 + 0] = 1; next }
         FILENAME == ARGV[2] { count($1 + 0); next }
         {
-            sub(/\r$/, "")
-            if (index($0, "?")) count(FNR)
-            t = tolower($0)
-            gsub(/[_*#>`~ \t]+/, " ", t)
-            sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t)
-            if (t == "") { gap = 1; next }
-            bare = t; sub(/^([-+]|[0-9]+[.)])[ \t]+/, "", bare)
-            item = ($0 ~ ITEM); was = nohead; nohead = says = kind = 0
-            if (!(FNR in taken)) kind = heading(bare, $0)
-            # That there are none, under a questions heading or on a line that
-            # is no list item itself.
-            if (head && !under && (says || none(bare))) { head = 0; nohead = 1; gap = 0; next }
-            if (says && (bare ~ /:$/ || !item)) nohead = (bare ~ /:$/) ? 2 : 1
-            if (kind || nohead) close_part()
-            if (kind == 1) { head = FNR; under = 0; gap = 0; next }
-            if (kind == 2) { count(FNR); next }
-            # An item right under a line that says there are none, or anything
-            # right under one that ends in a colon.
-            if (was && !gap) {
-                if (none(bare)) nohead = was
-                else if (item || was == 2) { count(FNR); nohead = 1 }
-            }
-            if (nohead) { gap = 0; next }
-            if (!head) next
-            if ($0 ~ /^[ \t]*#/) { close_part(); next }
-            # Up to a blank line, all that stands under the heading; after
-            # one, only a further item.
-            if (item || !under || !gap) { count(FNR); under = 1; gap = 0 }
-            else close_part()
+            sub(/\r$/, ""); last = FNR; raw[last] = $0
+            t = tolower($0); gsub(/[_*#>`~ \t]+/, " ", t); sub(/^ /, "", t); sub(/ $/, "", t)
+            sub(/^([-+]|[0-9]+[.)]) +/, "", t)
+            text[last] = t
         }
-        END { close_part(); print n + 0 }' "$T/taken" "$T/asks" "$T/report") || fail "cannot read the report's lines"
+        END {
+            for (i = 1; i <= last; i++) {
+                if (index(raw[i], "?") || index(raw[i], "\357\274\237")) count(i)   # and the full-width one
+                if (blank(i)) { gap = 1; continue }
+                if (!(i in taken) && speaks(text[i])) {
+                    if (exempt(i)) close_part()
+                    else if (heads(i)) { head = i; under = 0; gap = 0 }
+                    else { count(i); under = 1 }
+                    continue
+                }
+                if (!head) continue
+                if (raw[i] ~ /^[ \t]*#/) { close_part(); continue }
+                if (text[i] == "" || none(text[i])) { gap = 0; continue }
+                # Up to a blank line, all that stands under the heading; after
+                # one, only a further item.
+                if (raw[i] ~ ITEM || !under || !gap) { count(i); under = 1; gap = 0 }
+                else close_part()
+            }
+            close_part(); print n + 0
+        }' "$T/taken" "$T/asks" -) || fail "cannot read the report's lines"
 fi
 # own_dispatches: whether this run continues no other, so every worker it has
 # is one it dispatched (see the header). A failed read is no.
@@ -452,7 +470,9 @@ local_leg() {
 plain_progress() {
     local ev
     [ "${REPORT%% *}" = progress ] && [ "$SPENT$FIXED$UNPLACED" = 000 ] && [ ! -s "$T/all.raw" ] || return 1
-    grep -qaE "$RE_IDENT" "$T/report"
+    # An escalation's first line counts here wherever it stands; FIXED takes it
+    # only as the first line, since it has the report checked as a rendering.
+    grep -qaE "$RE_IDENT|${PFX}Decision [1-9][0-9]* round [1-9][0-9]*\\." "$T/report"
     [ $? -eq 1 ] || return 1
     ev=$(bash "$HERE/coord-log.sh" evidence --session "$SESSION" --state wait --where 'event=report|progress' 2> /dev/null) || return 1
     [ "$(printf '%s' "$ev" | jq -r '.fields.event // ""')" = progress ] || return 1

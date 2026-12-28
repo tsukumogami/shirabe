@@ -513,11 +513,16 @@ for head in '**Questions:**' '## Questions' 'questions:' '**Open questions**' 'Q
     'No blocking questions.' '## No open questions' '<summary>Questions</summary>' '<b>Questions</b>' '<h2>Questions</h2>'; do
     opens_none "a numbered item under $head" "$(printf 'Checkpoint 1.\n%s\n1. Pin v2 or v1\n' "$head")" 1
 done
+opens_none "a single dash under a Questions line" "$(printf 'Questions\n-\n\nPin v2 or v1.\n')" 1
 opens_none "a question after Question:" "$(printf 'Checkpoint 1.\nQuestion: pin v2 or v1\n')" 1
 # A line that only speaks of a question can't be told from one that asks.
 for text in 'I have two questions for you before I go on: pin v2 or v1' 'Questions about the loader pin before I go on: pin v2 or v1' \
     'Question - pin v2 or v1 for the loader' 'Question 1 - pin v2 or v1, I need to know' 'No blocking question: pin v2 or v1' \
     'No open questions but one question is left on the pin' 'Q1: pin v2 or v1' '(Q1) pin v2 or v1' 'Q: pin v2 or v1' \
+    '[Q1] pin v2 or v1' 'a) Q1: pin v2 or v1' '<b>Q1</b>: pin v2 or v1' 'No open questions:' \
+    '**Q**: pin v2 or v1' '`Q`: pin v2 or v1' '<b>Q</b>: pin v2 or v1' '- [x] Q1: pin v2 or v1' '[1] Q1: pin v2 or v1' \
+    '1\. Q1: pin v2 or v1' '| 1 | Q1: pin v2 or v1 |' 'Pin v2？ I go on with v1.' \
+    'Checkpoint 1: loader written. Questions: none.' 'Loader written, no open questions.' \
     'Questions: no. 1 is pin v2 or v1' 'Questions: no. 1: pin v2 or v1, no. 2: keep v1' 'Questions: 0) pin v2 or v1' \
     'Questions: none. Pin v2 or v1' 'No open questions. Pin v2 or v1' 'blocked>question: pin v2 or v1' '| Case | Question | Owner |' \
     'Checkpoint 1 reached: the questions view is written and its tests pass.' '- Renamed questions'; do
@@ -527,6 +532,16 @@ for text in 'I have two questions for you.' 'Questions for the coordinator on th
     reads "an item under [$text]" "$(printf 'Checkpoint 1.\n%s\n1. Pin v2 or v1\n' "$text")"
     eq "  ... and it's counted as unplaced" "0 none, yes" "$RC $(word), $([ "$(unplaced)" -ge 1 ] && echo yes)"
 done
+for none in 'No blocking questions:' 'No blocking questions.' 'None.' 'Questions: none'; do
+    for under in 'Pin v2 or v1' '(1) Pin v2 or v1'; do
+        opens_none "[$under] under [$none] in a questions part" "$(printf '## Questions\n%s\n%s\n' "$none" "$under")" 1
+    done
+done
+opens_none "a none line with a fenced question right under it" "$(printf 'Checkpoint 1.\nNo blocking questions:\n```\nPin v2 or v1\n```\n')" 1
+opens_none "a question under a heading that ends by saying there are no others" "$(printf '## Questions\n- Pin v2 or v1. No other questions.\n')" 1
+opens_none "the same with a number and a comma" "$(printf '## Questions\n\nPin v2 or v1, no further questions.\n\nNext: tests.\n')" 1
+opens_none "a label under a heading" "$(printf '## Questions\nQ1: pin v2 or v1, no other questions.\n')" 1
+opens_none "a none line right above the next line of a list" "$(printf -- '- No open questions.\n- Next: tests\n')" 1
 opens_none "text under a none line that ends in a colon" "$(printf 'Checkpoint 1.\nNo blocking questions:\nPin v2 or v1\n')" 1
 opens_none "an item under a none item that ends in a colon" "$(printf -- '- No blocking questions:\n  - Pin v2 or v1\n')" 1
 for none in 'No blocking questions.' 'None.' '- No open questions.'; do
@@ -546,15 +561,24 @@ beside "a quoted question above one on a line of its own" "$(printf '> Drop v1?\
 beside "a question inside a line above one on a line of its own" "$(printf 'Pin v2? I go on with v1.\nWhich store?\n')" "Which store?" 1
 # Words that say there are none are plain.
 OPEN="$QA:w1"
-for text in 'Questions: none' 'Checkpoint 1: loader written. Questions: none.' 'Loader written, no open questions.' 'There are no questions for you right now.' '**No open questions.**' 'No questions from my side.' \
-    "$(printf '## Questions\n- None\n\nNext: tests.')" \
-    'open_questions: none' "$(printf '## Questions\nNo open questions.')" "$(printf -- '- No open questions.\n- Next: tests')" "$(printf 'Questions: none.\n\n1. Next: tests')" \
-    'No questions.' 'No open questions' '## No open questions' 'No further questions for you.' 'No open questions:' '**Questions:** none so far.' "$(printf '## Questions\n\nNone.\n\nNext: tests.')"; do
+for text in 'Questions: none' 'Questions: none.' 'open_questions: none' 'Question(s): none' '**Questions:** none so far.' 'No questions.' \
+    'No open questions' '## No open questions' '**No open questions.**' '- No open questions.' 'No further questions for you.' \
+    'There are no questions for you right now.' 'No questions from my side.' "$(printf '## Questions\n\nNone.\n\nNext: tests.')" \
+    "$(printf '**Open questions:**\nNone.\n\nNext: tests.')" "$(printf '## Questions\nNo open questions.')" \
+    "$(printf '## Questions for you\n- None\n\nNext: tests.')" "$(printf 'Questions: none.\n\n1. Next: tests')"; do
     VIA=progress run "progress none w1" "$(printf 'Checkpoint 1.\n%s\n' "$text")" "$WORKER"
     eq "progress that asks nothing [$(printf '%s' "$text" | tr '\n' ' ')]: without koto's list" "0 none, list read 0" "$(crossed)"
 done
 reads "a decision phrasing" "$(printf 'Checkpoint 1.\nPlease decide whether to ship.\n')"
 reads "the identity of a question" "Checkpoint 1. I raised $QA about the loader."
+reads "an escalation's first line further down" "$(printf 'Checkpoint 1.\nDecision 4 round 1.\n')"
+reads "the same, quoted" "$(printf 'Checkpoint 1.\n> Decision 4 round 1.\n')"
+# A long line of marks: seconds, not minutes.
+AT=$SECONDS
+VIA=progress run "progress none w1" "$(printf 'Checkpoint 1.\n'; printf '%60000s\n' '' | tr ' ' '-')" "$WORKER"
+eq "a line of 60,000 dashes is plain" "0 none, list read 0" "$(crossed)"
+AT=$((SECONDS - AT)); [ "$AT" -le 15 ] && AT=soon
+eq "  ... and it is read soon" soon "$AT"
 reads "a coordinator's fixed line" "$(printf 'Checkpoint 1.\nWithdrawn: decision 4 round 1.\n')"
 VIA=progress run "progress none w1" "$(for i in 1 2 3 4 5 6 7 8 9 10 11; do echo "Question $i?"; done)" "$WORKER"
 eq "progress over the cap: overflow, as before" "0 overflow, list read 1" "$RC $(word), list read $(lists)"
