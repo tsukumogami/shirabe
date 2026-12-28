@@ -328,14 +328,26 @@ eq "a list that shows neither the command nor what it left: read, and the exit c
 name="a process that a very short command leaves behind is over once the command ended, also when an earlier list showed neither of them running"
 if gone_soon "$(cat "$W/left")"; then ok "$name"; else no "$name"; fi
 
+# With this date, a run's time limit is reached as soon as `due` is there, and
+# not before, however slow the machine is. The cases below that stop a command
+# at its time limit write `due` once the command is ready to be stopped.
+mkdir -p "$W/due-date"
+cat > "$W/due-date/date" <<EOF
+#!/usr/bin/env bash
+if [ "\$1" = +%s ] && [ -e "$W/due" ]; then echo \$((\$($(type -P date) +%s) + 1000)); exit; fi
+exec $(type -P date) "\$@"
+EOF
+chmod +x "$W/due-date/date"
+
 # The command starts its last process when it is told to stop.
 cat > "$W/last.sh" <<'EOF'
 trap ': > "$1/arm"; while [ ! -e "$1/asked" ]; do sleep 0.1; done; sleep 60 & echo $! > "$1/left"; exit' TERM
 echo $$ > "$1/leader"
+: > "$1/due"
 while :; do sleep 1; done
 EOF
-rm -f "$W/left" "$W/leader" "$W/asked" "$W/late-list"
-PATH="$W/late-ps:$PATH" run late-limit --timeout 3 -- bash "$W/last.sh" "$W"
+rm -f "$W/left" "$W/leader" "$W/asked" "$W/late-list" "$W/due"
+PATH="$W/late-ps:$W/due-date:$PATH" run late-limit --timeout 60 -- bash "$W/last.sh" "$W"
 eq "at the time limit, a list that shows neither the command nor what it left: read, and the command was stopped" "yes|124" "$(cat "$W/late-list")|$RC"
 name="at the time limit: a process the command leaves behind is over, also when a list showed neither of them running"
 if gone_soon "$(cat "$W/left")"; then ok "$name"; else no "$name"; fi
@@ -362,15 +374,15 @@ sleep 60 &
 echo $! > "$1/left"
 EOF
 for how in ended timeout; do
-    rm -f "$W/left" "$W/leader" "$W/child" "$W/asked"
-    limit=60 want=0 name="a process that the last list misses is over once the command ended"
-    [ "$how" = ended ] || limit=3 want=124 name="at the time limit: a process that the last list misses is over"
+    rm -f "$W/left" "$W/leader" "$W/child" "$W/asked" "$W/due"
+    want=0 name="a process that the last list misses is over once the command ended"
+    [ "$how" = ended ] || want=124 name="at the time limit: a process that the last list misses is over"
     # shellcheck disable=SC2016 # the command's shell expands it
-    PATH="$W/torn-ps:$PATH" run "torn-$how" --timeout "$limit" -- bash -c '
+    PATH="$W/torn-ps:$W/due-date:$PATH" run "torn-$how" --timeout 60 -- bash -c '
         echo $$ > "$0/leader"
         bash "$0/child.sh" "$0" &
         while [ ! -s "$0/child" ]; do sleep 0.1; done
-        [ "$1" = ended ] || wait' "$W" "$how"
+        [ "$1" = ended ] || { : > "$0/due"; wait; }' "$W" "$how"
     eq "$name: the list was read, and the exit code is kept" "yes|$want" "$([ -s "$W/left" ] && echo yes)|$RC"
     if gone_soon "$(cat "$W/left")"; then ok "$name"; else no "$name"; kill -KILL "$(cat "$W/left")"; fi
 done
@@ -435,13 +447,17 @@ open_files() {
 }
 mkfifo "$W/hold"
 for how in ended TERM KILL timeout; do
-    rm -f "$W/up"
-    limit=60
-    [ "$how" != timeout ] || limit=3
+    rm -f "$W/up" "$W/due"
     # shellcheck disable=SC2016 # the command's shell expands it
-    TMOUT=1 "$SUITE" run --run "helper-$how" --timeout "$limit" -- bash -c 'unset TMOUT; echo $$ > "$0/up"; read -r < "$0/hold"' "$W" > "$W/helper.out" 2>&1 &
+    TMOUT=1 PATH="$W/due-date:$PATH" "$SUITE" run --run "helper-$how" --timeout 60 -- bash -c 'unset TMOUT; echo $$ > "$0/up"; read -r < "$0/hold"' "$W" > "$W/helper.out" 2>&1 &
     holder=$!
-    wait_for "$W/up" || no "the command with a helper started"
+    if ! wait_for "$W/up"; then
+        # Writing to the pipe would wait for the command without an end.
+        no "the command with a helper started ($how)"
+        kill -TERM "$holder"
+        wait "$holder" 2>/dev/null
+        continue
+    fi
     held=$(helper "$(cat "$W/up")")
     case "$how" in
         ended)
@@ -452,6 +468,7 @@ for how in ended TERM KILL timeout; do
             if kill -0 "$held" 2>/dev/null; then ok "the helper stays, whatever TMOUT says"; else no "the helper stays, whatever TMOUT says"; fi
             echo > "$W/hold" ;;
         TERM|KILL) kill "-$how" "$holder" ;;
+        timeout) : > "$W/due" ;;
     esac
     wait "$holder" 2>/dev/null
     if gone_soon "$held"; then ok "the helper is over after the script ($how)"; else no "the helper is over after the script ($how)" "helper: [$held]"; fi

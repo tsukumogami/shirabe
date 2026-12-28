@@ -51,11 +51,12 @@
 #       before this returns. A group is signalled only when the last list of
 #       processes that could be read shows that one in it is the command's: a
 #       number is given away again once its group is empty. While the lock is
-#       held, a helper process keeps the command's own group from that, and is
-#       ended last, with whatever is still in the group. A command that waits
-#       until its group is empty waits until <limit secs>. Without the lock
-#       there is no helper, and a process started after the last list that
-#       showed the command can be missed. Sets SS_EXIT, SS_TIMED_OUT and
+#       held, a helper process keeps the command's own group from that. It is
+#       ended last, with whatever is still in the group, and only when `ps`,
+#       asked about the helper alone, shows it in that group. A command that
+#       waits until its group is empty waits until <limit secs>. Without the
+#       lock there is no helper, and a process started after the last list
+#       that showed the command can be missed. Sets SS_EXIT, SS_TIMED_OUT and
 #       SS_SECS.
 #       While the lock is held, the command starts only once the lock's
 #       `command` file names it. A script killed before that leaves no command
@@ -66,7 +67,10 @@
 #       The first thing a caller's signal trap asks: 0 while a lock is being
 #       taken or a command launched, when a stop would miss what isn't
 #       recorded yet. The trap then returns, and the signal is sent again as
-#       soon as the record is there. 1 at any other time.
+#       soon as the record is there. 1 at any other time. While the lock is
+#       held, a command launched as the signal came never starts, so the trap
+#       then has to call suite_start_stop or exit: otherwise the command only
+#       waits, until <limit secs>.
 #   suite_start_ended
 #       For the same trap: 0 when the command has ended by itself, with
 #       SS_EXIT set, though what it left behind may still be running.
