@@ -470,6 +470,67 @@ KSEAL=$(handover | sed -n 's/^keyseal //p')
 eq  "a pass into a root the user set up is done" 0 "$( (cd "$W" && TEARDOWN_ARCHIVE_DIR="$SHARED_ROOT" bash "$S/teardown-pass.sh" run --session "$SESS" --keyseal "$KSEAL" >"$T/pass.out" 2>&1); echo $?)"
 eq  "that root keeps its mode" drwxr-xr-x "$(mode "$SHARED_ROOT")"
 
+# --- a defect beside an entry that always reads back empty ------------------------------------------------
+#
+# With the real entry writer, in a plugin tree of its own: the step stops, and
+# what counts is what `koto next` shows, since that's all the coordinator sees.
+# The commands are taken from there and run as they're printed. koto is real;
+# the one in front answers one entry with nothing, or fails the list.
+
+PR2="$T/plugin2"
+S2="$PR2/skills/coordinate/scripts"
+mkdir -p "$S2" "$PR2/skills/coordinate/koto-templates" "$PR2/scripts"
+cp "$HERE"/*.sh "$HERE"/*.jq "$HERE"/*.tsv "$S2/"
+cp -R "$HERE/../../../scripts/lib" "$PR2/scripts/lib"
+cp "$S/state-holding.sh" "$S2/state-holding.sh"
+TPL2="$PR2/skills/coordinate/koto-templates/coordinate.md"
+awk '{ print } /^variables:$/ { print "  SCOPE:\n    required: true\n  DISCIPLINE:\n    required: true\n  HOST_REPO:\n    required: true" }' "$TPL" >"$TPL2"
+# The text file a refusal leaves for its command stays in this test's folder.
+export TMPDIR="$T"
+mkdir -p "$T/front"
+cat >"$T/front/koto" <<EOF
+#!/usr/bin/env bash
+case "\${FRONT-} \$*" in
+    "list context list --prefix record/entries/ "*) echo "made up" >&2; exit 3 ;;
+    "empty context get "*" record/entries/000001") exit 0 ;;
+esac
+exec "$(command -v koto)" "\$@"
+EOF
+chmod +x "$T/front/koto"
+front() { (cd "$W" && FRONT=empty PATH="$T/front:$PATH" bash "$@"); }
+real_defects() { (cd "$W" && bash "$S2/state-entry.sh" --session "$SESS" --list 2>/dev/null) | jq '[.[] | select(.text | startswith("Teardown defect: key w5|"))] | length'; }
+
+fixture
+printf '[]\n' >"$ST/merged-feat_w5.json"
+SESS=coord-td-empty
+(cd "$W" && koto init "$SESS" $KOTO_LEGACY_ENV_ARG --template "$TPL2" --var PLUGIN_ROOT="$PR2" --var SCOPE=discipline --var DISCIPLINE=upkeep --var HOST_REPO=acme/widgets >/dev/null 2>"$T/init.err") \
+    || fail "the session with a record starts" "$(cat "$T/init.err")"
+printf 'w5' >"$T/v"; koto context add "$SESS" teardown_topic --from-file "$T/v" >/dev/null
+printf '{}' >"$T/v"; koto context add "$SESS" record/meta --from-file "$T/v" >/dev/null
+printf '{"imported":true}' >"$T/v"; koto context add "$SESS" coord/source.json --from-file "$T/v" >/dev/null
+tick --with-data '{"go":"teardown"}'
+FRONT=list PATH="$T/front:$PATH" tick --with-data "{\"teardown\":\"stopped\",\"handoff\":\"$URL\"}"
+eq  "the entries can't be listed: the run stays at teardown_defect" teardown_defect "$(at)"
+echo "An entry that has nothing to do with the defect." >"$T/other.txt"
+eq  "another entry is written while it waits there" record/entries/000001 "$(cd "$W" && bash "$S2/state-entry.sh" --session "$SESS" --kind entry --text-file "$T/other.txt" 2>"$T/other.err")"
+(cd "$W" && FRONT=empty PATH="$T/front:$PATH" koto next "$SESS" --no-cleanup >"$T/shown.json" 2>"$T/shown.err")
+eq  "that entry reads back empty: the run stays there" "teardown_defect 0" "$(at) $(real_defects)"
+SHOWN=$(jq -r '.blocking_conditions[0].output.stderr' "$T/shown.json")
+has "  ... koto's one-line finding says that there's a way on" "$(jq -r '.blocking_conditions[0].failure.findings[0].message' "$T/shown.json")" "the lines before this one give the commands"
+has "  ... koto next shows which entry it is" "$SHOWN" "record/entries/000001 reads back empty and may be this defect"
+printf '%s\n' "$SHOWN" | sed -n 's/^1\. .* out: //p' >"$T/hand1.sh"
+printf '%s\n' "$SHOWN" | sed -n 's/^2\. .*file first): //p' >"$T/hand2.sh"
+printf '%s\n' "$SHOWN" | sed -n 's/^3\. .*tick again: //p' >"$T/hand3.txt"
+eq  "  ... and the first command, which lists no other entry" "[]" "$(front "$T/hand1.sh" 2>"$T/hand.err")"
+WROTE=$(front "$T/hand2.sh" 2>"$T/hand.err")
+eq  "  ... the second, which writes the defect" "record/entries/000002 1" "$WROTE $(real_defects)"
+sed "s|<id>|$WROTE|" "$T/hand3.txt" >"$T/hand3.sh"
+front "$T/hand3.sh" >"$T/hand.out" 2>"$T/hand.err"
+eq  "  ... and the third, which stores the row" "0 1" "$? $(ctx coord/teardown_defect/unit-w5.json | jq -r .key | grep -c '^w5|')"
+FRONT=empty PATH="$T/front:$PATH" tick
+eq  "the next tick goes on to record, the defect there once" "record 1" "$(at) $(real_defects)"
+nothing_removed "a defect beside an empty entry"
+
 # --- the pass refuses, or stops part way --------------------------------------------------------------
 
 fixture

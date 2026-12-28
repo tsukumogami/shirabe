@@ -579,20 +579,20 @@ LEFT=$(($(field until) - $(date +%s)))
 echo "== a refused checks read =="
 fresh "$ONE"; pr "acme/widgets#12" OPEN "$SHA_HEAD" "$(run_check success 2026-09-26T09:00:00Z)"
 slow_reads
-touch "$WW/ghrefuse"
+touch "$WW/ghrefuse" "$WW/flows.refuse"
 watch --bound-secs 60
 eq "checks GitHub refuses (HTTP 403, no rate limit) are a checks-error line, never silence" \
     "0 cause=checks-error unit=alpha pr=https://github.com/acme/widgets/pull/12 head=$SHA_HEAD detail=gh-exit-1,http-403 cursor=w1:0:" "$RC $OUT"
-# One slice, then one read of two calls: the pull request and the refused check runs.
-eq "  ... on the first read, with no backoff" "1 slice, 2 calls" "$(grep -c . "$WW/slices") slice, $(calls) calls"
+# One slice, then one read of three calls: the pull request and the refused check runs and workflow runs.
+eq "  ... on the first read, with no backoff" "1 slice, 3 calls" "$(grep -c . "$WW/slices") slice, $(calls) calls"
 ! grep -q 'secret-body-text' "$T/err" && ok "  ... with none of gh's message" || bad "  ... with none of gh's message" "$(cat "$T/err")"
 printf 'acme/widgets#12 %s error refused\n' "$SHA_HEAD" | koto context add "$S" wait/checks_seen
 rm -f "$WW/gh.calls"
 slices 6
 eq "a refusal already in wait/checks_seen doesn't exit" "0 cause=ring cursor=w1:1:" "$RC $OUT"
-# Two calls a read, and a read after each of the five slices before the ring,
+# Three calls a read, and a read after each of the five slices before the ring,
 # as at the base interval below. A backed-off read leaves slices without one.
-eq "  ... and isn't backed off" "10 calls in five slices" "$(calls) calls in five slices"
+eq "  ... and isn't backed off" "15 calls in five slices" "$(calls) calls in five slices"
 [ "$(field read_at)" -gt 0 ] && [ "$(field good_at)" = 0 ] && ok "  ... and a read that met nothing else is no good read, though the pace goes by it" \
     || bad "  ... and a read that met nothing else is no good read, though the pace goes by it" "$(cat "$KEPT" 2>&1)"
 rm -f "$WW/ghslow"
@@ -600,7 +600,7 @@ pr "acme/widgets#12" OPEN "$SHA_OTHER" "$(run_check success 2026-09-26T09:00:00Z
 watch --bound-secs 20
 eq "  ... a new head's refusal is a new one" "0 cause=checks-error $SHA_OTHER" \
     "$RC $(printf '%s' "$OUT" | sed -n 's/^\(cause=checks-error\).*head=\([0-9a-f]*\).*/\1 \2/p')"
-rm -f "$WW/ghrefuse"
+rm -f "$WW/ghrefuse" "$WW/flows.refuse"
 fresh "$ONE"
 watch --bound-secs 20
 eq "a pull request GitHub answers 404 is a checks-error with no head" \

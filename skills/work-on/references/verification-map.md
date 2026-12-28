@@ -604,7 +604,8 @@ Each run of the suite at a head is an attempt with its own folder, from the firs
 A command's log is `<head>/attempts/<n>/<index>-<id>.log`, where n is the next free folder
 number at that head, index is the command's position and id is the command id with every
 character outside `[A-Za-z0-9._-]` replaced. Attempt folders are created 0700 and logs
-0600. `result.json` and `run.json` sit at `<head>/` until their attempt is archived.
+0600. `result.json` and `run.json` sit at `<head>/` until their attempt is archived; the
+folder holds a copy of its `run.json` from the start.
 
 ### Re-running an attempt
 
@@ -787,6 +788,19 @@ the round's result holds the same checks a full run's would. Each of them then:
 - runs as in a full run, without `SHIRABE_VERIFY_BASE`, when the parent failed it,
   timed out or never ran it.
 
+What already ran at this commit comes before the parent's pass. For a check the round
+would carry, or run with `SHIRABE_VERIFY_BASE`, the newest attempt at this head and
+merge-base that says anything of it decides: a pass is carried as above, and a failure,
+a timeout, a skipped sign-off or any other outcome makes it run again, without that
+variable unless the attempt had the same one. So does an attempt that was to run it and
+has no result (cut off, or its result moved aside), and one that can't be read or
+disagrees with the ledger. An attempt that only carried the check says nothing of it, and
+neither does one killed while it still waited to start, before it left a result; one that
+HUP, INT or TERM stopped there leaves a result with no commands, and the check runs again.
+The launcher names on stderr, with the reason,
+each check these attempts keep it from carrying (`not carried`) and each one they make it
+run without that variable (`not narrowed to the round's changes`).
+
 A round that touches shared code reruns the full selection. When the round's diff holds
 a path outside one skill's directory (anything not under `skills/<name>/`) or a path no
 map entry matches, nothing is carried: such a path selects no check for the skills whose
@@ -798,7 +812,8 @@ The carry is also off, and everything selected runs, when the session has no
 when the parent has no result at `base` or at a `done` head before it. The launcher says
 on stderr why. koto runs the launcher in a cleared environment, so the variable takes
 effect on a `--start` run by hand; to run again a check whose result is already at the
-head, move that result aside.
+head, move that `result.json` aside, and what that attempt was to run runs again. Leave
+the rest of the head's folder: without it nothing says that the attempt was made.
 
 ### Command records
 
@@ -815,7 +830,7 @@ before it.
   | `outcome` | When |
   |-----------|------|
   | `passed` | The command exited 0 inside its limit. |
-  | `carried` | It didn't run: the session is a fix round, the run it follows passed this check (same `check`, same `argv`) at the carry base, the round's own diff doesn't select it, and that diff touches no shared code. See **A fix round's carry**. |
+  | `carried` | It didn't run: the session is a fix round, the run it follows passed this check (same `check`, same `argv`) at the carry base, the round's own diff doesn't select it, that diff touches no shared code, and no attempt at this commit shows otherwise. See **A fix round's carry**. |
   | `skipped-no-signoff` | It didn't run: the row is `signoff_only`, its id is a coverage unit, and the local runner reported the unit not run here (exit 0, 1, 13 or 16, a readable record whose lines for the unit hold no failure and no pass). `exit_status` is `null`, `log` is the runner's log, and `local_ci.reason` holds the runner's reasons. |
   | `definition-changed` | It didn't run: it is a coverage unit whose definition the commit changes, so the local runner started it under neither definition (exit 16, or 1 when another unit failed); or the runner gave no answer for it and its suite-list entry has another command at the head, or the list can't be read, and then `local_ci.record` is `null`. `exit_status` is `null`, `log` is the runner's log, and `local_ci.reason` names what changed. See [A unit the commit changes](#a-unit-the-commit-changes). |
   | `timed-out-limit` | The supervisor stopped it at its `timeout_secs` (or at the run's budget), and nothing shows a failure before the stop: its suite summary, if it wrote one, lists no failed suite, and its log has no failure line. `timed_out` is `true`. |

@@ -1157,7 +1157,7 @@ for SKILL in scope execute; do
         assert_has "an older koto: /$SKILL's block names the missing koto init flag $FLAG" "$FLAT" "$FLAG"
     done
     assert_has "an older koto: /$SKILL's block names koto init" "$FLAT" "koto init"
-    assert_has "an older koto: /$SKILL's block gives the install route" "$FLAT" "tsuku install koto"
+    assert_has "an older koto: /$SKILL's block gives the install route" "$FLAT" "tsuku install tsukumogami/koto && . \"\$HOME/.tsuku/env\""
 
     run_with_koto "$ROOT" "$SKILL" "$NEWKOTO"
     assert_eq "a koto with the entry flags: /$SKILL's koto records print zero bytes" "0" "$RUN_BYTES"

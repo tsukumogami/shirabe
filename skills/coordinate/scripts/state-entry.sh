@@ -152,12 +152,14 @@
 # (below) rather than read the whole list inside that limit (shirabe#3587).
 # --refuse-empty is for a caller that writes an entry when the list shows none
 # like it, as the teardown pass does for a person's question
-# (teardown-pass.sh, person_entries): an entry missing from the list would be
+# (teardown-pass.sh, person_entries), teardown-defect.sh for its defect and
+# coordinate-open.sh for a takeover: an entry missing from the list would be
 # written twice. With it, a key that reads back with no entry in it (nothing,
 # `null`, or an entry with no text) fails the list with exit 2, naming the key.
+# teardown-defect.sh and coordinate-open.sh cut the key out of that message by
+# its words `reads back with no entry in it`, so a change to them goes there too.
 # The plain list doesn't refuse, since its other callers were written for the
-# list as it is: coordinate-open.sh takes a list that fails for one with no
-# takeover entry and writes one.
+# list as it is.
 # --written-since T (an ISO-8601 UTC time) leaves out, unread, the entries
 # koto's log shows were last written before T (coord-log.sh keys-before), for
 # a step that asks what was written since then inside that limit. Each entry
