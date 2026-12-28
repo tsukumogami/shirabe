@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Tests for the ci_passing gate expression carried by the koto templates.
+# Tests for the expression the koto templates' CI gates judge checks with.
 #
-# The gate decides whether a pull request's checks are green. It's a shell
-# pipeline embedded in a YAML string, so nothing else in the repo exercises it.
-# This test pulls the live command out of each template and drives its jq filter
-# against synthetic `gh pr checks` payloads, so it can't drift from what ships.
+# The gate decides whether a pull request's checks are green. This test checks
+# that each template's gate runs ci-gate.sh, pulls the live jq filter out of that
+# script and drives it against synthetic `gh pr checks` payloads, so it can't
+# drift from what ships.
 #
-# The payloads carry only the fields the command actually asks gh for. That's
+# The payloads carry only the fields the script actually asks gh for. That's
 # what catches a command that requests one field and filters on another.
 #
 # The bucket values below come from gh's own aggregation, which folds the check
@@ -38,19 +38,9 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 PASS=0
 FAIL=0
 
-# work-on.md's command ends in `|| ci-cancel-after-merge.sh ... || exit 1`, a fallback
-# reached only when the filter below says not green: it passes a MERGED pull
-# request whose only non-green checks are cancelled macOS floor runs (#952).
-# It carries no --json or --jq, so the last-of-kind extraction still lands on
-# the `gh pr checks` call, and the "cancel gates" case stays true of the
-# filter. skills/work-on/scripts/ci-cancel-after-merge_test.sh pins the fallback.
-# execute.md's owned_ci_passing ends the same way, calling the same script with
-# `--owned <owned-pr.sh arguments>` (#958); that tail carries no --json or --jq
-# either, and skills/execute/scripts/owned-ci-cancel_test.sh pins it. Both
-# commands then fall back to ci-none-declared.sh (#1018), the stated no-CI
-# exception for a pull request with no checks; it carries no --json or --jq on
-# the command line either, and skills/work-on/scripts/ci-none-declared_test.sh
-# pins it.
+# The filter is GATE_JQ in skills/work-on/scripts/ci-gate.sh, which both gates
+# run. What the script does with the filter's answer, and its fallbacks for a
+# list that isn't green, skills/work-on/scripts/ci-gate_test.sh pins.
 #
 # Every koto template carrying a CI-green gate belongs here, as
 # "<template>:<gate>". work-on.md's is ci_passing. execute.md's is
@@ -65,29 +55,12 @@ TEMPLATES=(
     "skills/execute/koto-templates/execute.md:owned_ci_passing"
 )
 
-# ---------------------------------------------------------------------------
-# Pulling the pieces out of the gate command
-# ---------------------------------------------------------------------------
+GATE_SCRIPT="$REPO_ROOT/skills/work-on/scripts/ci-gate.sh"
 
-# Prints the comma-separated field list passed to `gh pr checks --json`.
-# The command also runs `gh pr list --json number`, so take the last --json:
-# that's the one belonging to the checks call.
+# Prints the comma-separated field list ci-gate.sh passes to pr-checks.sh with
+# the filter.
 extract_json_fields() {
-    printf '%s' "$1" | grep -oE '\-\-json [a-zA-Z,]+' | tail -1 | sed 's/^--json //'
-}
-
-# Prints the jq filter that classifies the checks. The command carries two --jq
-# flags and the classifying one is the last, for the same reason.
-extract_jq_filter() {
-    local rest="$1" last="" head
-    while [[ "$rest" == *"--jq '"* ]]; do
-        rest="${rest#*--jq \'}"
-        head="${rest%%\'*}"
-        [[ "$head" == "$rest" ]] && break
-        last="$head"
-        rest="${rest#*\'}"
-    done
-    printf '%s' "$last"
+    sed -n 's/.* --json \([a-zA-Z,]*\) --jq "\$GATE_JQ".*/\1/p' "$1"
 }
 
 # ---------------------------------------------------------------------------
@@ -177,28 +150,29 @@ for entry in "${TEMPLATES[@]}"; do
     fi
 
     cmd=$(koto_unquote_scalar "$raw")
-    fields=$(extract_json_fields "$cmd")
-    filter=$(extract_jq_filter "$cmd")
+    if [[ "$cmd" != *'; "{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-gate.sh" "'* ]]; then
+        echo "FAIL: [$label] $gate doesn't run ci-gate.sh: $cmd"
+        FAIL=$((FAIL + 1))
+        continue
+    fi
+    fields=$(extract_json_fields "$GATE_SCRIPT")
+    filter=$(ci_gate_filter "$GATE_SCRIPT")
 
     if [[ -z "$fields" || -z "$filter" ]]; then
-        echo "FAIL: [$label] extract_json_fields or extract_jq_filter came back empty."
-        echo "       Command was: $cmd"
+        echo "FAIL: [$label] the fields or the filter couldn't be read from $GATE_SCRIPT."
         FAIL=$((FAIL + 1))
         continue
     fi
 
-    # Both extractors assume the classifying --json and --jq are the last of
-    # their kind on the line. If a future edit reorders them, they would silently
-    # return the pull-request-number filter instead and every assertion below
-    # would fail for a reason that has nothing to do with the gate's semantics.
+    # A field the filter never reads, or one it reads and nobody asked for,
+    # would fail every assertion below for a reason that has nothing to do with
+    # the gate's semantics.
     unmentioned=""
     for f in ${fields//,/ }; do [[ "$filter" == *".$f"* ]] || unmentioned="$unmentioned $f"; done
     if [[ -n "$unmentioned" ]]; then
         echo "FAIL: [$label] the extracted filter does not mention every requested field."
         echo "       Requested: $fields; not mentioned:$unmentioned"
         echo "       Filter:    $filter"
-        echo "       Look at extract_json_fields and extract_jq_filter in this file:"
-        echo "       they take the last --json and --jq on the line."
         FAIL=$((FAIL + 1))
         continue
     fi
@@ -253,7 +227,7 @@ for entry in "${TEMPLATES[@]}"; do
     # A pull request with no checks at all is not green (#1018): no checks yet
     # is the window just after a push, and a list that stays empty is CI that
     # never ran. Today's gh never prints `[]` for one -- it errors with `no
-    # checks reported` and the grep fails -- so this case is the filter's own
+    # checks reported` -- so this case is the filter's own
     # answer if a gh release ever does. The one way zero checks passes is a
     # repository's stated no-CI declaration, through ci-none-declared.sh, which
     # skills/work-on/scripts/ci-none-declared_test.sh pins.

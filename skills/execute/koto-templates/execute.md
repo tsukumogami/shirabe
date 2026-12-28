@@ -1311,7 +1311,7 @@ states:
       #
       # Zero checks is not green (#1018): the filter asks for at least one
       # check first. gh answers an empty rollup with a `no checks reported`
-      # error and no JSON, which fails the grep the same way; `length > 0`
+      # error and no JSON, which isn't green either; `length > 0`
       # holds the line if a gh release starts printing `[]` instead. The agent
       # submits `pending`, and merge_readiness bounds the wait (pending:checks
       # within the grace window, then awaiting:no-checks).
@@ -1327,10 +1327,11 @@ states:
       # validate-template-mermaid.sh check 4 holds one gate name to one
       # command, and the commands now differ.
       #
-      # An empty lookup fails the gate before gh runs: `xargs -r` runs nothing
-      # on empty input, and the grep / awk at the end fail on no output.
+      # An empty lookup fails the gate before gh runs: ci-gate.sh reads no
+      # checks without a URL, and in the other gates `xargs -r` runs nothing
+      # on empty input and the awk at the end fails on no output.
       # `gh pr checks ""` would instead fall back to the checked-out branch's
-      # PR, whoever opened it. (A shell variable can't carry the URL here:
+      # PR, whoever opened it. (A shell variable can't carry the URL in a gate:
       # koto hands the command to sh -c unresolved, and
       # scripts/check-template-interpolation.sh refuses $NAME in a gate.)
       # held-own.sh only reads the record: a failed read is exit 2, which fails
@@ -1352,9 +1353,10 @@ states:
       # the check read (#1132), listing a required check neither answers as
       # `unreadable`, which the filter counts as not green.
       #
-      # owned_ci_passing keeps the filter above and falls back, only when it
-      # says not green, to work-on's ci-cancel-after-merge.sh, the one copy of
-      # the rule work-on.md's ci_passing uses: since #950, closing a PR cancels
+      # owned_ci_passing runs work-on's ci-gate.sh, which holds the filter
+      # above and falls back, only when it says not green, to
+      # ci-cancel-after-merge.sh, the one copy of the rule work-on.md's
+      # ci_passing uses: since #950, closing a PR cancels
       # its unfinished macOS floor runs, and a MERGED PR whose only non-green
       # checks are those cancels passes (none stopped at its time limit or
       # cancelled for an unknown reason), with them recorded in context as
@@ -1372,9 +1374,10 @@ states:
       # ci_none_declared.txt in context. --owned again hands it this lookup.
       # merge_readiness still never merges a PR with no checks
       # (awaiting:no-checks), so a declared repository's PR waits for a
-      # person. The trailing `|| exit $R` holds the gate to 0, 1 or 4 even if
-      # neither script can run.
-      #   semantics: skills/execute/scripts/owned-ci-cancel_test.sh,
+      # person. ci-gate.sh exits 0, 1 or 4 only, also when a script it calls
+      # can't run, and the `test -x` makes a missing ci-gate.sh a 1.
+      #   semantics: skills/work-on/scripts/ci-gate_test.sh,
+      #              skills/execute/scripts/owned-ci-cancel_test.sh,
       #              skills/work-on/scripts/ci-none-declared_test.sh
       #
       # Like work-on.md's ci_passing, the gate carries its own time limit
@@ -1396,7 +1399,7 @@ states:
       # matches no edge, so the run holds and the next tick reads again.
       owned_ci_passing:
         type: command
-        command: "R=1; case $({{PLUGIN_ROOT}}/skills/execute/scripts/held/held-own.sh --repo \"$(koto context get execute-{{PLAN_SLUG}} repos)\" --head \"$(koto context get execute-{{PLAN_SLUG}} settled_branch)\" --state open-else-merged --session execute-{{PLAN_SLUG}} | xargs -r -I{} \"{{PLUGIN_ROOT}}/skills/work-on/scripts/pr-checks.sh\" {} --json bucket,state --jq 'if any(.[]; .state == \"UNSETTLED\") and all(.[]; .bucket != \"fail\" and .bucket != \"cancel\") then \"stuck\" else length > 0 and ([.[] | select(.bucket != \"pass\" and .bucket != \"skipping\")] | length == 0) end') in true) exit 0 ;; stuck) R=4 ;; esac; \"{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-cancel-after-merge.sh\" execute-{{PLAN_SLUG}} --owned --repo \"$(koto context get execute-{{PLAN_SLUG}} repos)\" --head \"$(koto context get execute-{{PLAN_SLUG}} settled_branch)\" --state open-else-merged --session execute-{{PLAN_SLUG}} || \"{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-none-declared.sh\" execute-{{PLAN_SLUG}} --owned --repo \"$(koto context get execute-{{PLAN_SLUG}} repos)\" --head \"$(koto context get execute-{{PLAN_SLUG}} settled_branch)\" --state open-else-merged --session execute-{{PLAN_SLUG}} || exit $R"
+        command: "test -x \"{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-gate.sh\" || exit 1; \"{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-gate.sh\" \"execute-{{PLAN_SLUG}}\" --owned --repo \"$(koto context get \"execute-{{PLAN_SLUG}}\" repos)\" --head \"$(koto context get \"execute-{{PLAN_SLUG}}\" settled_branch)\" --state open-else-merged --session \"execute-{{PLAN_SLUG}}\""
         timeout: 180
       owned_merge_state_clean:
         type: command

@@ -128,6 +128,7 @@ class	engine	skills/work-on/scripts/cancel-reason.sh
 class	engine	skills/work-on/scripts/checks-newest.jq
 class	engine	skills/work-on/scripts/checks-newest.sh
 class	engine	skills/work-on/scripts/ci-cancel-after-merge.sh
+class	engine	skills/work-on/scripts/ci-gate.sh
 class	engine	skills/work-on/scripts/ci-relevant.sh
 class	engine	skills/work-on/scripts/ci-none-declared.sh
 class	engine	skills/work-on/scripts/decide-first-gate.sh

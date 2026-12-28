@@ -772,6 +772,7 @@ run_gate() {
     local cmd="$1" root="${2:-$REPO_ROOT}"
     cmd="${cmd//\{\{PLUGIN_ROOT\}\}/$root}"
     cmd="${cmd//\{\{SESSION_NAME\}\}/sess}"
+    cmd="${cmd//\{\{CI_WAIT\}\}/}"
     cmd="${cmd//\{\{PLAN_SLUG\}\}/x}"
     (cd "$REPO" && env PATH="$T/bin:$PATH" GH_FIXTURE="$FIX" sh -c "$cmd") >/dev/null 2>"$T/err"
     GOT=$?
@@ -789,16 +790,16 @@ for entry in "$WORK_ON:ci_passing" "$EXECUTE:owned_ci_passing"; do
     case "$gate" in
         ci_passing)
             case "$CMD" in
-                *'ci-cancel-after-merge.sh" "{{SESSION_NAME}}" || "{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-none-declared.sh" "{{SESSION_NAME}}" || exit $R')
-                    pass "$gate falls back to ci-none-declared.sh last, and ends in || exit \$R" ;;
-                *) fail "$gate does not end in the ci-none-declared.sh fallback: $CMD" ;;
+                *'"{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-gate.sh" "{{SESSION_NAME}}" --ci-wait "{{CI_WAIT}}"')
+                    pass "$gate runs ci-gate.sh, which falls back to ci-none-declared.sh last" ;;
+                *) fail "$gate does not run ci-gate.sh: $CMD" ;;
             esac
             ;;
         owned_ci_passing)
             case "$CMD" in
-                *'|| "{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-none-declared.sh" execute-{{PLAN_SLUG}} --owned --repo '*'--state open-else-merged --session execute-'*'|| exit $R')
-                    pass "$gate falls back to ci-none-declared.sh --owned last, and ends in || exit \$R" ;;
-                *) fail "$gate does not end in the ci-none-declared.sh --owned fallback: $CMD" ;;
+                *'"{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-gate.sh" "execute-{{PLAN_SLUG}}" --owned --repo '*'--state open-else-merged --session "execute-{{PLAN_SLUG}}"')
+                    pass "$gate runs ci-gate.sh --owned, which falls back to ci-none-declared.sh --owned last" ;;
+                *) fail "$gate does not run ci-gate.sh --owned: $CMD" ;;
             esac
             ;;
     esac

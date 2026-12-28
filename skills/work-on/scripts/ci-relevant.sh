@@ -63,7 +63,8 @@
 #    exit 0: the notice never holds the run.
 #
 # Exit codes: 0 green; 1 not green; 2 usage or a failed relevant read; 3 the
-# filter is off. The gate waits on every check for anything but 0 and 1.
+# filter is off. The gate waits on every check for 2 and 3, and takes any
+# other code as not green.
 #
 # Bash 3.2: no associative arrays, no mapfile.
 set -uo pipefail

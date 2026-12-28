@@ -5206,8 +5206,8 @@ states:
       # check before it asks that none is outside pass and skipping. No checks
       # yet is the window just after a push, before Actions creates the check
       # suites, and a list that stays empty is CI that never ran. gh answers an
-      # empty rollup with a `no checks reported` error and no JSON, which fails
-      # the grep the same way; `length > 0` holds the line if a gh release
+      # empty rollup with a `no checks reported` error and no JSON, which isn't
+      # green either; `length > 0` holds the line if a gh release
       # starts printing `[]` instead. The state holds as it does on a running
       # check, and the directive bounds the wait.
       #
@@ -5235,13 +5235,17 @@ states:
       # only when the default branch's .claude/shirabe-extensions/hosted-ci.json
       # says "hosted_ci": "none" with a reason, and the PR body records that
       # reason. It records ci_none_declared.txt in context. The default branch
-      # is out of the PR's reach, so no PR can declare itself out of CI. The
-      # trailing `|| exit $R` keeps the gate at 0, 1 or 4, the only codes the
-      # edges match, even when neither script can run.
+      # is out of the PR's reach, so no PR can declare itself out of CI.
+      #
+      # The order of the reads and the filter are in ci-gate.sh, one copy for
+      # this gate and execute.md's. It exits 0, 1 or 4, the only codes the
+      # edges match, also when a script it calls can't run, and the `test -x`
+      # makes a missing ci-gate.sh a 1.
+      #   test: skills/work-on/scripts/ci-gate_test.sh
       #   semantics: scripts/ci-gate-expression_test.sh,
       #              skills/work-on/scripts/ci-cancel-after-merge_test.sh,
       #              skills/work-on/scripts/ci-none-declared_test.sh
-      #   execute.md's counterpart is owned_ci_passing: the same filter over the
+      #   execute.md's counterpart is owned_ci_passing: the same script over the
       #   PR its ownership filter resolves, under its own name because
       #   scripts/validate-template-mermaid.sh check 4 holds one gate name to one
       #   command across templates
@@ -5272,17 +5276,15 @@ states:
       # `ci-relevant: stuck` when waiting can't settle one (checks-newest.sh):
       # that line and nothing else makes the gate 4, and any other output, or
       # none, leaves it 1. The filter over every check answers the same case
-      # with `stuck`. Off, or
-      # any other answer, falls to the bucket filter over every check, as before
-      # the set existed. A failing check outside the set doesn't hold this gate:
-      # ci-relevant.sh comments on it once per head and records it as
-      # ci_outside_failures.txt. Not green either way goes on to the two
-      # fallbacks. The gate's own --jq stays last, so the expression tests
-      # still read it.
+      # with `stuck`. Off, or a set that can't be read (2), falls to the bucket
+      # filter over every check, as before the set existed. A failing check
+      # outside the set doesn't hold this gate: ci-relevant.sh comments on it
+      # once per head and records it as ci_outside_failures.txt. Not green
+      # either way goes on to the two fallbacks.
       #   test: skills/work-on/scripts/ci-relevant_test.sh
       ci_passing:
         type: command
-        command: "OUT=$(\"{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-relevant.sh\" --session \"{{SESSION_NAME}}\" --ci-wait \"{{CI_WAIT}}\" $(gh pr list --head $(git rev-parse --abbrev-ref HEAD) --json number --jq '.[0].number // empty')); R=$?; case $R in 0) exit 0 ;; 1) [ \"$OUT\" = \"ci-relevant: stuck\" ] && R=4 ;; *) R=1; case $(\"{{PLUGIN_ROOT}}/skills/work-on/scripts/pr-checks.sh\" $(gh pr list --head $(git rev-parse --abbrev-ref HEAD) --json number --jq '.[0].number // empty') --json bucket,state --jq 'if any(.[]; .state == \"UNSETTLED\") and all(.[]; .bucket != \"fail\" and .bucket != \"cancel\") then \"stuck\" else length > 0 and ([.[] | select(.bucket != \"pass\" and .bucket != \"skipping\")] | length == 0) end') in true) exit 0 ;; stuck) R=4 ;; esac ;; esac; \"{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-cancel-after-merge.sh\" \"{{SESSION_NAME}}\" || \"{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-none-declared.sh\" \"{{SESSION_NAME}}\" || exit $R"
+        command: "test -x \"{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-gate.sh\" || exit 1; \"{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-gate.sh\" \"{{SESSION_NAME}}\" --ci-wait \"{{CI_WAIT}}\""
         timeout: 180
       # A DIRTY pull request has merge conflicts, and GitHub creates no new
       # check-runs for one, so its CI gate says nothing about the change: it

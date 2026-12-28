@@ -621,9 +621,9 @@ if [ -z "$RAW" ]; then
 else
     GATE=$(koto_unquote_scalar "$RAW")
     case "$GATE" in
-        *'*) R=1; '*'in true) exit 0 ;; stuck) R=4 ;; esac ;; esac; "{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-cancel-after-merge.sh"'*'{{SESSION_NAME}}'*'|| exit $R') \
-            pass "ci_passing falls back to ci-cancel-after-merge.sh and ends in || exit \$R, 1 or 4" ;;
-        *) fail "ci_passing does not end in the fallback: $GATE" ;;
+        *'"{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-gate.sh" "{{SESSION_NAME}}" --ci-wait "{{CI_WAIT}}"') \
+            pass "ci_passing runs ci-gate.sh, which falls back to ci-cancel-after-merge.sh" ;;
+        *) fail "ci_passing does not run ci-gate.sh: $GATE" ;;
     esac
 
     # run_gate <plugin-root> [env assignments...]: the gate as koto runs it.
@@ -632,6 +632,7 @@ else
         shift
         local cmd="${GATE//\{\{PLUGIN_ROOT\}\}/$root}"
         cmd="${cmd//\{\{SESSION_NAME\}\}/sess}"
+        cmd="${cmd//\{\{CI_WAIT\}\}/}"
         (cd "$REPO" && env PATH="$T/bin:$PATH" GH_FIXTURE="$T/fixture" "$@" sh -c "$cmd") \
             >"$T/out" 2>"$T/err"
         GOT=$?

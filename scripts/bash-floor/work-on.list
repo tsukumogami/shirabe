@@ -38,6 +38,9 @@ skills/work-on/scripts/ci-cancel-after-merge_test.sh
 # live expressions, against stubbed gh and koto, so every case runs on the
 # floor.
 skills/work-on/scripts/ci-none-declared_test.sh
+# Needs no engine: it runs both CI gates' live commands over stand-ins for the
+# scripts they call, so every case runs on the floor.
+skills/work-on/scripts/ci-gate_test.sh
 # Needs no engine: it runs the check reader, and both CI gates' live
 # expressions, against a stubbed gh that refuses the check read, so every
 # case runs on the floor.

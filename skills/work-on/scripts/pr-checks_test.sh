@@ -287,10 +287,10 @@ expect_list() {
 }
 calls() { grep -c -- "$1" "$FIX/gh.log"; }
 
-# The gate filter work-on.md and execute.md apply, read from the template so
-# it can't drift: green is true.
-GATE_JQ=$(koto_unquote_scalar "$(koto_gate_command "$WORK_ON" ci_passing)" | grep -oE "\-\-jq '[^']*'" | tail -1 | sed "s/^--jq '//; s/'$//")
-[ -n "$GATE_JQ" ] || { echo "pr-checks_test: could not read ci_passing's filter" >&2; exit 1; }
+# The gate filter work-on.md's and execute.md's CI gates apply, read from
+# ci-gate.sh so it can't drift: green is true.
+GATE_JQ=$(ci_gate_filter "$SCRIPT_DIR/ci-gate.sh")
+[ -n "$GATE_JQ" ] || { echo "pr-checks_test: could not read ci-gate.sh's filter" >&2; exit 1; }
 green_by_gate() { printf '%s' "$OUT" | jq -r "$GATE_JQ" 2>/dev/null; }
 
 # ---------------------------------------------------------------------------
@@ -410,7 +410,7 @@ expect_list "refused: a job carries its workflow and its link" \
 eq_green=$(green_by_gate)
 [ "$eq_green" = true ] && pass "refused: the gate filter reads it green" || fail "refused: the gate filter read [$eq_green]"
 if [ "$(calls 'api ')" = "$(calls 'hostname github.com')" ] && ! grep -q 'mutation' "$FIX/gh.log" \
-    && ! grep 'api ' "$FIX/gh.log" | grep -v 'api graphql' | grep -qv -- '--method GET'; then
+    && [ -z "$(grep 'api ' "$FIX/gh.log" | grep -v 'api graphql' | grep -v -- '--method GET')" ]; then
     pass "refused: every fallback read is a GET on the pull request's host"
 else fail "refused: reads were $(cat "$FIX/gh.log")"; fi
 if grep 'actions/runs/100/jobs' "$FIX/gh.log" | grep -q 'filter=all'; then pass "shirabe#2524: refused: jobs are listed with filter=all, every attempt"
@@ -1022,6 +1022,7 @@ run_gate() {
     local cmd="$1"
     cmd="${cmd//\{\{PLUGIN_ROOT\}\}/$REPO_ROOT}"
     cmd="${cmd//\{\{SESSION_NAME\}\}/sess}"
+    cmd="${cmd//\{\{CI_WAIT\}\}/}"
     cmd="${cmd//\{\{PLAN_SLUG\}\}/x}"
     (cd "$REPO" && env PATH="$T/bin:$PATH" GH_FIXTURE="$FIX" sh -c "$cmd") >/dev/null 2>"$T/err"
     GOT=$?
@@ -1034,8 +1035,8 @@ for entry in "$WORK_ON:ci_passing" "$EXECUTE:owned_ci_passing"; do
     CMD=$(gate_command "$template" "$gate")
     [ -n "$CMD" ] || { fail "could not read $gate from $template"; continue; }
     case "$CMD" in
-        *'/skills/work-on/scripts/pr-checks.sh" '*) pass "$gate reads the checks through pr-checks.sh" ;;
-        *) fail "$gate does not read through pr-checks.sh: $CMD" ;;
+        *'/skills/work-on/scripts/ci-gate.sh" '*) pass "$gate reads the checks through ci-gate.sh" ;;
+        *) fail "$gate does not read through ci-gate.sh: $CMD" ;;
     esac
     case "$CMD" in
         *'gh pr checks'*) fail "$gate still calls gh pr checks directly" ;;

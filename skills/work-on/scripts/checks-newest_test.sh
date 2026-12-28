@@ -70,6 +70,7 @@ serve() {
 lines() { cat "$2" 2>/dev/null | jq -s "$3" > "$FIX/answer"; serve "$1" "$FIX/answer"; }
 case "$*" in
     "pr checks"*) serve checks "$FIX/checks.json" ;;
+    "pr list --head impl/x "*) echo 7 ;;
     "pr view"*) out < "$FIX/view.json" ;;
     "pr comment"*) echo "$*" >> "$FIX/comments" ;;
     "api "*"merge="*) serve files "$FIX/files.json" ;;
@@ -89,8 +90,23 @@ case "$*" in
     *) echo "gh stub: unexpected call: $*" >&2; exit 1 ;;
 esac
 STUB
-printf '#!/usr/bin/env bash\nexit 1\n' > "$T/bin/koto"
-chmod +x "$T/bin/gh" "$T/bin/koto" "$T/work-on/run-verification.sh" || exit 1
+# koto answers with the pull request /execute's run recorded, and nothing else.
+cat > "$T/bin/koto" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+    "context get execute-s repos") echo acme/widgets ;;
+    "context get execute-s settled_branch") echo impl/x ;;
+    *) exit 1 ;;
+esac
+STUB
+# git answers the branch /work-on's gate asks for, and is git otherwise.
+REAL_GIT=$(command -v git) || exit 1
+cat > "$T/bin/git" <<STUB
+#!/usr/bin/env bash
+[ "\$*" != "rev-parse --abbrev-ref HEAD" ] || { echo impl/x; exit 0; }
+exec "$REAL_GIT" "\$@"
+STUB
+chmod +x "$T/bin/gh" "$T/bin/koto" "$T/bin/git" "$T/work-on/run-verification.sh" || exit 1
 # No case may reach GitHub: the gh every call below finds has to be the stub.
 [ -s "$T/bin/gh" ] && [ "$(PATH="$T/bin:$PATH" command -v gh)" = "$T/bin/gh" ] \
     || { echo "the gh stub is not in place" >&2; exit 1; }
@@ -1140,27 +1156,23 @@ expect_list "triggers that can't be told, a second event with no run: not waited
 
 # The filter both CI gates apply: true, false, or stuck for a check waiting
 # can't settle, unless one failed and can be fixed.
-for g in work-on:ci_passing execute:owned_ci_passing; do
-    f=$(koto_unquote_scalar "$(koto_gate_command "$REPO_ROOT/skills/${g%%:*}/koto-templates/${g%%:*}.md" "${g#*:}")" | grep -oE "\-\-jq '[^']*'" | tail -1 | sed "s/^--jq '//; s/'\$//")
-    got=$(for l in '[{"bucket":"pass","state":"SUCCESS"}]' '[{"bucket":"pending","state":"EXPECTED"},{"bucket":"unreadable","state":"UNSETTLED"}]' \
+f=$(ci_gate_filter "$SCRIPT_DIR/ci-gate.sh")
+got=$(for l in '[{"bucket":"pass","state":"SUCCESS"}]' '[{"bucket":"pending","state":"EXPECTED"},{"bucket":"unreadable","state":"UNSETTLED"}]' \
               '[{"bucket":"fail","state":"FAILURE"},{"bucket":"unreadable","state":"UNSETTLED"}]' '[{"bucket":"unreadable","state":"UNREADABLE"}]'; do
-        jq -r "$f" <<<"$l"; done | tr '\n' ' ')
-    if [ "$got" = "true stuck false false " ]; then pass "$g tells a check waiting can't settle apart"; else fail "$g answered [$got]"; fi
-done
+    jq -r "$f" <<<"$l"; done | tr '\n' ' ')
+if [ "$got" = "true stuck false false " ]; then pass "the gates' filter tells a check waiting can't settle apart"; else fail "the gates' filter answered [$got]"; fi
 
 # /work-on's gate beside scripts of another version. gate_exit <label> <code>
 # <gate> <scripts>: a gate's exit code over the folder of scripts it is given.
-FIND="\$(gh pr list --head \$(git rev-parse --abbrev-ref HEAD) --json number --jq '.[0].number // empty')"
 NOW=$(koto_unquote_scalar "$(koto_gate_command "$REPO_ROOT/skills/work-on/koto-templates/work-on.md" ci_passing)")
 EARLIER='"{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-relevant.sh" --session "{{SESSION_NAME}}" --ci-wait "{{CI_WAIT}}" 7; case $? in 0) exit 0 ;; 1) ;; *) "{{PLUGIN_ROOT}}/skills/work-on/scripts/pr-checks.sh" 7 --json bucket --jq '"'"'length > 0 and ([.[] | select(.bucket != "pass" and .bucket != "skipping")] | length == 0)'"'"' | grep -q true && exit 0 ;; esac; "{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-cancel-after-merge.sh" "{{SESSION_NAME}}" || "{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-none-declared.sh" "{{SESSION_NAME}}" || exit 1'
 gate_exit() {
     # Patterns in variables: bash 3.2 misreads a quoted one that holds a brace.
     local cmd="$3" rc dir='{{PLUGIN_ROOT}}/skills/work-on/scripts' name='{{SESSION_NAME}}' wait='{{CI_WAIT}}'
-    cmd=${cmd//"$FIND"/7}
     cmd=${cmd//"$dir"/$4}
     cmd=${cmd//"$name"/s}
     cmd=${cmd//"$wait"/}
-    case "$cmd" in *'{{'* | *'gh pr list'*) fail "$1: the gate wasn't filled in: $cmd"; return ;; esac
+    case "$cmd" in *'{{'*) fail "$1: the gate wasn't filled in: $cmd"; return ;; esac
     sut sh -c "$cmd" >/dev/null
     rc=$?
     if [ "$rc" = "$2" ]; then pass "$1"; else fail "$1: the gate exited $rc, not $2: $(cat "$T/err")"; fi
@@ -1182,8 +1194,8 @@ chmod +x "$T/plugin/skills/execute/scripts/held/held-own.sh" || exit 1
 cleared() {
     local f="$REPO_ROOT/skills/$3/koto-templates/$3.md" cmd rc n names=() root='{{PLUGIN_ROOT}}' name='{{SESSION_NAME}}' wait='{{CI_WAIT}}' slug='{{PLAN_SLUG}}'
     cmd=$(koto_unquote_scalar "$(koto_gate_command "$f" "$4")")
-    cmd=${cmd//"$FIND"/7}; cmd=${cmd//"$root"/$T/plugin}; cmd=${cmd//"$name"/s}; cmd=${cmd//"$wait"/}; cmd=${cmd//"$slug"/s}
-    case "$cmd" in *'{{'* | *'gh pr list'*) fail "$1: the gate wasn't filled in: $cmd"; return ;; esac
+    cmd=${cmd//"$root"/$T/plugin}; cmd=${cmd//"$name"/s}; cmd=${cmd//"$wait"/}; cmd=${cmd//"$slug"/s}
+    case "$cmd" in *'{{'*) fail "$1: the gate wasn't filled in: $cmd"; return ;; esac
     for n in $(sed -n 's/^pass_env: \[\(.*\)\]$/\1/p' "$f" | tr -d ','); do
         [ -z "${!n-}" ] || names+=("$n=${!n}")
     done

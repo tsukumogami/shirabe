@@ -415,9 +415,9 @@ RAW=$(koto_gate_command "$WORK_ON" ci_passing)
 GATE=$(koto_unquote_scalar "$RAW")
 [ -n "$GATE" ] || { fail "could not read ci_passing from $WORK_ON"; GATE="exit 9"; }
 case "$GATE" in
-    *'ci-relevant.sh" --session "{{SESSION_NAME}}" --ci-wait "{{CI_WAIT}}" $(gh pr list --head $(git rev-parse --abbrev-ref HEAD) --json number --jq '"'"'.[0].number // empty'"'"')); R=$?; case $R in 0) exit 0 ;; 1) [ "$OUT" = "ci-relevant: stuck" ] && R=4 ;; *) R=1; '*)
-        pass "ci_passing reads the relevant set first, and falls to every check on anything but 0 and 1" ;;
-    *) fail "ci_passing's relevant read: $GATE" ;;
+    *'"{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-gate.sh" "{{SESSION_NAME}}" --ci-wait "{{CI_WAIT}}"')
+        pass "ci_passing runs ci-gate.sh, which reads the relevant set first" ;;
+    *) fail "ci_passing does not run ci-gate.sh: $GATE" ;;
 esac
 
 # run_gate <session> [CI_WAIT]: the gate in the current repository. Sets GOT, ERR.
@@ -875,9 +875,9 @@ if grep -q -- '--relevant\|--outside\|ci-relevant' "$MV"; then fail "merge readi
 else pass "merge readiness (merge-verdict.sh) reads every check, never the relevant set"; fi
 OWNED=$(koto_unquote_scalar "$(koto_gate_command "$REPO_ROOT/skills/execute/koto-templates/execute.md" owned_ci_passing)")
 case "$OWNED" in
-    *ci-relevant*|*--relevant*|*--outside*) fail "/execute's owned_ci_passing reads the relevant set" ;;
-    "") fail "could not read owned_ci_passing" ;;
-    *) pass "/execute's owned_ci_passing still waits on every check" ;;
+    *ci-relevant*|*--relevant*|*--outside*|*--ci-wait*) fail "/execute's owned_ci_passing reads the relevant set" ;;
+    *'/ci-gate.sh" "execute-{{PLAN_SLUG}}" --owned '*) pass "/execute's owned_ci_passing still waits on every check" ;;
+    *) fail "owned_ci_passing does not run ci-gate.sh --owned: $OWNED" ;;
 esac
 
 # ---------------------------------------------------------------------------

@@ -954,6 +954,12 @@ make a copy the script's full path and this rule.
   **treat any answer that is not exactly `root` as `child`** — that is what
   makes its fail-safe hold. The script's header covers calling it from a
   `work-on.md` state directive, where `{{SESSION_NAME}}` supplies the name.
+- `scripts/ci-gate.sh <session-name> --ci-wait <all|>|--owned <held-own.sh arguments>`
+  — run by koto, never by the agent, as `ci_passing` (`--ci-wait`) and
+  `/execute`'s `owned_ci_passing` (`--owned`): it reads the pull request's
+  checks and then asks the two fallbacks below. It exits 0 when the checks are
+  green, 4 when waiting can't settle one of them, and 1 otherwise.
+  `scripts/ci-gate_test.sh` is its harness.
 - `scripts/ci-cancel-after-merge.sh <session-name>` — run by koto, never by the
   agent, as `ci_passing`'s fallback when its filter says not green. It exits 0
   only when GitHub reports the PR MERGED and every non-green check is a

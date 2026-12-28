@@ -539,9 +539,9 @@ if [ -z "$GATE_CMD" ]; then
     fail "could not read owned_ci_passing from $TEMPLATE"
 else
     case "$GATE_CMD" in
-        'R=1; '*'in true) exit 0 ;; stuck) R=4 ;; esac; "{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-cancel-after-merge.sh" execute-{{PLAN_SLUG}} --owned --repo '*'--state open-else-merged --session execute-'*'|| exit $R') \
-            pass "owned_ci_passing falls back to ci-cancel-after-merge.sh --owned and ends in || exit \$R, 1 or 4" ;;
-        *) fail "owned_ci_passing does not end in the --owned fallback: $GATE_CMD" ;;
+        *'"{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-gate.sh" "execute-{{PLAN_SLUG}}" --owned --repo '*'--state open-else-merged --session "execute-{{PLAN_SLUG}}"') \
+            pass "owned_ci_passing runs ci-gate.sh --owned, which falls back to ci-cancel-after-merge.sh --owned" ;;
+        *) fail "owned_ci_passing does not run ci-gate.sh --owned: $GATE_CMD" ;;
     esac
 
     fixture
