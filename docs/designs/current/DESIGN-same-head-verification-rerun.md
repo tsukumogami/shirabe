@@ -477,7 +477,8 @@ All paths are under `skills/work-on/`.
     the command's index followed by its id with every character outside
     `[A-Za-z0-9._-]` replaced, so a branch-supplied id can't leave the folder.
     Attempt folders are created `0700` and their logs `0600`. `result.json` and
-    `run.json` stay at `<head>/`.
+    `run.json` stay at `<head>/`; `--start` also puts a copy of `run.json` in the
+    attempt's folder, which says what the attempt was to run once its result is gone.
   - `--archive --reason <text>` (new verb) refuses an empty reason, a running suite
     (the existing `lock_live` guard) and any result the eligibility check doesn't
     pass. Otherwise, holding the supervisor's lock for the whole sequence, it

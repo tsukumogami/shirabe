@@ -13,6 +13,10 @@
 #   - it hides nothing: a runaway, a command that never started and a record
 #     nobody can read are still refused with a skip beside them.
 #
+# It also says which checks a fix round may not carry
+# (verification_carry_history): the cases go through every outcome an attempt
+# can hold, attempts with no result, and a history that can't be read.
+#
 # run-verification_test.sh holds the cases with no skipped command, the
 # ledger's integrity, and the archive and re-run through the supervisor.
 #
@@ -183,6 +187,234 @@ expect "an outcome nobody knows beside a skip" "$NONE_SPENT" "ineligible unreada
 result broken "done" "$FAILED" "$SKIP1"
 printf '{"status": "done", "commands": [' > "$RESULT"
 expect "a result cut off partway" "$NONE_SPENT" "ineligible unreadable"
+
+# --- a fix round's carry reads the attempts at this head ------------------------------------
+#
+# verification_carry_history on hand-made head directories: a check whose newest
+# attempt at the pair didn't pass runs again, and so does one whose history
+# can't be read; a check no attempt ran keeps its carry.
+
+# head_of <name>: an empty head directory and ledger; sets HD and HL.
+head_of() {
+    HD="$WORKDIR/hist-$1"
+    HL="$HD/ledger"
+    mkdir -p "$HD/attempts"
+    : > "$HL"
+}
+# ran_as <n> <merge-base> <invocation>...: attempts/<n>/run.json, as --start
+# copies it there.
+ran_as() {
+    local n=$1 mb=$2
+    shift 2
+    mkdir -p "$HD/attempts/$n"
+    printf '%s\n' "$@" | jq -s --arg h "$HEAD_SHA" --arg mb "$mb" --argjson n "$n" \
+        '{head: $h, merge_base: $mb, attempt: $n, invocations: .}' > "$HD/attempts/$n/run.json"
+}
+# archived <n> <record>...: attempt <n>'s result, with its ledger line.
+archived() {
+    local n=$1
+    shift
+    mkdir -p "$HD/attempts/$n"
+    printf '%s\n' "$@" | jq -s --arg h "$HEAD_SHA" --arg mb "$MB" \
+        '{head: $h, merge_base: $mb, status: "done", commands: .}' > "$HD/attempts/$n/result.json"
+    jq -c --argjson n "$n" '{attempt: $n, folder: $n, head, merge_base,
+        commands: [.commands[] | {id, exit_status, timed_out}]}' "$HD/attempts/$n/result.json" >> "$HL"
+}
+# noted <n> <state> [<merge-base>]: the note a supervisor leaves.
+noted() {
+    mkdir -p "$HD/attempts/$1"
+    jq -cn --arg h "$HEAD_SHA" --arg mb "${3:-$MB}" --arg s "$2" \
+        '{head: $h, merge_base: $mb, state: $s, commands: []}' > "$HD/attempts/$1/units.json"
+}
+INV_C='{"id": "c", "check": "c"}'
+INV_C_CARRIED='{"id": "c", "check": "c", "carried": {"outcome": "carried"}}'
+OPEN_C='[{"check": "c", "id": "c", "base": null}]'
+# again <label> <want> [<open>]: the checks that run again, each as
+# `<check>: <why>`, joined by `; `; empty for none.
+again() {
+    local got
+    if verification_carry_history "$HD" "$HL" "$HEAD_SHA" "$MB" "${3:-$OPEN_C}"; then
+        got=$(jq -r 'map("\(.check): \(.why)") | join("; ")' <<<"$VE_RERUN")
+    else
+        got="returned non-zero"
+    fi
+    if [ "$got" = "$2" ]; then pass "$1: ${2:-carried}"
+    else fail "$1: [$got], want [$2]"; fi
+}
+
+echo "--- the carry: what each outcome of the newest attempt does"
+head_of none
+again "no attempt at this commit" ""
+# outcome <label> <record> <want>
+outcome() {
+    head_of "$1"
+    archived 1 "$2" "$FAILED"
+    again "$1" "$3"
+}
+outcome passed "$(rec c passed 0)" ""
+outcome carried "$(rec c carried 0)" ""
+outcome failed "$(rec c failed 3)" "c: it failed in attempt 1 at this commit"
+outcome timed-out-limit "$(rec c timed-out-limit 143 timed_out)" "c: it timed out in attempt 1 at this commit"
+outcome timed-out-inside "$(rec c timed-out-inside 1)" "c: it timed out in attempt 1 at this commit"
+outcome skipped "$(rec c skipped-no-signoff null)" "c: attempt 1 at this commit skipped it for want of a sign-off"
+outcome definition-changed "$(rec c definition-changed null)" \
+    "c: attempt 1 at this commit did not run it, since the commit changes its definition"
+outcome runaway "$(rec c failed 137 runaway)" "c: it failed in attempt 1 at this commit"
+outcome not-started "$(rec c failed null not_started)" "c: it could not start in attempt 1 at this commit"
+outcome unknown "$(rec c no-such-outcome 0)" "c: attempt 1 at this commit gives it an outcome this script does not know"
+outcome no-record "$PASSED" "c: attempt 1 at this commit has no record of it"
+ran_as 1 "$MB" '{"id": "ok", "check": "ok"}'
+again "no record, and run.json shows the attempt never had it" ""
+
+echo "--- the carry: the newest result of each check decides, not the newest attempt"
+head_of newer-pass
+archived 1 "$(rec c failed 3)"
+archived 2 "$(rec c passed 0)" "$FAILED"
+again "failed, then passed" ""
+head_of newer-fail
+archived 1 "$(rec c passed 0)" "$FAILED"
+archived 2 "$(rec c failed 3)"
+again "passed, then failed" "c: it failed in attempt 2 at this commit"
+head_of past-carried
+archived 1 "$(rec c failed 3)"
+archived 2 "$(rec c carried 0)" "$FAILED"
+again "failed, then carried" "c: it failed in attempt 1 at this commit"
+head_of ten
+archived 9 "$(rec c failed 3)"
+archived 10 "$(rec c passed 0)" "$FAILED"
+again "attempt 10 is newer than attempt 9" ""
+# Attempt 2 was cut off before anything ran, or had only carried the check:
+# attempt 1's failure still counts.
+head_of cut-waiting
+archived 1 "$(rec c failed 3)"
+noted 2 waiting
+again "failed, then cut off before anything ran" "c: it failed in attempt 1 at this commit"
+head_of cut-carried
+archived 1 "$(rec c failed 3)"
+ran_as 2 "$MB" "$INV_C_CARRIED"
+noted 2 answered
+again "failed, then cut off in an attempt that carried it" "c: it failed in attempt 1 at this commit"
+head_of cut-before
+archived 1 "$(rec c failed 3)"
+ran_as 2 "$MB" '{"id": "ok", "check": "ok"}' "$INV_C"
+noted 2 answered
+again "failed, then cut off before reaching it" \
+    "c: attempt 2 at this commit was to run it and has no result: it was stopped, or its result is gone"
+head_of two-checks
+archived 1 "$(rec c failed 3)" "$(rec d failed 3)"
+archived 2 "$(rec c passed 0)" "$(rec d carried 0)" "$FAILED"
+again "each check has its own newest result" "d: it failed in attempt 1 at this commit" \
+    '[{"check": "c", "id": "c", "base": null}, {"check": "d", "id": "d", "base": null}]'
+
+echo "--- the carry: an attempt with no result"
+head_of moved
+ran_as 1 "$MB" "$INV_C"
+noted 1 answered
+again "a result moved aside" \
+    "c: attempt 1 at this commit was to run it and has no result: it was stopped, or its result is gone"
+head_of moved-carried
+ran_as 1 "$MB" "$INV_C_CARRIED"
+noted 1 running
+again "a result moved aside, the check only carried in it" ""
+head_of waiting
+ran_as 1 "$MB" "$INV_C"
+noted 1 waiting
+again "an attempt stopped before anything ran" ""
+head_of other-pair
+noted 1 answered 3333333333333333333333333333333333333333
+again "an attempt for another merge-base" ""
+head_of other-pair-run
+ran_as 1 3333333333333333333333333333333333333333 "$INV_C"
+again "an attempt for another merge-base, by its run.json" ""
+# Attempts made before run.json was copied into each folder.
+head_of old
+noted 1 answered
+again "an older attempt with no run.json of its own" \
+    "c: attempt 1 at this commit has no result, and nothing left of it says which checks it ran"
+ran_as 1 "$MB" "$INV_C_CARRIED"
+mv "$HD/attempts/1/run.json" "$HD/run.json"
+again "an older attempt whose run.json is still in the head directory" ""
+rm -rf "$HD/attempts/1"
+jq -c '.invocations = [{id: "c", check: "c"}]' "$HD/run.json" > "$HD/run.new"
+mv "$HD/run.new" "$HD/run.json"
+again "the whole attempt folder moved away" \
+    "c: attempt 1 at this commit was to run it and has no result: it was stopped, or its result is gone"
+printf '{"attempt": ' > "$HD/run.json"
+again "a damaged run.json" \
+    "c: the newest attempt at this commit has no result, and nothing left of it says which checks it ran"
+
+echo "--- the carry: a history that can't be read, or disagrees with the ledger"
+head_of damaged
+archived 1 "$(rec c passed 0)" "$FAILED"
+printf '{"commands": [' > "$HD/attempts/1/result.json"
+again "a damaged result" "c: the result of attempt 1 at this commit can not be read"
+: > "$HD/attempts/1/result.json"
+again "an empty result" "c: the result of attempt 1 at this commit can not be read"
+rm "$HD/attempts/1/result.json"
+ln -s "$HD/no-such-file" "$HD/attempts/1/result.json"
+again "a result that is a dead link" "c: the result of attempt 1 at this commit can not be read"
+head_of differs
+archived 1 "$(rec c passed 0)" "$FAILED"
+sed 's/"exit_status":0/"exit_status":3/' "$HL" > "$HD/ledger.new"
+again_ledger=$HL
+HL="$HD/ledger.new"
+again "a result with other facts than its line" "c: the ledger and the result of attempt 1 at this commit disagree"
+HL="$WORKDIR/empty-ledger"
+: > "$HL"
+again "a result the ledger does not name" "c: the ledger and the result of attempt 1 at this commit disagree"
+HL=$again_ledger
+rm -rf "$HD/attempts/1"
+again "a ledger line whose folder is gone" \
+    "c: attempt 1 at this commit has no result, and nothing left of it says which checks it ran"
+echo 'not json' >> "$HL"
+again "a ledger that does not parse" "c: the ledger of the attempts at this commit can not be read"
+HL="$WORKDIR/no-ledger"
+again "no ledger file" "c: the ledger of the attempts at this commit can not be read"
+again "nothing to carry reads no history" "" "[]"
+
+echo "--- the carry: a result still in the head directory, as a plan finds it"
+head_of current
+result hist-current "done" "$(rec c failed 3)"
+printf '%s\n' "$INV_C" | jq -s --arg h "$HEAD_SHA" --arg mb "$MB" \
+    '{head: $h, merge_base: $mb, attempt: 1, invocations: .}' > "$HD/run.json"
+noted 1 answered
+again "a failure not archived yet" "c: it failed in attempt 1 at this commit"
+result hist-current "done" "$(rec c passed 0)"
+again "a pass not archived yet" ""
+result hist-current dirty-tree
+again "a dirty-tree result is of no attempt" \
+    "c: attempt 1 at this commit was to run it and has no result: it was stopped, or its result is gone"
+
+result hist-current removal-running
+noted 1 waiting
+again "a removal-running result is of no attempt, and nothing ran in it" ""
+
+echo "--- the carry: when jq itself fails"
+head_of broken
+archived 1 "$(rec c passed 0)" "$FAILED"
+carry_text_was=$(declare -f carry_text)
+carry_text() { echo '{'; }
+again "an attempt whose texts don't reach jq" "c: attempt 1 at this commit can not be read" 2>/dev/null
+eval "$carry_text_was"
+again "the same attempt, read as it is" ""
+again "a list of open checks that isn't JSON" "returned non-zero" "not json" 2>/dev/null
+
+echo "--- the carry: the round's base is kept only when the failed attempt had it"
+OPEN_BASE='[{"check": "c", "id": "c", "base": "b1"}]'
+# base_kept <label> <want>
+base_kept() {
+    verification_carry_history "$HD" "$HL" "$HEAD_SHA" "$MB" "$OPEN_BASE"
+    if [ "$(jq -c 'map(.keep_base)' <<<"$VE_RERUN")" = "$2" ]; then pass "$1: keep_base $2"
+    else fail "$1: [$VE_RERUN], want keep_base $2"; fi
+}
+head_of base
+archived 1 "$(rec c failed 3)"
+ran_as 1 "$MB" '{"id": "c", "check": "c", "verify_base": "b1"}'
+base_kept "failed on the round's base" "[true]"
+ran_as 1 "$MB" "$INV_C"
+base_kept "failed in a full run" "[false]"
+rm "$HD/attempts/1/run.json"
+base_kept "failed, and nothing says on what base" "[false]"
 
 echo
 echo "verification-eligibility_test: $PASS_COUNT passed, $FAIL_COUNT failed"

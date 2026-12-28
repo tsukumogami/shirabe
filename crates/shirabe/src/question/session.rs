@@ -24,15 +24,19 @@
 //! session that reads as unattended, and otherwise the one the question
 //! guard reads (`crate::question_guard`), under the harness's own directory.
 
-use std::cell::Cell;
 use std::fs::File;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
-use super::{answer, koto, late, name_ok, run_mode, CauseKind, Failure, RunMode, EXIT_NO_PERSON};
+use super::{koto, late, name_ok, run_mode, CauseKind, Failure, RunMode, EXIT_NO_PERSON};
 use crate::question_guard;
+
+pub use shirabe::harness_record::{answer_record, harness_id, latest_turn, latest_turn_in};
+use shirabe::harness_record::{
+    own_record, turn_as_of, turn_in, typed_entry, typed_record, user_entries,
+};
 
 /// How the recording session was found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,18 +75,6 @@ pub struct Resolved {
     /// was dispatched from it, is not at or below the workflow. `None`
     /// otherwise.
     pub anchor: Option<String>,
-}
-
-/// The harness session id, when it is one koto takes as an anchor's key:
-/// letters, digits, `_` and `-`, at most 128.
-pub fn harness_id() -> Option<String> {
-    let id = std::env::var("CLAUDE_CODE_SESSION_ID").ok()?;
-    let ok = !id.is_empty()
-        && id.len() <= 128
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
-    ok.then_some(id)
 }
 
 /// Whether `name` is the anchor of harness session `id`, or a successor of
@@ -424,125 +416,6 @@ pub fn for_read_required(given: Option<&str>) -> Result<Resolved, Failure> {
 // ---------------------------------------------------------------------------
 // The turn
 
-/// The longest record line read when looking for the latest turn.
-const MAX_LINE: u64 = question_guard::MAX_LINE as u64;
-
-/// The harness record of the running session, when it can be found under
-/// the harness's own directory (as the guard finds it).
-fn own_record() -> Option<PathBuf> {
-    let id = harness_id()?;
-    let dir = question_guard::Env::from_process().harness_dir?;
-    let path = answer::newest_record(&dir.join("projects"), &format!("{id}.jsonl"))?;
-    question_guard::checked_record_path(path.to_str()?, Some(&dir))
-}
-
-/// Give `each` every user entry of a record outside a subagent's sidechain
-/// and outside a compaction summary, with the id of the turn it belongs to
-/// (its `turnPromptId` or, without one, `promptId`), until it returns true.
-/// `None` when the record can't be read to that point.
-fn user_entries<R: BufRead>(
-    mut reader: R,
-    mut each: impl FnMut(Option<&str>, &Value) -> bool,
-) -> Option<()> {
-    let mut line = Vec::new();
-    loop {
-        line.clear();
-        let n = (&mut reader)
-            .take(MAX_LINE + 1)
-            .read_until(b'\n', &mut line)
-            .ok()?;
-        if n == 0 {
-            return Some(());
-        }
-        if n as u64 > MAX_LINE && line.last() != Some(&b'\n') {
-            // An over-long line: skip the rest of it.
-            let mut sink = Vec::new();
-            reader.read_until(b'\n', &mut sink).ok()?;
-            continue;
-        }
-        let Ok(e) = serde_json::from_slice::<Value>(&line) else {
-            continue;
-        };
-        if e.get("type").and_then(Value::as_str) != Some("user")
-            || e.get("isSidechain") == Some(&Value::Bool(true))
-            || e.get("isCompactSummary") == Some(&Value::Bool(true))
-        {
-            continue;
-        }
-        let pid = e
-            .get("turnPromptId")
-            .and_then(Value::as_str)
-            .or_else(|| e.get("promptId").and_then(Value::as_str));
-        if each(pid, &e) {
-            return Some(());
-        }
-    }
-}
-
-/// The id of the latest turn in a record: the turn of its last user entry
-/// ([`user_entries`]) that names one.
-pub fn latest_turn<R: BufRead>(reader: R) -> Option<String> {
-    let mut latest = None;
-    user_entries(reader, |pid, _| {
-        if let Some(p) = pid.filter(|p| !p.is_empty()) {
-            latest = Some(p.to_string());
-        }
-        false
-    })?;
-    latest
-}
-
-/// The turn `prompt_id` names in the record at `path`, as the guard reads it,
-/// with niwa's ledger for this harness session applied, so a prompt niwa put
-/// into the session is no more a person's turn here than at the guard; an
-/// unknown turn when the record can't be opened.
-fn turn_in(path: &Path, prompt_id: &str) -> question_guard::Turn {
-    turn_as_of(path, prompt_id, u64::MAX).0
-}
-
-/// [`turn_in`], read from the record's first `end` bytes only: the turn as it
-/// stood when the entry ending there was written. With it, whether the record
-/// could be opened and read.
-fn turn_as_of(path: &Path, prompt_id: &str, end: u64) -> (question_guard::Turn, bool) {
-    let ledger = question_guard::ledger::from_process(harness_id().as_deref());
-    let Ok(f) = File::open(path) else {
-        return (question_guard::Turn::unknown(), false);
-    };
-    let failed = Cell::new(false);
-    let turn = question_guard::turn_from_record_with(
-        BufReader::with_capacity(1 << 16, Watched(f.take(end), &failed)),
-        prompt_id,
-        &ledger,
-    );
-    (turn, !failed.get())
-}
-
-/// A reader that notes a failed read, which the turn the guard makes of the
-/// rest doesn't show.
-struct Watched<'a, R>(R, &'a Cell<bool>);
-
-impl<R: Read> Read for Watched<'_, R> {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        let n = self.0.read(buf);
-        if matches!(&n, Err(e) if e.kind() != std::io::ErrorKind::Interrupted) {
-            self.1.set(true);
-        }
-        n
-    }
-}
-
-/// The latest turn of the record at `path`: the turn `render` asks about.
-/// An unknown turn when the record or its latest turn can't be read.
-pub fn latest_turn_in(path: &Path) -> question_guard::Turn {
-    let pid = File::open(path)
-        .ok()
-        .and_then(|f| latest_turn(BufReader::with_capacity(1 << 16, f)));
-    match pid {
-        Some(p) => turn_in(path, &p),
-        None => question_guard::Turn::unknown(),
-    }
-}
-
 /// Whether a person can answer a prompt opened in `turn`: the one rule
 /// `render` (every form), `answer` and the question guard share, so a prompt
 /// is put to a person only where one is there to answer it. Whether koto then
@@ -653,19 +526,6 @@ pub fn answer_verdict(
     }
 }
 
-/// The record `answer` reads: this harness session's record under the
-/// account's home directory, found from the user database rather than from
-/// any variable a process can set, where koto reads the prompt from. `None`
-/// with no harness session id, or with `CLAUDE_CONFIG_DIR` set, since the
-/// harness then keeps its record where koto doesn't read it.
-pub fn answer_record() -> Option<PathBuf> {
-    let sid = std::env::var("CLAUDE_CODE_SESSION_ID").unwrap_or_default();
-    if sid.is_empty() || std::env::var_os("CLAUDE_CONFIG_DIR").is_some() {
-        return None;
-    }
-    answer::account_home().and_then(|home| answer::record_path(&home, &sid))
-}
-
 /// Whether `render` may print a prompt, from `record` (`None` when it can't
 /// be found): [`person_can_answer`] applied to the record's latest turn, the
 /// turn a prompt opened now would be answered in. With no record the turn is
@@ -748,18 +608,6 @@ fn owner_typed_record() -> Result<PathBuf, &'static str> {
 }
 
 const NOT_OWNER_TYPED: &str = "the latest turn of this session is not one the owner typed";
-
-/// The record koto checks a typed reply against: this harness session's one
-/// record under the account's home ([`answer::single_record`]). `None` with
-/// no harness session id, or with `CLAUDE_CONFIG_DIR` set, since the harness
-/// then keeps its record where koto doesn't read it.
-fn typed_record() -> Option<PathBuf> {
-    let sid = std::env::var("CLAUDE_CODE_SESSION_ID").unwrap_or_default();
-    if sid.is_empty() || std::env::var_os("CLAUDE_CONFIG_DIR").is_some() {
-        return None;
-    }
-    answer::account_home().and_then(|home| answer::single_record(&home, &sid))
-}
 
 /// The latest turn of this session when the owner typed it: its id and the
 /// text they typed. The same test as [`no_owner_typed_turn`], applied to the
@@ -865,61 +713,6 @@ fn not_owner_typed<R: BufRead>(reader: R, turn: &str, read: &question_guard::Tur
     } else {
         NoTypedTurn::Other
     }
-}
-
-/// The text of the first entry of turn `turn` that is labelled as typed, as
-/// koto reads it: `message.content` when it is a string, else the `text` of
-/// each text item joined by newlines. Entries [`user_entries`] leaves out are
-/// passed over. An entry is labelled as typed as koto and the guard read it
-/// ([`typed_label`]). With it, that same entry's time.
-fn typed_entry<R: BufRead>(reader: R, turn: &str) -> Option<(String, Option<i64>)> {
-    let mut found = None;
-    user_entries(reader, |pid, e| {
-        if pid == Some(turn) && typed_label(e) {
-            let text = match e.get("message").and_then(|m| m.get("content")) {
-                Some(Value::String(s)) => Some(s.clone()),
-                Some(Value::Array(items)) => {
-                    let texts: Vec<&str> = items
-                        .iter()
-                        .filter(|i| i.get("type").and_then(Value::as_str) == Some("text"))
-                        .filter_map(|i| i.get("text").and_then(Value::as_str))
-                        .collect();
-                    (!texts.is_empty()).then(|| texts.join("\n"))
-                }
-                _ => None,
-            };
-            let at = e.get("timestamp").and_then(Value::as_str);
-            found = text.map(|t| (t, at.and_then(question_guard::parse_timestamp)));
-        }
-        found.is_some()
-    })?;
-    found
-}
-
-/// The prompt sources a record shows on text a person entered: typed, typed
-/// while a turn ran, and an accepted suggestion; koto and the guard accept
-/// the same three, and an entry with no `promptSource`.
-const TYPED_SOURCES: [&str; 3] = ["typed", "queued", "suggestion_accepted"];
-
-/// Whether entry `e` is labelled as typed by a person, as koto reads it: a
-/// `turnOrigin` of `human`, an `origin.kind` of `human` or none, and a
-/// `promptSource` among [`TYPED_SOURCES`] or none, on an entry that is
-/// neither a hook's row nor a meta entry.
-fn typed_label(e: &Value) -> bool {
-    let is_true = |k: &str| e.get(k) == Some(&Value::Bool(true));
-    if e.get("rowSource").and_then(Value::as_str) == Some("hook")
-        || is_true("hookText")
-        || is_true("isMeta")
-    {
-        return false;
-    }
-    let origin = e.get("origin").filter(|v| !v.is_null());
-    let kind_human = origin.is_none_or(|o| o.get("kind").and_then(Value::as_str) == Some("human"));
-    let source_typed = match e.get("promptSource").filter(|v| !v.is_null()) {
-        None => true,
-        Some(s) => s.as_str().is_some_and(|s| TYPED_SOURCES.contains(&s)),
-    };
-    e.get("turnOrigin").and_then(Value::as_str) == Some("human") && kind_human && source_typed
 }
 
 /// The refusal every command gives where no person is attending: exit 9,

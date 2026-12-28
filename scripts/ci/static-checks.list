@@ -47,6 +47,7 @@
 
 # -- one script each ----------------------------------------------------------
 check-status-words | pr,push | * | - | bash scripts/check-status-words_test.sh && bash scripts/check-status-words.sh
+check-install-source | pr | * | - | bash scripts/check-install-source_test.sh
 check-emit-event@sender-names | pr | * | - | bash scripts/check-event-sender-names_test.sh
 check-emit-event@emit-event | pr | * | - | bash scripts/emit-event_test.sh
 shipped-paths | pr | * | - | bash scripts/ablation/check-public-content_test.sh && scripts/ablation/check-public-content.sh --diff "${CI_BASE_SHA:-origin/main}" --head "${CI_HEAD_SHA:-HEAD}" -- docs skills references .claude .claude-plugin ':(glob)*.md'
