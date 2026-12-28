@@ -129,8 +129,15 @@ stateDiagram-v2
     hosted_record --> release_issue : gates.hosted_read.exit_code: 2, hosted_status: blocked, vars.UNIT_ENDED: {"is_set":false}
     hosted_record --> release_issue : gates.hosted_read.exit_code: -1, hosted_status: blocked, vars.UNIT_ENDED: {"is_set":false}
     hosted_record --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
-    implementation --> changed_paths_record : gates.on_feature_branch_impl.exit_code: 0, implementation_status: complete, vars.UNIT_ENDED: {"is_set":false}
-    implementation --> changed_paths_record : gates.on_feature_branch_impl.exit_code: 0, implementation_status: verification_rerun, vars.UNIT_ENDED: {"is_set":false}
+    implementation --> changed_paths_record : gates.local_suites_passed.exit_code: 0, gates.on_feature_branch_impl.exit_code: 0, implementation_status: complete, vars.UNIT_ENDED: {"is_set":false}
+    implementation --> changed_paths_record : gates.local_suites_passed.exit_code: 3, gates.on_feature_branch_impl.exit_code: 0, implementation_status: complete, local_suites: left_to_verification, vars.UNIT_ENDED: {"is_set":false}
+    implementation --> changed_paths_record : evidence.rationale: present, gates.local_suites_passed.exit_code: 3, gates.on_feature_branch_impl.exit_code: 0, implementation_status: complete, local_suites: none_needed, vars.UNIT_ENDED: {"is_set":false}
+    implementation --> changed_paths_record : gates.local_suites_passed.exit_code: 4, gates.on_feature_branch_impl.exit_code: 0, implementation_status: complete, local_suites: left_to_verification, vars.UNIT_ENDED: {"is_set":false}
+    implementation --> changed_paths_record : evidence.rationale: present, gates.local_suites_passed.exit_code: 5, gates.on_feature_branch_impl.exit_code: 0, implementation_status: complete, local_suites: left_to_verification, vars.UNIT_ENDED: {"is_set":false}
+    implementation --> changed_paths_record : gates.local_suites_passed.exit_code: 0, gates.on_feature_branch_impl.exit_code: 0, implementation_status: verification_rerun, vars.UNIT_ENDED: {"is_set":false}
+    implementation --> changed_paths_record : gates.local_suites_passed.exit_code: 3, gates.on_feature_branch_impl.exit_code: 0, implementation_status: verification_rerun, vars.UNIT_ENDED: {"is_set":false}
+    implementation --> changed_paths_record : gates.local_suites_passed.exit_code: 4, gates.on_feature_branch_impl.exit_code: 0, implementation_status: verification_rerun, vars.UNIT_ENDED: {"is_set":false}
+    implementation --> changed_paths_record : gates.local_suites_passed.exit_code: 5, gates.on_feature_branch_impl.exit_code: 0, implementation_status: verification_rerun, vars.UNIT_ENDED: {"is_set":false}
     implementation --> implementation : implementation_status: partial_tests_failing_retry, vars.UNIT_ENDED: {"is_set":false}
     implementation --> analysis : implementation_status: scope_expanded_retry, vars.UNIT_ENDED: {"is_set":false}
     implementation --> decide_first : implementation_status: partial_tests_failing_escalate, vars.UNIT_ENDED: {"is_set":false}
@@ -369,8 +376,14 @@ stateDiagram-v2
     verification_plan --> verification_deferred : gates.verification_route_plan.exit_code: -1, vars.UNIT_ENDED: {"is_set":false}
     verification_plan --> release_issue : gates.verification_route_plan.exit_code: 5, plan_status: blocked, vars.UNIT_ENDED: {"is_set":false}
     verification_plan --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
-    verification_ready --> verification : vars.UNIT_ENDED: {"is_set":false}, verification_go: go
-    verification_ready --> release_issue : vars.UNIT_ENDED: {"is_set":false}, verification_go: blocked
+    verification_ready --> verification_plan : gates.plan_fits.exit_code: 3, vars.UNIT_ENDED: {"is_set":false}, verification_go: go
+    verification_ready --> verification : gates.plan_fits.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}, verification_go: go
+    verification_ready --> verification : gates.plan_fits.exit_code: 4, vars.UNIT_ENDED: {"is_set":false}, verification_go: go
+    verification_ready --> release_issue : gates.plan_fits.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}, verification_go: blocked
+    verification_ready --> release_issue : gates.plan_fits.exit_code: 3, vars.UNIT_ENDED: {"is_set":false}, verification_go: blocked
+    verification_ready --> release_issue : gates.plan_fits.exit_code: 4, vars.UNIT_ENDED: {"is_set":false}, verification_go: blocked
+    verification_ready --> release_issue : gates.plan_fits.exit_code: 2, vars.UNIT_ENDED: {"is_set":false}, verification_go: blocked
+    verification_ready --> release_issue : gates.plan_fits.exit_code: -1, vars.UNIT_ENDED: {"is_set":false}, verification_go: blocked
     verification_ready --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
     waiting_record --> done_waiting : gates.question_recorded.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}
     waiting_record --> decide_first : gates.question_recorded.exit_code: 1, vars.UNIT_ENDED: {"is_set":false}
@@ -492,6 +505,9 @@ stateDiagram-v2
     end note
     note left of hosted_record
         gate: hosted_ready
+    end note
+    note left of implementation
+        gate: local_suites_passed
     end note
     note left of implementation
         gate: on_feature_branch_impl
@@ -696,6 +712,9 @@ stateDiagram-v2
     end note
     note left of verification_plan
         gate: verification_route_plan
+    end note
+    note left of verification_ready
+        gate: plan_fits
     end note
     note left of waiting_record
         gate: question_recorded

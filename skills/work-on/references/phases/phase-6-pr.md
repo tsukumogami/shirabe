@@ -8,7 +8,8 @@ If the branch is behind main, merge the latest main into it (`git fetch origin`,
 then `git merge --no-edit origin/main`, which takes the default message
 rather than opening an editor). Never rebase: a merge keeps every reviewed commit
 in the branch's history, so the commit `pre_pr.md` names stays an ancestor of
-`HEAD`. Resolve conflicts and re-run tests on the merged tip.
+`HEAD`. Resolve conflicts and re-run the tests on the merged tip, each suite
+through `start-suite.sh run --run <WF>`.
 
 Review the diff against the remote's default branch: `git diff
 origin/main...HEAD` when it is `main` (`git symbolic-ref
