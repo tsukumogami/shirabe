@@ -85,6 +85,10 @@
 #     pass the question up in the anchor's name, which koto takes. For a
 #     recipient typed as a session, koto refuses that run's own name, as it
 #     refuses the name of an unrelated run
+#   an anchor a question waits on reads live in pending while it is open and
+#     stopped once it has closed, whether the question names it as a session,
+#     as one raised with no --to by a session it dispatched does, or as an
+#     anchor
 #   an answer the owner gave through an app (koto's `--program`), to a question
 #     whose options are in koto's own record: precedent lists it with its
 #     reading and the app's name, pending lists it as unseen and answered and
@@ -1426,6 +1430,33 @@ if [ "$RC" -eq 0 ] && jq -e '.moot == true' "$T/settle.out" >/dev/null; then
     pass "koto takes the moot close the refusal names, in the anchor's name"
 else
     fail "the moot close in the anchor's name exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
+fi
+
+# What `pending` says of the addressee when the anchor a question waits on has
+# closed. A session the anchor dispatched raises with no --to, so koto's link
+# names the anchor as session:<name>; --to names it as anchor:<name>. The
+# anchor was itself dispatched, which must not hide that it is one.
+koto session anchor open --harness-session qct3 --source startup --observed-key qct3-key --dispatched-by anchor-qct >"$T/anchor.out" 2>&1 \
+    || fail "koto session anchor open: $(cat "$T/anchor.out")"
+# standing_of <session> <addressee>: the standing pending gives that addressee
+standing_of() {
+    "$SHIRABE" question pending --in "$1" 2>"$T/pending.err" \
+        | jq -r --arg a "$2" '[.questions[] | select(.addressee == $a) | .addressee_standing] | map(. // "null") | join(",")' 2>>"$T/pending.err"
+}
+start tug --dispatched-by anchor-qct3
+content "$T/g.json" "store tug" "Which store, asked of the anchor that dispatched this?"
+raise tug "$T/g.json" --attempt "$(attempt tug)"
+TUG_TO=$(jq -r '.recipient' "$T/raise.out")
+content "$T/g.json" "store tug typed" "Which store, asked of that anchor by its kind?"
+raise tug "$T/g.json" --attempt "$(attempt tug)" --to anchor:anchor-qct3
+LIVE="$(standing_of tug session:anchor-qct3) $(standing_of tug anchor:anchor-qct3)"
+koto session anchor close --key qct3-key --harness-session qct3 >"$T/anchor.out" 2>&1 \
+    || fail "koto session anchor close: $(cat "$T/anchor.out")"
+CLOSED="$(standing_of tug session:anchor-qct3) $(standing_of tug anchor:anchor-qct3)"
+if [ "$TUG_TO" = session:anchor-qct3 ] && [ "$LIVE" = "live live" ] && [ "$CLOSED" = "stopped stopped" ]; then
+    pass "an anchor a question waits on reads live while open and stopped once closed, named as a session or as an anchor"
+else
+    fail "a question raised to $TUG_TO read [$LIVE] before the anchor closed and [$CLOSED] after (session, then anchor): $(cat "$T/pending.err")"
 fi
 
 # --- an answer given through an app ------------------------------------------

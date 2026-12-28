@@ -598,12 +598,14 @@ echo "--- rerun: a failed command re-runs once on request (real launcher)"
 # under a developer's own XDG_STATE_HOME.
 unset XDG_STATE_HOME
 
-# A plugin root holding the four real scripts. check-verification.sh sources
+# A plugin root holding the real scripts: the four of verification, and the
+# two of implementation's gate on the local suites. check-verification.sh sources
 # scripts/lib/rule-findings.sh relative to its own directory, so scripts/ is
 # the real one.
 RR_ROOT="$WORKDIR/rr-plugin"
 mkdir -p "$RR_ROOT/skills/work-on/scripts"
-for s in run-verification.sh verification-eligibility.sh check-verification.sh verification-route.sh; do
+for s in run-verification.sh verification-eligibility.sh check-verification.sh verification-route.sh \
+    start-suite.sh suite-start-lib.sh; do
     ln -s "$SCRIPT_DIR/$s" "$RR_ROOT/skills/work-on/scripts/$s"
 done
 ln -s "$REAL_ROOT/scripts" "$RR_ROOT/scripts"

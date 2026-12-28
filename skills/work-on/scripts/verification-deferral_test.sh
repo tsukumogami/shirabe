@@ -178,11 +178,12 @@ EDGES=$(edges)
 # verification, so only edges from other states count and need a twin.
 # verification_plan is where an auto run's twins go, and
 # its own edges route on its gate; ci_monitor's edges in are the twin re-check
-# and the zero-checks edge, which only an auto run takes. Both are checked
-# below.
+# and the zero-checks edge, which only an auto run takes, and
+# verification_ready's edge back is a go on a plan that is out of date.
+# All are checked below.
 INTO=$(printf '%s\n' "$EDGES" | awk -F'|' '$1 != "verification" && $1 != "verification_plan" && $1 != "ci_monitor" && $2 == "verification_ready"')
 TWINS=$(printf '%s\n' "$EDGES" | awk -F'|' '$1 != "verification_plan" && $2 == "verification_deferred"')
-AUTOS=$(printf '%s\n' "$EDGES" | awk -F'|' '$1 != "ci_monitor" && $2 == "verification_plan"')
+AUTOS=$(printf '%s\n' "$EDGES" | awk -F'|' '$1 != "ci_monitor" && $1 != "verification_ready" && $2 == "verification_plan"')
 N_INTO=$(printf '%s\n' "$INTO" | grep -c .)
 N_TWINS=$(printf '%s\n' "$TWINS" | grep -c .)
 N_AUTOS=$(printf '%s\n' "$AUTOS" | grep -c .)
@@ -263,6 +264,23 @@ case "$GREEN" in
     *"gates.hosted_twins.exit_code: 0;"*) pass "ci_monitor's green edge needs hosted_twins" ;;
     *) fail "ci_monitor's green edge does not need hosted_twins: [$GREEN]" ;;
 esac
+# verification_ready takes a go to verification only on a plan that fits, and
+# back to the plan when it is another commit's. None of its edges is
+# evidence-free: a tick arriving from verification or ci_monitor would come
+# back to it through the plan, which koto refuses. A plan that can't
+# be read (2, -1) has no way out but blocked, so the two states can't loop.
+WANT=$(printf '%s\n' \
+    "verification_plan|gates.plan_fits.exit_code: 3;verification_go: go;" \
+    "verification|gates.plan_fits.exit_code: 0;verification_go: go;" \
+    "verification|gates.plan_fits.exit_code: 4;verification_go: go;" \
+    "release_issue|gates.plan_fits.exit_code: 0;verification_go: blocked;" \
+    "release_issue|gates.plan_fits.exit_code: 3;verification_go: blocked;" \
+    "release_issue|gates.plan_fits.exit_code: 4;verification_go: blocked;" \
+    "release_issue|gates.plan_fits.exit_code: 2;verification_go: blocked;" \
+    "release_issue|gates.plan_fits.exit_code: -1;verification_go: blocked;" | sort)
+GOT=$(printf '%s\n' "$EDGES" | awk -F'|' '$1 == "verification_ready" && $2 != "unit_ended" { print $2 "|" $3 }' | sort)
+eq "verification_ready routes a go on 3 to verification_plan and on 0 and 4 to verification, and blocked on every other code to the hand-back" "$WANT" "$GOT"
+
 BACK=$(printf '%s\n' "$EDGES" | awk -F'|' '$1 == "ci_monitor" && $2 == "verification_ready"')
 case "$BACK" in
     *"gates.ci_passing.exit_code: 0;"*"gates.hosted_twins.exit_code: 1;"*) pass "ci_monitor's twin edge goes to verification_ready on green CI with a twin gone" ;;
@@ -736,7 +754,7 @@ for src in qa_validation light_review review; do
     else
         fail "$src, local: run-verification.sh --start was not called"
     fi
-    eq "$src, local: the auto resolution never runs" 0 "$(calls "run-verification.sh --plan")"
+    eq "$src, local: the auto resolution never runs" 0 "$(calls "run-verification.sh --plan ")"
     if (cd "$REPO" && koto context exists "$S" verification_deferral) >/dev/null 2>&1; then
         fail "$src, local: verification_deferral is in context"
     else
@@ -885,7 +903,7 @@ for type in docs task; do
     else
         fail "$type, local: run-verification.sh --start was not called"
     fi
-    eq "$type, local: the auto resolution never runs" 0 "$(calls "run-verification.sh --plan")"
+    eq "$type, local: the auto resolution never runs" 0 "$(calls "run-verification.sh --plan ")"
     if (cd "$REPO" && koto context exists "$S" verification_deferral) >/dev/null 2>&1; then
         fail "$type, local: verification_deferral is in context"
     else
@@ -1065,7 +1083,7 @@ run_monitor
 eq "auto, no checks past the window: back through verification_plan to local verification on the go" finalization "$STATE"
 eq "auto, no checks: holds at verification_ready with nothing started before the go" 0 "$HELD"
 eq "auto, no checks: --zero-checks ran" 1 "$(calls "run-verification.sh --zero-checks --session $S")"
-eq "auto, no checks: verification_plan ran --plan" 1 "$(calls "run-verification.sh --plan")"
+eq "auto, no checks: verification_plan ran --plan" 1 "$(calls "run-verification.sh --plan ")"
 case "$(ctx zero_checks)" in
     *"no hosted checks"*) pass "auto, no checks: zero_checks is in context" ;;
     *) fail "auto, no checks: zero_checks is [$(ctx zero_checks)]" ;;
@@ -1088,7 +1106,7 @@ eq "auto, none or local with no checks past the window: on to ci_pass_counting" 
 reset_rc
 run_monitor
 eq "auto, inside the window (0): the run waits at ci_monitor" ci_monitor "$STATE"
-eq "auto, inside the window: --plan never runs" 0 "$(calls "run-verification.sh --plan")"
+eq "auto, inside the window: --plan never runs" 0 "$(calls "run-verification.sh --plan ")"
 
 # The gate maps any other answer to 0, so a --zero-checks that fails never
 # opens or closes an edge.

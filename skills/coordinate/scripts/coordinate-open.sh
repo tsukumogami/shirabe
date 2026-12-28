@@ -18,7 +18,8 @@
 # `resumed=1` then `session=<it>` (settings given with the invocation aren't
 # applied to it). One that fails any of those is carried: a new run opens,
 # every record/ and legs/ key of the old run is copied into the new one
-# through the write core (core_carry), the copy is checked (every key listed
+# through the write core (core_carry, which leaves the Standing parent-word
+# rows behind), the copy is checked (every key listed
 # in the new run, its record/meta read back at the old run's written time,
 # and the old run's record/meta unchanged), printing `carried=<old>`, and only
 # then is any other live run of the scope, the old run among them, cancelled

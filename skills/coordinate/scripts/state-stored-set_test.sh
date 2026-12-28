@@ -898,6 +898,8 @@ rule_case "  ... and one with --relayed-by" 65 "a rule row's Relayed by must be 
     --standing rule --what x --relayed-by bob --source inferred
 rule_case "an imported Source is the legacy importer's alone, 64" 64 "an \`imported\` Source is written only by the legacy importer" \
     --standing rule --what x --source "imported acme/widgets#7"
+rule_case "a parent Source goes only through --parent-word, 64" 64 "record the parent's word with --parent-word" \
+    --standing rule --what x --source "parent sibling-coord"
 # R32: the Source's grammar, each refusal naming the row.
 for c in "a 39-hex commit|skill acme/widgets docs/x.md ${C40%?}" "a .. segment|doc acme/widgets docs/../x.md $C40" \
     "a path starting with -|skill acme/widgets -x/y.md $C40" "a repository that isn't owner/repo|doc acme docs/x.md $C40" \

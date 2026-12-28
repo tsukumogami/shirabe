@@ -624,15 +624,20 @@ lap: `--start` finds no result to archive, drops the key and starts the next att
 The verdict reads 75 only while a supervisor of this head holds its lock
 (`run-verification.sh --in-flight`). With no result and nothing in flight it reads 6,
 and the run goes back to `verification_ready`, so a head that moved while an older
-head's finished run sat unread gets its own run on the agent's go instead of a wait
-on nothing.
+head's finished run sat unread isn't left waiting on nothing. With a plan that fits, or none,
+the agent's go there starts the head's own run. When the recorded plan was made for
+another commit, that go plans again instead, and a go after the new plan starts what it
+leaves here, if anything. When the plan can't be read, the go holds. The start
+leaves no result either when it finds the plan out of date itself, because the branch
+moved after the go, so that run comes back the same way.
 
 A launcher that never starts can't loop on this. koto skips a state's gates when its
 action fails and starts the action again on the next tick, with no limit, so the
 action bounds itself: before `--start` it runs `run-verification.sh --launch`, which
 counts the attempt per head, and `--start` clears the count once it has released a
-supervisor, or when none was needed: a result for the head stands, or a live
-supervisor holds its lock. After three attempts that launched nothing a run needed,
+supervisor, or when none was due: a result for the head stands, a live
+supervisor holds its lock, or the plan is out of date and has to be made again first.
+After three attempts that launched nothing a run needed,
 `--launch` exits 1 and the
 action exits 0 without starting anything, so the gates run, and the verdict, reading
 the same count (`--launch-check`), reads 7: the launcher is failing, the state holds
@@ -1019,7 +1024,7 @@ for the current head. A settled result is also recorded in koto context as
 | Exit | Meaning | `rule_id` |
 |------|---------|-----------|
 | 75 | no result for this head yet, and its run is in flight; the gate waits | none |
-| 6 | no result for this head and no run in flight; the run goes back to `verification_ready`, whose go starts one | `verification_go` there |
+| 6 | no result for this head and no run in flight; the run goes back to `verification_ready`, whose go starts one, or plans again first when the recorded plan is another commit's | `verification_go` there |
 | 7 | as 6, but the third try in a row launched no supervisor; the state holds for `verification_status: blocked` | none |
 | 0 | every selected command ran and passed, or was carried, or was skipped as `skipped-no-signoff` with no earlier attempt that last ran it without passing | none |
 | 1 | a check failed (`outcome: failed`), including a stop at its limit with a failure before it; or a skipped check failed when last run at this head and merge-base, and the hosted-of-record route is closed | `verification/command-failed` |
@@ -1355,7 +1360,11 @@ malformed resolves the run `local`, naming the row.
   placed `local_only`. The run goes to verification, where `--start` starts only those;
   hosted CI runs the rest. The reason names the local-only checks, and `--resolved` reads
   `local`, since the run verified here too. That result covers only those commands: when the
-  run later has to verify everything here, `--start` runs the whole selection again;
+  run later has to verify everything here, `--start` runs the whole selection again.
+  The placements hold only for the head and merge-base they were decided at. When the
+  branch has moved, `verification_ready`'s `plan_fits` gate makes a go send the run back
+  to decide again, and the action's `--start --require-fitting-plan` starts nothing. A `--start`
+  by hand without the flag warns and runs the whole selection;
 - to **`local`** otherwise: no started command placed on a hosted job (the reason reads
   `no hosted twin, declared or inferred, for: <checks>`, a check whose row names a job
   followed by why it isn't left to it), a path in one of those classes
