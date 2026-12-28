@@ -29,14 +29,25 @@ def bucket: if . == "SUCCESS" then "pass"
 # on a line of its own. Any other form is unknown, for both events, with why.
 def indent: capture("^(?<i> *)").i | length;
 def dark($why): {on: "unknown", sync: false, why: $why};
-def odd($what): dark("\($what); to have it read, put each event on a line of its own and its types in a plain list, like `types: [opened, ready_for_review]`");
+def odd($what): dark("\($what); to have it read, put each event on a line of its own, its types in a plain list, like `types: [opened, ready_for_review]`, and text with special characters in quotes on one line, without a backslash");
+# Where a value starts: a line, less its list dashes, or after `: `, `? `, `[`,
+# `{` or `,`. Only there does a quote open a quoted text; inside a plain value
+# it's a character like any other. An anchor or a tag can stand before it.
+def value_start: "(?:^ *(?:- +)*|[,\\[{] *|[:?][ \t]+|(?<=['\"]):)(?:[!&][^ \t]*[ \t]+)*";
+def quoted: "(?:\"[^\"]*\"|(?>'(?:[^']|'')*'(?!')))";
 # A line with each quoted text replaced by Q.
-def bare: gsub("\"[^\"]*\"|'[^']*'"; "Q");
+def bare: gsub("(?<p>\(value_start))\(quoted)"; .p + "Q");
+# A line less its comment: a space or a tab, then `#`, outside a quoted text.
+def uncommented: sub("^(?<a>(?:\(value_start)\(quoted)|(?!\(value_start)['\"]).)*?)[ \t]#.*$"; .a);
 # Lines without an escape, a tab character, a quote left open, a merge key, or a
 # value that starts as an anchor, an alias, a tag, a block of text or a `? ` key.
-def simple: all(.[]; (test("[\\\\\t]") | not) and (bare | test("['\"]|<<|(^|[:,\\[{-]) *([*&!|>]|\\?( |$))") | not));
-# Lines whose brackets and braces are all closed.
-def closed: (map(bare) | join(" ")) as $t | all(["[", "]"], ["{", "}"]; . as $p | ($t | split($p[0]) | length) == ($t | split($p[1]) | length));
+# Nor a quote right after `:` or `?`, or a `#` right after a quote or a bracket,
+# which readers of YAML take in different ways.
+def simple: all(.[]; (test("[\\\\\t]|['\"\\]}]#") | not) and (bare | test("[:?]['\"]|<<|[,\\[{]#|\(value_start)(['\"*&!|>]|\\?( |$))") | not));
+# Lines whose brackets and braces are all closed, each one after it was opened.
+def closed: map(bare) as $m | all(["[", "]"], ["{", "}"]; . as $p
+    | [ $m[] | (split($p[0]) | length) - (split($p[1]) | length) ] as $n
+    | ($n | add // 0) == 0 and all(range($n | length); ($n[.:] | add) <= 0));
 # An event's lines as its keys, each with the lines of its value.
 def parts: . as $s
     | ((.[0] // "") | indent) as $k
@@ -65,10 +76,16 @@ def plain: (.event | IN("pull_request", "pull_request_target")) as $ours
 def listens($event):
     {on: "no", sync: false} as $no
     | test("[\u0085\u2028\u2029]") as $breaks
-    | [ gsub("\r\n?"; "\n") | split("\n")[] | select(test("^\\s*(#|$)") | not)
-        | sub("^(?<a>(?:[^'\"]|'[^']*'|\"[^\"]*\")*?)\\s#.*$"; .a) | sub("\\s+$"; "") ] as $l
+    | [ gsub("\r\n?"; "\n") | split("\n")[] | select(test("^[ \t]*(#|$)") | not)
+        | uncommented | sub("[ \t]+$"; "") ] as $l
     | [ range($l | length) | select($l[.] | test("^(on|\"on\"|'on')\\s*:")) ] as $at
+    # The file's own keys, each at the start of a line. With the first line a key,
+    # what else can stand there is a list's `- ` or a closing bracket.
+    | ($l | if .[0] // "" | test("^(\ufeff)?---$") then .[1:] else . end) as $top
+    | "^(\ufeff)?[\"']?[A-Za-z_][A-Za-z0-9_-]*[\"']? *:( |$)" as $key
     | if $breaks then odd("it has a character that some readers take for a line break")
+      elif ($top[0] // "" | test($key) | not) or any($top[]; test("^[^ ]") and (test($key + "|^- |^[]}]+$") | not))
+      then odd("it has a line that starts with something else than a plain key")
       elif ($at | length) != 1 then odd("it doesn't have exactly one `on:` at the start of a line")
       else ($l[$at[0]] | sub("^[^:]*:\\s*"; "")) as $value
         | $l[$at[0] + 1:] as $rest
@@ -98,18 +115,42 @@ def listens($event):
 # form the value has, so `draft` anywhere in it is enough. Where a form can hide
 # the word, the answer says that the `if:` can't be read.
 def on_drafts:
-    [ gsub("\r\n?"; "\n") | split("\n")[] | select(test("^\\s*(#|$)") | not)
-      | sub("^(?<a>(?:[^'\"]|'[^']*'|\"[^\"]*\")*?)\\s#.*$"; .a) ] as $l
-    | [ $l[] | indent ] as $in
-    | [ range($l | length) as $i | $l[$i] | capture("^(?<at> *(?:- +)*)[\"']?if[\"']?\\s*:(?<v>.*)$") | (.at | length) as $at
-        | ([ range($i + 1; $l | length) | select($in[.] <= $at) ] | first // ($l | length)) as $end
-        | [.v] + $l[$i + 1:$end] | join("\n") ] as $ifs
-    | ($l | join("\n")) as $all
+    test("[\u0085\u2028\u2029]") as $breaks
+    # Each line as written, and less its comment.
+    | gsub("\r\n?"; "\n") as $raw
+    | [ $raw | split("\n")[]
+      | {raw: ., cut: (if test("^[ \t]*(#|$)") then "" else uncommented end)} ]
+    # Without the blocks of text, but for an `if:`'s own. In a quoted text over
+    # several lines a line can look like the start of one, so then all lines stay.
+    | reduce .[] as $x ({in: null, quote: false, all: ., out: []};
+        if .in != null and ($x.cut == "" or ($x.cut | indent) > .in) then .
+        else .in = null | .out += [$x] | .quote |= (. or ($x.cut | bare | test("\(value_start)['\"]|[:?-]\t[ \t]*['\"]")))
+          | ($x.cut | capture("^(?<at> *(?:- +)*)(?<k>[^ ][^:]*: +)?(?:[!&][^ \t]*[ \t]+)*[|>][-+0-9]*[ \t]*$") // null) as $t
+          | if $t == null or ($t.k == null and ($t.at | contains("-") | not)) or ($t.k // "" | test("^([!&][^ \t]*[ \t]+)*[\"']?if[\"']? *:"; "i")) then .
+            else .in = (if $t.k then $t.at | length else $t.at | rindex("-") end) end end)
+    | (if .quote or $breaks then .all else .out end) as $l
+    | [ range($l | length) as $i | $l[$i].cut
+        | capture("^(?<at>\ufeff? *(?:-[ \t]+)*)(?:[!&][^ \t]*[ \t]+)*[\"']?if[\"']?\\s*:(?<v>.*)$"; "i") | (.at | length) as $at
+        | ([ range($i + 1; $l | length) | select($l[.].cut != "" and ($l[.].cut | indent) <= $at) ] | first // ($l | length)) as $end
+        # In a block of text or a quoted text a `#` starts no comment.
+        | ([.v, $l[$i + 1:$end][].cut] | join(" ") | test("^\\s*([!&][^ \t]*[ \t]+)*[|>\"']")) as $text
+        | [.v, ($l[$i + 1:$end][] | if $text then .raw else .cut end)] | join("\n") ] as $ifs
+    | ([ $l[].cut ] | join("\n")) as $all
+    # With the comments, since a `#` in a quoted text over lines starts none.
+    | ([ $l[].raw ] | join("\n")) as $whole
+    # An escape that can stand for a letter, or for no line break.
+    | "\\\\([xuU]|\n)" as $escape
+    # Whether the file has the word anywhere, or can have it in such an escape.
+    | ($raw | test("draft"; "i") or test($escape)) as $can
     | if any($ifs[]; test("draft"; "i")) then "has a condition on drafts"
-      elif any($ifs[]; contains("\\"))
-        or (($all | test("draft"; "i")) and (($all | test("[{,]\\s*[\"']?if[\"']?\\s*:|(^|\n)[ -]*\\?\\s+[\"']?if\\b"))
-            or any($ifs[]; test("^\\s*[*]") or (test("^\\s*[\"']") and (test("^\\s*(\"[^\"]*\"|'([^']|'')*')\\s*$") | not)))))
-      then "has an `if:` that can't be read for certain"
+      elif $can and any($ifs[]; contains("\\") or test("^\\s*([!&][^ \t]*[ \t]+)*[*]")
+               or test("^\\s*([!&][^ \t]*[ \t]+)*[\"']") and (test("^\\s*([!&][^ \t]*[ \t]+)*(\"[^\"]*\"|'([^']|'')*')\\s*$") | not))
+        # A key written with such an escape, or as an alias.
+        or ($all | test("\"[^\"\n]*\\\\[xuU][^\"\n]*\"\\s*:|(^|\n)[ -]*[*][^ \n]+? *:(\\s|$)|[{,]\\s*[*][^ \n]+? *:"))
+        or ($can or $breaks) and any($all, $whole;
+            test("[{,]\\s*([!&][^ \t]*\\s+)*[\"']?if[\"']?\\s*:|(^|\n)[ -]*\\?\\s|[{,]\\s*\\?"; "i"))
+        or $breaks and ($raw | test("draft"; "i"))
+      then "has an `if:` that can't be read for certain (to have it read, put `if:` on a line of its own with its whole condition after it, in quotes if it has a ` #`, without a backslash, an anchor or an alias)"
       else null end;
 
 # ---- the newest run of each workflow and event -----------------------------
@@ -234,7 +275,7 @@ def on_drafts:
     def unsettled($note): . + {state: "UNSETTLED", bucket: "unreadable", startedAt: "", note: $note};
     def ran_out($from; $what): unsettled("\(.workflow): waited \($now - $from | floor) s for \($what), longer than the limit of \($limit) s, so it hasn't passed");
     # $d: a workflow with its path, and its `on` and `why` from listens.
-    def dim($d): "\(.workflow): its triggers can't be told from \($d.path) (\($d.why))";
+    def dim($d): "\(.workflow): its triggers can't be told from the `on:` in \($d.path) (\($d.why))";
     def awaited($d): if $d.on == "unknown" then pending($since; "\(dim($d)), so a run from after the pull request was marked ready is waited for in the first \($settle) s")
         elif ($early | not) and $now - $since > $limit then ran_out($since; "a run from after the pull request was marked ready")
         else pending($since; "\(.workflow): starts when a pull request is marked ready (\($since | todateiso8601)), and no run from after that is listed yet") end;

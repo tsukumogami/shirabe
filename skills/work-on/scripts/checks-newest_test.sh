@@ -533,7 +533,7 @@ condition "a comment before the value" held '    if:
 condition "Windows line ends" held "$(printf '    if:\r\n      !github.event.pull_request.draft\r')"
 condition "in capitals" held '    if: github.event.pull_request.Draft == false'
 condition "an output named for it" held '    if: needs.facts.outputs.is_draft != github.event.x'
-UNSURE="$WF/lint.yml has an \`if:\` that can't be read for certain, so it hasn't passed"
+UNSURE="$WF/lint.yml has an \`if:\` that can't be read for certain (to have it read, put \`if:\` on a line of its own with its whole condition after it, in quotes if it has a \` #\`, without a backslash, an anchor or an alias), so it hasn't passed"
 condition "on one line with its job" held '    {if: "!github.event.pull_request.draft", runs-on: x}'
 expect_says "condition form: on one line with its job: the message says it can't be read" "$UNSURE"
 condition "an explicit key" held '    ? if
@@ -542,6 +542,57 @@ condition "an alias" held '    env: {X: &c "!github.event.pull_request.draft"}
     if: *c'
 condition "an escape" held '    if: "!github.event.pull_request.dr\x61ft"'
 expect_says "condition form: an escape: the message says it can't be read" "$UNSURE"
+condition "an escape in an alias's text" held '    env: {X: &c "!github.event.pull_request.dr\x61ft"}
+    if: *c'
+condition "an escape in the key" held '    "\x69f": github.event.pull_request.draft == false'
+condition "an alias as the key" held '    env: {X: &k if}
+    *k : github.event.pull_request.draft == false'
+condition "on one line with its job, an escape in its value" held '    {if: "!github.event.pull_request.dr\x61ft", runs-on: x}'
+condition "an alias of a block of text" held '    env:
+      X: &c |
+        github.event.pull_request.draft == false
+    if: *c'
+condition "in double quotes, the word broken over two lines" held '    if: "!github.event.pull_request.dra\
+      ft"'
+condition "in double quotes over lines, a # in a text in it" held '    if: "true
+      && github.head_ref != '"'b # c'"' && !github.event.pull_request.draft
+      "'
+condition "in single quotes over lines, a line that starts with a #" held "    if: 'github.head_ref != ''a
+      # b'' && !github.event.pull_request.draft
+      '"
+condition "in double quotes, a line in it that starts with a #" held '    if: "github.head_ref != '"'a
+      # b'"' && !github.event.pull_request.draft
+      "'
+condition "an anchor before its quotes, with a # in it" held '    if: &q "github.head_ref != '"' #'"' && github.event.pull_request.draft
+      "'
+condition "a tab before its quotes, with a # in it" held '    if:'$'\t''"github.head_ref != '"' #'"' && github.event.pull_request.draft
+      "'
+condition "a step in braces after a quoted text over two lines with a #" held '    steps:
+      - {run: "echo
+          a # x", if: github.event.pull_request.draft}'
+condition "a step in braces after an anchor and a quoted text with a #" held '    steps:
+      - {run: &r "echo # x", if: github.event.pull_request.draft}'
+condition "a comment about drafts beside a quoted condition" counts '    if: "github.event.x" # not for a draft'
+condition "after a block of text that has an if: of its own" held '    steps:
+      - run: |
+          if: github.event.x
+        if: github.event.pull_request.draft == false'
+condition "a block of text on the line after its key" held '    if:
+      |
+      github.event.pull_request.draft == false'
+condition "only in a block of text" counts '    if: github.event.x
+    steps:
+      - run: |
+          if: github.event.pull_request.draft == false
+      - run: >-
+
+          if: github.event.pull_request.draft == false
+        if: github.event.x'
+condition "a quoted text that looks like the start of a block of text" held '    name: "x
+  y: |
+     z"
+    if: github.event.pull_request.draft == false'
+condition "after a next-line character in a comment" held "    name: x # y"$'\xc2\x85'"    if: github.event.pull_request.draft == false"
 condition "on one line with its job, nothing about drafts" counts '    {if: github.event.x, runs-on: x}'
 condition "an alias, nothing about drafts" counts '    env: {X: &c "github.event.x"}
     if: *c'
@@ -789,7 +840,7 @@ across() {
     [ -z "${4-}" ] || job_ 100 one completed "$4" 1 -190
 }
 ODD='on: {pull_request: {types: [ready_for_review]}}'
-AS_LIST="; to have it read, put each event on a line of its own and its types in a plain list, like \`types: [opened, ready_for_review]\`"
+AS_LIST="; to have it read, put each event on a line of its own, its types in a plain list, like \`types: [opened, ready_for_review]\`, and text with special characters in quotes on one line, without a backslash"
 across "$QUIET" completed failure failure
 expect_list "ready doesn't start the workflow, a later run skipped every job, and the one from before ready failed: it fails" 'any(.[]; .name == "one" and .bucket == "fail")'
 expect_says "ready doesn't start the workflow: the message names both runs and the way on" "one (one): failure in run 100; the later run 101 skipped every job, so run 100 still decides; repeat that run, or push again, for a new result"
@@ -807,7 +858,7 @@ for c in failure cancelled success; do
     across "$ODD" completed "$c" "$c"
     expect_list "triggers that can't be told, a later run skipped every job, and the one from before ready ended as $c: not passed" "$STUCK"
 done
-expect_says "triggers that can't be told: the message names the file, the later run and the way on" "one: its triggers can't be told from $WF/one.yml (its \`on:\` isn't in a plain form$AS_LIST), so it isn't known whether marking the pull request ready starts it; the later run 101 skipped every job, so it doesn't settle that; push again for a new result"
+expect_says "triggers that can't be told: the message names the file, the later run and the way on" "one: its triggers can't be told from the \`on:\` in $WF/one.yml (its \`on:\` isn't in a plain form$AS_LIST), so it isn't known whether marking the pull request ready starts it; the later run 101 skipped every job, so it doesn't settle that; push again for a new result"
 expect_verdict "triggers that can't be told, and a later run skipped every job: the merge verdict stops" "error:execute:ci"
 across "$ODD" in_progress null
 expect_list "triggers that can't be told, a later run skipped every job, and the one from before ready is going: not passed" "$STUCK"
@@ -820,7 +871,7 @@ unlisted() {
 }
 unlisted -200 pass
 expect_list "a run from before ready whose file isn't among those read: its pass doesn't count" "$STUCK"
-expect_says "a run whose file isn't among those read: the message says so" "gone: its triggers can't be told from $WF/gone.yml (the file isn't among the workflow files read), so it isn't known whether marking the pull request ready starts it"
+expect_says "a run whose file isn't among those read: the message says so" "gone: its triggers can't be told from the \`on:\` in $WF/gone.yml (the file isn't among the workflow files read), so it isn't known whether marking the pull request ready starts it"
 unlisted -200 skipping
 expect_list "a run from before ready whose file isn't among those read: its skip doesn't count" "$STUCK"
 unlisted 3 pass
@@ -1100,7 +1151,7 @@ LIMIT=""
 
 before; edit files '.data.repository.merge.entries[0].object.text = null'
 expect_list "a workflow file cut short: not passed" "$STUCK"
-expect_says "a workflow file cut short: the message names it" "gate: its triggers can't be told from $WF/gate.yml (GitHub gave its text cut short or not at all), so it isn't known whether marking the pull request ready starts it"
+expect_says "a workflow file cut short: the message names it" "gate: its triggers can't be told from the \`on:\` in $WF/gate.yml (GitHub gave its text cut short or not at all), so it isn't known whether marking the pull request ready starts it"
 expect_wait "a workflow file cut short: /work-on stops" 4
 
 before; run_ 101 gate.yml 3 completed success
@@ -1113,7 +1164,7 @@ expect_wait "the next read answers: /work-on goes on" 0
 REFUSED="gh: Resource not accessible by personal access token"
 before; echo "$REFUSED" > "$FIX/files.fail"
 expect_list "the workflow files are refused: not passed" "$STUCK"
-expect_says "the workflow files are refused: the message names the read and the reason" "gate: its triggers can't be told from $WF/gate.yml (the workflow files could not be read: $REFUSED)"
+expect_says "the workflow files are refused: the message names the read and the reason" "gate: its triggers can't be told from the \`on:\` in $WF/gate.yml (the workflow files could not be read: $REFUSED)"
 expect_wait "the workflow files are refused: /work-on stops" 4
 expect_verdict "the workflow files are refused: the merge verdict stops" "error:execute:ci"
 clock 30
@@ -1190,7 +1241,7 @@ odd() {
         other=pull_request_target; [ "$event" = pull_request ] || other=pull_request
         text=${3//EVENT/$event}; part=${2//EVENT/$event}
         trigger "$1, $event" stuck "$text"
-        expect_says "$1, $event: the message names the file and what to write" "gate: its triggers can't be told from $WF/gate.yml ($part$AS_LIST), so it isn't known"
+        expect_says "$1, $event: the message names the file and what to write" "gate: its triggers can't be told from the \`on:\` in $WF/gate.yml ($part$AS_LIST), so it isn't known"
         trigger "$1, $event, beside a plain list of $other's" stuck "$text
   $other:
     types: [ready_for_review]"
@@ -1213,7 +1264,7 @@ odd "a list cut off after ready_for_review" "$BLOCK" 'on:
   EVENT:
     types: [ready_for_review,
   synchronize]'
-odd "a list that goes on at the start of a line" "$BLOCK" 'on:
+odd "a list that goes on at the start of a line" "it has a line that starts with something else than a plain key" 'on:
   EVENT:
     types: [opened,
 ready_for_review]'
@@ -1285,12 +1336,78 @@ odd "null as the types" "$ITS" 'on:
 odd "a next-line character in a comment" "it has a character that some readers take for a line break" "on:
   EVENT: # a"$'\xc2\x85'"jobs:
     types: [ready_for_review]"
+odd "a quote left open in the types" "$ITS" "on:
+  EVENT:
+    types: [opened, 'a
+      ', ready_for_review]"
+odd "a no-break space before a #" "$ITS" "on:
+  EVENT:
+    types: [opened, a"$'\xc2\xa0'"# b, ready_for_review]"
+odd "a closing bracket in plain text beside one left open" "its workflow_call isn't in a plain form" "on:
+  workflow_call:
+    inputs:
+      a:
+        description: Close it with }
+        type: string
+    secrets: {x: {description: y},
+jobs: {description: z}}
+  EVENT:
+    types: [opened, ready_for_review]"
+odd "a quoted text that ends its line in two quotes" "its workflow_dispatch isn't in a plain form" "on:
+  workflow_dispatch:
+    inputs:
+      a:
+        description: 'the users''
+jobs:
+  list'
+  EVENT:
+    types: [opened, ready_for_review]"
+odd "a quoted type that ends its line in two quotes" "$ITS" "on:
+  EVENT:
+    types: [opened, 'a''
+      # x', ready_for_review
+      ]"
+odd "a quote after a space and a colon" "its workflow_call isn't in a plain form" "on:
+  workflow_call:
+    secrets: {\"x\" :{\"description\" :'}}
+jobs:
+  y'}}
+  EVENT:
+    types: [ready_for_review]"
+odd "a # right after a quote" "its workflow_call isn't in a plain form" "on:
+  workflow_call:
+    secrets: {x: {description: 'x'#}
+      },
+jobs: {description: z}}
+  EVENT:
+    types: [ready_for_review]"
+odd "a # right after a bracket" "its workflow_dispatch isn't in a plain form" "on:
+  workflow_dispatch:
+    inputs: {x: {options: [x]#}
+      },
+jobs: {description: z}}
+  EVENT:
+    types: [ready_for_review]"
+odd "a quote right after a question mark" "its workflow_call isn't in a plain form" "on:
+  workflow_call:
+    secrets: {?'x}
+jobs:
+  y' : {description: z}}
+  EVENT:
+    types: [ready_for_review]"
+trigger "a file written as one map, with a second on in its text" stuck '{on: {pull_request: {types: [ready_for_review]}}, env: {X: "
+on: push
+"}}'
+expect_says "a file written as one map: the message says so" "(it has a line that starts with something else than a plain key$AS_LIST)"
 trigger "an event twice" stuck 'on:
   pull_request:
     types: [ready_for_review]
   pull_request:'
 expect_says "an event twice: the message says so" "(its \`on:\` names an event more than once$AS_LIST)"
-trigger "no on at the start of a line" stuck '{on: {pull_request: {types: [ready_for_review]}}}'
+trigger "no on at the start of a line" stuck 'name: x
+On:
+  pull_request:
+    types: [ready_for_review]'
 expect_says "no on at the start of a line: the message says so" "(it doesn't have exactly one \`on:\` at the start of a line$AS_LIST)"
 # The plain forms, each with the answer it still gives.
 trigger "a list on the event's line" held 'on:
@@ -1341,6 +1458,52 @@ trigger "text that looks like an event in another event's description" held 'on:
         type: string
   pull_request:
     types: [ready_for_review]'
+# plain <label> <held|green> <text>: a plain form, for each of the two events.
+plain() { local event; for event in pull_request pull_request_target; do trigger "$1, $event" "$2" "${3//EVENT/$event}"; done; }
+plain "a list of types" held 'on:
+  EVENT:
+    types: [opened, ready_for_review]'
+plain "types without ready_for_review" green 'on:
+  EVENT:
+    types: [opened, synchronize]'
+plain "an apostrophe in another event's text" held "on:
+  workflow_dispatch:
+    inputs:
+      a:
+        description: Don't use this # by hand
+  EVENT:
+    types: [opened, ready_for_review]"
+plain "an apostrophe before a comment that names the type" green "on:
+  workflow_dispatch:
+    inputs:
+      a:
+        description: Don't use this # ready_for_review
+  EVENT:
+    types: [opened]"
+plain "an apostrophe in a key" held "on:
+  workflow_dispatch:
+    inputs:
+      a:
+        it's: [a, b]
+  EVENT:
+    types: [opened, ready_for_review]"
+plain "names with a dash and a star" held 'on:
+  push:
+    branches: [release-*, v*-*]
+  EVENT:
+    branches:
+      - release-*
+    types: [opened, ready_for_review]'
+plain "names with a dash and a star, without ready_for_review" green 'on:
+  EVENT:
+    branches: [main, release-*]'
+plain "an arrow in another event's text" held 'on:
+  workflow_dispatch:
+    inputs:
+      a:
+        description: staging -> prod
+  EVENT:
+    types: [opened, ready_for_review]'
 trigger "a list of types without ready_for_review" green 'on:
   pull_request:
     types: [opened, synchronize]'
@@ -1372,7 +1535,7 @@ trigger "a branch named ready_for_review" green 'on:
   pull_request:
     branches: [ready_for_review]'
 trigger "a form the reader doesn't know" stuck "$ODD"
-expect_says "a form the reader doesn't know: the message names the file and the reason" "gate: its triggers can't be told from $WF/gate.yml (its \`on:\` isn't in a plain form$AS_LIST), so it isn't known"
+expect_says "a form the reader doesn't know: the message names the file and the reason" "gate: its triggers can't be told from the \`on:\` in $WF/gate.yml (its \`on:\` isn't in a plain form$AS_LIST), so it isn't known"
 fixture; workflow gate.yml "$ODD"; run_ 100 gate.yml -200 completed success; run_ 101 gate.yml 3 completed success; check gate gate.yml 101 pass
 expect_list "triggers that can't be told, with a run from after ready: its result counts" "$GREEN"
 fixture 30; workflow gate.yml "$ODD"; run_ 100 gate.yml -200 completed success; check gate gate.yml 100 pass -190
