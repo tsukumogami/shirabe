@@ -799,12 +799,12 @@ main_at "$BASE"
 
 # A test only the branch has is missing both at the merge base and in what was merged,
 # and that is left alone. A test that was only added is held for no panel, so this is
-# asked of the function itself.
+# asked of the function itself, with default-merge.sh, which panel-scope.sh loads for it.
 # left_alone <want> <judged> <merged> <test> <name>: late_left_alone's exit.
 left_alone() {
     local rc=0
     # shellcheck source=panel-scope-late.sh
-    (. "$HERE/panel-scope-late.sh" && late_left_alone "$2" "$3" "$4") || rc=$?
+    (. "$HERE/../../../scripts/lib/default-merge.sh" && . "$HERE/panel-scope-late.sh" && late_left_alone "$2" "$3" "$4") || rc=$?
     if [ "$rc" = "$1" ]; then ok "$5"; else bad "$5" "exit $rc"; fi
 }
 case_of only_the_branchs
