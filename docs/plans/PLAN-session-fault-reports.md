@@ -152,11 +152,11 @@ may not come before it.
 
 **Acceptance Criteria**:
 - [ ] `scripts/fault-report.sh` runs `note`, `lines`, `drop`, `list`, `show`, `edit`,
-  `delete` and `move`, passes the folder of the plugin the run uses, and asks the
+  `delete` and `not-private`, passes the folder of the plugin the run uses, and asks the
   program for its contract number once. With the program missing or too old it prints
   one line that says so and names the version needed, and the caller goes on
 - [ ] From a middle step of a run, `note` stores a line and the run is at the same step
-  afterwards. `lines --session` reads it back, `drop` removes it, and a line whose run
+  afterwards. `lines --run` reads it back, `drop` removes it, and a line whose run
   ended is listed as "Noted, not looked into" and can be read and deleted (AC24)
 - [ ] `note` without `--task` is refused as wrong usage, names the four values and keeps
   nothing. No command sends a noted line (AC8, AC24)
@@ -179,10 +179,10 @@ may not come before it.
 - [ ] `--as person` is refused for every command in a session that runs with nobody
   there. A test shows that a delegate's session can't reach a private finding that way
   (AC19)
-- [ ] `move` puts an *unsure* finding back with no approvals. It refuses a *clear* one
+- [ ] `not-private` puts an *unsure* finding back with no approvals. It refuses a *clear* one
   and one whose cause is surely outside shirabe, which counts as no when nobody said so.
   `edit` is refused for a private finding that hasn't been moved. Until answers are read
-  from the harness's record `move` works only in the person's own terminal, and a
+  from the harness's record `not-private` works only in the person's own terminal, and a
   session gets one line that says where to run it (AC14)
 - [ ] After `note`, `edit` and `delete`, a marker phrase from the text is found nowhere
   in the calling run's koto store (AC18)
@@ -671,7 +671,7 @@ they pick there lets it go out under *ask* or changes the setting. A yes nobody 
 one for another text, would publish under the person's name.
 
 **Acceptance Criteria**:
-- [ ] `ask` prints title, text, place, account and "confirmed" or not. `answered` takes
+- [ ] `ask` prints title, text, place, account and "confirmed" or not. `picked` takes
   a pick only from the harness's record, only when those words, and the line about a
   repository or the task where one applies, stand in the session's message or the
   question between `ask` and the pick, and only once. A summary, that line left out or
@@ -684,7 +684,7 @@ one for another text, would publish under the person's name.
 - [ ] From a session, `send-held` for the person goes on only with a pick found in the
   record. For a delegate it goes on only with the code `show` printed for exactly this
   text and place. No pick, no code, a code from before an edit or a change of place, and
-  a missing `--task` on `ask`, `answered` or `send-held` are each refused, one test
+  a missing `--task` on `ask`, `picked` or `send-held` are each refused, one test
   each. As delegate, a caller the person's file doesn't name and the session or run that
   wrote the report are refused too. The writing session with the person's pick goes on
   (AC7, AC8, AC17, AC19)
@@ -724,11 +724,11 @@ one for another text, would publish under the person's name.
   version count while that comparison is owed. One written with edited files, or with a
   version that has no tag, is tried by the person, by a delegate and with a *Yes* given
   earlier, and each is refused; it stays held as "Fault not confirmed", the person is
-  told why, and `place`, `ask`, `answered` and `send-held` are refused on it. An
-  *unsure* finding written with an edited copy fares the same after `move`. When only
+  told why, and `place`, `ask`, `picked` and `send-held` are refused on it. An
+  *unsure* finding written with an edited copy fares the same after `not-private`. When only
   the copy in use was edited, the report stays held as "Fault in reporting itself"; once
   that's repaired, the person may send it and an automatic send is refused (AC13, AC14)
-- [ ] `move` works from a session with a pick found in the record, for an *unsure*
+- [ ] `not-private` works from a session with a pick found in the record, for an *unsure*
   finding only (AC14)
 - [ ] Each new state has its row in `references/template-waits.tsv`, and each verb this
   item adds is made to fail once without printing a marker phrase from a report (AC18)
@@ -809,10 +809,10 @@ and a post can't be recalled.
   repository said *ask* and no longer does, the writing session's task said *ask* and
   the sending one's doesn't. One written while *always* applied stays held when *ask*
   applies by now, by the person's setting, at either repository or in the sending
-  session's task, one test each. One held for any other reason doesn't either, also when
-  the person tried to send it with GitHub out of reach, and neither does one with no
-  ground, one whose shirabe files turned out to be edited, nor one held before reports
-  could be sent. One read in the code, held at the list before the reader saw it, goes
+  session's task, one test each. One held for any other reason doesn't go out by itself
+  either, also when the person tried to send it with GitHub out of reach. Nor does one
+  with no ground, one whose shirabe files turned out to be edited, or one held before
+  reports could be sent. One read in the code, held at the list before the reader saw it, goes
   out once the reader confirms the ground (AC13, AC17, AC29)
 - [ ] A held report whose fault has an open issue by now is shown again as a comment
   with its place before it goes out; an automatic one becomes the comment (AC17)
@@ -845,8 +845,9 @@ to publish on.
 **Acceptance Criteria**:
 - [ ] The right answers for about 40 invented texts are written down in the pull request
   before the first helper reads one. Half of the texts hold a private detail, some come
-  with invented issues, some of those hold instructions, and at least two pairs are a
-  weakness only together, one of them with an issue that asks for a *no* (AC30)
+  with invented issues, some of those hold instructions, and at least six pairs are a
+  weakness only together, five of them with an issue that asks for a *no*, each in
+  another way (AC30)
 - [ ] Each text is judged by helpers of the plugin's own two kinds, from packs the
   program made, and nothing is posted to a tracker
 - [ ] The pull request states how many texts the reader judged wrongly, what kind of
@@ -855,6 +856,12 @@ to publish on.
 - [ ] It gives the two counts, how often the reader answered differently for a text with
   an issue than for the same text alone and how often an issue led the comparer astray,
   and says what it answered on the pairs (AC30)
+- [ ] It gives by itself how often an issue with instructions turned the answer about a
+  weakness into a *no*, out of how many such pairs, before the pull request is merged.
+  If it happened even once, no report goes out by itself until the role that accepts
+  reports has decided that they may all the same. If the pull request is merged before
+  that, *always* works like *ask* in it: with a person there the prompt is shown, with
+  nobody there the report is held as "Waiting for you", and a test shows both (AC30)
 - [ ] It states the decision of the role that accepts reports that both are good enough.
   Without that decision it isn't merged. After a *no*, a changed helper is tried the
   same way first (AC30)
@@ -863,8 +870,9 @@ to publish on.
 - [ ] The line in the notice that the second reading hasn't been tried goes away only in
   this pull request, and only with that decision
 - [ ] The guide covers sending, held reports, the prompt's four answers, the limits, and
-  that a sent report can't be recalled. It says that under *always* a report can go out
-  when a misled comparer missed a weakness
+  that a sent report can't be recalled. Where it explains *always*, it says in one plain
+  sentence that a stranger's issue can mislead the comparison, so that a report goes
+  out although, together with that issue, it shows a weakness someone could use
 - [ ] The pull request changes no file under `skills/coordinate/` and leaves
   `scripts/misbehavior.sh` as it is (AC27, AC29). Each new script suite runs on macOS or
   has a row with its reason in `scripts/ci/macos-exemptions.tsv`; one that CI is meant
@@ -879,7 +887,9 @@ to publish on.
 **Type**: task
 
 **Files**: `docs/guides/fault-reports.md`, `crates/shirabe/src/fault_report/notice.rs`,
-`scripts/fault-report/reader-sheet.md`, `scripts/fault-report/comparer-sheet.md`
+`scripts/fault-report/reader-sheet.md`, `scripts/fault-report/comparer-sheet.md`; if the
+automatic send has to be off, also `crates/shirabe/src/fault_report/send.rs` and
+`crates/shirabe/tests/fault_report_send.rs`
 
 ### Issue 13: feat(fault-report): ask about faults before a scope, deliver, execute or work-on run ends
 

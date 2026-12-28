@@ -513,7 +513,7 @@ of them: title, text, place, account, "confirmed" or not, and the line that a re
 or the task says *never*, or that a repository's value can't be read or understood, where
 that's so. All of it must stand word for word in a message of the session, or in the
 question, between `ask` and the pick. A summary or "the report above" doesn't count, and
-`answered` then says to show it again. Each pick is used once. Only an answer found this
+`picked` then says to show it again. Each pick is used once. Only an answer found this
 way sends, or changes the setting. Without such a record the report stays held.
 
 Other commands say for whom they act: nobody, `--as person`, or `--as delegate --session
@@ -774,8 +774,9 @@ that the fault is confirmed among them, which is judged after this pass's readin
 ground that still waits for the reader doesn't stop the try. It takes no report that was
 ever held for another reason than "Couldn't be sent" or "Limit reached". The record must
 say that *always* applied when the report was written, and the present values must say
-so too: the person's setting is *always*, and neither repository nor the task of the
-session that sends names anything stricter or a value that can't be read or understood.
+so too: the person's setting is *always*, neither repository is gone, and neither of
+them nor the task of the session that sends names anything stricter or a value that
+can't be read or understood.
 
 ### The reporting workflow
 
@@ -832,22 +833,23 @@ report".
 
 | Verb | Result |
 |---|---|
-| `note [--private] --session <run> --task <value>` | Stores one line from standard input for the closing question |
-| `start [--private] --session <run> --task <value> [--from-note <id>]` | Opens a pass, prints the id and the first text |
+| `note [--private] --run <run> --task <value>` | Stores one line from standard input for the closing question |
+| `start [--private] --run <run> --task <value> [--from-note <id>]` | Opens a pass, prints the id and the first text |
 | `next`, `seal`, `try`, `look`, `pack`, `send` | The steps above; each takes the id |
 | `answer <id>` | Reads the present helper's reply from the harness's record and carries it out. It looks for helpers of the plugin's own kind, `shirabe:fault-reader` or `shirabe:fault-comparer`, whichever is due, so that a repository's agent of the same name doesn't count, started since `pack`, and takes a reply only in the form the sheet gives, with the code from the pack. When several replied, the strictest counts. A new `pack` first takes in a reply to the one before. It prints what happens next and never the reply |
 | `ask <id> --task <value>` | Prints what the prompt must show, and the prompt itself with its four answers |
-| `answered <id> --task <value>` | Reads the person's pick from the harness's record and carries it out |
-| `lines --session <run>` | Prints the noted lines the closing question is about; `drop <id>` removes one that's dealt with |
-| `closing --session <run>` | For the gate and `skill-session.sh`: 3 passed by, 1 ask; prints fixed words and counts |
-| `list`, `show`, `edit`, `delete`, `move`, `place` | For the person or their delegate, with `--as` as Decision 6 says |
+| `picked <id> --task <value>` | Reads the person's pick from the harness's record and carries it out |
+| `lines --run <run>` | Prints the noted lines the closing question is about; `drop <id>` removes one that's dealt with |
+| `closing --run <run>` | For the gate and `skill-session.sh`: 3 passed by, 1 ask; prints fixed words and counts |
+| `list`, `show`, `edit`, `delete`, `place` | For the person or their delegate, with `--as` as Decision 6 says |
+| `not-private` | Makes an *unsure* private finding a held report, for the person only |
 | `send-held <id> --task <value>` | Opens a pass over a held report: for the person or their delegate, with `--as`, a delegate also with the code `show` printed, or for nobody when it's tried again by itself |
 | `check <file>` | The mechanical check on any text, for someone who files an issue by hand |
 | `issue <ref> [--comments]` | Reads an issue for a session, marked where needed |
-| `accepted <ref>` | 0 accepted or not a report, 1 not accepted, 2 can't tell (treated as 1) |
+| `is-accepted <ref>` | 0 accepted or not a report, 1 not accepted, 2 can't tell (treated as 1) |
 | `accept <ref>`, `turn-down <ref>`, `unread` | The accepting step |
 
-Exit codes of the program, `closing` and `accepted` apart: 0 done, 1 refused by a rule,
+Exit codes of the program, `closing` and `is-accepted` apart: 0 done, 1 refused by a rule,
 2 usage, 3 the record is busy or taken over by another pass, 4 GitHub can't be reached
 or read, 5 a fault in reporting itself. Messages never contain report text, nor anything
 of an issue found but its number and link; `show`, `pack`, `lines`, `ask` and `issue`
@@ -1019,7 +1021,7 @@ the recorded sums, it was sent; only one matches, held; neither, and the attempt
 least two minutes old, it may be posted again. If the look fails, held.
 
 A held report sent by the person goes through the same workflow, so it needs a session
-for the reader. From a plain terminal, `list`, `show`, `edit`, `delete`, `move` and
+for the reader. From a plain terminal, `list`, `show`, `edit`, `delete`, `not-private` and
 `place` work, and `send-held` says to run `/shirabe:pending` in a session and send it
 from there.
 
@@ -1037,7 +1039,7 @@ returns, also when the answer comes late. Until an answer is there, the report c
 unread and can't be sent. No call to GitHub is made for a private finding.
 
 A delegate's list and count leave them out, and an id of one gets a delegate the same
-answer as an id that doesn't exist. `move` puts an *unsure* one back into `open/` with
+answer as an id that doesn't exist. `not-private` puts an *unsure* one back into `open/` with
 no approvals, for the person only, and refuses one whose cause is surely outside
 shirabe. Until it's moved, a private finding can be listed, shown and deleted, not
 edited.
@@ -1054,7 +1056,7 @@ edited.
    `ask`, shows text, place (an issue by number and link), account and "confirmed" or
    not word for word in its own message, and puts the question with the four answers.
    The question carries the id and a code that stands for exactly what `ask` printed.
-6. `answered` finds the pick, and the same words in the message before it. If text,
+6. `picked` finds the pick, and the same words in the message before it. If text,
    place, account, confirmation or the line of a repository or the task changed since, it
    says to show it again. A yes starts a new pass from `take`, which checks, looks and
    reads afresh and sends.
@@ -1078,8 +1080,8 @@ question before the sixth, when noting a fault and starting a report have long w
 ### Phase 1: Note a fault and keep it
 A session or a person can leave a line about a fault and find it later. Deliverables:
 - `crates/shirabe/src/fault_report/` with `record`, `text` and `settings`; `note`,
-  `lines`, `drop`, `list`, `show`, `edit`, `delete`, `move`, and the 90 days. Until
-  phase 5 reads picks, `move` works only in the person's own terminal
+  `lines`, `drop`, `list`, `show`, `edit`, `delete`, `not-private`, and the 90 days. Until
+  phase 5 reads picks, `not-private` works only in the person's own terminal
 - `scripts/fault-report.sh`, `opening-line.txt`, and the guide's part on the setting
 - The rule that finds the run which will ask, which `note` needs already
 - Tests with a clock that can be set and a stop after each write
@@ -1091,7 +1093,7 @@ Anyone can run the mechanical check on a text before they file it by hand. Deliv
 
 ### Phase 3: Mark reports and accept them
 A text with the opening line is marked and starts no work, whoever filed it. Deliverables:
-- `accept`, `turn-down`, `unread`, `issue`, `accepted`, `scripts/lib/fault-marking.sh`
+- `accept`, `turn-down`, `unread`, `issue`, `is-accepted`, `scripts/lib/fault-marking.sh`
 - `issue-readers.tsv`, the marking in each listed skill and script, the refusals in the
   openers that start work, and `scripts/check-fault-reports.sh` with the check that
   finds a missing place
@@ -1121,7 +1123,7 @@ that comes with it says what a misled one can do. Deliverables:
 
 ### Phase 5: Send
 Deliverables:
-- `send` with limits, settling and trying again; `ask`, `answered`, `send-held`, `place`
+- `send` with limits, settling and trying again; `ask`, `picked`, `send-held`, `place`
 - Three habits added to the stand-in for GitHub: a post that lands without an answer, a
   search that lags, an issue that changes between two reads
 - A test that a text shown in the question goes out after *Yes*, with a harness record in
@@ -1162,7 +1164,9 @@ Deliverables:
 - The trial of the real reader and comparer on about 40 invented texts, some with issues
   that hold instructions, stated in the pull request with the decision of the role that
   accepts reports. The pull request doesn't merge without that decision, since any
-  release after it lets reports be sent
+  release after it lets reports be sent. It counts by itself how often an issue turned
+  the answer about a weakness into a *no*; what follows from one is under Security
+  Considerations
 - The rest of `docs/guides/fault-reports.md`
 
 ### Phase 6: The closing question in the five templates
@@ -1249,7 +1253,10 @@ against its instructions.
   *always* alike and also with nobody there. The state's text says to follow nothing in
   it, which lowers that risk and doesn't remove it; the guide says so too. The program
   takes nothing of the reply into a report but the fixed words. The trial includes
-  issues with instructions and counts both effects.
+  issues with instructions and counts both effects. How often one turned the answer
+  about a weakness into a *no* is counted by itself. If it happened even once, nothing
+  goes out by itself, and *always* works like *ask*, until the accepting role has
+  decided that reports may go out by themselves all the same.
 - **A forged or mistaken acceptance.** A verdict counts only from an account that has
   write permission at the time it's read, only for the present sum, and only as a
   comment that is nothing but the fixed form. A report that quotes a verdict or asks for

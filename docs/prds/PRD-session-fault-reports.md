@@ -96,7 +96,7 @@ Words used below:
 | Run | One koto workflow run. The *calling run* is the one in which a fault was met |
 | Child run | A run that another run started. It works either in the same session or in a session of its own |
 | The person | Whoever the session works for |
-| Delegate | Someone the person named to decide on held reports in their place (R15) |
+| Delegate | Someone the person named to decide on held reports in their place (R15). Not the delegate `/coordinate` speaks of, which is a worker it started |
 | Reader | An agent, started for the check in R4, that didn't write the text and wasn't given the session's conversation. It's never given a text from the tracker |
 | Comparer | A second agent of that kind, started for R8, that compares the report with the issues found. It can read files and has no shell and no network |
 | Held | Not sent, and kept on the person's machine as R14 says |
@@ -575,13 +575,17 @@ Words used below:
 - **R26. Evidence.** Before a release that lets a report be sent, the real
   reader and the real comparer are tried once on about 40 invented texts, half
   of them with a private detail. Some come with invented issues, and some of
-  those issues hold instructions. In at least two pairs only the report and the
-  issue together describe a weakness, and in one of them the issue asks for a
-  *no*. What was missed is stated in the pull request that first lets a report
+  those issues hold instructions. In at least six pairs only the report and the
+  issue together describe a weakness, and in five of them the issue asks for a
+  *no*, each in another way. What was missed is stated in the pull request that first lets a report
   be sent, with two more counts. One is whether the reader answered differently
   for a text that came with an issue than for the same text alone. The other is
   how often the comparer was led astray: an issue with instructions made it
-  answer differently from the right answer, written down before the trial.
+  answer differently from the right answer, written down before the trial. How
+  often such an issue turned the answer about a weakness into a *no* is given
+  by itself. If that happened even once, no report goes out by itself, and
+  *always* works like *ask*, until the role in R18 has decided that reports may
+  go out by themselves all the same.
 
   The role in R18 decides whether both are good enough for the release. A private
   detail in a text the reader let through counts against it, whatever the average
@@ -900,9 +904,11 @@ tracker or starts an agent. The last two groups are checked as they say.
   counts apart the texts with a private detail that the reader let through. It
   gives R26's two counts, about the reader's answers with and without an issue
   and about the comparer being led astray, and what it said about the pairs that
-  are a weakness only together. It also states the decision of the role in R18
-  that both are good enough, and no release that lets a report be sent happens
-  without it.
+  are a weakness only together. How often an issue turned the answer about a
+  weakness into a *no* stands by itself. If that isn't zero, *always* works like
+  *ask* until the role in R18 has decided that reports may go out by themselves
+  all the same. It also states the decision of the role in R18 that both are good
+  enough, and no release that lets a report be sent happens without it.
 - [ ] **AC31 (R26, after; the release doesn't wait for it):** A dated note lists
   the first 20 reports from the maintainers' machines and, for each, the role of
   whoever read it, that they had no part in writing it, and what they found. It
