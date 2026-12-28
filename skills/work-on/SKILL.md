@@ -1620,7 +1620,12 @@ head) doesn't select isn't run again: its record says `outcome: carried`, with
 `carried_from` naming that session and head, and the verdict counts it as
 passed. A check the round's diff selects runs, and a per-skill `check-skill.sh
 --changed` among them picks its suites from the round's diff, not the
-merge-base's. A check the run failed, timed out or never ran runs as before.
+merge-base's. A check the run failed, timed out or never ran runs as before, and
+so does one whose newest result at the fix head itself isn't a pass, was moved
+aside or can't be read, or that the newest attempt there was to run when that
+attempt was cut off, whether or not it had reached the check. An attempt killed
+while it still waited to start is skipped, and the one before it decides; it
+stops waiting just before its first command starts.
 The result still lists every check a full run would.
 
 A round that touches shared code reruns the full selection: when its diff
