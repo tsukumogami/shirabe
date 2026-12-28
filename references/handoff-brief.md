@@ -1098,12 +1098,13 @@ after_tokens: 61204 58990
   `boundary_turns`. The whole line is `none` when there is no boundary.
   `noturn` has two meanings. Before the last entry, another compaction followed
   that one before any turn. As the last entry, no new message has begun since
-  the newest compaction, so what it left isn't known yet: a message that began
-  before the compaction carries the size from before it, and the reader doesn't
-  print that there. `turns` equals the newest of `boundary_turns` until a
-  new message begins.
-  An earlier entry can still hold such a size, when the next compaction came
-  before a new message.
+  the newest compaction, so what it left isn't known yet: a message already
+  written before the compaction carries the size from before it, and the reader
+  doesn't print that there. One that began before it and was first written after
+  it can't be told from a new message (the design's known limits say what
+  follows). `turns` equals the newest of `boundary_turns` until the transcript
+  shows a new message. An earlier entry can still hold the size from before its
+  compaction, when the next one came before a new message.
 
 An assistant turn is one message id. Claude Code writes a record per content
 block, so records sharing an id count as one turn, and the figure comes from

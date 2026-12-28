@@ -277,7 +277,8 @@ if [ -n "$after" ]; then
         fi
     done
     # No new message since the newest compaction: what it left isn't known, and
-    # a size in its place is from before it.
+    # a size in its place is from before it. $size still holds the last entry,
+    # the newest compaction's, from the loop above.
     if [ -n "$prev" ] && [ "$now" -eq "$prev" ]; then
         near=0
     elif [ "$size" = "noturn" ]; then

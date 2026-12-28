@@ -664,7 +664,8 @@ ran in December 2026.
 window. It has some room each time, so three rarely fall within 30 turns, but
 it rereads its rules into what is left and keeps cutting. 240 turns is 60 for
 each gap on average, less than half the 142 of the tightest healthy span below.
-The figure is set from that healthy side, and it stays after the replay above.
+The figure is set from that healthy side. The replay above gave no reason to
+change it: with the limit at half the window, it stops 2 of the 719 sessions.
 
 Five within 240 that come back at or below the limit get a plain continue, with
 no advice, unless the last three also fall within 30 turns. The advice belongs
@@ -685,7 +686,9 @@ check keeps nothing between runs, so a session that ignores the advice keeps
 getting it and is never stopped while its compactions leave it at or below the
 limit. A message that began before a compaction but was first written after it
 can't be told from a new one, so its old size counts as what that compaction
-left. And the size of a replacement rests on two measurements.
+left, and can help stop the session until that compaction is more than 30 turns
+old or another one follows. And the size of a replacement rests on two
+measurements.
 
 **Reports across releases.** The two lines come last and are read together or
 not at all. Without them, three within 30 turns gives the advice and never a

@@ -37,11 +37,14 @@
 #                   `noturn` has two meanings. Before the last entry: the
 #                   next boundary came before any turn. As the last entry: no
 #                   new message has begun since the newest boundary, so what
-#                   it left isn't known yet. A message that began before the
-#                   boundary carries the size from before it, which is never
-#                   printed there. turns equals the newest of boundary_turns
-#                   until a new message begins. An earlier entry can still hold
-#                   such a size, when the next boundary came before one.
+#                   it left isn't known yet. A message already written before
+#                   the boundary carries the size from before it, which is
+#                   never printed there. One that began before it and was
+#                   first written after it can't be told from a new message.
+#                   turns equals the newest of boundary_turns until the
+#                   transcript shows a new message.
+#                   An earlier entry can still hold the size from before its
+#                   boundary, when the next one came before a new message.
 #
 # turns and after_tokens come last, so a report without them is one an older
 # context-size.sh printed. An older thrash-check.sh doesn't know them and
