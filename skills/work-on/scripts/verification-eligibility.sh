@@ -518,6 +518,7 @@ def facts: [.commands[] | {id: (.id | if type == "string" then clean else null e
 def of($c): map(select((.check // .id) == $c.check or (.check == null and .id == $c.id)));
 def all_again($why): {done: [$open[].check], again: [$open[] | {check, keep_base: false, why: $why}]};
 def nothing: {done: [], again: []};
+# 999999999 stands for a run.json that names no attempt (verification_carry_history).
 (if $n == 999999999 then "the newest attempt at this commit" else "attempt \($n) at this commit" end) as $a
 | ($res | obj) as $r
 | ($note | obj | if . != null and paired then . else null end) as $u
@@ -560,7 +561,7 @@ def nothing: {done: [], again: []};
   elif $ran == null then all_again("\($a) has no result, and nothing left of it says which checks it ran")
   else each_open(. as $c
       | if invs($c) == [] then empty
-        else {why: "\($a) was to run it and has no result: it was stopped, or its result was moved"} end)
+        else {why: "\($a) was to run it and has no result: it was stopped, or its result is gone"} end)
   end
 '
 
@@ -605,6 +606,9 @@ verification_carry_history() {
     local lines cur="" curres=0 iscur list n name out d run res seen=" "
     VE_RERUN="[]"
     [ "$open" != "[]" ] || return 0
+    # Unlike verification_held_skips, this doesn't ask that the lines be numbered
+    # without a gap: an attempt whose line is lost still has its folder, whose
+    # result then disagrees with the ledger.
     if ! verification_attempts_at "$ledger" "$head" "$mb" >/dev/null \
         || ! lines=$(jq -cnR --arg head "$head" --arg mb "$mb" '
             [inputs | select(length > 0) | fromjson | select(.head == $head and .merge_base == $mb)]
@@ -626,8 +630,9 @@ verification_carry_history() {
                      then (.attempt | floor) else empty end' "$hd/run.json") || cur=""
         [ -n "$cur" ] || cur=999999999
     fi
-    # Nothing was run for a dirty-tree result, so it is of no attempt.
-    if [ -e "$hd/result.json" ] && ! jq -e '.status == "dirty-tree"' "$hd/result.json" >/dev/null 2>&1; then
+    # Nothing was run for a dirty-tree or removal-running result, so it is of no
+    # attempt.
+    if [ -e "$hd/result.json" ] && ! jq -e '.status == "dirty-tree" or .status == "removal-running"' "$hd/result.json" >/dev/null 2>&1; then
         curres=1
         [ -n "$cur" ] || cur=999999999
     fi

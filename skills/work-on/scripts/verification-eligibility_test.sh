@@ -299,7 +299,7 @@ archived 1 "$(rec c failed 3)"
 ran_as 2 "$MB" '{"id": "ok", "check": "ok"}' "$INV_C"
 noted 2 answered
 again "failed, then cut off before reaching it" \
-    "c: attempt 2 at this commit was to run it and has no result: it was stopped, or its result was moved"
+    "c: attempt 2 at this commit was to run it and has no result: it was stopped, or its result is gone"
 head_of two-checks
 archived 1 "$(rec c failed 3)" "$(rec d failed 3)"
 archived 2 "$(rec c passed 0)" "$(rec d carried 0)" "$FAILED"
@@ -311,7 +311,7 @@ head_of moved
 ran_as 1 "$MB" "$INV_C"
 noted 1 answered
 again "a result moved aside" \
-    "c: attempt 1 at this commit was to run it and has no result: it was stopped, or its result was moved"
+    "c: attempt 1 at this commit was to run it and has no result: it was stopped, or its result is gone"
 head_of moved-carried
 ran_as 1 "$MB" "$INV_C_CARRIED"
 noted 1 running
@@ -338,7 +338,7 @@ rm -rf "$HD/attempts/1"
 jq -c '.invocations = [{id: "c", check: "c"}]' "$HD/run.json" > "$HD/run.new"
 mv "$HD/run.new" "$HD/run.json"
 again "the whole attempt folder moved away" \
-    "c: attempt 1 at this commit was to run it and has no result: it was stopped, or its result was moved"
+    "c: attempt 1 at this commit was to run it and has no result: it was stopped, or its result is gone"
 printf '{"attempt": ' > "$HD/run.json"
 again "a damaged run.json" \
     "c: the newest attempt at this commit has no result, and nothing left of it says which checks it ran"
@@ -383,7 +383,21 @@ result hist-current "done" "$(rec c passed 0)"
 again "a pass not archived yet" ""
 result hist-current dirty-tree
 again "a dirty-tree result is of no attempt" \
-    "c: attempt 1 at this commit was to run it and has no result: it was stopped, or its result was moved"
+    "c: attempt 1 at this commit was to run it and has no result: it was stopped, or its result is gone"
+
+result hist-current removal-running
+noted 1 waiting
+again "a removal-running result is of no attempt, and nothing ran in it" ""
+
+echo "--- the carry: when jq itself fails"
+head_of broken
+archived 1 "$(rec c passed 0)" "$FAILED"
+carry_text_was=$(declare -f carry_text)
+carry_text() { echo '{'; }
+again "an attempt whose texts don't reach jq" "c: attempt 1 at this commit can not be read" 2>/dev/null
+eval "$carry_text_was"
+again "the same attempt, read as it is" ""
+again "a list of open checks that isn't JSON" "returned non-zero" "not json" 2>/dev/null
 
 echo "--- the carry: the round's base is kept only when the failed attempt had it"
 OPEN_BASE='[{"check": "c", "id": "c", "base": "b1"}]'

@@ -2361,7 +2361,7 @@ ran "failed twice at this commit" "$RAN_CARRY"
 says "failed twice at this commit" "it failed in attempt 2 at this commit"
 expect_check "failed twice at this commit, now passing" s-ag-fail flaky '.outcome == "passed"'
 
-echo "--- fix round: a newer attempt that carried the check, or passed it"
+echo "--- fix round: a newer attempt that passed the check"
 # Attempt 3 passed flaky, so once its result is archived too the round carries
 # it again. The archive takes only a result that isn't a pass, so chk:a's
 # record is made one.
@@ -2383,12 +2383,12 @@ mv "$(result_of s-ag-moved)" "$WORKDIR/aside.json"
 again_start s-ag-moved fail
 expect_rc "the failed result moved aside" 1
 ran "the failed result moved aside: nothing says what passed, so everything runs" "$RAN_FULL"
-says "the failed result moved aside" "attempt 1 at this commit was to run it and has no result: it was stopped, or its result was moved"
+says "the failed result moved aside" "attempt 1 at this commit was to run it and has no result: it was stopped, or its result is gone"
+says "a check that would have run on the round's base" "not narrowed to the round's changes: chk:a (attempt 1"
 
 echo "--- fix round: a check no attempt at this commit ran is carried"
 # The first attempt is the round's own, so it carried plain and flaky. Its
-# result moved aside says nothing against them, and neither does an attempt
-# stopped before its first command.
+# result moved aside says nothing against them.
 echo pass > "$FLAKY"
 rm -f "$CR"
 fix_round s-ag-own s-again 1 "$AGAIN_BASE"
@@ -2476,6 +2476,15 @@ expect_rc "a plan that took the check for carried" 1
 ran "a plan that took the check for carried" "$RAN_CARRY"
 says "a plan that took the check for carried" \
     "starting only the local-only commands: chk:a; and, since the plan took them for carried: flaky"
+
+# A plan whose one local check is carried leaves only the check it missed.
+jq -cn --arg h "$(git rev-parse HEAD)" --arg mb "$(git merge-base main HEAD)" \
+    '{resolution: "hosted-ci", head: $h, merge_base: $mb, placements: [{check: "plain", place: "local_only"}]}' \
+    > "$KOTO_STUB_STORE/s-ag-plan/verification_plan"
+rerun_asked s-ag-plan
+again_start s-ag-plan fail
+says "a plan whose local checks are all carried" \
+    "starting only the checks the plan took for carried: flaky"
 
 echo "--- fix round: a plan that leaves the check to a hosted job"
 # This plan was made after the full run by hand, so it placed flaky too.

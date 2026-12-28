@@ -460,7 +460,7 @@
 # --base-ref names the default branch. Without it: the ref origin/HEAD points
 # at, else origin/main, else main.
 #
-# A fix round's carry (step 4b). A session whose koto context holds
+# A fix round's carry (step 5b). A session whose koto context holds
 # `fix_round.json` ({from, round, base}, written by fix-round.sh) is a fix
 # round, and `base` is the head the run it follows left. That run is the
 # previous round (the line before this session's in the original's
@@ -497,7 +497,7 @@
 #   - the result has no record of it: it runs, unless the attempt's run.json
 #     shows it wasn't to run it, in which case an older attempt decides;
 #   - the attempt has no result (it was cut off, or the result was moved
-#     aside): the checks its run.json says it was to run run again. The ones it
+#     aside, or dropped by a start that no longer let it stand): the checks its run.json says it was to run run again. The ones it
 #     only carried, and an attempt stopped before its first command, say
 #     nothing, so an older attempt decides;
 #   - a result or ledger that can't be read, a result the ledger doesn't name
@@ -580,8 +580,9 @@
 #
 # The note, attempts/<n>/units.json, outlives a supervisor that is killed, or
 # whose result is moved aside, so a later attempt that skips a check can tell
-# whether this one ran it (verification-eligibility.sh's
-# verification_held_skips reads it for a folder with no result.json). It is
+# whether this one ran it, and a fix round's carry whether it ran anything
+# (verification-eligibility.sh's verification_held_skips and
+# verification_carry_history read it for a folder with no result.json). It is
 # {"head", "merge_base", "state", "commands": [the coverage units' records]},
 # `state` one of: waiting, written by --start, when nothing has run; running,
 # from before the runner's call until it has answered; answered. While it says
@@ -2246,7 +2247,7 @@ note() {
 # `rerun`, the reason, which start_placed reads. Never stops the start: a
 # history that can't be read makes the checks run.
 carry_history() {
-    local open ledger why
+    local open ledger why line
     open=$(jq -c '[.[] | select(.carried != null or .verify_base != null) | {check, id, base: .verify_base}]' \
         <<<"$INVOCATIONS") || die "could not read what the round carries"
     [ "$open" != "[]" ] || return 0
@@ -2264,10 +2265,15 @@ carry_history() {
         | [$inv[] | .check as $c | ([$again[] | select(.check == $c)][0]) as $r
            | if $r == null or $r.keep_base then . else del(.carried, .verify_base) + {rerun: $r.why} end]') \
         || die "could not apply what the attempts at this commit show"
-    why=$(jq -r 'map(select(.rerun != null)) | group_by(.rerun)[]
-        | "not carried: \(map(.check) | join(", ")) (\(.[0].rerun)); running in full"' <<<"$INVOCATIONS")
-    while IFS= read -r open; do
-        [ -z "$open" ] || note "$open"
+    # A check with a base would have run anyway, on the round's changes alone.
+    why=$(printf '%s\n%s\n' "$open" "$VE_RERUN" | jq -rn 'input as $open | input as $again
+        | [$again[] | select(.keep_base | not) | .check as $c
+           | {check, why, had: (if any($open[]; .check == $c and .base != null)
+                                then "not narrowed to the round\u0027s changes" else "not carried" end)}]
+        | unique | group_by([.had, .why])[]
+        | "\(.[0].had): \(map(.check) | join(", ")) (\(.[0].why)); running in full"')
+    while IFS= read -r line; do
+        [ -z "$line" ] || note "$line"
     done <<<"$why"
 }
 
@@ -4159,11 +4165,14 @@ start_placed() {
             or (.rerun != null and ($all | index([$c]) == null)))]' <<<"$INVOCATIONS") \
         || die "could not apply the plan's placements"
     [ "$(jq '[.[] | select(.carried == null)] | length' <<<"$kept")" -gt 0 ] || return 0
-    echo "run-verification: hosted jobs run the rest of the selection; starting only the local-only commands: $(jq -r --argjson local "$local_checks" '
+    echo "run-verification: hosted jobs run the rest of the selection; starting only $(jq -r --argjson local "$local_checks" '
         def names: map(.check) | join(", ");
         [.[] | select(.carried == null)]
         | (map(select(.check as $c | $local | index([$c]) == null))) as $more
-        | (. - $more | names) + (if $more == [] then "" else "; and, since the plan took them for carried: \($more | names)" end)' <<<"$kept")" >&2
+        | (. - $more) as $here
+        | if $here == [] then "the checks the plan took for carried: \($more | names)"
+          else "the local-only commands: \($here | names)"
+              + (if $more == [] then "" else "; and, since the plan took them for carried: \($more | names)" end) end' <<<"$kept")" >&2
     INVOCATIONS=$kept
     PLACED_ONLY=true
 }
