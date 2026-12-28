@@ -292,7 +292,7 @@ const TYPED_SOURCES: [&str; 3] = ["typed", "queued", "suggestion_accepted"];
 /// `turnOrigin` of `human`, an `origin.kind` of `human` or none, and a
 /// `promptSource` among [`TYPED_SOURCES`] or none, on an entry that is
 /// neither a hook's row nor a meta entry.
-pub fn typed_label(e: &Value) -> bool {
+fn typed_label(e: &Value) -> bool {
     let is_true = |k: &str| e.get(k) == Some(&Value::Bool(true));
     if e.get("rowSource").and_then(Value::as_str) == Some("hook")
         || is_true("hookText")
