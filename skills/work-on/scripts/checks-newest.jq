@@ -91,6 +91,14 @@ def on_drafts:
 | $runs[0] as $A
 | [ $A[] | select(.ours) ] as $R
 | ([ $R[] | select(.event | IN("pull_request", "pull_request_target")) | {event, path} ] | unique) as $ran
+  # A run whose workflow file isn't among those read: deleted on the base branch,
+  # say, or required from another repository. It counts as a file that can't be
+  # read. GitHub's own workflows, under dynamic/, never have a file.
+| "isn't among the workflow files read" as $gone
+| def missing($event; $path): $files[0] != null and $files[0].unread == null
+      and ($event | IN("pull_request", "pull_request_target")) and ($path // "" | startswith("dynamic/") | not)
+      and (any($files[0][$event][]?; .path == $path) | not);
+  .
 | ([ select($files[0].unread != null)
      # No file at hand: every workflow with a run is unknown, and so is whether
      # one without a run starts.
@@ -99,7 +107,8 @@ def on_drafts:
      | select($ready != null and $files[0] != null)
      | ($files[0][$ev] // [])[]
      | {event: $ev, path} + (.text | if type == "string" then listens($ev) else dark("GitHub gave its text cut short or not at all") end)
-     | select(.on != "no") ]) as $L
+     | select(.on != "no") ]
+   + [ $ran[] | select($ready != null and missing(.event; .path)) | . + dark("the file \($gone)") ]) as $L
 | ($now < $since + $settle) as $early
   # Whether a run of the workflow from after "ready" is at the head, of either
   # event: a form this file can't read is unknown for both.
@@ -124,7 +133,7 @@ def on_drafts:
           // ([ $R[] | select((.name == $c.workflow or .path == $c.workflow) and (($c.event // "") == "" or .event == $c.event)) ]
               | if length == 1 and (.[0].run_attempt // 1) == 1 then .[0].id else null end) end;
   def file_of($event; $path): ($files[0] // {})[$event][]? | select(.path == $path) | .text // "";
-  # Why a skip from before "ready" in this file doesn't count, or nothing.
+  # Why a skip that may be the draft's doesn't count, from this file, or nothing.
   def doubt($event; $path): if ($files[0].unread != null) and ($event | startswith("pull_request")) then $files[0].unread
       else ($files[0] // {})[$event][]? | select(.path == $path)
       | if .text == null then "GitHub gave \($path) cut short or not at all"
@@ -139,8 +148,7 @@ def on_drafts:
   # (wait), or nothing that can be told (unknown). A run from after "ready"
   # counts whatever the triggers say. A finished run that skipped every job
   # doesn't replace an earlier one, unless that one is from before "ready" and
-  # "ready" starts the workflow. When that can't be told, an earlier run that
-  # hasn't passed still decides.
+  # "ready" starts the workflow. When that can't be told, neither run decides.
   def skipped_all: .status == "completed" and .conclusion == "skipped";
   ([ $R | group_by([.workflow_id, .event])[] | sort_by([(.created_at | secs), .id]) as $g
      | $g[-1] as $last
@@ -148,8 +156,7 @@ def on_drafts:
        ([ $g[] | select(skipped_all | not) ][-1]) as $other
      | listener($last.path; $last.event) as $l
      | (if $other == null or ($last | skipped_all | not) then $last
-        elif ($other | before) == ($last | before) or $l == null then $other
-        elif $l.on == "yes" or ($other.conclusion | IN("success", "neutral")) then $last
+        elif ($other | before) and ($last | before | not) and $l != null and $l.on == "yes" then $last
         else $other end) as $top
      | ($top | before) as $old
      | ($top.created_at | secs) as $born
@@ -157,18 +164,21 @@ def on_drafts:
      | ($ready != null and ($old | not) and $born < $since + $settle) as $near
      | {k: [$top.workflow_id, $top.event], path: $top.path, event: $top.event, name: ([$top.name, $top.path | select(. != null and . != "")][0] // "a workflow without a name"), run: $top, on: $l.on, why: $l.why,
         over: (if $top.id == $last.id then null else $last.id end),
-        # The other runs since then, and whether one of them all is known to be
-        # the one "ready" started.
-        near: (if $near then {starts: $l.on, others: [ $g[] | select((before | not) and .id != $top.id) ]}
-               | .known = ($l.on == "yes" and (any($g[]; before) or (.others | length) > 0 or $l.only == true)) else null end),
-        # With no run since ready: why a skipped job may be the draft's, from
-        # its own file or one it calls, whose jobs are listed as `<caller> / <job>`.
-        drafts: (if $old or $near then first(doubt($top.event; $top.path)) // null else null end),
+        # The runs since then. With one, and "ready" starting the workflow, a skip
+        # counts when a run from before "ready" shows that a push has had its own,
+        # or when nothing else starts it. Without either, a second run is waited for.
+        near: (if $near then [ $g[] | select(before | not) | .id ] as $new
+               | ($l != null and $l.on == "yes" and ($new | length) == 1) as $one
+               | {runs: $new, counts: ($one and (any($g[]; before) or $l.only == true)), waits: $one} else null end),
+        # For a run from before "ready" or right after it: why a job it skipped may
+        # be the draft's, from its own file or one it calls, whose jobs are listed
+        # as `<caller> / <job>`.
+        drafts: (if $old or $near then first(doubt($top.event; $top.path), (select(missing($top.event; $top.path)) | "\($top.path) \($gone)")) // null else null end),
         # And the file that calls another repository's workflow.
         calls_out: (if $old then first(($top.path, called($top.event; $top.path)) as $p | file_of($top.event; $p)
             | select(test("(^|\n)[^#\n]*\\buses[\"']?\\s*:\\s*[\"']?[\\w.-]+/[\\w.-]+/\\.github/workflows/")) | $p) // null else null end),
         calls_drafts: (if $old or $near then first(called($top.event; $top.path) as $p | doubt($top.event; $p)) // null else null end),
-        unknown: ($l != null and $l.on == "unknown" and ($early | not) and ($last | before)),
+        unknown: ($l != null and $l.on == "unknown" and ($early | not) and $old),
         wait: ($l != null and ($early or ($l.on == "yes" and $born < $since)))} ]) as $D
 | def of_run($id): (first($A[] | select(.id == $id)) // null) as $r
       | if $r == null then null else first($D[] | select(.k == [$r.workflow_id, $r.event])) // null end;
@@ -181,8 +191,7 @@ def on_drafts:
   elif $mode == "need" then
     ([ $list[] | select(IN(.bucket; "pass", "skipping")) | from_run as $id | select($id != null) | of_run($id)
        | select(. != null and .run.id != $id and (.wait or .unknown | not) and (.run | going | not)) | .run.id ]
-     + [ $D[] | select(.wait or .unknown | not) | .run | select(going and overdue) | . as $r | select(listed_pending($r) | not) | .id ]
-     + [ $D[] | select(.near != null and (.wait or .unknown | not) and (.drafts // .calls_drafts) != null) | .near.others[].id ])
+     + [ $D[] | select(.wait or .unknown | not) | .run | select(going and overdue) | . as $r | select(listed_pending($r) | not) | .id ])
     | unique
   else
     def row($name; $wf; $link; $event): {name: $name, workflow: $wf, link: $link, event: $event, description: "", completedAt: ""};
@@ -194,7 +203,7 @@ def on_drafts:
     # $d: a workflow with its path, and its `on` and `why` from listens.
     def dim($d): "\(.workflow): its triggers can't be told from \($d.path) (\($d.why))";
     def awaited($d): if $d.on == "unknown" then pending($since; "\(dim($d)), so a run from after the pull request was marked ready is waited for in the first \($settle) s")
-        elif $now - $since > $limit then ran_out($since; "a run from after the pull request was marked ready")
+        elif ($early | not) and $now - $since > $limit then ran_out($since; "a run from after the pull request was marked ready")
         else pending($since; "\(.workflow): starts when a pull request is marked ready (\($since | todateiso8601)), and no run from after that is listed yet") end;
     def unknown($d): unsettled("\(dim($d)), so it isn't known whether marking the pull request ready starts it");
     # The end of the wait is for what isn't listed: a run with a job queued or
@@ -229,27 +238,16 @@ def on_drafts:
     def of_job($was; $run): {name: $was.name, workflow: $was.workflow, link: (.html_url // ""), event: $run.event, description: "",
         state: ((if .status == "completed" then (.conclusion // "") else .status end) | ascii_upcase),
         startedAt: (.started_at // ""), completedAt: (.completed_at // "")} | . + {bucket: (.state | bucket)};
-    # A skip from a run created just after "ready": another run from then on that
-    # didn't skip the job decides, and one that ended badly without running it
-    # leaves it not passed. If all skipped it, it counts once ready's own run is
-    # known to be among them.
-    def near_skip($d; $why): . as $c
-        | "\(.name) (\(.workflow)): run \($d.run.id), created right after the pull request was marked ready, skipped it, and \($why)" as $said
-        | [ $d.near.others[] | . as $r
-            | [ $jobs[0]["\(.id)"][]? | select((.name == $c.name or (.name | startswith($c.name + " ("))) and .conclusion != "skipped") ] as $ran
-            | if ($ran | length) > 0 then {r: $r, ran: $ran}
-              elif going then {r: $r, going: true}
-              elif well then empty
-              else {r: $r, cut: true} end ] as $o
-        | if any($o[]; .ran) then [ $o[] | select(.ran) ][-1] as $x | $x.ran[] | . as $j | of_job($c + {name: $j.name}; $x.r)
-            | if .bucket == "pass" then . else . + {note: "\($said), and run \($x.r.id) decides: \(.state | ascii_downcase)"} end
-          elif any($o[]; .going) then first($o[] | select(.going)) as $x | held_by($x.r; "\($said), and run \($x.r | attempt) is still going")
-          elif any($o[]; .cut) then first($o[] | select(.cut)) as $x | ended_without($x.r; "\($said), and run \($x.r | attempt) \($x.r | how), so it hasn't passed; repeat that run, or push again, for a new result")
-          elif $d.near.known then .
-          elif $d.near.starts == "yes" then ([$since, ($d.run | start)] | max) as $at
-            | if $now - $at > $limit then ran_out($at; "a second run from after the pull request was marked ready, since run \($d.run.id) skipped \(.name) and \($why)")
+    # A skip from a run created just after "ready", whose event may still be the
+    # draft's. What the other runs did with the job isn't looked up.
+    def near_skip($d; $why):
+        "\(.name) (\(.workflow)): run \($d.run.id), created right after the pull request was marked ready, skipped it, and \($why)" as $said
+        | "push again for a new result, and mark a pull request ready only once a run at its newest commit is listed" as $way
+        | if $d.near.counts then .
+          elif $d.near.waits then ([$since, ($d.run | start)] | max) as $at
+            | if $now - $at > $limit then ran_out($at; "a second run from after the pull request was marked ready, since run \($d.run.id) skipped \(.name) and \($why)") | .note += "; \($way)"
               else pending($at; "\($said), so a second run is waited for") end
-          else unsettled("\($said), so it hasn't passed") end;
+          else unsettled("\($said), so it hasn't passed\(if ($d.near.runs | length) > 1 then " (runs since then: \($d.near.runs | map(tostring) | join(", ")))" else "" end); \($way)") end;
     def draft_skip($d): ($d.drafts // (if .name | contains(" / ") then $d.calls_drafts else null end)) as $why
         | if .state == "SKIPPED" and $why != null and $d.near != null then near_skip($d; $why)
           elif .state == "SKIPPED" and $why != null
@@ -258,7 +256,8 @@ def on_drafts:
           then . + {note: "\(.name) (\(.workflow)): skipped in run \($d.run.id) before the pull request was marked ready, and it counts; \($d.calls_out) calls a workflow in another repository, where a condition on drafts isn't seen"}
           else . end;
     # What holds the list because a later run skipped every job says so.
-    def passed_over($d): if $d.over == null or (.bucket | IN("pass", "skipping")) then .
+    def passed_over($d): if $d.over == null or $d.wait or (.bucket | IN("pass", "skipping")) then .
+        elif $d.unknown then .note += "; the later run \($d.over) skipped every job, so it doesn't settle that; push again for a new result"
         else .note = (.note // "\(.name) (\(.workflow)): \(.state | ascii_downcase) in run \($d.run.id)")
              + "; the later run \($d.over) skipped every job, so run \($d.run.id) still decides"
              + (if $d.run | going then "" else "; repeat that run, or push again, for a new result" end) end;
@@ -317,7 +316,7 @@ def on_drafts:
         | row($d.name; $d.name; ($d.run.html_url // ""); $d.event)
         | ended_without($d.run; "\($d.name): the newest run \($d.run | attempt) \($d.run | how), so its checks haven't passed") | passed_over($d) ] as $ended
     | [ $D[] | . as $d | select((.wait or .unknown) and (judged($d.k; holds) | not))
-        | row($d.name; $d.name; ""; $d.event) | if $d.wait then awaited($d) else unknown($d) end ] as $next
+        | row($d.name; $d.name; ""; $d.event) | if $d.wait then awaited($d) else unknown($d) | passed_over($d) end ] as $next
     | [ idle | . as $x | select(.path as $p | $off[0] | index([$p]) == null)
         | row(.path; .path; ""; .event) | if $x.on == "yes" or $early then awaited($x) else unknown($x) end ] as $idle
     | (reduce ($judged + $open + $ended + $next + $idle)[] as $e ([];
