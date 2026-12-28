@@ -2970,6 +2970,35 @@ say_stood() {
         "$PROG" "$text" "$SESSION" "$TOPIC" >&2
 }
 
+# already_dispatched: why this run launched nobody, with the answer to submit.
+already_dispatched() {
+    local RP SST
+    RP=$(dc_rp_from_row "$(printf '%s' "$ROW" | jq -r '.return_path // "" | strings')")
+    if [ "$CHECK_OLD" = 1 ] && [ "$RP" != message ] && [ -n "$RP" ]; then
+        # The check that passed this redispatch kept the old topic.
+        # Its worker may be one this visit launched, so only one that
+        # stopped with no success to take in is handed on.
+        SST=$(leg_end "${RP%%:*}" "${RP#*:}") || exit 2
+        wj_open "$WORK" "$ROOT" || :
+        case "$SST" in succeeded | missing) ;; *)
+            if wj_jobs_finished "$(wj_holding_of "$TOPIC" "$(dc_record_list "$SESSION")")"; then
+                record_entry "nobody was launched: the worker of $TOPIC stopped, and its topic isn't dispatched twice, so the unit goes out under a new topic"
+                die 3 "nobody was launched: the worker of $TOPIC stopped, and a topic is never dispatched twice. Submit dispatched: failed, then choose redispatch for $TOPIC again: the check gives the unit a new topic, and its message names it"
+            fi ;;
+        esac
+    fi
+    if [ -n "$CHECK_WHY" ]; then
+        # The check gave this topic because nothing had it yet, so the
+        # worker it has now was launched since, in this visit. `held`
+        # is the status of the topic it replaced.
+        printf '%s: %s was launched by an earlier run in this same visit, and this run launched nobody: submit dispatched: sent\n' "$PROG" "$TOPIC" >&2
+    elif stood_before; then
+        say_stood
+    else
+        printf '%s: %s is dispatched already, and this run launched nobody: submit dispatched: sent only when an earlier run in this same visit launched it, else dispatched: paused\n' "$PROG" "$TOPIC" >&2
+    fi
+}
+
 # --- the handover of a stopped worker's unit (step 4a) ------------------------------
 #
 # The holding `continues` names is still `dispatched` on a request leg. Its
@@ -2977,23 +3006,26 @@ say_stood() {
 # is lost or left able to answer:
 #
 #   handover_check   reads only, before anything is written: the leg holds no
-#                    success, its request is no other holding's, the worker's
-#                    job on this machine is finished, and its koto runs left
-#                    no question this run can't carry
+#                    success the wait hasn't taken in, its request is no other
+#                    holding's, the unit's pull request isn't merged, the
+#                    worker's job on this machine is finished, and its koto
+#                    runs left no question this run can't carry
 #   handover_make    just before the new leg opens: the job is read again,
 #                    the open questions are carried to this run, the old
 #                    request is abandoned as superseded and the old row is
 #                    stranded. A run cut anywhere in it finds each finished
 #                    step done and goes on
 #
-# From there the old row is a stranded one like any other. The old koto runs,
-# branch and instance aren't touched.
+# From there the old row is a stranded one like any other. The old branch and
+# instance aren't touched, nor the old koto runs beyond their questions: one
+# may get this run as its dispatcher, when koto carries none without it.
 
 # hand_refused <why>: the handover stops, exit 10, with nothing launched.
 hand_refused() {
-    local text="nobody was launched: $TOPIC was to take over unit [$UNIT_IN] from $CONTINUES, but $1"
-    record_entry "$text"
-    die 10 "$text; submit dispatched: paused"
+    # The entry leaves the new topic out: each redispatch gets another one, and
+    # the same reason is entered once.
+    record_entry "nobody was launched: unit [$UNIT_IN] was to be taken over from $CONTINUES, but $1"
+    die 10 "nobody was launched: $TOPIC was to take over unit [$UNIT_IN] from $CONTINUES, but $1; submit dispatched: paused"
 }
 
 # hand_stopped: the old worker's job on this machine has finished. A holding
@@ -3005,7 +3037,7 @@ hand_stopped() {
         0) return 0 ;;
         1) [ "$WJ_JOBS_SEEN" = 0 ] ||
                hand_refused "the session of $CONTINUES still runs on this machine, or two sessions could be it. One that ended its turn and sits idle counts as running: stop it with niwa stop <its session name>, or let it finish, then choose redispatch again"
-           hand_refused "no session of $CONTINUES is found on this machine, and it may still run on another one. Stop it there first. Once you know that it's stopped, end its leg with koto request abandon-request ${HAND_RP%%:*} --rationale superseded, mark the holding with state-holding.sh --session $SESSION --topic $CONTINUES --strand, and choose redispatch again" ;;
+           hand_refused "no session of $CONTINUES is found on this machine, and it may still run on another one. Stop it there first. Once you know that it's stopped, $([ "$HAND_TAKEN" = 1 ] || printf 'end its leg with koto request abandon-request %s --rationale superseded, ' "${HAND_RP%%:*}")mark the holding with state-holding.sh --session $SESSION --topic $CONTINUES --strand, and choose redispatch again" ;;
         *) hand_refused "whether the session of $CONTINUES still runs can't be read on this machine. Choose redispatch again once claude agents --json --all answers" ;;
     esac
 }
@@ -3023,7 +3055,9 @@ hand_sessions() {
     hand_inherited || return 1
     case "$HAND_RP" in message | '') return 0 ;; esac
     if request_view "${HAND_RP%%:*}"; then
-        HAND_CHILD=$(jq -r --arg l "${HAND_RP#*:}" '(.request // .) | .legs[$l].bound_child // "" | strings' <<<"$VIEW") || HAND_CHILD=""
+        # A re-briefed worker that stopped before it took its new leg is bound
+        # to none; the request names its run (open_leg).
+        HAND_CHILD=$(jq -r --arg l "${HAND_RP#*:}" '(.request // .) | .legs[$l].bound_child // .inputs.owner_run // "" | strings' <<<"$VIEW") || HAND_CHILD=""
     fi
     if [ -n "$HAND_CHILD" ]; then
         if [ -d "$KOTO_SESSIONS/$HAND_CHILD" ]; then
@@ -3164,11 +3198,42 @@ leg_end() {
     printf '%s\n' "$st"
 }
 
+# hand_taken: the wait took the leg's result in already, so it's never
+# offered again (wait-target.sh's taken_legs).
+hand_taken() {
+    if "$KOTO" context get "$SESSION" taken_legs </dev/null >"$WORK/taken" 2>/dev/null; then
+        grep -Fqx -- "$HAND_RP" "$WORK/taken"
+        return
+    fi
+    ! "$KOTO" context exists "$SESSION" taken_legs </dev/null >/dev/null 2>&1 ||
+        hand_refused "whether the result on its leg $HAND_RP was taken in can't be read. Run this again"
+    return 1
+}
+
+# hand_merged: a unit whose pull request is merged has landed, so nobody is
+# sent to do it again. The read runs in a subshell, since board-lib.sh and
+# this script share names.
+hand_merged() {
+    local row why
+    row=$(jq -c --arg c "$CONTINUES" '[.[] | select(.worker == $c)][0]' <<<"$ALL_ROWS") || die 2 "the holdings are not JSON"
+    why=$(. "$HERE/board-lib.sh"; . "$HERE/unit-prs.sh"; up_merged_now "$row"; rc=$?; printf '%s' "$UP_WHY"; exit "$rc")
+    case $? in
+        0) hand_refused "its pull request $why is merged, so there's nothing left to hand on. At wait, submit event off-path for unit $CONTINUES: that settles the holding from what GitHub says" ;;
+        1) ;;
+        *) hand_refused "whether its pull request is merged can't be told: $why. Choose redispatch again once GitHub answers" ;;
+    esac
+}
+
+HAND_TAKEN=0
 handover_check() {
     local st req=${HAND_RP%%:*} leg=${HAND_RP#*:} live why=""
     st=$(leg_end "$req" "$leg") || exit 2
     case "$st" in
-        succeeded) hand_refused "its leg $HAND_RP holds a success: its worker's work is done, and the wait takes that result in" ;;
+        succeeded)
+            # A success taken in and then judged not done (a failed check, a
+            # conflict) leaves work that a stopped worker won't do.
+            hand_taken || hand_refused "its leg $HAND_RP holds a success: its worker's work is done, and the wait takes that result in"
+            HAND_TAKEN=1 ;;
         missing) hand_refused "koto on this machine doesn't hold its leg $HAND_RP, so whether its worker answered can't be told. Hand the unit on from the machine that does" ;;
     esac
     live=$(jq -r --arg r "$req" --arg c "$CONTINUES" '[.[] | select(.dispatch_status != "stranded" and .worker != $c)
@@ -3176,6 +3241,7 @@ handover_check() {
         die 2 "the holdings are not JSON"
     [ -z "$live" ] || hand_refused "its leg $HAND_RP is on a request the live holding $live also names, and closing it would end that holding's leg"
     wj_open "$WORK" "$ROOT" || :
+    hand_merged
     hand_stopped
     hand_sessions || hand_refused "koto's session store $KOTO_SESSIONS can't be read, so whether its worker left an open question can't be told"
     hand_questions --check || why=$HAND_WHY
@@ -3187,7 +3253,7 @@ handover_make() {
     hand_stopped
     hand_questions || hand_refused "a question its worker left can't move here: $HAND_WHY"
     abandon_stranded_legs
-    mark_leg "$HAND_RP" spent
+    [ "$HAND_TAKEN" = 1 ] || mark_leg "$HAND_RP" spent
     bash "$DC_RECORD_HOLDING" --session "$SESSION" --topic "$CONTINUES" --strand >/dev/null 2>"$WORK/strand.err"
     case "$?" in
         0) ;;
@@ -3239,30 +3305,7 @@ case "$STATUS" in
             grant_finishes
         else
             grant_ok
-            RP=$(dc_rp_from_row "$(printf '%s' "$ROW" | jq -r '.return_path // "" | strings')")
-            if [ "$CHECK_OLD" = 1 ] && [ "$RP" != message ] && [ -n "$RP" ]; then
-                # The check that passed this redispatch kept the old topic.
-                # Its worker may be one this visit launched, so only one that
-                # stopped with no success to take in is handed on.
-                SST=$(leg_end "${RP%%:*}" "${RP#*:}") || exit 2
-                wj_open "$WORK" "$ROOT" || :
-                case "$SST" in succeeded | missing) ;; *)
-                    if wj_jobs_finished "$(wj_holding_of "$TOPIC" "$(dc_record_list "$SESSION")")"; then
-                        record_entry "nobody was launched: the worker of $TOPIC stopped, and its topic isn't dispatched twice, so the unit goes out under a new topic"
-                        die 3 "nobody was launched: the worker of $TOPIC stopped, and a topic is never dispatched twice. Submit dispatched: failed, then choose redispatch for $TOPIC again: the check gives the unit a new topic, and its message names it"
-                    fi ;;
-                esac
-            fi
-            if [ -n "$CHECK_WHY" ]; then
-                # The check gave this topic because nothing had it yet, so the
-                # worker it has now was launched since, in this visit. `held`
-                # is the status of the topic it replaced.
-                printf '%s: %s was launched by an earlier run in this same visit, and this run launched nobody: submit dispatched: sent\n' "$PROG" "$TOPIC" >&2
-            elif stood_before; then
-                say_stood
-            else
-                printf '%s: %s is dispatched already, and this run launched nobody: submit dispatched: sent only when an earlier run in this same visit launched it, else dispatched: paused\n' "$PROG" "$TOPIC" >&2
-            fi
+            already_dispatched
             printf 'already-dispatched\n'
             exit 0
         fi
@@ -3516,10 +3559,15 @@ EOF
 # stranded, which nothing dispatches or watches, until it is removed with the
 # command the report names.
 retire_stranded() {
-    local old
+    local old first
     [ -n "${STRANDED:-}" ] && [ "$STRANDED" != '[]' ] || return 0
     while IFS= read -r old; do
         [ -n "$old" ] || continue
+        # A dispatch of $old cut before it got here left the row it replaced.
+        first=$("$KOTO" context get "$SESSION" "coord/given/$old.json" </dev/null 2>/dev/null | jq -r '.continues // "" | strings' 2>/dev/null) || first=""
+        [ -z "$first" ] || ! jq -e --arg f "$first" 'any(.[]; .worker == $f and .dispatch_status == "stranded")' <<<"${ALL_ROWS:-[]}" >/dev/null 2>&1 ||
+            bash "$DC_RECORD_HOLDING" --session "$SESSION" --topic "$first" --retire >/dev/null 2>&1 ||
+            printf '%s: the stranded row %s stands; remove it with state-holding.sh --session %s --topic %s --retire\n' "$PROG" "$first" "$SESSION" "$first" >&2
         bash "$DC_RECORD_HOLDING" --session "$SESSION" --topic "$old" --retire >/dev/null 2>"$WORK/retire.err" ||
             printf '%s: %s is dispatched, but the stranded row %s stands (%s); remove it with state-holding.sh --session %s --topic %s --retire\n' \
                 "$PROG" "$TOPIC" "$old" "$(head -1 "$WORK/retire.err")" "$SESSION" "$old" >&2
@@ -3649,7 +3697,8 @@ if [ "$STRANDED" != '[]' ]; then
     else
         : >"$WORK/questions.out"
         if ! hand_sessions || ! hand_questions --check; then
-            HAND_UNREAD="a question its worker left can't be read or moved here: ${HAND_WHY:-koto's session store can't be read}"
+            [ -n "$HAND_WHY" ] || HAND_WHY="the session store of koto can't be read"
+            HAND_UNREAD="a question its worker left can't be read or moved here: $HAND_WHY"
             [ -n "$STATUS" ] || hand_refused "$HAND_UNREAD"
             printf '%s: the open questions of %s could not be read: %s\n' "$PROG" "$CONTINUES" "$HAND_WHY" >&2
         fi
@@ -3679,7 +3728,7 @@ fi
 
 if [ "$FINISH" = 1 ]; then
     after_dispatched "$OWED_NAME"
-    ! stood_before || say_stood
+    already_dispatched
     printf 'already-dispatched\n'
     exit 0
 fi
@@ -3725,6 +3774,8 @@ if [ "$STATUS" = dispatching ]; then
             grant_ok
             [ ! -s "$WORK/left.json" ] || die 6 "an earlier run left $TOPIC dispatching and $(unsettled "$WORK/left.json")"
             [ -z "$HAND_UNREAD" ] || hand_refused "$HAND_UNREAD"
+            # One raised since the cut moves here too, before the launch.
+            hand_questions || hand_refused "a question its worker left can't move here: $HAND_WHY"
             ;;
         4) die 6 "an earlier run left $TOPIC dispatching and niwa is still making an instance for it; run this again once it's done" ;;
         3) die 6 "an earlier run left $TOPIC dispatching and two or more listed sessions pair with it (ambiguous), so it can't be settled; run this again once niwa list shows only its worker" ;;

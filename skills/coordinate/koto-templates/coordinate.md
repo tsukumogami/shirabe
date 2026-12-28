@@ -5666,8 +5666,8 @@ runs the unit's entry point again on a new leg, renders the brief with
 and, when it finds the worker, `session=`. While every question it waits on is still open it exits 9 and
 writes nothing: send no message and submit `sent: refused`, which goes back to
 `wait` with nothing recorded; `wait-target.sh` holds the leg as waiting until
-a question closes. The unit of a worker that's gone goes out again through `redispatch`, whose check
-gives it a new topic.
+a question closes. The unit of a worker that's gone goes back through `pick`;
+`redispatch` from `wait` gives it a new topic.
 
 The new brief names this coordinator's address, so a delivered re-brief tells
 the worker that address: `rebrief_record` records it told. A refused message

@@ -172,7 +172,9 @@ milestone roadmap ends is left to the roadmap's own lifecycle.
   topic: the dispatch script refuses a topic whose session is still live. A
   worker on the message path that went quiet past the second silence, whose
   unit is chosen to dispatch again, is marked stranded first
-  (`state-holding.sh --strand <topic>`, refused for a leg-bound worker), and
+  (`state-holding.sh --strand <topic>`, refused for a worker whose leg can
+  still bring a result; `dispatch-worker.sh` strands a stopped leg-bound one
+  itself), and
   the new brief input names it in `continues`: the new topic's brief names
   that holding's branch and last pushed head, and only its row is retired
   once the new worker is dispatched, so a late report from the old topic

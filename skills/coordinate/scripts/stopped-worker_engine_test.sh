@@ -268,11 +268,60 @@ if from dispatch; then
     eq "a success on the leg: nobody is launched" 0 "$(launches)"
     said "a success on the leg: the message says the wait takes it in" "holds a success: its worker's work is done"
 fi
+# taken: the worker's run ended in success and the wait took that in.
+taken() {
+    (cd "$T/work" && koto next "$CHILD" --with-data '{"finish":"go"}' --no-cleanup > /dev/null 2>&1)
+    printf '%s\n' "$REQ:work-on" > "$T/taken"
+    (cd "$WD" && koto context add "$S" taken_legs --from-file "$T/taken" > /dev/null)
+}
+# pr_of <state>: one pull request from the old worker's branch, in that state.
+pr_of() {
+    db '.prs = [{repo: "acme/widgets", number: 31, title: "first", body: "", state: $s, isDraft: false, isCrossRepository: false,
+            baseRefName: "main", headRefName: "feat/first", headRefOid: $h, author: "alice"}
+            + (if $s == "MERGED" then {mergedBy: "alice", mergedAt: "2026-09-26T07:00:00Z", mergeCommit: $h} else {} end)]' --arg s "$1" --arg h "$PUSHED"
+}
+if from dispatch; then
+    taken; pr_of OPEN
+    new_brief > "$T/brief.json"
+    dispatch_new
+    exits "a success taken in: exit 0" 0
+    eq "a success taken in: one launch, one row for the unit" "1 $NEW:dispatched" "$(launches) $(unit_rows)"
+    eq "a success taken in: the leg stays marked taken" "$REQ:work-on" "$(cd "$WD" && koto context get "$S" taken_legs)"
+fi
+if from dispatch; then
+    taken; pr_of MERGED
+    dispatch_new
+    exits "a success taken in, merged: exit 10" 10
+    eq "a success taken in, merged: nobody is launched, and the row stands" "0 feat-1:dispatched" "$(launches) $(unit_rows)"
+    said "a success taken in, merged: the message names the pull request and the way on" "its pull request acme/widgets#31 is merged, so there's nothing left to hand on. At wait, submit event off-path for unit feat-1"
+    write_as_agent state-holding.sh --topic feat-1 --strand
+    eq "a success taken in, merged: --strand refuses it too, and says why" "1 feat-1:dispatched" "$(grep -c 'its pull request acme/widgets#31 is merged' "$T/w.err") $(unit_rows)"
+fi
+if from dispatch; then
+    pr_of MERGED
+    dispatch_new
+    exits "merged, the leg open: exit 10" 10
+    untouched "merged, the leg open"
+fi
+if from dispatch; then
+    live_body | jq -c '.holdings[] | select(.worker == "feat-1") | .pull_request = "[#99](https://github.com/acme/widgets/pull/99)"' > "$T/row.json"
+    write_as_agent state-holding.sh --topic feat-1 --row-file "$T/row.json" || bad "a pull request GitHub lacks: write the row" "$(cat "$T/w.err")"
+    dispatch_new
+    exits "a pull request GitHub can't show: exit 10" 10
+    untouched "a pull request GitHub can't show"
+    said "a pull request GitHub can't show: the message says so" "whether its pull request is merged can't be told"
+fi
 if from dispatch; then
     (cd "$T/work" && koto next "$CHILD" --with-data '{"finish":"stop"}' --no-cleanup > /dev/null 2>&1)
     dispatch_new
     exits "a failure on the leg: exit 0" 0
     eq "a failure on the leg: one launch, one row for the unit" "1 $NEW:dispatched" "$(launches) $(unit_rows)"
+fi
+if from dispatch; then
+    (cd "$WD" && koto request abandon-request "$REQ" --rationale superseded > /dev/null 2>&1)
+    dispatch_new
+    exits "a leg closed already: exit 0" 0
+    one_worker "a leg closed already"
 fi
 if from dispatch; then
     old_row "leg req-gone:work-on" > "$T/row.json"
@@ -434,6 +483,39 @@ for n in 1 2 3 4 5 6 7; do
     exits "cut after its record write $n: run again, exit 0" 0
     one_worker "cut after its record write $n"
 done
+# Cut with the old holding stranded, then the old worker is removed; or cut
+# after the launch, then sent on as failed.
+if from dispatch; then
+    new_brief > "$T/brief.json"
+    cut_dispatch before "koto request create *"
+    eq "cut once stranded: the old row is" feat-1:stranded "$(unit_rows)"
+    rm -rf "$HOME/.claude/jobs"; echo '[]' > "$T/niwa-bin/sessions.json"
+    dispatch_new
+    exits "cut once stranded, the old worker removed: exit 0" 0
+    one_worker "cut once stranded, the old worker removed"
+fi
+if from dispatch; then
+    new_brief > "$T/brief.json"
+    cut_dispatch after "niwa dispatch *--name*"
+    FIRST=$NEW
+    eq "cut after the launch: failed goes to failure" failure "$(at --with-data "$(jq -nc --arg t "$NEW" '{dispatched: "failed", topic: $t}')")"
+    eq "cut after the launch: redispatch goes to dispatch" dispatch "$(at --with-data '{"move":"redispatch"}')"
+    NEW=$(check .topic)
+    dispatch_new
+    eq "cut after the launch, sent on as failed: one launch, one row, one topic" "$FIRST 1 $NEW:dispatched" "$NEW $(launches) $(unit_rows)"
+fi
+# The same cut, and the redispatch names the first worker again.
+if from dispatch; then
+    new_brief > "$T/brief.json"
+    cut_dispatch after "niwa dispatch *--name*"
+    FIRST=$NEW
+    eq "cut after the launch, the first worker named again: paused goes back to wait" wait "$(at --with-data "$(jq -nc --arg t "$NEW" '{dispatched: "paused", topic: $t}')")"
+    eq "cut after the launch, the first worker named again: ... and to failure" failure "$(at --with-data '{"event":"redispatch","unit":"feat-1"}')"
+    eq "cut after the launch, the first worker named again: ... and to dispatch" dispatch "$(at --with-data '{"move":"redispatch"}')"
+    NEW=$(check .topic)
+    dispatch_new
+    eq "cut after the launch, the first worker named again: one launch, one row, one topic" "$FIRST 1 $NEW:dispatched" "$NEW $(launches) $(unit_rows)"
+fi
 [ "$n" -gt 2 ] && ok "the run was cut at $((n - 1)) record writes or more" || bad "the run was cut at its record writes" "only $((n - 1))"
 
 echo "== a replacement that never started =="

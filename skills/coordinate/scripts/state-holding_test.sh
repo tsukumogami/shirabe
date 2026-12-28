@@ -303,6 +303,19 @@ leg_view open resolved success
 hw --topic beta --strand >/dev/null 2>"$T/err"; eq "  ... or holds a success" 65 $?
 leg_view closed resolved success
 hw --topic beta --strand >/dev/null 2>"$T/err"; eq "  ... or holds a success on a closed request" 65 $?
+# A success the wait took in never arrives again; the row's #12 decides then.
+SEEDED=$(live)
+pr12() { db '.prs = [{repo: "acme/widgets", number: 12, title: "t", body: "", state: $s, isDraft: false, isCrossRepository: false,
+    baseRefName: "main", headRefName: "feat/x", headRefOid: "1111111111111111111111111111111111111111", author: "alice"}]' --arg s "$1"; }
+printf 'req_9:deliver\n' | koto context add "$SR" taken_legs
+hw --topic beta --strand >/dev/null 2>"$T/err"; eq "  ... or when another leg's success was taken in" 65 $?
+printf 'req_9:deliver\nreq_1:deliver\n' | koto context add "$SR" taken_legs
+pr12 MERGED
+hw --topic beta --strand >/dev/null 2>"$T/err"; eq "--strand refuses one whose success was taken in and is merged" "65 1" "$? $(grep -c 'its pull request acme/widgets#12 is merged' "$T/err")"
+pr12 OPEN
+hw --topic beta --strand >/dev/null 2>"$T/err"; eq "--strand marks one whose success was taken in, its pull request open" 0 $?
+rm -f "$KOTO_STORE/context/$SR/taken_legs"
+seed "$SEEDED"
 SEEDED=$(live)
 for v in "open resolved failure" "closed open "; do
     # shellcheck disable=SC2086 # three words, the last of them empty on purpose
