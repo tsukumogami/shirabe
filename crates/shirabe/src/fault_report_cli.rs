@@ -18,7 +18,6 @@ use std::time::Instant;
 use clap::Subcommand;
 use serde_json::Value;
 
-use shirabe::dashboard::text::{is_bidi_control, is_zero_width};
 use shirabe::dashboard::time::Timestamp;
 use shirabe::fault_report::asks::{self, Runs, Starters};
 use shirabe::fault_report::record::{
@@ -192,13 +191,41 @@ fn print(text: &str) -> Result<(), Fault> {
     }
 }
 
-/// A text for a terminal: what would steer one, turn the reading order around
-/// or not be seen at all is shown as its code.
+/// Whether `c` leaves nothing to see or turns the reading order around: the
+/// characters Unicode ignores by default when it shows a text, and with them
+/// the line and paragraph separators, the blank Braille pattern and the marks
+/// around annotations.
+fn hidden_character(c: char) -> bool {
+    matches!(
+        c,
+        '\u{ad}'
+            | '\u{34f}'
+            | '\u{61c}'
+            | '\u{115f}'..='\u{1160}'
+            | '\u{17b4}'..='\u{17b5}'
+            | '\u{180b}'..='\u{180f}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{2800}'
+            | '\u{3164}'
+            | '\u{fe00}'..='\u{fe0f}'
+            | '\u{feff}'
+            | '\u{ffa0}'
+            | '\u{fff0}'..='\u{fffb}'
+            | '\u{1bca0}'..='\u{1bca3}'
+            | '\u{1d173}'..='\u{1d17a}'
+            | '\u{e0000}'..='\u{e0fff}'
+    )
+}
+
+/// A text for a terminal: what would steer one, and every
+/// [`hidden_character`], is shown as its code.
 fn shown(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         let steers = c.is_control() && c != '\n' && c != '\t';
-        if steers || is_bidi_control(c) || is_zero_width(c) {
+        if steers || hidden_character(c) {
             out.extend(c.escape_unicode());
         } else {
             out.push(c);

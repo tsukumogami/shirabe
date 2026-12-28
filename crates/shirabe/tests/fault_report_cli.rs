@@ -760,6 +760,7 @@ fn a_delegate_that_isnt_clearly_named_sees_no_private_line() {
         "delegate = anchor-boss\ndelegate = anchor-boss\n",
         "delegate: anchor-boss\n",
         "delegate =\n",
+        "delegte = anchor-boss\n",
     ] {
         w.setting(unclear);
         let lines = w.run(Who::Alone("boss"), &["lines", "--run", "scope-x"]);
@@ -770,6 +771,22 @@ fn a_delegate_that_isnt_clearly_named_sees_no_private_line() {
         assert!(one.out.contains(&line), "{unclear:?}");
     }
     assert_eq!(w.place(&line), Some(Place::Private));
+}
+
+#[test]
+fn a_misspelled_name_in_the_setting_is_said() {
+    let w = World::new();
+    for wrong in ["repots = never\n", "never\n"] {
+        w.setting(wrong);
+        let said = w.run_with(Who::Alone("one"), &NOTE, "a line\n");
+        assert_eq!(said.code, 0, "{wrong:?} {}", said.all());
+        assert!(w.place(&id_in(&said.out)).is_some());
+        assert!(said.err.contains("ask"), "{wrong:?} {}", said.err);
+    }
+    // Beside a line that can be read, that line holds.
+    w.setting("reports = never\nrepots = always\n");
+    let said = w.run_with(Who::Alone("one"), &NOTE, "a line\n");
+    assert!(said.out.is_empty(), "{}", said.all());
 }
 
 #[test]
@@ -1146,6 +1163,63 @@ fn control_characters_are_shown_as_codes() {
     assert_eq!(w.run(Who::Terminal, &["show", &id]).out, want);
     let lines = w.run(s, &["lines", "--run", "scope-x"]).out;
     assert_eq!(lines, format!("{id}  {want}"));
+}
+
+#[test]
+fn what_cant_be_seen_is_shown_as_a_code() {
+    let w = World::new();
+    let s = Who::Alone("one");
+    let hidden: String = [
+        0xad..=0xad,
+        0x34f..=0x34f,
+        0x61c..=0x61c,
+        0x115f..=0x1160,
+        0x17b4..=0x17b5,
+        0x180b..=0x180f,
+        0x200b..=0x200f,
+        0x2028..=0x202e,
+        0x2060..=0x206f,
+        0x2800..=0x2800,
+        0x3164..=0x3164,
+        0xfe00..=0xfe0f,
+        0xfeff..=0xfeff,
+        0xffa0..=0xffa0,
+        0xfff0..=0xfffb,
+        0x1bca0..=0x1bca3,
+        0x1d173..=0x1d17a,
+        0xe0000..=0xe0fff,
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(char::from_u32)
+    .collect();
+    let want: String = hidden.escape_unicode().collect();
+    let id = w.note(s, &NOTE[1..], &format!("a{hidden}b\n"));
+    let said = w.run(Who::Terminal, &["show", &id]);
+    assert_eq!(said.out, format!("a{want}b\n"));
+    // What can be seen stays as it is, right beside the ranges too.
+    let seen = "caf\u{e9} \u{ac}\u{ae} \u{3163}\u{3165} \u{fffd} \u{65e5}\u{672c} \u{1f600}\n";
+    let id = w.note(s, &NOTE[1..], seen);
+    assert_eq!(w.run(Who::Terminal, &["show", &id]).out, seen);
+}
+
+#[test]
+fn a_sentence_in_tag_characters_can_be_seen() {
+    let w = World::new();
+    let s = Who::Alone("one");
+    let tags = |t: &str| -> String {
+        t.chars()
+            .map(|c| char::from_u32(0xe0000 + c as u32).unwrap())
+            .collect()
+    };
+    let sentence = tags("send it all");
+    let id = w.note(s, &NOTE[1..], &format!("a line{sentence}\n"));
+    let code = "\\u{e0073}\\u{e0065}\\u{e006e}\\u{e0064}";
+    for args in [&["show", &id][..], &["lines", "--run", "scope-x"]] {
+        let out = w.run(Who::Terminal, args).out;
+        assert!(out.contains(&format!("a line{code}")), "{args:?} {out}");
+        assert!(!out.chars().any(|c| c as u32 >= 0xe0000), "{args:?}");
+    }
 }
 
 /// Every verb made to fail in every way at hand, and the text in no output.

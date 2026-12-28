@@ -257,16 +257,42 @@ fn the_persons_file() {
     let p = read("\u{feff}delegate = lead\nreports: never\n");
     assert_eq!(p.delegate, Delegate::Named("lead".into()));
     assert_eq!(p.reports, Named::Misspelled);
-    // Another name that begins alike is another name.
+    // A name nobody knows takes nothing from the two that are there.
     let p = read("reports = never\nreports_note = x\ndelegate = a\ndelegate-until = b\n");
     assert_eq!(p.reports, Named::Set(Value::Never));
     assert_eq!(p.delegate, Delegate::Named("a".into()));
-    // Alone it may be a slip in the name, and somebody may be meant.
-    let p = read("report = never\ndelegates = a\n");
-    assert_eq!(
-        (p.reports, p.delegate),
-        (Named::Misspelled, Delegate::Unclear)
-    );
+    // For one that's missing it may be the slip, whatever it says.
+    for slip in [
+        "report = never\n",
+        "repots = never\n",
+        "reports_note = x\n",
+        "delegte = a\n",
+        "delegates = a\n",
+        "never\n",
+        "= never\n",
+        "// reports = never\n",
+    ] {
+        let p = read(slip);
+        assert_eq!(
+            (p.reports, p.delegate),
+            (Named::Misspelled, Delegate::Unclear),
+            "{slip:?}"
+        );
+        let p = read(&format!("{slip}reports = always\n"));
+        assert_eq!(
+            (p.reports, p.delegate),
+            (Named::Set(Value::Always), Delegate::Unclear),
+            "{slip:?}"
+        );
+        let p = read(&format!("delegate = a\n{slip}"));
+        assert_eq!(
+            (p.reports, p.delegate),
+            (Named::Misspelled, Delegate::Named("a".into())),
+            "{slip:?}"
+        );
+    }
+    let p = read("\n  \n# a word\n  # reports\n");
+    assert_eq!((p.reports, p.delegate), (Named::Missing, Delegate::Nobody));
     // Saved in another encoding, it can't be read.
     let p = read("r\0e\0p\0o\0r\0t\0s\0=\0n\0e\0v\0e\0r\0");
     assert_eq!(

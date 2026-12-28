@@ -50,7 +50,7 @@ all the same.
 | Command | What it does |
 |---|---|
 | `list` | Lists every entry with its id, date, run and why it's still there. It shows no text |
-| `show <id>` | Prints the text. This starts the 90 days, see below |
+| `show <id>` | Prints the text, with characters that can't be seen as codes such as `\u{200b}`. This starts the 90 days, see below |
 | `edit <id>` | Replaces the text with the one on standard input. A private entry can't be edited |
 | `delete <id>` | Deletes the entry |
 | `not-private <id>` | Puts a private finding that nobody is sure about among the ordinary ones, where your delegate sees it and it can be edited. It's refused in a session |
@@ -89,15 +89,20 @@ delegate = my-session
 Nothing may follow the word, not even a comment. A value that can't be read
 counts as `ask`, and `note` says so when it keeps a line.
 
+The file has only these two names. Empty lines and lines that start with `#`
+say nothing. Any other line may be a slip in a name, such as `repots = never`.
+A name that's missing then counts as one that can't be read, whatever the
+other line says.
+
 `delegate` names the koto session that may list, read, edit and delete entries
 in your place. It doesn't see private ones, and it can't handle an entry it
 had a part in: one written by it, by a run it started, or for it to ask about.
 Only your own file can name one. The name stands alone on its line, without a
-comment behind it. When the line can't be read that way, stands there twice or
-starts with a name that is almost right, such as `delegates`, nobody is your
-delegate, and private lines are shown only to you and to the
-session that wrote them. `--as person` is then refused in every session that
-doesn't say whether somebody is there.
+comment behind it. When the line can't be read that way or stands there twice,
+or when it's missing and another line has an unknown name, nobody is your
+delegate, and private lines are shown only to you and to the session that
+wrote them. `--as person` is then refused in every session that doesn't say
+whether somebody is there.
 
 A repository can be stricter than you, with a header in its `CLAUDE.md`:
 

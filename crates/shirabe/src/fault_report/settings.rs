@@ -109,7 +109,8 @@ pub enum Delegate {
     /// A koto session, by its name.
     Named(String),
     /// Somebody may be meant, and the file doesn't say clearly who: it can't
-    /// be read, or its line has another form or stands there twice.
+    /// be read, its line has another form or stands there twice, or there is
+    /// none and a line has a name nobody knows.
     Unclear,
 }
 
@@ -127,7 +128,8 @@ impl Person {
     }
 
     /// Lines of `name = value`; an empty line and one starting with `#` say
-    /// nothing. A name given twice says nothing that can be relied on.
+    /// nothing. A name given twice says nothing that can be relied on, and
+    /// neither does a missing one beside a line that has neither name.
     pub fn read(home: &Path) -> Person {
         let text = match read(&Person::path(home)) {
             Contents::Text(t) => t,
@@ -139,39 +141,29 @@ impl Person {
                 return Person { reports, delegate };
             }
         };
-        // Any line that starts with the word is meant for it, `reports: x`
-        // too, which then has no value that can be read. One whose word goes
-        // on is another name; but where the name itself is missing, that one,
-        // or one without its last letter, may be a slip.
-        let given = |name: &str| -> Vec<Option<&str>> {
-            let goes_on = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-');
-            let (other, meant): (Vec<&str>, Vec<&str>) = text
-                .lines()
-                .map(str::trim)
-                .filter(|l| l.to_ascii_lowercase().starts_with(&name[..name.len() - 1]))
-                .partition(|l| {
-                    let line = l.to_ascii_lowercase();
-                    line.strip_prefix(name)
-                        .is_none_or(|rest| rest.starts_with(goes_on))
-                });
-            if meant.is_empty() {
-                return other.iter().map(|_| None).collect();
+        let (mut reports, mut delegate) = (Vec::new(), Vec::new());
+        // Whether a line has neither name. It may be a slip in the one that's
+        // missing.
+        let mut other = false;
+        for line in text.lines().map(str::trim) {
+            if line.is_empty() || line.starts_with('#') {
+                continue;
             }
-            meant
-                .into_iter()
-                .map(|l| {
-                    let (n, v) = l.split_once('=')?;
-                    n.trim().eq_ignore_ascii_case(name).then_some(v.trim())
-                })
-                .collect()
-        };
-        let reports = match given("reports").as_slice() {
-            [] => Named::Missing,
+            if let Some(given) = given(line, "reports") {
+                reports.push(given);
+            } else if let Some(given) = given(line, "delegate") {
+                delegate.push(given);
+            } else {
+                other = true;
+            }
+        }
+        let reports = match reports.as_slice() {
+            [] if !other => Named::Missing,
             [Some(one)] => Value::parse(one).map_or(Named::Misspelled, Named::Set),
             _ => Named::Misspelled,
         };
-        let delegate = match given("delegate").as_slice() {
-            [] => Delegate::Nobody,
+        let delegate = match delegate.as_slice() {
+            [] if !other => Delegate::Nobody,
             [Some(one)] if session_name_ok(one) => Delegate::Named(one.to_string()),
             _ => Delegate::Unclear,
         };
@@ -184,6 +176,19 @@ impl Person {
             Named::Missing | Named::Misspelled | Named::Unreadable => Value::Ask,
         }
     }
+}
+
+/// What `line` gives for `name`, or `None` when it has another name. Any line
+/// that starts with the word is meant for it, `reports: x` too, which then has
+/// no value that can be read. One whose word goes on has another name.
+fn given<'a>(line: &'a str, name: &str) -> Option<Option<&'a str>> {
+    let goes_on = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-');
+    let start = line.get(..name.len())?;
+    if !start.eq_ignore_ascii_case(name) || line[name.len()..].starts_with(goes_on) {
+        return None;
+    }
+    let value = line[name.len()..].trim_start().strip_prefix('=');
+    Some(value.map(str::trim))
 }
 
 /// Whether `s` has the shape of a koto session's name.
