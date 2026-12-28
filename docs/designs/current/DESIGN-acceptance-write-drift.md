@@ -217,8 +217,11 @@ test (R7), and observation pairs have to reach the seats in the first place
   `observations: {judgment: "shown"|"not_shown", reason}`. Every seat in a
   round must judge the pair when the unit has a complete pair, as seats must
   judge edited tests today. A re-verifier entry must judge every due item its
-  decision lists and nothing else; a round whose re-verifier entry misses one
+  decision lists; a round whose re-verifier entry misses one
   is refused whole (65), so nothing is recorded and the item stays due (R11).
+  Its judgment of an item that isn't due is accepted: an adverse one is a
+  blocking finding, and any other is kept on the run's entry and changes
+  nothing that is due.
   `not_shown` raises a blocking finding under a new rule,
   `review/observation-not-shown`, like `weakens` does under
   `review/test-edit-weakens`. A re-verifier's `weakens` or `not_shown` is raised
@@ -332,7 +335,7 @@ The seat machine goes, and the panels carry its one unique job. Each panel
 keeps a list of what it judged, keyed by the item's content, so "changed since a
 panel last looked" is a lookup rather than a guess. A panel round that isn't
 full gives its re-verifier every item that lookup finds due, planning one for
-that alone when nothing else would, and the re-verifier judges exactly those items with the run's notes in
+that alone when nothing else would, and the re-verifier judges each of those items with the run's notes in
 front of it. Observation pairs reach the packets and get a `shown` or
 `not shown` from every seat, the same way edited tests get `corrects` or
 `weakens`. The counting gates keep their names and commands: `test-change.sh
@@ -356,7 +359,7 @@ its judgments land in a ledger that run owns.
 
 | Component | Change |
 |-----------|--------|
-| `skills/work-on/scripts/panel-scope.sh` | `--record` stores test blobs and appends to `.judgments[<panel>]`; accepts `observations` judgments from seats and the re-verifier and `test_edits` from the re-verifier for its listed due items; raises `review/observation-not-shown`. `--plan` plans the re-verifier for due items. New `--due-items` mode. |
+| `skills/work-on/scripts/panel-scope.sh` | `--record` stores test blobs and appends to `.judgments[<panel>]`; accepts `observations` judgments from seats and the re-verifier and `test_edits` from the re-verifier, required for its listed due items; raises `review/observation-not-shown`. `--plan` plans the re-verifier for due items. New `--due-items` mode. |
 | `scripts/review-packet.sh` | `## Observations` section and per-test notes in the `code` packet; the same, restricted to due items, in `recheck`. |
 | `skills/work-on/scripts/test-change.sh` | `status` and `covered` answer from `panel-scope.sh --due-items`; `seat`, `accept`, `decline`, `overrule`, the person path, the key and tag, and the brief are deleted. `init`, `classify`, `note` and `record` stay; `record` lists old acceptance lines as legacy history. |
 | `scripts/lib/acceptance-rule.sh` | Deleted, with its tests. |

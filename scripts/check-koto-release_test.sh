@@ -14,6 +14,14 @@
 #                                                                    "did not refuse"
 #   a koto whose refusal names another answer                     -> exit 1,
 #                                                                    "not for the answer"
+#   a sample edited so that its own answer acts                   -> exit 1, the
+#                                                                    headline names
+#                                                                    the answer
+#   a sample that does not compile for another reason             -> exit 1,
+#                                                                    koto's output
+#   a refusal of the sample that sed fails to read               -> exit 1, the
+#                                                                    headline says
+#                                                                    so
 #
 # The stand-in tells the mutated copy from the original by the `mode: auto` the
 # script writes into it, which no shipped template carries.
@@ -66,7 +74,7 @@ ktg_on_exit cleanup
 # koto's own refusal of the mutated sample, and the same one naming another
 # answer.
 cat >"$T/refusal.json" <<'EOF'
-{"command":"template compile","error":"validation error: E-DECIDER-FLOOR: state \"judge\" field \"verdict\" value \"proceed\": mode auto is not allowed on the transition to \"work\": the when clause also tests gate key \"gates.ready.exists\""}
+{"command":"template compile","error":"validation error: E-DECIDER-FLOOR: state \"judge\" field \"verdict\" value \"proceed\": mode auto is not allowed on the transition to \"work\": the when clause also tests gate key \"gates.ready.exists\"\n  remedy: set this value's mode to shadow or never"}
 EOF
 sed 's/proceed/stop/' "$T/refusal.json" >"$T/nameless.json"
 
@@ -75,6 +83,9 @@ sed 's/proceed/stop/' "$T/refusal.json" >"$T/nameless.json"
 #   broken     every compile of coordinate.md fails with a parse error
 #   permissive every compile succeeds, the mutated copy included
 #   nameless   as clean, but the refusal names another answer
+#   acting     the sample is refused as it is in the checkout, as when someone
+#              set an answer of it to act
+#   unparsed   the sample fails with a parse error
 stub() {
     cat >"$T/koto" <<STUB
 #!/bin/sh
@@ -93,6 +104,10 @@ case "\$1" in
                 if grep -q 'mode: auto' "\$f"; then
                     cat "$T/nameless.json"; exit 1
                 fi ;;
+            acting)
+                case "\$f" in */sample.md | */mutant.md) cat "$T/refusal.json"; exit 1 ;; esac ;;
+            unparsed)
+                case "\$f" in */sample.md) echo "error: E-PARSE stub refuses \$f"; exit 1 ;; esac ;;
         esac
         echo "/stub/cache/compiled.json"; exit 0 ;;
 esac
@@ -146,6 +161,44 @@ if [ "$RC" -eq 1 ] && grep -q 'not for the answer proceed' <<<"$OUT"; then
     pass "a refusal that names another answer fails the check"
 else
     fail "a refusal that names another answer was accepted (rc=$RC): $OUT"
+fi
+
+stub "$MINIMUM" acting
+run
+headline=$(grep 'FAIL: .*gated-answer.md' <<<"$OUT")
+if [ "$RC" -eq 1 ] && ! grep -q 'remedy' <<<"$headline" \
+        && grep -qF 'E-DECIDER-FLOOR: state "judge" field "verdict" value "proceed"' <<<"$headline"; then
+    pass "a sample whose own answer acts fails the check, the headline naming state, field and answer"
+else
+    fail "the headline for a sample whose own answer acts does not name it (rc=$RC): $OUT"
+fi
+
+stub "$MINIMUM" unparsed
+run
+if [ "$RC" -eq 1 ] && grep -q 'FAIL: .*gated-answer.md.*does not compile on koto' <<<"$OUT" \
+        && grep -q 'E-PARSE stub refuses' <<<"$OUT"; then
+    pass "a sample that does not compile for another reason fails the check and shows koto's output"
+else
+    fail "a sample's compile failure was not surfaced (rc=$RC): $OUT"
+fi
+
+# A sed that fails on the one expression that picks out koto's refusal, and is
+# the real sed for everything else.
+mkdir -p "$T/badsed" || exit 1
+cat >"$T/badsed/sed" <<STUB
+#!/bin/sh
+case "\$*" in *E-DECIDER*) exit 1 ;; esac
+exec "$(command -v sed)" "\$@"
+STUB
+chmod +x "$T/badsed/sed"
+stub "$MINIMUM" acting
+RC=0
+OUT=$(PATH="$T/badsed:$PATH" KOTO_RELEASE_BIN="$T/koto" "$BASH_BIN" "$CHECK" 2>&1) || RC=$?
+if [ "$RC" -eq 1 ] && grep -q 'FAIL: .*gated-answer.md.*could not be read' <<<"$OUT" \
+        && grep -q 'E-DECIDER-FLOOR' <<<"$OUT"; then
+    pass "a refusal that could not be read is reported as that, with koto's output"
+else
+    fail "a refusal that could not be read was reported as something else (rc=$RC): $OUT"
 fi
 
 KOTO_RELEASE_BIN=relative/koto "$BASH_BIN" "$CHECK" >/dev/null 2>&1

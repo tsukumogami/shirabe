@@ -778,6 +778,9 @@ else
     else
         fail "recheck: re-verifier with no fix review: exit $CODE, stderr: $ERR"
     fi
+    grep -q '^findings: return any fault you notice' "$OUT" 2>/dev/null \
+        && pass "recheck: without a fix-diff review, the packet still asks for a noticed fault" \
+        || fail "recheck: with no fix review, the packet doesn't say a noticed fault goes in findings"
     [ "$CODE" -eq 0 ] && rm -f "$OUT"
 
     reverifier_scope true "--output=y"

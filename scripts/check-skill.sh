@@ -39,6 +39,7 @@
 #      `handoff` names it, so a change to a skill fails the cases other skills
 #      keep on their hand-offs to it. Each failing case is its own failure,
 #      `script case: <skill> <id> <name>`, with the runner's reason under it.
+#      A case with no id is named `<skill> <name>`, here and below.
 #      A skill with no script case of its own fails too, unless its
 #      evals.json declares an exemption the runner accepts, which is printed.
 #      A runner that is missing or exits with anything but 0 or 1 (an
@@ -1889,10 +1890,9 @@ report_script_cases() {
     failed=$(awk '
         /^== / { skill = substr($0, 4); d = 0; next }
         /^FAIL / {
-            rest = substr($0, 6); sp = index(rest, " ")
-            id = substr(rest, 1, sp - 1); rest = substr(rest, sp + 1)
-            c = index(rest, ": ")
-            print "@@ " skill " " id " " substr(rest, 1, c - 1)
+            # "<id> <name>: <reason>", or no id when the case has none.
+            rest = substr($0, 6); c = index(rest, ": ")
+            print "@@ " skill " " substr(rest, 1, c - 1)
             print "    " substr(rest, c + 2); d = 1; next
         }
         d && /^    / { print "    " $0; next }

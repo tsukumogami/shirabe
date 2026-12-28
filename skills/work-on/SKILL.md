@@ -203,8 +203,10 @@ head nothing is verifying. Exit 7 is the same with a launcher that keeps failing
 row launched no supervisor, so the state holds instead of trying again, and
 `verification_status: blocked` ends the run at `done_blocked`.
 A coverage unit whose definition the commit changes is never a pass either, since the
-local runner starts it under neither definition: it exits 5 when only its `paths` gained
-entries and everything else passed, so that its hosted job can settle it, else 1.
+local runner starts it under neither definition: it exits 5 when everything else passed and
+either its `paths` only gained entries or its suite-list entry's command changed alone, so that
+its hosted job can settle it, else 1. A changed command is settled only once the pull request
+shows the old and the new one.
 Exit 5 is the timed-out hold: a check timed out, or this attempt skipped one that didn't
 pass when last run at the same head and merge-base, or there is such a changed unit, none
 failed in this attempt, and the
@@ -1047,7 +1049,8 @@ leg, since one leg answers one session.
   koto. `--open-count` and `--open-ids` give `panel-retry-budget.sh` the count
   and the ids of those findings. The phase files
   under `references/phases/phase-4*` say how to act on the scope;
-  `scripts/panel-scope_test.sh` is its harness.
+  `scripts/panel-scope_test.sh` and `scripts/panel-scope-findings_test.sh` are
+  its harnesses.
 - `scripts/panel-scope.sh --late-open|--late-plan|--late-record <session> [<file>] [--reader <id>]`
   — one judgment of a late test edit in the panels' place
   (`references/red-first.md`), from the sourced `scripts/panel-scope-late.sh`.
@@ -1610,8 +1613,9 @@ passed. A check the round's diff selects runs, and a per-skill `check-skill.sh
 merge-base's. A check the run failed, timed out or never ran runs as before, and
 so does one whose newest result at the fix head itself isn't a pass, was moved
 aside or can't be read, or that the newest attempt there was to run when that
-attempt was cut off after its first command had started, whether or not it had
-reached the check.
+attempt was cut off, whether or not it had reached the check. An attempt killed
+while it still waited to start is skipped, and the one before it decides; it
+stops waiting just before its first command starts.
 The result still lists every check a full run would.
 
 A round that touches shared code reruns the full selection: when its diff
