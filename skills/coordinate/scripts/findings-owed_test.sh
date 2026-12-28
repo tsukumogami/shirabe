@@ -13,7 +13,8 @@
 #     finding at ask-owed, ask-expired, person-owed, closable or stopgap-live,
 #     its fix a misbehavior tick naming the finding, and none for ask-pending,
 #     fix-pending, settled or skipped; the read without --check prints every
-#     finding under findings, the skipped one with its status;
+#     finding under findings, the skipped one with its status; a read past
+#     its limit holds the gate as findings-unread, never as none owed;
 #   - closeout-read.sh reads findings while one owes a step or waits on an
 #     ask (ask-pending), naming the first, and ready when every finding is
 #     fix-pending, settled or skipped;
@@ -45,11 +46,13 @@ printf '#!/usr/bin/env bash\necho "[]"\n' > "$T/claude-cli"
 printf '#!/usr/bin/env bash\n[ "$1 $2" = "question pending" ] || exit 2\necho "{\\"unseen\\": []}"\n' > "$T/shirabe-stand-in"
 chmod +x "$T/claude-cli" "$T/shirabe-stand-in"
 export DC_CLAUDE_HOME="$T/claude" DC_CLAUDE_CLI="$T/claude-cli" SHIRABE_BIN="$T/shirabe-stand-in"
-# The findings read's deadline, raised from 20 seconds: reading all twenty
-# fixture findings through the stand-ins takes 8 to 10 seconds on a busy host
-# and ran past 20 on a hosted macOS runner, which left the handover read with
-# no findings at all. This suite checks what the read says; state-handover_test.sh
-# covers a read that fails.
+# The findings read's deadline, raised from 20 seconds. When the read still
+# fetched one finding after another, all twenty fixture findings took 8 to 10
+# seconds through the stand-ins on a busy host and ran past 20 on a hosted
+# macOS runner, which left the handover read with no findings at all. The room
+# stays for a slow runner. This suite checks what the read says, and sets the limit
+# to a second for the one case that runs past it; state-handover_test.sh covers
+# a read that fails.
 export FINDINGS_READ_DEADLINE=120
 
 if ! of_build; then
@@ -136,6 +139,21 @@ eq "the read without --check prints all 20 under findings, the skipped one with 
 of_only 708
 gate
 eq "ask-owed alone: the gate exits 1 with finding-owed #708 ask-owed" "1 finding-owed #708 ask-owed" "$GRC $G"
+# A gh that takes 4 seconds for each read of an issue or its comments.
+mkdir -p "$T/slowbin"
+cat > "$T/slowbin/gh" <<EOF
+#!/bin/sh
+case "\${2-}" in repos/*/issues/*) sleep 4 ;; esac
+exec "$T/ofbin/gh" "\$@"
+EOF
+chmod +x "$T/slowbin/gh"
+KEEP_PATH=$PATH
+PATH="$T/slowbin:$PATH" FINDINGS_READ_DEADLINE=1
+gate
+PATH=$KEEP_PATH FINDINGS_READ_DEADLINE=120
+eq "ask-owed alone, read past the limit: the gate exits 1 with findings-unread" "1 findings-unread" "$GRC $G"
+grep -q 'findings-unread: .*ran past its 1-second deadline' "$T/gate" \
+    && ok "  ... naming the limit it ran past" || bad "  ... naming the limit it ran past" "$(cat "$T/gate")"
 of_only 705 712 713 717
 gate
 eq "ask-pending and fix-pending raise no gap" "0 " "$GRC $G$(sed -n "s/^  \([^:]*\): .*/ \1/p" "$T/gate" | tr -d "\n")"

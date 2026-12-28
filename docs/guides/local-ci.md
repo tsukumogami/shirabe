@@ -145,6 +145,12 @@ or removes the unit gets no such leave, and neither does one that changes the
 hosted job's workflow. The job has to have passed, and its log has to show
 that it ran the unit.
 
+When a later attempt gets no answer from the runner, a unit that an earlier one
+found changed runs in the working tree, unless its suite list entry has another
+command there. A pass is recorded as `definition-changed` too, and no hosted job
+settles that record: the runner has to answer in a later attempt ("A unit the
+commit changes" in `skills/work-on/references/verification-map.md`).
+
 A changed command isn't run on this machine at all, so one that fails shows
 only in that job. The job starts the entry through the same suite list, as the
 branch has it, so it runs the same changed command, and a failed job settles

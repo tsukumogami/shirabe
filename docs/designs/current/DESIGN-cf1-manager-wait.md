@@ -314,8 +314,9 @@ questions addressed to it.
 On the shirabe side nothing new is needed: a ring wakes the watcher with
 `cause=ring`, the manager ticks `leg`, and `wait_target`'s `unentered`
 already lists the question. Against a koto without the change, a question
-is found on the next wake for any other cause, which is what the PRD's tool
-independence requirement asks.
+is found on the next `leg` tick a wake for any other cause brings, which is
+what the PRD's tool independence requirement asks. A checkpoint message alone
+doesn't bring it when it asks nothing (DESIGN-coordinate-decisions.md).
 
 #### Alternatives Considered
 
