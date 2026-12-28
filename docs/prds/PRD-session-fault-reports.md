@@ -389,8 +389,10 @@ Words used below:
   when a value can't be read by then, because the repository is gone for
   instance, and when it isn't one of the three words; the line then says which.
   A repository that names no value restricts nothing. A written task's value
-  counts only for the session that has the task, and there one that can't be
-  read or isn't one of the three still counts as *ask*.
+  counts only for the session that has the task. There *never* works like a
+  repository's, and one that can't be read or isn't one of the three still
+  counts as *ask*. For a report tried again by itself, the value of the task it
+  was written under counts too.
 
   Every send runs R3, R4 and R10 afresh, and R8 too when nobody picked a place.
   When somebody picked an issue, the comparer still answers R8's question about
@@ -439,8 +441,9 @@ Words used below:
 
   The person may name, in their own settings file, a decider: whoever decides on
   held reports in their place. A decider can list, read, edit, send and delete
-  them, but not send one where a repository says *never*, or its value can't be
-  read or isn't one of the three (R13), nor edit or send one that R12 says
+  them, but not send one where a repository, or the task of the session they send
+  from, says *never*, or where a repository's value can't be read or isn't one of
+  the three (R13), nor edit or send one that R12 says
   nobody can send. Without that entry it's the person alone. The session that
   wrote a report, and any helper it started, can't be its decider. Private
   findings are left out: a decider can't list, open, move or delete one. A
@@ -774,7 +777,10 @@ tracker or starts an agent. The last two groups are checked as they say.
   written in is gone, or the value of either one can't be read or is misspelled,
   the same three things hold, and the line says which it is. A repository that
   names no value stops nothing. A misspelled value in the written task of the
-  session that sends stops the automatic send only. Each send runs the reader
+  session that sends stops the automatic send only, and *never* there works like
+  a repository's. A report written under a task that says *ask*, or whose value
+  couldn't be read or was misspelled, isn't sent by itself from another session
+  either. Each send runs the reader
   again, and one that no longer passes isn't sent. One the reader now calls a
   weakness becomes a private finding, and a decider who sent it is told only
   that a report is waiting. The search runs again unless the person picked a
