@@ -90,7 +90,8 @@
 # read --owed first reads each finding's opener from its first audit comment,
 # 50 findings to a request, and then fetches only the findings HASH opened and
 # those whose opener can't be told, six at a time. So it doesn't list an
-# edited finding that another run opened.
+# edited or unparsed finding whose first audit comment names another run: that
+# run's own read lists it. read --open fetches every finding, six at a time too.
 #
 # read --since/--until prints one `key: <json>` line per key: window,
 # closed, closed_product, closed_local (a count; closed_local_by breaks it
@@ -1665,11 +1666,15 @@ owed_read() {
 # decides it: no audit comment among the first three, a block that doesn't
 # parse, an account that is gone. A request that fails, or whose answer lacks
 # a finding or a comment, ends the read.
+#
+# 50 findings to a request keeps it far below GitHub's limit on a query's size.
+# Three comments are enough because the writer adds the audit comment right
+# after it opens the issue; one that comes later only costs a full read.
 OPENERS_AT_ONCE=50
 pick_own() {
-    local opener=$1 found=$2 out=$3 total from=1 q r num verdict login
-    : >"$out"
-    total=$(awk 'END { print NR }' "$found")
+    local opener=$1 found=$2 out=$3 total from=1 judged=0 q r num verdict login
+    : >"$out" || die_read "no list of the run's own findings"
+    total=$(awk 'END { print NR }' "$found") && [ -n "$total" ] || die_read "the findings can't be counted"
     while [ "$from" -le "$total" ]; do
         sed -n "${from},$((from + OPENERS_AT_ONCE - 1))p" "$found" >"$T/chunk.tsv"
         from=$((from + OPENERS_AT_ONCE))
@@ -1701,16 +1706,19 @@ pick_own() {
             | @tsv' "$T/openers.json" >"$T/picked.tsv" 2>"$T/gh.err" \
             || die_read "gh api graphql: $(tr '\n' ' ' <"$T/gh.err" | cut -c1-300)"
         while IFS="$(printf '\t')" read -r r num verdict login; do
+            judged=$((judged + 1))
             [ "$verdict" = other ] && can_write "$r" "$login" && continue
-            printf '%s\t%s\n' "$r" "$num" >>"$out"
+            printf '%s\t%s\n' "$r" "$num" >>"$out" || die_read "$r#$num can't be kept"
         done <"$T/picked.tsv"
     done
+    [ "$judged" -eq "$total" ] || die_read "gh api graphql: an answer for $judged of $total findings"
 }
 
 # read_issues <found>: read_issue for every line of <found>, READS_AT_ONCE at
 # a time, each into $T/read.<line number>/one.json. Each runs in a subshell
 # with a T of its own, since read_issue names its files there. One that fails
-# ends the read once the others beside it are done.
+# ends the read once the others beside it are done. Six keeps the number of
+# requests GitHub sees at once small.
 READS_AT_ONCE=6
 read_issues() {
     local r num n=0 pids= pid failed=0 f
@@ -1742,7 +1750,7 @@ read_scope_owed() {
     find_issues "repo:$REPO" "$T/found.sorted"
     if [ $# -ge 2 ]; then
         pick_own "$2" "$T/found.sorted" "$T/found.own"
-        mv "$T/found.own" "$T/found.sorted"
+        mv "$T/found.own" "$T/found.sorted" || die_read "no list of the run's own findings"
     fi
     read_issues "$T/found.sorted"
     echo '[]' >"$T/reads.json"
@@ -1754,7 +1762,7 @@ read_scope_owed() {
         jq -s '.[0] + [.[1] | del(.view, .passed_fixes)]' "$T/reads.json" "$T/owed.json" >"$T/reads.tmp" \
             && mv "$T/reads.tmp" "$T/reads.json" || die_read "$r#$num: the read doesn't parse"
     done <"$T/found.sorted"
-    jq 'sort_by(.number)' "$T/reads.json" >"$out"
+    jq 'sort_by(.number)' "$T/reads.json" >"$out" || die_read "the findings can't be sorted"
 }
 
 # ---- modes -------------------------------------------------------------------
@@ -1782,7 +1790,7 @@ if [ "$MODE" = read ] && [ "$OWED" = 1 ]; then
     read_scope_owed "$T/scope.json" "$OPENER"
     jq -r --arg o "$OPENER" '.[] | if .status != "ok" then "skipped #\(.number) \(.status)"
                  elif .finding.opener == $o then "#\(.number) \(.owed)"
-                 else empty end' "$T/scope.json"
+                 else empty end' "$T/scope.json" || die_read "the findings can't be printed"
     exit 0
 fi
 

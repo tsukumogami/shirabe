@@ -11,7 +11,8 @@
 # The slow case has 50 findings of other runs beside three of this one's, and
 # each read of an issue or its comments takes 0.3 seconds. It runs
 # through /coordinate's own bounded read (state-common.sh lib_findings_owed)
-# at its default limit.
+# at its default limit. The same read with a limit of one second, and slower
+# findings, is stopped and hands over no list.
 #
 # Usage: bash scripts/misbehavior-owed_test.sh
 # Exit codes: 0 every case passed; 1 a case failed; 2 setup failed.
@@ -99,17 +100,23 @@ WANT="#51 ask-owed
 owed
 expect "only the run's own findings are fetched" 0 "$WANT" "51 52 53 "
 
-mkdir -p "$T/bounded"
+# bounded: the same read as /coordinate makes it, in a new $T/bounded, its
+# exit in RC.
+bounded() {
+    rm -rf "$T/bounded"
+    mkdir "$T/bounded" || exit 2
+    (
+        PROG=misbehavior-owed_test
+        HERE="$HERE/../skills/coordinate/scripts"
+        . "$HERE/state-common.sh" || exit 9
+        REPO=$R
+        lib_findings_owed "$RUN" "$T/bounded"
+    ) >"$T/bounded.log" 2>&1
+    RC=$?
+}
+export GH_ISSUE_DELAY=0.3
 SECONDS=0
-(
-    PROG=misbehavior-owed_test
-    HERE="$HERE/../skills/coordinate/scripts"
-    . "$HERE/state-common.sh" || exit 9
-    REPO=$R
-    export GH_ISSUE_DELAY=0.3
-    lib_findings_owed "$RUN" "$T/bounded"
-) >"$T/bounded.log" 2>&1
-RC=$?
+bounded
 TOOK=$SECONDS
 if [ "$RC" -eq 0 ] && [ "$(cat "$T/bounded/owed.txt")" = "$WANT" ]; then
     ok "read --owed: three own findings among 50 slow ones stay under the limit (${TOOK}s)"
@@ -119,6 +126,17 @@ else
 fi
 
 # ---- a read that can't be finished ------------------------------------------
+
+export GH_ISSUE_DELAY=4 FINDINGS_READ_DEADLINE=1
+bounded
+unset GH_ISSUE_DELAY FINDINGS_READ_DEADLINE
+if [ "$RC" -eq 2 ] && [ ! -s "$T/bounded/owed.txt" ] \
+    && [ "$(cat "$T/bounded/owed.err")" = "misbehavior.sh read --owed ran past its 1-second deadline" ]; then
+    ok "read --owed: a read past its limit is stopped and hands over no list"
+else
+    bad "read --owed: a read past its limit is stopped and hands over no list" \
+        "exit $RC: $(cat "$T/bounded/owed.txt" "$T/bounded/owed.err" "$T/bounded.log" 2>/dev/null)"
+fi
 
 mbt_search "$R" 50 51 52 53
 echo "gh: Server Error (HTTP 502)" >"$(ckey 52).fail"
@@ -134,6 +152,11 @@ rm -f "$FX/graphql.fail"
 echo '{"data": {"i0": {"issue": {"number": 1, "comments": {"totalCount": 0, "nodes": []}}}}}' >"$FX/graphql.answer"
 owed
 expect "an answer that holds only some of the findings fails the whole read" 2 ""
+rm -f "$FX/graphql.answer"
+
+: >"$FX/graphql.answer"
+owed
+expect "an empty answer fails the whole read" 2 ""
 rm -f "$FX/graphql.answer"
 
 mv "$(ikey 50)" "$T/issue50"
@@ -201,6 +224,10 @@ skipped #3 foreign" "2 3 "
 mbt_search "$R" 1 2
 
 # ---- findings the first version of the writer left --------------------------
+
+# The fixture is what misbehavior.sh wrote when it first could write (#2357),
+# after an open and an ask. mk builds its records by hand; this one is a
+# writer's own, with the second audit comment an ask adds.
 
 mk 1 "$OTHER"
 cp "$HERE/fixtures/misbehavior-first-writer/issue.json" "$(ikey 2)" || exit 2
