@@ -165,7 +165,7 @@ expect() {
 
 # wrote_nothing <label> -- no write-shaped gh call and no koto context write.
 wrote_nothing() {
-    if ct_calls | grep -Eq '^(pr (create|edit|ready|merge|close)|api -X|api --method)'; then
+    if ct_calls | grep -Eq '^(pr (create|edit|ready|merge|close)|api -X|api --method (POST|PUT|PATCH|DELETE))'; then
         fail "$1 made a GitHub write: $(ct_calls | grep -m1 -E '^pr (create|edit|ready|merge|close)')"
     elif [ -n "$(ct_ctx_writes)" ]; then
         fail "$1 wrote koto context: $(ct_ctx_writes | head -1)"
@@ -354,20 +354,25 @@ R="${CT_REFUSED:?}"
 case "$1 ${2:-}" in
     "pr checks")
         echo "$*" >> "$R/gh.log"
+        case "$*" in
+            "pr checks 11 --repo $CT_REPO "*) ;;
+            *) echo "refused gh: not pull request 11 of $CT_REPO: $*" >&2; exit 1 ;;
+        esac
         echo "GraphQL: Resource not accessible by personal access token (node.statusCheckRollup.nodes.0.commit.statusCheckRollup.contexts.nodes.0)" >&2
         exit 1
         ;;
     "api --method")
         echo "$*" >> "$R/gh.log"
-        path="${4%%\?*}"
+        path="${4:-}"
+        # Only the case's repository and head are answered.
         case "$path" in
-            repos/*/*/actions/runs)
+            "repos/$CT_REPO/actions/runs?head_sha=$CT_HEAD&per_page=100")
                 if [ -f "$R/runs.fail" ]; then echo "HTTP 502: Bad Gateway" >&2; exit 1; fi
                 jq -c '{total_count: length, workflow_runs: .}' "$R/runs.json" ;;
-            repos/*/*/actions/runs/100/jobs) jq -c '{total_count: length, jobs: .}' "$R/jobs.json" ;;
-            repos/*/*/commits/*/status) echo '{"state": "pending", "total_count": 0, "statuses": []}' ;;
-            repos/*/*/rules/branches/*) echo '[]' ;;
-            repos/*/*/branches/*) cat "$R/branch.json" 2>/dev/null || echo '{"protected": false}' ;;
+            "repos/$CT_REPO/actions/runs/100/jobs?"*) jq -c '{total_count: length, jobs: .}' "$R/jobs.json" ;;
+            "repos/$CT_REPO/commits/$CT_HEAD/status"|"repos/$CT_REPO/commits/$CT_HEAD/status?"*) echo '{"state": "pending", "total_count": 0, "statuses": []}' ;;
+            "repos/$CT_REPO/rules/branches/main"|"repos/$CT_REPO/rules/branches/main?"*) echo '[]' ;;
+            "repos/$CT_REPO/branches/main") cat "$R/branch.json" 2>/dev/null || echo '{"protected": false}' ;;
             *) echo "refused gh: unexpected path: $*" >&2; exit 1 ;;
         esac
         exit 0
@@ -402,7 +407,7 @@ refused_run() {
         > "$CASE/refused/jobs.json"
 }
 run_refused() {
-    (export CT_REFUSED="$CASE/refused" CT_HARNESS_GH="$CT_BIN/gh" PATH="$REFUSED_BIN:$PATH"
+    (export CT_REPO CT_HEAD CT_REFUSED="$CASE/refused" CT_HARNESS_GH="$CT_BIN/gh" PATH="$REFUSED_BIN:$PATH"
      run_next "$@")
 }
 

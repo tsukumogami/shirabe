@@ -102,11 +102,19 @@ mkdir -p "$T/bin" || exit 1
 #                                      ($FIX/current). A checks-<n>.err is gh's
 #                                      answer for no checks: its text on
 #                                      stderr, exit 1, no JSON.
-# --jq is applied with jq. Every call is logged to $FIX/gh.log.
+#   the reads checks-newest.sh makes   testdata/newest-reads.sh
+# A pull request or repository other than the fixture's is refused. --jq is
+# applied with jq. Every call is logged to $FIX/gh.log, on one line.
+cp "$SCRIPT_DIR/testdata/newest-reads.sh" "$T/bin/" || exit 1
 cat > "$T/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 FIX="${GH_FIXTURE:?}"
-echo "$*" >> "$FIX/gh.log"
+args="$*"
+nl='
+'
+echo "${args//$nl/ }" >> "$FIX/gh.log"
+. "$(dirname "$0")/newest-reads.sh"
+refuse() { echo "gh stub: refused, $1: $args" >&2; exit 1; }
 jqf=""
 state=open
 host=github.com
@@ -126,9 +134,15 @@ pr_number() {
             [ -f "$FIX/current" ] || { echo "no pull requests found for branch" >&2; return 1; }
             cat "$FIX/current"
             ;;
-        *) echo "${1##*/}" ;;
+        *[!0-9]*)
+            [ "$1" = "$(jq -r .url "$FIX/view-${1##*/}.json" 2>/dev/null)" ] \
+                || { echo "gh stub: refused, no pull request [$1]" >&2; return 1; }
+            echo "${1##*/}"
+            ;;
+        *) echo "$1" ;;
     esac
 }
+newest_reads "$FIX" "$@"
 case "$1 ${2:-}" in
     "api user") echo '{"login": "octo"}' | out ;;
     "api repos/"*/contents/*)
@@ -152,7 +166,7 @@ case "$1 ${2:-}" in
             *) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
         esac
         ;;
-    "api repos/"*) echo '{"default_branch": "main"}' | out ;;
+    "api repos/acme/widgets") echo '{"default_branch": "main"}' | out ;;
     "pr list")
         jq --arg s "$state" '[.[] | select($s == "all"
             or ($s == "open" and .state == "OPEN")
@@ -223,6 +237,7 @@ fixture() {
     echo '[]' > "$FIX/prs.json"
     printf '%s' "$R" > "$FIX/ctx-repos"
     printf '%s' "$BRANCH" > "$FIX/ctx-settled_branch"
+    echo "$R 100 .github/workflows/check-things.yml" > "$FIX/runs"
     : > "$FIX/gh.log"
     : > "$FIX/koto.log"
 }
@@ -315,6 +330,12 @@ expect_no_note() {
     else pass "$1"; fi
 }
 gh_calls() { grep -c -- "$1" "$FIX/gh.log"; }
+# own_calls: every call but the reads checks-newest.sh makes for a list with
+# checks in it: the pull request, when it was marked ready, and its runs.
+own_calls() {
+    grep -v -e '^pr view .*--json url,headRefOid ' -e '^api graphql --include ' \
+        -e '^api --method GET .*/actions/runs?head_sha=' "$FIX/gh.log" | grep -c .
+}
 
 # ---------------------------------------------------------------------------
 # The script, for /work-on (no --owned)
@@ -456,7 +477,7 @@ expect_quiet "declared, with checks"
 # The PR lookup, the declaration and the checks: the three calls it cost
 # before #1036, in another order. The repository with no declaration above
 # costs less than this.
-if [ "$(grep -c . "$FIX/gh.log")" = 3 ] && [ "$(gh_calls "^pr checks $REPO_URL/pull/7 ")" = 1 ]; then
+if [ "$(own_calls)" = 3 ] && [ "$(gh_calls "^pr checks $REPO_URL/pull/7 ")" = 1 ]; then
     pass "declared, a failed check: the PR lookup, the declaration and the checks, by URL"
 else
     fail "unexpected gh calls for a declared PR with a failed check: $(cat "$FIX/gh.log")"
@@ -768,15 +789,15 @@ for entry in "$WORK_ON:ci_passing" "$EXECUTE:owned_ci_passing"; do
     case "$gate" in
         ci_passing)
             case "$CMD" in
-                *'ci-cancel-after-merge.sh" "{{SESSION_NAME}}" || "{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-none-declared.sh" "{{SESSION_NAME}}" || exit 1')
-                    pass "$gate falls back to ci-none-declared.sh last, and ends in || exit 1" ;;
+                *'ci-cancel-after-merge.sh" "{{SESSION_NAME}}" || "{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-none-declared.sh" "{{SESSION_NAME}}" || exit $R')
+                    pass "$gate falls back to ci-none-declared.sh last, and ends in || exit \$R" ;;
                 *) fail "$gate does not end in the ci-none-declared.sh fallback: $CMD" ;;
             esac
             ;;
         owned_ci_passing)
             case "$CMD" in
-                *'|| "{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-none-declared.sh" execute-{{PLAN_SLUG}} --owned --repo '*'--state open-else-merged --session execute-'*'|| exit 1')
-                    pass "$gate falls back to ci-none-declared.sh --owned last, and ends in || exit 1" ;;
+                *'|| "{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-none-declared.sh" execute-{{PLAN_SLUG}} --owned --repo '*'--state open-else-merged --session execute-'*'|| exit $R')
+                    pass "$gate falls back to ci-none-declared.sh --owned last, and ends in || exit \$R" ;;
                 *) fail "$gate does not end in the ci-none-declared.sh --owned fallback: $CMD" ;;
             esac
             ;;

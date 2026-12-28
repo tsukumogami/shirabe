@@ -49,6 +49,13 @@
 # the next <n> `pr view` calls, as GitHub shows a commit late. `pr checks`
 # answers "pr_checks": {"R#<n>": [{name, bucket, workflow, startedAt, link}]}.
 #
+# For checks-newest.sh, which judges that list: the graphql read of when a pull
+# request was marked ready, after an HTTP Date header (the DB's "now", else the
+# clock's), from the time `pr ready` stamps on its record; and the graphql read
+# of the workflow files, from the "files" under .github/workflows/ of the pull
+# request's branch and the default branch. The list of a repository's
+# workflows isn't served.
+#
 # Served: api (GET issues listing with --paginate, repos/R, branches, collaborator
 # permission, contents, git/ref, git/commits; POST git/commits, git/refs;
 # DELETE git/refs; graphql author/editor queries, scripts/unit-claim.sh's
@@ -72,7 +79,8 @@
 # for; "runs_page_bad":
 # {"<sha>": <k>} answers that page with JSON outside the shape), and GET
 # repos/R/actions/runs/<id>/jobs?... (all of "run_jobs": {"<id>": [{id, name,
-# status, conclusion, run_attempt}]}, on one page).
+# status, conclusion, run_attempt}]}, on one page; 404 for a run of R that isn't
+# in "runs" or has no entry there).
 #
 # Also served, for the close-out and turn scripts: GET repos/R/issues/<n> (an
 # issue or pull request, 404 when absent), GET repos/R/commits/<sha> (the
@@ -158,7 +166,7 @@ W1=${1:-} W2=${2:-}
 shift 2 2>/dev/null || shift $#
 [ "$W1" = api ] && set -- "$W2" "$@" && W2=
 
-METHOD=GET JQF= REPO= HEAD= BASE= STATE=open JSONF= TITLE= BODYFILE= PAGINATE=0 DRAFT=0 LIMIT=30 LIMIT_SET=0 LABEL= INPUT=
+METHOD=GET JQF= REPO= HEAD= BASE= STATE=open JSONF= TITLE= BODYFILE= PAGINATE=0 INCLUDE=0 DRAFT=0 LIMIT=30 LIMIT_SET=0 LABEL= INPUT=
 BRANCH=
 ADD_ASSIGNEE= REMOVE_ASSIGNEE=
 UNDO=0 SQUASH=0 MATCH_HEAD=
@@ -180,6 +188,8 @@ while [ $# -gt 0 ]; do
         --body-file|-F) if [ "$W1" = api ]; then FIELDS="$FIELDS$2"$'\n'; else BODYFILE=$2; fi; shift 2 ;;
         -f|--raw-field|--field) FIELDS="$FIELDS$2"$'\n'; shift 2 ;;
         --paginate) PAGINATE=1; shift ;;
+        --include|-i) INCLUDE=1; shift ;;
+        --hostname) [ "$2" = github.com ] || unexpected; shift 2 ;;
         --draft|-d) DRAFT=1; shift ;;
         --input) INPUT=$2; shift 2 ;;
         --add-assignee) ADD_ASSIGNEE=$2; shift 2 ;;
@@ -367,6 +377,37 @@ case "$W1 $W2" in
             case "$out" in *'"errors"'*) echo "gh: Could not resolve to an Issue" >&2; exit 1 ;; esac
             exit 0 ;;
         esac
+        # checks-newest.sh's two reads. Their query starts on its second line,
+        # which field doesn't read, so the whole call is matched.
+        case "$ALL" in *READY_FOR_REVIEW_EVENT*)
+            [ "$INCLUDE" = 1 ] || unexpected
+            out=$(jq -c --arg r "$(canon "$(field owner)/$(field name)")" --arg n "$(field pr)" '
+                [.prs[]? | select(.repo == $r and (.number | tostring) == $n)][0] // empty
+                | {data: {repository: {pullRequest: {state, isDraft: (.isDraft == true),
+                    mergeable: (if .mergeStateStatus == "DIRTY" then "CONFLICTING" else "MERGEABLE" end),
+                    timelineItems: {nodes: (if .readyAt then [{createdAt: .readyAt}] else [] end)}}}}}' "$GH_DB")
+            [ -n "$out" ] || { echo "gh: Could not resolve to a PullRequest" >&2; exit 1; }
+            printf 'HTTP/2.0 200 OK\r\nDate: %s\r\n\r\n' \
+                "$(jq -r '(.now // "" | if . == "" then now else fromdateiso8601 end) | strftime("%a, %d %b %Y %H:%M:%S GMT")' "$GH_DB")"
+            emit "$out"
+            exit 0 ;;
+        esac
+        case "$ALL" in *" -f merge=refs/pull/"*)
+            n=$(field merge); n=${n#refs/pull/}; n=${n%%/*}
+            out=$(jq -c --arg r "$(canon "$(field owner)/$(field name)")" --arg n "$n" '
+                ([.prs[]? | select(.repo == $r and (.number | tostring) == $n)][0].headRefName // empty) as $h
+                | (.repos[$r].default_branch // "main") as $d
+                | def tree($b): ($b + ":.github/workflows/") as $p
+                      | [(.files[$r] // {}) | to_entries[] | select(.key | startswith($p))
+                         | {name: (.key | ltrimstr($p)), type: "blob", object: {text: .value, isTruncated: false}}]
+                      | if length == 0 then null else {entries: .} end;
+                  {data: {repository: {merge: tree($h), head: tree($h), base: tree($d)}}}' "$GH_DB")
+            [ -n "$out" ] || { echo "gh: Could not resolve to a PullRequest" >&2; exit 1; }
+            emit "$out"
+            exit 0 ;;
+        esac
+        # What is left is the author and editor read, which names its number.
+        [ "$INCLUDE" = 0 ] && [ -n "$(field number)" ] || unexpected
         kind=issue
         case "$q" in *"pullRequest("*) kind=pullRequest ;; esac
         r="$(field owner)/$(field name)"
@@ -409,6 +450,7 @@ case "$W1 $W2" in
         r=${path#repos/}; r=${r%%/actions/*}
         need_repo "$r"
         sha=$(printf '%s' "$path" | sed -n 's/.*head_sha=\([0-9a-f]*\).*/\1/p')
+        [ -n "$sha" ] || unexpected
         per=$(printf '%s' "$path" | sed -n 's/.*per_page=\([0-9]*\).*/\1/p'); [ -n "$per" ] || per=30
         pg=$(printf '%s' "$path" | sed -n 's/.*[?&]page=\([0-9]*\).*/\1/p'); [ -n "$pg" ] || pg=1
         out=$(jq -c --arg r "$r" --arg s "$sha" --argjson per "$per" --argjson pg "$pg" '
@@ -421,8 +463,14 @@ case "$W1 $W2" in
         emit "$out"
         ;;
     "GET repos/"*/actions/runs/*/jobs\?*)
+        r=${path#repos/}; r=${r%%/actions/*}
         id=${path#*/actions/runs/}; id=${id%%/*}
-        emit "$(jq -c --arg id "$id" '(.run_jobs[$id] // []) | {total_count: length, jobs: .}' "$GH_DB")"
+        # A run of another repository, or one with no jobs in the database, is
+        # a 404 and never an empty list.
+        out=$(jq -c --arg r "$r" --arg id "$id" 'select(any((.runs // [])[]; .repo == $r and "\(.databaseId)" == $id))
+            | .run_jobs[$id] // empty | {total_count: length, jobs: .}' "$GH_DB")
+        [ -n "$out" ] || notfound
+        emit "$out"
         ;;
     "GET repos/"*/actions/runs/*/attempts/*)
         r=${path#repos/}; r=${r%%/actions/*}
@@ -767,7 +815,9 @@ case "$W1 $W2" in
 "pr ready")
     n=$(pr_ref)
     [ -n "$(pr_json "$REPO" "$n")" ] || { echo "gh: no pull request" >&2; exit 1; }
-    dbset '(.prs[] | select(.repo == $r and .number == $n)).isDraft = ($u == 1)' --arg r "$REPO" --argjson n "$n" --argjson u "$UNDO"
+    dbset '(.now // "" | if . == "" then (now | todate) else . end) as $at
+        | (.prs[] | select(.repo == $r and .number == $n)) |= (.isDraft = ($u == 1) | if $u == 1 then . else .readyAt = $at end)' \
+        --arg r "$REPO" --argjson n "$n" --argjson u "$UNDO"
     ;;
 "pr merge")
     n=$(pr_ref)

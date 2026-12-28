@@ -345,7 +345,28 @@ cat > "$WORKDIR/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 fix="${GH_FIX:?}"
 printf '%s\n' "$*" >> "$fix/gh.log"
+args="$*"
+view="$fix/view.out"; [ -f "$fix/pr.json" ] && view="$fix/pr.json"
+# The fixtures hold one pull request, o/r#7: a call that names no pull request,
+# another one, another repository or another head is refused, never answered.
+refuse() { echo "gh stub: refused, $1: $args" >&2; exit 1; }
+is_pr() {
+    case "$1 $args " in
+        "https://github.com/o/r/pull/7 "*) ;;
+        "7 "*" --repo "[oO]/[rR]" "*) ;;
+        *) refuse "not pull request 7 of o/r" ;;
+    esac
+}
+is_facts() {
+    case " $args " in *" -f owner="[oO]" "*) ;; *) refuse "not owner o" ;; esac
+    case " $args " in *" -f name="[rR]" "*) ;; *) refuse "not repository r" ;; esac
+    case " $args " in *" -F pr=7 "*) ;; *) refuse "not pull request 7" ;; esac
+}
+is_head() { [ -n "$1" ] && [ "$1" = "$(jq -r .headRefOid "$view" 2>/dev/null)" ] || refuse "not the pull request's head"; }
 key=unknown
+case "$1 ${2:-}" in
+    "pr view"|"pr checks"|"pr merge") is_pr "${3:-}" ;;
+esac
 case "$1 ${2:-}" in
     "api user") key=user ;;
     "pr list") key=list ;;
@@ -359,17 +380,31 @@ case "$1 ${2:-}" in
             *" --json state --jq .state "*) key=state ;;
             *" --json state "*) key=confirm ;;
             *" --json headRefOid --jq "*) jq -r .headRefOid "$fix/view.out"; exit ;;
+            *" --json url,headRefOid --jq "*) key=pr ;;
             *) key=view ;;
         esac ;;
     "pr checks") key=checks ;;
     "api "*)
         case "$2" in
-            repos/*/*/rules/branches/*) key=rules ;;
-            repos/*/*/pulls/*/files) key=files ;;
-            repos/*/*/commits/*) key=commit ;;
-            repos/*/*/branches/*) key=branch ;;
-            repos/*/*) key=repo ;;
+            graphql) case "$*" in *" --include "*READY_FOR_REVIEW_EVENT*) is_facts; key=facts ;; esac ;;
+            repos/[oO]/[rR]/rules/branches/main) key=rules ;;
+            repos/[oO]/[rR]/pulls/7/files) key=files ;;
+            repos/[oO]/[rR]/commits/*) is_head "${2##*/}"; key=commit ;;
+            repos/[oO]/[rR]/branches/main) key=branch ;;
+            repos/[oO]/[rR]) key=repo ;;
         esac ;;
+esac
+# checks-newest.sh's two reads of the pull request, from the view (or pr.json,
+# where a case makes the view a value --jq already took): its URL and
+# head, and that it was never a draft. No check here links to a run, so it
+# reads no runs, and a call that asks for them is an unknown one.
+case "$key" in
+    pr) jq -r '["https://github.com/o/r/pull/7", .headRefOid] | @tsv' "$view"; exit ;;
+    facts)
+        printf 'HTTP/2.0 200 OK\r\nDate: %s\r\n\r\n' "$(jq -nr 'now | strftime("%a, %d %b %Y %H:%M:%S GMT")')"
+        jq '{data: {repository: {pullRequest: {state, isDraft, timelineItems: {nodes: []},
+            mergeable: (if .mergeStateStatus == "DIRTY" then "CONFLICTING" else "MERGEABLE" end)}}}}' "$view"
+        exit ;;
 esac
 n=0; [ -f "$fix/$key.count" ] && n=$(cat "$fix/$key.count"); n=$((n + 1)); echo "$n" > "$fix/$key.count"
 out="$fix/$key.out"; [ -f "$fix/$key.out.$n" ] && out="$fix/$key.out.$n"
@@ -728,6 +763,7 @@ expect_control "paused_for_review" execute-payload-pause-ctl paused-for-review
 # routed by owned_merge_state_clean with no evidence. The stub answers the
 # merge-state read with DIRTY.
 gh_fixture dirty
+jq -c '.mergeStateStatus = "DIRTY"' "$GH_FIX/view.out" > "$GH_FIX/pr.json"
 echo DIRTY > "$GH_FIX/view.out"
 at_ci_monitor payload-dirty
 decide_plain execute-payload-dirty --no-cleanup
@@ -747,6 +783,7 @@ else
     fail "the DIRTY done_blocked failure_reason: [$got]"
 fi
 gh_fixture dirty-ctl
+jq -c '.mergeStateStatus = "DIRTY"' "$GH_FIX/view.out" > "$GH_FIX/pr.json"
 echo DIRTY > "$GH_FIX/view.out"
 at_ci_monitor payload-dirty-ctl
 decide_plain execute-payload-dirty-ctl ""

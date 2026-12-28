@@ -63,35 +63,94 @@ OTHER=2222222222222222222222222222222222222222
 # Routes each invocation to a fixture key, logs the arguments, and serves
 # $GH_FIX/<key>.out / .err / .rc. A numbered file (<key>.out.2) wins for the
 # Nth call to that key, which is how a sequence of reads is served. A key with
-# neither an .out nor an .rc file fails like a read error.
+# neither an .out nor an .rc file fails like a read error, and so does a call
+# this stub doesn't know.
+#
+# pr-checks.sh judges its list by the newest run of each workflow
+# (checks-newest.sh), which makes reads of its own, each under its own key so
+# that no count of the script's own reads includes them:
+#
+#   pr       the pull request's URL and head, the head taken from view.out
+#   facts    whether it was marked ready, from view.out and ready.out, after a
+#            Date header with the time now
+#   wfiles   the workflow files, read only after a ready event
+#   runs, jobs, jobs-<id>   the runs at the head and a run's jobs (72 is `jobs`)
+#
+# checks-superseded.sh reads the runs after it. late-runs answers that second
+# read, for a case in which GitHub's answer changed in between.
 cat > "$BIN/gh" <<'STUB'
 #!/usr/bin/env bash
 fix="${GH_FIX:?GH_FIX is not set}"
 printf '%s\n' "$*" >> "$fix/calls.log"
+args="$*"
+# The fixtures hold one pull request, o/r#7: a call that names no pull request,
+# another one, another repository or another head is refused, never answered.
+refuse() { echo "gh stub: refused, $1: $args" >&2; exit 1; }
+is_pr() {
+    case "$1 $args " in
+        "https://github.com/o/r/pull/7 "*) ;;
+        "7 "*" --repo "[oO]/[rR]" "*) ;;
+        *) refuse "not pull request 7 of o/r" ;;
+    esac
+}
+is_facts() {
+    case " $args " in *" -f owner="[oO]" "*) ;; *) refuse "not owner o" ;; esac
+    case " $args " in *" -f name="[rR]" "*) ;; *) refuse "not repository r" ;; esac
+    case " $args " in *" -F pr=7 "*) ;; *) refuse "not pull request 7" ;; esac
+}
+is_head() { [ -n "$1" ] && [ "$1" = "$(jq -r .headRefOid "$fix/view.out" 2>/dev/null)" ] || refuse "not the pull request's head"; }
 key=unknown
+case "$1 ${2:-}" in
+    "pr view"|"pr checks"|"pr merge") is_pr "${3:-}" ;;
+esac
 case "$1 ${2:-}" in
     "pr view")
         case " $* " in
             *" --json state "*) key=confirm ;;
+            *" --json url,headRefOid --jq "*) key=pr ;;
             *) key=view ;;
         esac
         ;;
     "pr checks") key=checks ;;
     "pr merge") key=merge ;;
     "api "*)
-        path=$2
-        [ "$path" = --method ] && path=$4
+        path=$2 late=late-
+        if [ "$path" = --method ]; then
+            [ "$3" = GET ] || { echo "gh stub: not a read: $*" >&2; exit 1; }
+            path=$4 late=""
+        fi
         case "$path" in
-            graphql) key=ready ;;
-            repos/*/*/rules/branches/*) key=rules ;;
-            repos/*/*/pulls/*/files) key=files ;;
-            repos/*/*/actions/runs\?*) key=runs ;;
-            repos/*/*/actions/runs/72/jobs\?*) key=jobs ;;
-            repos/*/*/commits/*) key=commit ;;
-            repos/*/*/branches/*) key=branch ;;
-            repos/*/*) key=repo ;;
+            graphql)
+                case "$args" in
+                    *" -f merge="*)
+                        case "$args" in *" -f owner=o -f name=r -f merge=refs/pull/7/merge:.github/workflows "*) ;; *) refuse "not pull request 7 of o/r" ;; esac
+                        key=wfiles ;;
+                    *" --include "*READY_FOR_REVIEW_EVENT*) is_facts; key=facts ;;
+                    *READY_FOR_REVIEW_EVENT*) is_facts; key=ready ;;
+                esac ;;
+            repos/[oO]/[rR]/rules/branches/main) key=rules ;;
+            repos/[oO]/[rR]/pulls/7/files) key=files ;;
+            repos/[oO]/[rR]/actions/runs\?*)
+                case "$path" in *head_sha=*) ;; *) refuse "no head_sha" ;; esac
+                sha=${path#*head_sha=}; is_head "${sha%%&*}"
+                key=runs ;;
+            repos/[oO]/[rR]/actions/runs/72/jobs\?*) key=jobs ;;
+            repos/[oO]/[rR]/actions/runs/*/jobs\?*) key=${path#*/actions/runs/}; key=jobs-${key%%/*} ;;
+            repos/[oO]/[rR]/commits/*) sha=${path#*/commits/}; is_head "${sha%%/*}"; key=commit ;;
+            repos/[oO]/[rR]/branches/main) key=branch ;;
+            repos/[oO]/[rR]) key=repo ;;
         esac
+        if [ "$key" = runs ] && { [ -f "$fix/${late}runs.out" ] || [ -f "$fix/${late}runs.rc" ]; }; then key=${late}runs; fi
         ;;
+esac
+case "$key" in
+    pr) jq -r '["https://github.com/o/r/pull/7", .headRefOid] | @tsv' "$fix/view.out"; exit ;;
+    facts)
+        printf 'HTTP/2.0 200 OK\r\nDate: %s\r\n\r\n' "$(jq -nr 'now | strftime("%a, %d %b %Y %H:%M:%S GMT")')"
+        jq --slurpfile ready "$fix/ready.out" '{data: {repository: {pullRequest: {
+            state, isDraft, mergeable: "MERGEABLE",
+            timelineItems: $ready[0].data.repository.pullRequest.timelineItems}}}}' "$fix/view.out"
+        exit ;;
 esac
 n=0
 [ -f "$fix/$key.count" ] && n=$(cat "$fix/$key.count")
@@ -112,6 +171,8 @@ rc=0
 exit "$rc"
 STUB
 chmod +x "$BIN/gh"
+# No case may reach GitHub: stop here unless gh is the stand-in written above.
+[ "$(PATH="$BIN:$PATH" command -v gh)" = "$BIN/gh" ] || { echo "merge-verdict_test: the gh stand-in is not in place" >&2; exit 1; }
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -140,6 +201,9 @@ new_case() {
     : > "$CASE/merge.out"
     # No ready_for_review event: a PR opened ready keeps the head-commit anchor.
     echo '{"data":{"repository":{"pullRequest":{"timelineItems":{"nodes":[]}}}}}' > "$CASE/ready.out"
+    # No run at the head and no workflow file.
+    echo '{"total_count":0,"workflow_runs":[]}' > "$CASE/runs.out"
+    echo '{"data":{"repository":{"merge":{"entries":[]},"head":{"entries":[]},"base":{"entries":[]}}}}' > "$CASE/wfiles.out"
 }
 
 # view <jq filter> — edit the PR snapshot fixture.
@@ -164,7 +228,8 @@ fixture() {
     printf '%s\n' "$2" > "$CASE/$1.out"
 }
 
-# failing <key> [stderr] — make every read of <key> fail.
+# failing <key> [stderr] — make every read of <key> fail. late-runs is
+# checks-superseded.sh's read of the runs, after checks-newest.sh's.
 failing() {
     rm -f "$CASE/$1.out"
     echo 1 > "$CASE/$1.rc"
@@ -173,6 +238,12 @@ failing() {
 
 calls() {
     grep -c -e "$1" "$CASE/calls.log"
+}
+
+# superseded_calls <pattern> — checks-superseded.sh's reads: checks-newest.sh
+# makes its own with --method GET.
+superseded_calls() {
+    grep -e "$1" "$CASE/calls.log" | grep -vc -e '--method GET'
 }
 
 # ---------------------------------------------------------------------------
@@ -188,7 +259,7 @@ run_verdict() {
         set -- --repo o/r --pr 7 --merge true --expected-head "$HEAD"
     fi
     # shellcheck disable=SC2086
-    OUT=$(env $EXTRA_ENV GH_FIX="$CASE" PATH="$BIN:$PATH" bash "$VERDICT" "$@" </dev/null 2>"$CASE/stderr")
+    OUT=$(env GH_RETRY_DELAYS="0 0" $EXTRA_ENV GH_FIX="$CASE" PATH="$BIN:$PATH" bash "$VERDICT" "$@" </dev/null 2>"$CASE/stderr")
     RC=$?
     ERR=$(cat "$CASE/stderr")
     [ -n "$OUT" ] && printf '%s\n' "$OUT" >> "$VERDICT_LOG"
@@ -283,7 +354,7 @@ PRB='{"name":"pr-body","workflow":"PR body","bucket":"cancel","startedAt":"2026-
 new_case r5-superseded-running
 fixture checks "[{\"name\":\"build\",\"workflow\":\"CI\",\"bucket\":\"pass\"},{\"name\":\"lint\",\"workflow\":\"CI\",\"bucket\":\"pass\"},$PRB,{\"name\":\"pr-body\",\"workflow\":\"PR body\",\"bucket\":\"pending\",\"startedAt\":$(jq -cn '(now - 30) | todate')}]"
 expect "row 5 cancelled runs a running one replaced: pending, not ci" "pending:checks"
-if [ "$(calls 'pr checks .*--json name,bucket,startedAt,workflow,link')" -eq 1 ]; then
+if [ "$(calls 'pr checks .*--json bucket,completedAt,description,event,link,name,startedAt,state,workflow')" -eq 1 ]; then
     pass "row 5 the check read asks for each check's workflow and link"
 else
     fail "row 5 the check read does not ask for workflow and link: $(grep 'pr checks' "$CASE/calls.log")"
@@ -318,6 +389,8 @@ matrix_case() {
         {"name":"gate (ubuntu-latest)","workflow":"Gate","bucket":"pass","startedAt":"2026-12-23T06:33:20Z","link":"https://github.com/o/r/actions/runs/72/job/720"}]'
     fixture runs "$(printf '%s\n' "$@" | jq -sc '{total_count: length, workflow_runs: .}')"
     fixture jobs '{"total_count":1,"jobs":[{"id":720,"name":"gate (ubuntu-latest)","status":"completed","conclusion":"success","run_attempt":1}]}'
+    # Run 73, where a case has it, failed before it listed a job.
+    fixture jobs-73 '{"total_count":0,"jobs":[]}'
 }
 OLD=$(wf_run 71 9 pull_request completed cancelled 2026-12-23T06:31:42Z)
 NEW=$(wf_run 72 9 pull_request completed success 2026-12-23T06:33:13Z)
@@ -351,6 +424,8 @@ expect "row 5 shirabe#2972: the newest run decides, not an earlier green one" "e
 matrix_case r5-matrix-skipped "$OLD" "$(wf_run 73 9 pull_request completed skipped 2026-12-23T06:40:00Z)"
 expect "row 5 shirabe#2972: a newer run that was skipped answers nothing" "error:execute:ci"
 matrix_case r5-matrix-then-skipped "$OLD" "$NEW" "$(wf_run 73 9 pull_request completed skipped 2026-12-23T06:40:00Z)"
+# GitHub lists a matrix job of a run skipped whole once, by its plain name.
+fixture jobs-73 '{"total_count":1,"jobs":[{"id":730,"name":"gate","status":"completed","conclusion":"skipped","run_attempt":1}]}'
 expect "row 5 shirabe#2972: a skipped run after the passing one doesn't hide it" "mergeable:squash:$HEAD"
 # GitHub reports a job that hit its timeout as cancelled, so a newer run
 # answers for a cancelled job only when the job passed there. The jobs come
@@ -448,9 +523,12 @@ expect "row 5 an expanded job's cancelled check is pending while the newer run i
 [ "$(calls '/jobs')" -eq 0 ] && pass "row 5 ... and its jobs aren't read" || fail "row 5 ... its jobs are read"
 matrix_case r5-matrix-running "$OLD" "$(wf_run 72 9 pull_request in_progress null "$(jq -nr 'now - 30 | todate')")"
 expect "row 5 shirabe#2972: a newer run still going: pending, timed from its own start" "pending:checks"
-matrix_case r5-matrix-stuck "$OLD" "$(wf_run 72 9 pull_request in_progress null 2026-12-23T06:33:13Z)"
+matrix_case r5-matrix-stuck "$OLD" "$(wf_run 72 9 pull_request in_progress null "$(jq -nr 'now - 3000 | todate')")"
 fixture checks "$(jq -c 'map(if .bucket == "cancel" then .startedAt = (now - 30 | todate) else . end)' "$CASE/checks.out")"
 expect "row 5 shirabe#2972: a newer run going past the limit times out" "error:execute:ci-timeout"
+matrix_case r5-matrix-past-both "$OLD" "$(wf_run 72 9 pull_request in_progress null 2026-12-23T06:33:13Z)"
+expect "row 5 a newer run going past pr-checks.sh's own limit too fails" "error:execute:ci"
+case "$ERR" in *" s for gate in run 72, longer than the limit of "*) pass "row 5 ... and stderr names the check and the run" ;; *) fail "row 5 ... stderr: $ERR" ;; esac
 matrix_case r5-matrix-workflow "$OLD" "$(wf_run 72 8 pull_request completed success 2026-12-23T06:33:13Z)"
 expect "row 5 shirabe#2972: a newer run of another workflow answers nothing" "error:execute:ci"
 matrix_case r5-matrix-event "$OLD" "$(wf_run 72 9 workflow_dispatch completed success 2026-12-23T06:33:13Z)"
@@ -479,7 +557,9 @@ matrix_case r5-matrix-both-rerun-tie "$(jq -c '.run_started_at = "2026-12-23T06:
 jobs '.jobs[0].run_attempt = 2'
 expect "row 5 ... nor when the cancelled re-run started in the second the newer run was created" "error:execute:ci"
 matrix_case r5-matrix-both-rerun-going "$RERUN" "$(jq -c '.status = "in_progress" | .conclusion = null | .run_started_at = (now - 30 | todate)' <<<"$NEW_RERUN")"
-expect "row 5 ... nor while the newer run's re-run is still going" "error:execute:ci"
+expect "row 5 ... while the newer run's re-run is still going, the check waits for it" "pending:checks"
+matrix_case r5-matrix-both-rerun-ended "$RERUN" "$NEW_RERUN"
+expect "row 5 ... and once that re-run has ended, the cancelled check still fails" "error:execute:ci"
 matrix_case r5-matrix-after-rerun "$RERUN" "$(wf_run 72 9 pull_request completed success 2026-12-23T06:51:00Z)"
 expect "row 5 a run created after the cancelled re-run started answers for it" "mergeable:squash:$HEAD"
 # Where GitHub refuses the check read, pr-checks.sh builds the list from the
@@ -503,8 +583,18 @@ expect "row 5 shirabe#3103: check read refused: a job that failed, then never ra
 matrix_case r5-matrix-unlisted "$NEW"
 expect "row 5 shirabe#2972: a cancelled run GitHub doesn't list still fails" "error:execute:ci"
 for f in event created_at workflow_id status head_sha; do
-    matrix_case "r5-matrix-no-$f" "$OLD" "$NEW" "$(wf_run 73 9 pull_request completed failure 2026-12-23T06:40:00Z | jq -c --arg f "$f" '.[$f] = null')"
-    expect "row 5 shirabe#2972: a newest failed run without its $f isn't passed over: still fails" "error:execute:ci"
+    BARE=$(wf_run 73 9 pull_request completed failure 2026-12-23T06:40:00Z | jq -c --arg f "$f" '.[$f] = null')
+    matrix_case "r5-matrix-no-$f" "$OLD" "$NEW" "$BARE"
+    # A run at no head is one at another head to checks-newest.sh; without any
+    # other of these fields it can't judge the checks at all.
+    case "$f" in
+        head_sha) WANT="error:execute:ci" ;;
+        *) WANT="error:execute:status-read" ;;
+    esac
+    expect "row 5 shirabe#2972: a newest failed run without its $f isn't passed over" "$WANT"
+    matrix_case "r5-matrix-late-no-$f" "$OLD" "$NEW"
+    fixture late-runs "$(printf '%s\n' "$OLD" "$NEW" "$BARE" | jq -sc '{total_count: length, workflow_runs: .}')"
+    expect "row 5 shirabe#2972: ... nor when only the second read lists it: still fails" "error:execute:ci"
 done
 matrix_case r5-matrix-no-start "$(jq -c '.run_started_at = null' <<<"$OLD")" "$NEW"
 expect "row 5 shirabe#2972: a cancelled run without its start can't be ordered: still fails" "error:execute:ci"
@@ -515,13 +605,26 @@ fixture checks "$(jq -c 'map(if .name == "gate" then .link |= sub("/o/r/"; "/o/o
 expect "row 5 shirabe#2972: a cancelled check linking another repository's run still fails" "error:execute:ci"
 matrix_case r5-matrix-short "$OLD" "$NEW"
 fixture runs "$(jq -c '.total_count = 3' "$CASE/runs.out")"
-expect "row 5 shirabe#2972: a runs listing short of its count settles nothing" "error:execute:ci"
+expect "row 5 shirabe#2972: a runs listing short of its count: the checks can't be judged" "error:execute:status-read"
+matrix_case r5-matrix-late-short "$OLD" "$NEW"
+fixture late-runs "$(jq -c '.total_count = 3' "$CASE/runs.out")"
+expect "row 5 shirabe#2972: a runs listing that comes short at the second read settles nothing" "error:execute:ci"
 matrix_case r5-matrix-unread "$OLD" "$NEW"; failing runs
-expect "row 5 shirabe#2972: runs that can't be read settle nothing" "error:execute:ci"
-[ "$(calls 'actions/runs')" -eq 3 ] && pass "row 5 shirabe#2972: ... a 5xx is tried three times" || fail "row 5 shirabe#2972: ... a 5xx read $(calls 'actions/runs') times"
-matrix_case r5-matrix-limited "$OLD" "$NEW"; failing runs 'gh: API rate limit exceeded (HTTP 403)'
+expect "row 5 shirabe#2972: runs that can't be read: the checks can't be judged" "error:execute:status-read"
+# with_failed: the case's checks, with lint failed beside the cancelled one.
+with_failed() { fixture checks "$(jq -c '. + [{name: "lint", workflow: "CI", bucket: "fail"}]' "$CASE/checks.out")"; }
+matrix_case r5-failed-unread "$OLD" "$NEW"; with_failed; failing runs
+expect "row 5 a failed check beside a cancelled one, and runs that can't be read: checks failed" "error:execute:ci"
+case "$ERR" in *"failed at this head: lint (CI)"*) pass "row 5 ... and stderr names the failed check" ;; *) fail "row 5 ... stderr: $ERR" ;; esac
+matrix_case r5-failed-short "$OLD" "$NEW"; with_failed
+fixture runs "$(jq -c '.total_count = 3' "$CASE/runs.out")"
+expect "row 5 a failed check beside a cancelled one, and a runs listing short of its count: checks failed" "error:execute:ci"
+matrix_case r5-matrix-late-unread "$OLD" "$NEW"; failing late-runs
+expect "row 5 shirabe#2972: runs that can't be read a second time settle nothing" "error:execute:ci"
+[ "$(superseded_calls 'actions/runs')" -eq 3 ] && pass "row 5 shirabe#2972: ... a 5xx is tried three times" || fail "row 5 shirabe#2972: ... a 5xx read $(superseded_calls 'actions/runs') times"
+matrix_case r5-matrix-limited "$OLD" "$NEW"; failing late-runs 'gh: API rate limit exceeded (HTTP 403)'
 expect "row 5 shirabe#2972: a rate-limited read settles nothing" "error:execute:ci"
-[ "$(calls 'actions/runs')" -eq 1 ] && pass "row 5 shirabe#2972: ... and isn't tried again" || fail "row 5 shirabe#2972: ... a refusal read $(calls 'actions/runs') times"
+[ "$(superseded_calls 'actions/runs')" -eq 1 ] && pass "row 5 shirabe#2972: ... and isn't tried again" || fail "row 5 shirabe#2972: ... a refusal read $(superseded_calls 'actions/runs') times"
 matrix_case r5-matrix-no-link "$OLD" "$NEW"
 fixture checks "$(jq -c 'map(del(.link))' "$CASE/checks.out")"
 expect "row 5 shirabe#2972: a cancelled check that names no run still fails" "error:execute:ci"
@@ -563,7 +666,7 @@ started() {
 new_case r6-fresh-start; age 2000
 fixture checks "[{\"name\":\"build\",\"bucket\":\"pending\",\"startedAt\":$(started 60)}]"
 expect "row 6 old head, pending check started 60 s ago" "pending:checks"
-if [ "$(calls 'pr checks .*--json name,bucket,startedAt')" -eq 1 ]; then
+if [ "$(calls 'pr checks .*--json bucket,completedAt,description,event,link,name,startedAt,state,workflow')" -eq 1 ]; then
     pass "row 6 the check read asks for startedAt"
 else
     fail "row 6 the check read does not ask for startedAt: $(grep 'pr checks' "$CASE/calls.log")"
@@ -609,8 +712,11 @@ expect "row 6 start time in the future counts as just started" "pending:checks"
 # time or not yet reported run from the later of the head commit and the
 # latest ready_for_review event. The ready time is read only when the head
 # commit's anchor would have expired.
+#
+# graphql_calls: the script's own reads of the ready time. checks-newest.sh
+# asks for the ready event too, with --include, and for the workflow files.
 graphql_calls() {
-    grep -c '^api graphql' "$CASE/calls.log"
+    grep '^api graphql' "$CASE/calls.log" | grep -vc -e '--include' -e ' -f merge='
 }
 new_case r6-ready-grace; fixture checks '[]'; fixture rules '[]'; age 600; ready_ago 60
 expect "row 6 zero checks, head 600 s old, ready 60 s ago: the grace window runs from the ready event" "pending:checks"

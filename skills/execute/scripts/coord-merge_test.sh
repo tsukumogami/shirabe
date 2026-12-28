@@ -35,8 +35,9 @@
 #   held pull requests on                a node unmerged, or none recorded,
 #     is merge-refused:nodes-unmerged with waiting= lines and one next=, no
 #     ready, merge or edit call, recorded; every node merged marks the held
-#     draft ready before its merge and the record reads it merged; a failed
-#     ready call is merge-refused:not-ready; off, no ready call
+#     draft ready and stops there with made-ready:<url>, no merge tried and no
+#     attempt recorded; a failed ready call is merge-refused:not-ready; off, no
+#     ready call
 #   merge_attempts keeps one entry per node
 #   the squash message                   every pr merge (node, coordination)
 #     carries --subject <title> and --body-file holding Part 1; the
@@ -469,17 +470,25 @@ run_held_merge
     && pass "held=on, no node recorded: merge-refused:nodes-unmerged with merge-ready's next=" \
     || fail "held-empty: rc=$RC out=[$OUT]"
 
-# Every node merged: the draft is marked ready, then merged, then the record
-# marks it merged.
+# Every node merged: the draft is marked ready and the step ends there, since
+# the checks that start on ready haven't run. The next round merges it, then
+# the record marks it merged.
 held_coord_case held-ready
 run_held_merge
-READY_AT=$(ct_calls | awk '/^pr ready 10 / && !n {print NR; n=1}')
-MERGE_AT=$(ct_calls | awk '/^pr merge 10 / && !n {print NR; n=1}')
-if [ "$RC" -eq 0 ] && [ "$OUT" = "merge-called:squash:$CT_HEAD
-merged" ] && [ -n "$READY_AT" ] && [ -n "$MERGE_AT" ] && [ "$READY_AT" -lt "$MERGE_AT" ]; then
-    pass "held=on, every node merged: the held draft is marked ready, then merged"
+if [ "$RC" -eq 0 ] && [ "$OUT" = "made-ready:https://github.com/acme/repo-a/pull/10" ] && ct_calls | grep -q '^pr ready 10 ' \
+    && [ "$(merges)" -eq 0 ] && [ -z "$(attempts)" ]; then
+    pass "held=on, every node merged: the held draft is marked ready, with no merge tried and no attempt recorded"
 else
-    fail "held-ready: rc=$RC out=[$OUT] ready@$READY_AT merge@$MERGE_AT $(tail -3 "$CASE/stderr")"
+    fail "held-ready: rc=$RC out=[$OUT] merges=$(merges) attempts=[$(attempts)] $(tail -3 "$CASE/stderr")"
+fi
+CT_COORD_DRAFT=false
+ct_write_db
+run_held_merge
+if [ "$RC" -eq 0 ] && [ "$OUT" = "merge-called:squash:$CT_HEAD
+merged" ] && [ "$(merges)" -eq 1 ]; then
+    pass "held=on, the round after the ready call: the pull request is merged"
+else
+    fail "held-ready, next round: rc=$RC out=[$OUT] merges=$(merges) $(tail -3 "$CASE/stderr")"
 fi
 [ "$(jq -r .state "$(HELD_ENTRY)")" = merged ] && pass "held=on: the merged coordination PR reads merged in the record" \
     || fail "held-ready: the entry reads [$(cat "$(HELD_ENTRY)")] $(tail -2 "$CASE/stderr")"

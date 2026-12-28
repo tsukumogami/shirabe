@@ -1,0 +1,742 @@
+#!/usr/bin/env bash
+# checks-newest_test.sh -- are a pull request's checks judged by the newest run
+# of each workflow at its head (#3588)?
+#
+# Every case drives a reader, never checks-newest.sh alone: pr-checks.sh,
+# /work-on's wait (ci-relevant.sh over pr-checks.sh) or the verdict before a
+# merge (merge-verdict.sh). gh is a stub on PATH that answers from the case's
+# fixture, so nothing reaches GitHub. Times are offsets in seconds from the
+# moment the pull request was marked ready.
+#
+# Usage: checks-newest_test.sh
+# Exit codes: 0 all pass, 1 any failed.
+#
+# Bash 3.2: no associative arrays, no mapfile.
+set -uo pipefail
+. "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+
+SCRIPT_DIR=$(CDPATH='' cd "$(dirname "$0")" && pwd)
+REPO_ROOT=$(CDPATH='' cd "$SCRIPT_DIR/../../.." && pwd)
+VERDICT="$REPO_ROOT/skills/execute/scripts/merge-verdict.sh"
+# shellcheck source=../../../scripts/lib/koto-gates.sh
+. "$REPO_ROOT/scripts/lib/koto-gates.sh"
+
+PASS_COUNT=0
+FAIL_COUNT=0
+pass() { echo "PASS: $*"; PASS_COUNT=$((PASS_COUNT+1)); }
+fail() { echo "FAIL: $*"; FAIL_COUNT=$((FAIL_COUNT+1)); }
+
+T=$(mktemp -d "${TMPDIR:-/tmp}/checks-newest-test.XXXXXX") || exit 1
+cleanup() { rm -rf "$T"; return 0; }
+ktg_on_exit cleanup
+
+R=acme/widgets
+H=1111111111111111111111111111111111111111
+FIX="$T/fixture"
+WF=.github/workflows
+
+# ---------------------------------------------------------------------------
+# Stubs
+# ---------------------------------------------------------------------------
+
+# The work-on scripts, with a run-verification.sh that prints the case's
+# relevant set.
+mkdir -p "$T/bin" "$T/work-on" || exit 1
+cp "$SCRIPT_DIR"/*.sh "$SCRIPT_DIR"/*.jq "$T/work-on/" || exit 1
+printf '#!/usr/bin/env bash\ncat "${GH_FIXTURE:?}/set"\n' > "$T/work-on/run-verification.sh"
+
+# gh: `pr checks` and `pr view` answer checks.json and view.json with --jq
+# applied; `api` answers the runs, a run's jobs, and the two GraphQL reads (the
+# workflow files when the call names a merge ref, else the pull request).
+# --include puts GitHub's Date header, from $FIX/date, before the body.
+# <key>.fail makes that read fail with its text; checks.fail is GitHub's
+# refusal of the check list, and pr-checks.sh then builds it from the jobs.
+cat > "$T/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+FIX="${GH_FIXTURE:?}"
+echo "$*" >> "$FIX/gh.log"
+jqf="" prev="" include=0
+for a in "$@"; do
+    [ "$prev" = "--jq" ] && jqf="$a"
+    case "$a" in -i|--include) include=1 ;; esac
+    prev="$a"
+done
+out() { if [ -n "$jqf" ]; then jq -r "$jqf"; else cat; fi; }
+serve() {
+    if [ -f "$FIX/$1.fail" ]; then cat "$FIX/$1.fail" >&2; exit 1; fi
+    if [ "$include" = 1 ]; then printf 'HTTP/2.0 200 OK\r\nDate: %s\r\n\r\n' "$(cat "$FIX/date")"; fi
+    cat "$2" | out
+}
+lines() { cat "$2" 2>/dev/null | jq -s "$3" > "$FIX/answer"; serve "$1" "$FIX/answer"; }
+case "$*" in
+    "pr checks"*) serve checks "$FIX/checks.json" ;;
+    "pr view"*) out < "$FIX/view.json" ;;
+    "pr comment"*) echo "$*" >> "$FIX/comments" ;;
+    "api "*"merge="*) serve files "$FIX/files.json" ;;
+    "api "*graphql*) serve facts "$FIX/facts.json" ;;
+    "api "*"/actions/runs?"*) lines runs "$FIX/runs.list" '{total_count: length, workflow_runs: .}' ;;
+    "api "*"/actions/runs/"*"/jobs"*)
+        args="$*"; id="${args#*/actions/runs/}"; id="${id%%/*}"
+        case "$id" in ""|*[!0-9]*) echo "gh stub: no run id in: $args" >&2; exit 1 ;; esac
+        # A run no case gave a job is a 404, never an empty list.
+        [ -f "$FIX/jobs-$id.list" ] || [ -f "$FIX/jobs-$id.fail" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+        lines "jobs-$id" "$FIX/jobs-$id.list" '{total_count: length, jobs: .}' ;;
+    "api "*"/commits/"*"/status?"*) echo '{"total_count": 0, "statuses": []}' ;;
+    "api "*"/rules/branches/main"*) echo '[]' ;;
+    "api "*"/branches/main"*) echo '{"protected": false}' ;;
+    "api "*"/actions/workflows?"*) touch "$FIX/disabled"
+        jq -nR '{workflows: [inputs | {path: ., state: "disabled_manually"}]}' "$FIX/disabled" > "$FIX/answer"; serve workflows "$FIX/answer" ;;
+    *) echo "gh stub: unexpected call: $*" >&2; exit 1 ;;
+esac
+STUB
+printf '#!/usr/bin/env bash\nexit 1\n' > "$T/bin/koto"
+chmod +x "$T/bin/gh" "$T/bin/koto" "$T/work-on/run-verification.sh" || exit 1
+# No case may reach GitHub: the gh every call below finds has to be the stub.
+[ -s "$T/bin/gh" ] && [ "$(PATH="$T/bin:$PATH" command -v gh)" = "$T/bin/gh" ] \
+    || { echo "the gh stub is not in place" >&2; exit 1; }
+
+# ---------------------------------------------------------------------------
+# Fixtures
+# ---------------------------------------------------------------------------
+
+LISTENS='on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]'
+QUIET='on:
+  pull_request:
+    branches: [main]'
+
+iso() { jq -nr --argjson t "$1" '$t | todateiso8601'; }
+at() { iso $((READY + $1)); }
+
+# fixture [seconds since ready]: an open pull request, marked ready that long
+# ago (300 by default), mergeable, with no run, no check and no workflow.
+fixture() {
+    rm -rf "$FIX" && mkdir -p "$FIX" || exit 1
+    READY=$(($(date -u +%s) - ${1:-300}))
+    clock "${1:-300}"
+    jq -n --arg h "$H" --arg d "$(at -30)" --arg u "https://github.com/$R/pull/7" '{number: 7, url: $u, state: "OPEN",
+        isDraft: false, headRefOid: $h, headRefName: "impl/x", baseRefName: "main", mergeStateStatus: "CLEAN",
+        reviewDecision: "", changedFiles: 1, commits: [{oid: $h, committedDate: $d}]}' > "$FIX/view.json"
+    jq -n --arg h "$H" --arg r "$(at 0)" --arg u "https://github.com/$R/pull/7" '{data: {repository: {pullRequest: {
+        url: $u, headRefOid: $h, isDraft: false, mergeable: "MERGEABLE", state: "OPEN",
+        timelineItems: {nodes: [{createdAt: $r}]}}}}}' > "$FIX/facts.json"
+    echo '{"data": {"repository": {"merge": {"entries": []}, "head": {"entries": []}, "base": {"entries": []}}}}' > "$FIX/files.json"
+    echo '[]' > "$FIX/checks.json"
+    : > "$FIX/runs.list"; : > "$FIX/set"; : > "$FIX/gh.log"
+}
+# clock <offset>: the time GitHub answers with.
+clock() { jq -nr --argjson t "$((READY + $1))" '$t | strftime("%a, %d %b %Y %H:%M:%S GMT")' > "$FIX/date"; }
+edit() { jq "$2" "$FIX/$1.json" > "$FIX/edit" && mv "$FIX/edit" "$FIX/$1.json"; }
+never_draft() { edit facts '.data.repository.pullRequest.timelineItems.nodes = []'; }
+# workflow <file> <text>: at the merge commit and on the default branch.
+workflow() {
+    jq --arg n "$1" --arg t "$2" '.data.repository |= map_values(.entries += [{name: $n, type: "blob", object: {text: $t, isTruncated: false}}])' \
+        "$FIX/files.json" > "$FIX/edit" && mv "$FIX/edit" "$FIX/files.json"
+}
+# run_ <id> <file> <created offset> <status> <conclusion|null> [attempt] [pull request]
+# A second or later attempt starts 2 s after "ready"; the run keeps its creation time.
+run_() {
+    local started="$3"
+    [ "${6:-1}" = 1 ] || started=2
+    jq -nc --argjson id "$1" --arg f "$2" --arg at "$(at "$3")" --arg started "$(at "$started")" --arg s "$4" --arg c "$5" --argjson a "${6:-1}" \
+        --argjson pr "${7:-7}" --arg h "$H" --arg r "$R" --arg w "$WF" '{id: $id, name: ($f | rtrimstr(".yml")),
+        path: "\($w)/\($f)", workflow_id: ($f | explode | add), event: "pull_request", head_sha: $h, status: $s,
+        conclusion: (if $c == "null" then null else $c end), run_attempt: $a, created_at: $at, run_started_at: $started,
+        pull_requests: [{number: $pr}], html_url: "https://github.com/\($r)/actions/runs/\($id)"}' >> "$FIX/runs.list"
+}
+# job_ <run> <name> <status> <conclusion|null> [attempt] [started offset]
+job_() {
+    jq -nc --argjson run "$1" --arg n "$2" --arg s "$3" --arg c "$4" --argjson a "${5:-1}" --arg at "$(at "${6:-5}")" --arg r "$R" \
+        '{id: ($run * 10 + $a), name: $n, status: $s, conclusion: (if $c == "null" then null else $c end), run_attempt: $a,
+          started_at: $at, completed_at: null, html_url: "https://github.com/\($r)/actions/runs/\($run)/job/\($run * 10 + $a)"}' \
+        >> "$FIX/jobs-$1.list"
+}
+# check <name> <file> <run> <bucket> [started offset]: one entry of GitHub's list.
+check() {
+    jq --arg n "$1" --arg w "${2%.yml}" --argjson run "$3" --arg b "$4" --arg at "$(at "${5:-5}")" --arg r "$R" \
+        '. + [{name: $n, workflow: $w, link: "https://github.com/\($r)/actions/runs/\($run)/job/\($run)9", bucket: $b,
+               state: ({pass: "SUCCESS", skipping: "SKIPPED", fail: "FAILURE", cancel: "CANCELLED", pending: "IN_PROGRESS"}[$b]),
+               description: "", event: "pull_request", startedAt: $at, completedAt: ""}]' \
+        "$FIX/checks.json" > "$FIX/edit" && mv "$FIX/edit" "$FIX/checks.json"
+}
+# status_ <name> <link>: a passed commit status, which has no workflow or event.
+status_() {
+    jq --arg n "$1" --arg l "$2" '. + [{name: $n, workflow: "", link: $l, bucket: "pass", state: "SUCCESS", event: "", startedAt: "", completedAt: "", description: ""}]' \
+        "$FIX/checks.json" > "$FIX/edit" && mv "$FIX/edit" "$FIX/checks.json"
+}
+relevant() { printf '%s/%s\t%s\t%s\n' "$WF" "$1" "$2" "${1%.yml}" >> "$FIX/set"; }
+
+# ---------------------------------------------------------------------------
+# Assertions
+# ---------------------------------------------------------------------------
+
+sut() { (cd "$T" && env PATH="$T/bin:$PATH" GH_FIXTURE="$FIX" GH_RETRY_DELAYS="0" ${LIMIT:+SHIRABE_CHECKS_WAIT_LIMIT="$LIMIT"} "$@") 2>"$T/err"; }
+# expect_list <label> <jq filter true of pr-checks.sh's list>
+expect_list() {
+    OUT=$(sut "$SCRIPT_DIR/pr-checks.sh" 7 --json name,workflow,bucket,state,startedAt)
+    if jq -e "$2" >/dev/null 2>&1 <<<"$OUT"; then pass "$1"; else fail "$1: [$2] is not true of [$OUT]; stderr: $(cat "$T/err")"; fi
+}
+# expect_says <label> <text>: the last call's stderr has it.
+expect_says() { if grep -qF -- "$2" "$T/err"; then pass "$1"; else fail "$1: stderr lacks [$2]: $(cat "$T/err")"; fi; }
+# expect_wait <label> <answer>: /work-on's wait over the relevant set: 0 passed,
+# 1 not yet, 4 waiting can't settle it, which is exit 1 and one line on stdout.
+STUCK_LINE="ci-relevant: stuck"
+expect_wait() {
+    local rc out want="$2 []"
+    [ "$2" = 4 ] && want="1 [$STUCK_LINE]"
+    out=$(sut "$T/work-on/ci-relevant.sh" --session s 7)
+    rc=$?
+    if [ "$rc [$out]" = "$want" ]; then pass "$1"; else fail "$1: ci-relevant.sh answered $rc [$out], not $want: $(cat "$T/err")"; fi
+}
+expect_verdict() {
+    OUT=$(sut "$VERDICT" --repo "$R" --pr 7 --merge false --expected-head none)
+    if [ "$OUT" = "$2" ]; then pass "$1"; else fail "$1: merge-verdict.sh said [$OUT], not [$2]: $(cat "$T/err")"; fi
+}
+GREEN='length > 0 and all(.[]; .bucket == "pass" or .bucket == "skipping")'
+HELD='any(.[]; .bucket == "pending")'
+STUCK='any(.[]; .bucket == "unreadable" and .state == "UNSETTLED")'
+
+# ---------------------------------------------------------------------------
+# After "ready": the moments
+# ---------------------------------------------------------------------------
+
+# before: gate.yml starts on ready and passed on the draft in run 100.
+before() {
+    fixture "${1:-300}"
+    workflow gate.yml "$LISTENS"
+    run_ 100 gate.yml -200 completed success
+    check gate gate.yml 100 pass -190
+    relevant gate.yml gate
+}
+
+before
+expect_list "before the new run is listed: the draft's pass is pending" "$HELD"
+expect_says "before the new run is listed: the message says what is waited for" "gate: starts when a pull request is marked ready ($(at 0)), and no run from after that is listed yet"
+expect_wait "before the new run is listed: /work-on waits" 1
+expect_verdict "before the new run is listed: the merge verdict waits" "pending:checks"
+
+before; run_ 101 gate.yml 3 in_progress null
+expect_list "listed without the check: nothing shows that job's result from the older run" 'any(.[]; .name == "gate" and .bucket == "pending")'
+expect_says "listed without the check: the message names the check and both runs" "gate (gate): the result is from run 100, and the newest run 101 (attempt 1) is still going"
+expect_wait "listed without the check: /work-on waits" 1
+expect_verdict "listed without the check: the merge verdict waits" "pending:checks"
+
+# nameless <jq filter>: the runs GitHub lists, with their names changed.
+nameless() { jq -c "$1" "$FIX/runs.list" > "$FIX/edit" && mv "$FIX/edit" "$FIX/runs.list"; }
+fixture; never_draft; run_ 101 gate.yml 3 in_progress null; check other gate.yml 101 pass; nameless '.name = null'
+expect_list "a run without a name: pending" "$HELD"
+expect_says "a run without a name: the message names the workflow's path" "checks-newest: $WF/gate.yml: the newest run 101 (attempt 1) is still going"
+fixture; never_draft; run_ 101 gate.yml 3 in_progress null; check other gate.yml 101 pass; nameless '.name = "" | .path = null'
+expect_list "a run without a name or a path: pending" "$HELD"
+expect_says "a run without a name or a path: the message says so" "checks-newest: a workflow without a name: the newest run 101 (attempt 1) is still going"
+
+before; run_ 101 gate.yml 3 in_progress null
+echo '[]' > "$FIX/checks.json"; check gate gate.yml 101 pending
+expect_list "a job still running: pending" "$HELD"
+expect_wait "a job still running: /work-on waits" 1
+
+before; run_ 101 gate.yml 3 completed failure
+echo '[]' > "$FIX/checks.json"; check gate gate.yml 101 fail
+expect_list "a job failed: the failure stands" 'any(.[]; .bucket == "fail")'
+expect_wait "a job failed: /work-on doesn't pass" 1
+expect_verdict "a job failed: the merge verdict stops" "error:execute:ci"
+
+before; run_ 101 gate.yml 3 completed success
+echo '[]' > "$FIX/checks.json"; check gate gate.yml 101 pass
+expect_list "everything passed: green" "$GREEN"
+expect_wait "everything passed: /work-on goes on" 0
+
+before; run_ 101 gate.yml 3 completed success; job_ 101 other completed success; check other gate.yml 101 pass
+expect_list "the newest run ended without the check: not passed" 'any(.[]; .name == "gate" and .bucket == "unreadable" and .state == "UNSETTLED")'
+expect_says "the newest run ended without the check: the message names the check and the run" "gate (gate): run 100 passed it, but the newest run 101 ended without it, so it hasn't passed"
+expect_wait "the newest run ended without the check: /work-on stops" 4
+expect_verdict "the newest run ended without the check: the merge verdict stops" "error:execute:ci"
+
+before; run_ 101 gate.yml 3 completed failure; job_ 101 other completed failure; check other gate.yml 101 fail
+expect_list "the newest run failed without the check: not passed" 'any(.[]; .name == "gate" and .bucket == "unreadable")'
+expect_wait "the newest run failed without the check: /work-on can still fix it" 1
+
+# The newest run ended before it listed any job.
+for c in action_required startup_failure cancelled; do
+    before; run_ 101 gate.yml 3 completed "$c"; : > "$FIX/jobs-101.list"
+    echo '[]' > "$FIX/checks.json"; check gate gate.yml 100 skipping -190; check lint lint.yml 300 pass
+    run_ 300 lint.yml 3 completed success
+    expect_list "a skipped check, and the newest run ended as $c with no job: not passed" 'any(.[]; .workflow == "gate" and .state == "MISSING")'
+done
+expect_says "the newest run ended with no job: the message names the run and how it ended" "gate: the newest run 101 (attempt 1) ended as cancelled, so its checks haven't passed"
+expect_verdict "the newest run ended with no job: the merge verdict stops" "error:execute:ci"
+: > "$FIX/runs.list"; run_ 101 gate.yml 3 in_progress null 2
+expect_list "a run that ended with no job is repeated: pending" "$HELD and all(.[]; .state != \"MISSING\")"
+: > "$FIX/runs.list"; run_ 101 gate.yml 3 completed success 2; run_ 300 lint.yml 3 completed success
+echo '[]' > "$FIX/checks.json"; check gate gate.yml 101 pass; check lint lint.yml 300 pass
+expect_list "a run that ended with no job is repeated and passes: green" "$GREEN"
+before; run_ 101 gate.yml 3 completed action_required; : > "$FIX/jobs-101.list"
+expect_list "a passed check, and the newest run waits for approval: not passed" 'any(.[]; .name == "gate" and .state == "MISSING")'
+expect_says "a passed check, and the newest run waits for approval: the message says so" "gate (gate): run 100 passed it, but the newest run 101 is waiting for approval and doesn't list it, so it hasn't passed"
+before; run_ 101 gate.yml 3 completed success; : > "$FIX/jobs-101.list"
+echo '[]' > "$FIX/checks.json"; check gate gate.yml 100 skipping -190; check other gate.yml 101 pass
+expect_list "a skipped check the newest run passed without: dropped" "$GREEN and all(.[]; .name != \"gate\")"
+
+# ---------------------------------------------------------------------------
+# A summary listed under another name
+# ---------------------------------------------------------------------------
+
+fixture; never_draft
+run_ 100 gate.yml -200 completed success; run_ 101 gate.yml 3 completed failure
+check "skill-gate (ubuntu-latest)" gate.yml 100 pass -190
+check "part (1)" gate.yml 101 fail; check skill-gate gate.yml 101 skipping
+job_ 101 "part (1)" completed failure; job_ 101 skill-gate completed skipped
+relevant gate.yml "skill-gate (ubuntu-latest)"
+expect_list "a renamed summary: the old pass becomes the newest run's skip" 'all(.[]; .bucket != "pass") and any(.[]; .bucket == "fail")'
+expect_wait "a renamed summary: /work-on doesn't pass" 1
+expect_verdict "a renamed summary: the merge verdict stops" "error:execute:ci"
+
+fixture; never_draft
+run_ 100 gate.yml -200 completed success; run_ 101 gate.yml 3 completed success
+check "Test (macOS unit, 1)" gate.yml 100 pass -190; check Test gate.yml 101 pass
+job_ 101 Test completed success
+expect_list "a plain name that passed doesn't answer for a matrix name" 'any(.[]; .name == "Test (macOS unit, 1)" and .bucket == "unreadable")'
+
+# ---------------------------------------------------------------------------
+# The newest run, with no ready event
+# ---------------------------------------------------------------------------
+
+fixture; never_draft
+run_ 100 one.yml -200 completed success; check one one.yml 100 pass -190; relevant one.yml one
+workflow one.yml 'on: {pull_request: {types: [ready_for_review]}}'
+expect_list "a workflow with a single run: green" "$GREEN"
+expect_wait "a workflow with a single run: /work-on goes on" 0
+expect_verdict "a workflow with a single run: goes on to the merge decision, whatever its trigger's form" "awaiting:merge-not-requested"
+if grep -q merge= "$FIX/gh.log"; then fail "never a draft: the workflow files were read"; else pass "never a draft: the workflow files aren't read"; fi
+
+fixture; never_draft
+run_ 100 one.yml -200 in_progress null 2; check part one.yml 100 pass -190; relevant one.yml summary; relevant one.yml part
+expect_list "a second attempt that hasn't listed its summary: pending" "$HELD"
+expect_wait "a second attempt that hasn't listed its summary: /work-on waits" 1
+
+# Where GitHub refuses the check read, the list still has the first attempt's
+# result of a job the second hasn't reached.
+fixture; never_draft
+run_ 100 one.yml -200 in_progress null 2; check one one.yml 100 pass -190; check part one.yml 100 pass 5; relevant one.yml one
+expect_list "a second attempt still going: the first attempt's pass is pending, its own stands" \
+    '(map({(.name): .bucket}) | add) as $b | $b.one == "pending" and $b.part == "pass"'
+expect_says "a second attempt still going: the message names the check and the attempt" "one (one): the result is from before run 100 (attempt 2) started, and that is still going"
+expect_wait "a second attempt still going: /work-on waits" 1
+: > "$FIX/runs.list"; run_ 100 one.yml -200 completed success 2
+expect_wait "the failed jobs were repeated and the run passed: an earlier pass of the same run stands" 0
+: > "$FIX/runs.list"; run_ 100 one.yml -200 completed failure 2; echo '[]' > "$FIX/checks.json"; check one one.yml 100 pass -190; check part one.yml 100 fail 5
+expect_list "the failed jobs were repeated and failed again: the failure stands, and so does the earlier pass" \
+    '(map({(.name): .bucket}) | add) == {one: "pass", part: "fail"}'
+: > "$FIX/runs.list"; run_ 100 one.yml -200 completed cancelled 2; echo '[]' > "$FIX/checks.json"; check one one.yml 100 pass -190
+expect_wait "a second attempt cancelled before it listed a job: the first attempt's pass doesn't count" 1
+
+# Where GitHub refuses the check list, it is built from the jobs of every
+# attempt. repeated <status> <conclusion>: run 100 is at its second attempt.
+repeated() {
+    fixture; never_draft; run_ 100 one.yml -200 "$1" "$2" 2
+    echo "GraphQL: Resource not accessible by personal access token" > "$FIX/checks.fail"
+}
+repeated completed success; relevant one.yml "leg (2)"
+job_ 100 "leg (1)" completed success 1 -190; job_ 100 "leg (2)" completed success 1 -190; job_ 100 "leg (1)" completed success 2
+expect_list "the whole run was repeated and passed without a job: its earlier pass doesn't count" \
+    '(map({(.name): .state}) | add) as $s | $s["leg (2)"] == "UNSETTLED" and $s["leg (1)"] == "SUCCESS"'
+expect_says "the whole run was repeated without a job: the message names the check, the run and both attempts" "leg (2) (one): run 100 passed it in attempt 1, but attempt 2 ended without it, so it hasn't passed"
+expect_wait "the whole run was repeated and passed without a job: /work-on stops" 4
+repeated completed failure
+job_ 100 "leg (2)" completed success 1 -190; job_ 100 "leg (1)" completed failure 2
+expect_list "the whole run was repeated and failed without a job: its earlier pass doesn't count" 'any(.[]; .name == "leg (2)" and .state == "MISSING")'
+repeated in_progress null
+job_ 100 "leg (2)" completed success 1 -190; job_ 100 "leg (1)" completed success 2
+expect_list "the whole run is being repeated, and a job isn't listed yet: its earlier pass is pending" 'any(.[]; .name == "leg (2)" and .bucket == "pending")'
+# A repeat of the failed jobs lists the others again, at the times they had.
+repeated completed success; relevant one.yml "leg (2)"
+job_ 100 "leg (1)" completed failure 1 -190; job_ 100 "leg (2)" completed success 1 -190
+job_ 100 "leg (1)" completed success 2; job_ 100 "leg (2)" completed success 2 -190
+expect_list "only the failed jobs were repeated: a kept job stays green" "$GREEN and any(.[]; .name == \"leg (2)\" and .bucket == \"pass\")"
+expect_wait "only the failed jobs were repeated: /work-on goes on" 0
+# A matrix job skipped under its plain name, and run in the second attempt.
+repeated completed success
+job_ 100 gate completed skipped 1 -190; job_ 100 "gate (linux)" completed success 2
+expect_list "a skip only the first attempt has, and the repeat passed: dropped" "$GREEN and all(.[]; .name != \"gate\")"
+repeated completed failure
+job_ 100 gate completed skipped 1 -190; job_ 100 "gate (linux)" completed failure 2
+expect_list "a skip only the first attempt has, and the repeat failed: not passed" 'any(.[]; .name == "gate" and .state == "MISSING")'
+
+fixture; never_draft
+run_ 100 one.yml -200 completed success; run_ 101 one.yml 1 completed success 2
+check "leg (2)" one.yml 100 pass -190; check "leg (1)" one.yml 101 pass
+job_ 101 "leg (2)" completed success 1 2; job_ 101 "leg (1)" completed success 2
+expect_list "an older run's pass, and only the newest run's first attempt has that job: not passed" 'any(.[]; .name == "leg (2)" and .state == "UNSETTLED")'
+
+# checks-superseded.sh, before a merge: the same for a cancelled check.
+cancelled_then() {
+    fixture; never_draft
+    run_ 100 one.yml -200 completed cancelled; run_ 101 one.yml 1 completed success 2
+    check part one.yml 100 cancel -190; check other one.yml 101 pass
+    job_ 101 part completed success 1 2; job_ 101 other completed success 2
+}
+cancelled_then
+expect_verdict "a cancelled check, and only the newest run's first attempt passed that job: the merge verdict stops" "error:execute:ci"
+cancelled_then; job_ 102 part completed success 2 2; cat "$FIX/jobs-102.list" >> "$FIX/jobs-101.list"
+expect_verdict "a cancelled check, and the newest run's repeat kept that job's pass: goes on to the merge decision" "awaiting:merge-not-requested"
+
+fixture; never_draft
+run_ 100 one.yml -200 completed success; check one one.yml 100 pass; status_ deployed "https://github.com/$R/actions/runs/999"
+expect_list "a commit status that links to a run elsewhere stands" "$GREEN"
+
+fixture; never_draft
+run_ 100 one.yml -200 completed success; check one one.yml 100 pass; relevant one.yml one
+run_ 200 other.yml -200 in_progress null
+expect_wait "a workflow outside the relevant set that's still going doesn't hold /work-on" 0
+
+fixture; never_draft
+run_ 100 one.yml -200 completed success; run_ 101 one.yml 3 in_progress null 1 8; check one one.yml 100 pass
+expect_list "a run of another pull request at the same commit doesn't count" "$GREEN"
+
+fixture; never_draft
+check one one.yml 100 pass; echo "HTTP 502: bad gateway" > "$FIX/runs.fail"
+OUT=$(sut "$SCRIPT_DIR/pr-checks.sh" 7 --json name,bucket)
+if [ -z "$OUT" ] && grep -q "the runs at $H could not be read" "$T/err"; then pass "runs that can't be read: no list, and the message says so"
+else fail "runs that can't be read: printed [$OUT], stderr: $(cat "$T/err")"; fi
+
+# refused_read <read>: GitHub refuses it for good, so the wait can't settle.
+refused_read() {
+    fixture; never_draft; run_ 100 one.yml -200 completed success; check one one.yml 100 pass; relevant one.yml one
+    echo "gh: Resource not accessible by personal access token (HTTP 403)" > "$FIX/$1.fail"
+    expect_list "the $1 read is refused: not passed" "$STUCK"
+    expect_wait "the $1 read is refused: /work-on stops" 4
+}
+refused_read runs
+expect_says "the runs read is refused: the message names the read and the reason" "the runs at $H could not be read: gh: Resource not accessible by personal access token (HTTP 403), so no check of a run counts as passed"
+relevant one.yml unlisted
+echo '[]' > "$FIX/checks.json"; status_ ci/other https://ci.example.com/1
+expect_list "the runs read is refused, with only a commit status listed" "$GREEN"
+check two two.yml 100 fail
+expect_wait "the runs read is refused: a check nothing lists isn't waited for" 4
+refused_read facts
+
+# The other two reads: the list of workflows, and the jobs of a newest run.
+# later_read <read> <words> <code> <answer>: the read fails with those words.
+later_read() {
+    before; echo "$2" > "$FIX/$1.fail"
+    case "$1" in
+        workflows) echo '[]' > "$FIX/checks.json"; workflow lint.yml "$QUIET"; run_ 300 lint.yml 3 completed success; check gate lint.yml 300 pass
+            : > "$FIX/runs.list"; run_ 300 lint.yml 3 completed success; : > "$FIX/set"; relevant lint.yml gate
+            edit facts '.data.repository.pullRequest.mergeable = "CONFLICTING"' ;;
+        jobs-101) run_ 101 gate.yml 3 completed success; : > "$FIX/jobs-101.list" ;;
+        runs|facts) run_ 101 gate.yml 3 completed success ;;
+    esac
+    expect_wait "$4" "$3"
+}
+NOT_NOW="gh: API rate limit exceeded (HTTP 429)"
+NEVER="gh: Resource not accessible by integration (HTTP 403)"
+later_read workflows "$NEVER" 4 "the list of workflows is refused: /work-on stops"
+later_read jobs-101 "$NEVER" 4 "the jobs of the newest run are refused: /work-on stops"
+for f in facts runs workflows jobs-101; do
+    later_read "$f" "$NOT_NOW" 1 "a rate limit on the $f read: /work-on waits"
+done
+
+# An older run's result, whatever it says, waits for the newest run.
+for b in pass skipping cancel fail; do
+    before; run_ 101 gate.yml 3 in_progress null; echo '[]' > "$FIX/checks.json"; check gate gate.yml 100 "$b" -190
+    expect_list "an older run's $b, and the newest run is going: pending" "$HELD and all(.[]; .bucket == \"pending\")"
+done
+
+fixture; never_draft
+run_ 100 one.yml -200 completed success; run_ 101 one.yml 3 completed success; check one one.yml 100 pass -190
+job_ 101 one completed success
+expect_list "a passed check the newest run passed too: green, from the newest run" "$GREEN and .[0].startedAt == \"$(at 5)\""
+
+# checks-superseded.sh decides whether a newer run answers for these.
+for b in cancel fail; do
+    fixture; never_draft
+    run_ 100 one.yml -200 completed failure; run_ 101 one.yml 3 completed success
+    check part one.yml 100 "$b" -190; check other one.yml 101 pass
+    job_ 101 part completed success; job_ 101 other completed success
+    expect_list "an older run's $b stays as listed when the newest run's job of that name passed" "any(.[]; .name == \"part\" and .bucket == \"$b\")"
+done
+
+# ---------------------------------------------------------------------------
+# After "ready": which run counts, and what is waited for
+# ---------------------------------------------------------------------------
+
+quiet() { workflow lint.yml "$QUIET"; run_ 300 lint.yml -200 completed success; check lint lint.yml 300 pass -190; }
+
+fixture 5; quiet
+expect_list "no workflow starts on ready: green at once" "$GREEN"
+
+# A workflow that skips a job of a draft and doesn't start on ready.
+DRAFTS='jobs:
+  lint:
+    if: github.event.pull_request.draft == false'
+drafted() { fixture; workflow lint.yml "$QUIET
+$1"; run_ 300 lint.yml "${2:--200}" completed success; check lint lint.yml 300 skipping "$((${2:--200} + 1))"; }
+drafted "$DRAFTS"
+expect_list "a job the draft skipped, and nothing starts it again: not passed" "$STUCK"
+expect_says "a job the draft skipped: the message names the check, the run and the file" "lint (lint): run 300 skipped it before the pull request was marked ready, and $WF/lint.yml has a condition on drafts, so it hasn't passed"
+drafted 'jobs:
+  lint:
+    if: >-
+      github.event_name == github.event.x &&
+      !github.event.pull_request.draft'
+expect_list "a job the draft skipped, its condition over several lines: not passed" "$STUCK"
+drafted 'env:
+  FULL: ${{ github.event.pull_request.draft && 0 || 1 }}'
+expect_list "a skipped job in a workflow with no condition on drafts counts" "$GREEN"
+drafted "jobs:
+  lint:
+    if: github.event.pull_request['draft'] != true"
+expect_list "a job the draft skipped, its condition in brackets: not passed" "$STUCK"
+drafted "$DRAFTS"; : > "$FIX/runs.list"; run_ 300 lint.yml -200 completed success 2
+expect_list "a job the draft skipped, kept by a repeat of the failed jobs: not passed" "$STUCK"
+# A called workflow's jobs are listed as "<caller> / <job>".
+CALLS='jobs:
+  call:
+    if: github.ref == github.event.x
+    uses: ./.github/workflows/part.yml'
+calling() { fixture; workflow lint.yml "$QUIET
+$CALLS"; workflow part.yml "$1"; run_ 300 lint.yml -200 completed success; check "$2" lint.yml 300 skipping -190; }
+calling "$DRAFTS" "call / lint"
+expect_list "a job the draft skipped in a called workflow: not passed" "$STUCK"
+expect_says "a job the draft skipped in a called workflow: the message names that file" "$WF/part.yml has a condition on drafts"
+calling 'jobs:
+  deep:
+    uses: "./.github/workflows/deep.yml"' "call / deep / lint"
+workflow deep.yml "$DRAFTS"
+expect_list "a job the draft skipped two calls down: not passed" "$STUCK"
+calling "$DRAFTS" call
+expect_list "the call itself skipped, with no condition on drafts: it counts" "$GREEN"
+fixture; workflow lint.yml "$QUIET
+jobs:
+  call:
+    uses: acme/shared/.github/workflows/part.yml@main"
+run_ 300 lint.yml -200 completed success; check "call / lint" lint.yml 300 skipping -190
+expect_list "a job skipped in another repository's workflow: it counts" "$GREEN"
+expect_says "a job skipped in another repository's workflow: the message names it" "call / lint (lint): skipped in run 300 before the pull request was marked ready, and it counts; $WF/lint.yml calls a workflow in another repository"
+drafted "$DRAFTS" 3
+expect_list "a job skipped after ready counts" "$GREEN"
+
+before 20; run_ 101 gate.yml 0 completed success; echo '[]' > "$FIX/checks.json"; check gate gate.yml 101 skipping 1
+expect_list "a push's run in the same second as the event: pending in the first minute" "$HELD"
+before; run_ 101 gate.yml 0 completed success; run_ 102 gate.yml 3 in_progress null
+echo '[]' > "$FIX/checks.json"; check gate gate.yml 101 skipping 1
+expect_list "a push's run in the same second as the event: the ready run decides" "$HELD"
+
+before 320; clock 20; run_ 101 gate.yml 0 completed success; echo '[]' > "$FIX/checks.json"; check gate gate.yml 101 pass 1
+expect_list "this machine's clock is five minutes ahead: GitHub's time counts" "$HELD"
+before 10; clock 310; run_ 101 gate.yml 3 completed success; echo '[]' > "$FIX/checks.json"; check gate gate.yml 101 pass 4
+expect_list "this machine's clock is five minutes behind: GitHub's time counts" "$GREEN"
+
+fixture; workflow gate.yml "$LISTENS"; run_ 100 gate.yml -200 completed success 2; check gate gate.yml 100 pass 10
+expect_list "an older run repeated after ready doesn't count" "$HELD"
+
+# Two events of one workflow: a push's pass doesn't hide the run still to come.
+before; echo '[]' > "$FIX/checks.json"; run_ 200 gate.yml -200 completed success; check build gate.yml 200 pass -190
+jq -c 'if .id == 200 then .event = "push" else . end' "$FIX/runs.list" > "$FIX/edit" && mv "$FIX/edit" "$FIX/runs.list"
+expect_list "another event's pass of the same workflow doesn't hide the run waited for" "$HELD"
+
+before; edit files '.data.repository.merge = null'
+expect_list "no merge commit: the triggers are read at the head" "$HELD"
+before; edit files '.data.repository.merge.entries = [] | .data.repository.head.entries = []'
+expect_list "pull_request triggers aren't read on the default branch" "$GREEN"
+
+# absent: gate.yml starts on ready and has no run at the head; lint.yml has one.
+absent() { fixture "${1:-300}"; quiet; workflow gate.yml "${2:-$LISTENS}"; }
+absent
+expect_list "a workflow that doesn't run for this change isn't waited for" "$GREEN"
+absent 30
+expect_list "a workflow with no run is pending in the first minute" "$HELD"
+OUT=$(sut env CHECKS_READY_SETTLE=0 "$SCRIPT_DIR/pr-checks.sh" 7 --json name,bucket)
+if jq -e "$HELD" >/dev/null 2>&1 <<<"$OUT"; then pass "the first minute can't be switched off from the environment"
+else fail "the first minute can be switched off from the environment: [$OUT]"; fi
+fixture 70; workflow lint.yml "$QUIET"; run_ 300 lint.yml 30 completed success; check lint lint.yml 300 pass 35; workflow gate.yml "$LISTENS"
+expect_list "a workflow with no run is pending in the first minute after a push" "$HELD"
+absent; edit facts '.data.repository.pullRequest.mergeable = "CONFLICTING"'
+expect_list "a conflict with the base: a workflow with no run is pending" "$HELD"
+absent; edit facts '.data.repository.pullRequest.mergeable = "UNKNOWN"'
+expect_list "GitHub doesn't know yet if it merges: a workflow with no run is pending" "$HELD"
+absent 300 'on:
+  pull_request:
+    types: [ready_for_review]'
+expect_list "a workflow that starts only on ready is waited for" "$HELD"
+echo "$WF/gate.yml" > "$FIX/disabled"
+expect_list "a disabled workflow isn't waited for" "$GREEN"
+fixture; workflow gate.yml "$LISTENS"
+status_ ci/other https://ci.example.com/1
+expect_list "no workflow has a run at the head: a commit status alone doesn't pass" "$HELD"
+
+# ---------------------------------------------------------------------------
+# The end of the wait, and triggers that can't be told
+# ---------------------------------------------------------------------------
+
+before; LIMIT=200
+expect_list "the wait runs out: never a pass" "$STUCK"
+expect_says "the wait runs out: the message says what was waited for" "s for a run from after the pull request was marked ready, longer than the limit of 200 s, so it hasn't passed"
+expect_wait "the wait runs out: /work-on stops" 4
+before; run_ 101 gate.yml 3 in_progress null; job_ 101 part queued null
+expect_list "a job GitHub lists as queued isn't cut short" "$HELD and ($STUCK | not)"
+LIMIT=""
+
+# An older failure can still be fixed, so an answer waiting can't settle never
+# takes its place.
+for b in cancel fail; do
+    KEPT="any(.[]; .name == \"gate\" and .bucket == \"$b\")"
+    before; echo '[]' > "$FIX/checks.json"; check gate gate.yml 100 "$b" -190
+    expect_list "an older run's $b, with a run still to come: pending" "$HELD"
+    LIMIT=200
+    expect_list "an older run's $b, and the wait runs out: it stays" "$KEPT"
+    expect_wait "an older run's $b, and the wait runs out: /work-on can still fix it" 1
+    LIMIT=""
+    edit files '.data.repository.merge.entries[0].object.text = null'
+    expect_list "an older run's $b, and triggers that can't be told: it stays" "$KEPT"
+    expect_wait "an older run's $b, and triggers that can't be told: /work-on can still fix it" 1
+done
+
+before; run_ 101 gate.yml 3 completed success; echo '[]' > "$FIX/checks.json"; check other gate.yml 101 pass
+expect_wait "a relevant check no run listed: /work-on waits" 1
+LIMIT=200
+expect_wait "a relevant check no run listed, and the wait runs out: /work-on stops" 4
+expect_says "a relevant check no run listed: the message names the check and the run" "for a check the newest run 101 ended without"
+LIMIT=""
+
+before; edit files '.data.repository.merge.entries[0].object.text = null'
+expect_list "a workflow file cut short: not passed" "$STUCK"
+expect_says "a workflow file cut short: the message names it" "gate: its triggers can't be told from $WF/gate.yml (GitHub gave its text cut short or not at all), so it isn't known whether marking the pull request ready starts it"
+expect_wait "a workflow file cut short: /work-on stops" 4
+
+before; run_ 101 gate.yml 3 completed success
+echo '[]' > "$FIX/checks.json"; check gate gate.yml 101 pass; echo "HTTP 502: bad gateway" > "$FIX/files.fail"
+expect_wait "a failed read of the workflow files: /work-on waits" 1
+rm "$FIX/files.fail"
+expect_wait "the next read answers: /work-on goes on" 0
+
+# GitHub refuses the workflow files: reading again won't help.
+REFUSED="gh: Resource not accessible by personal access token"
+before; echo "$REFUSED" > "$FIX/files.fail"
+expect_list "the workflow files are refused: not passed" "$STUCK"
+expect_says "the workflow files are refused: the message names the read and the reason" "gate: its triggers can't be told from $WF/gate.yml (the workflow files could not be read: $REFUSED)"
+expect_wait "the workflow files are refused: /work-on stops" 4
+expect_verdict "the workflow files are refused: the merge verdict stops" "error:execute:ci"
+clock 30
+expect_wait "the workflow files are refused, in the first minute: /work-on waits" 1
+before; echo "gh: API rate limit exceeded (HTTP 403)" > "$FIX/files.fail"
+expect_wait "a rate limit on the workflow files: /work-on waits" 1
+LIMIT=200
+expect_wait "a rate limit on the workflow files, and the wait runs out: /work-on stops" 4
+LIMIT=""
+before; run_ 101 gate.yml 3 completed success; echo '[]' > "$FIX/checks.json"; check gate gate.yml 101 pass; echo "$REFUSED" > "$FIX/files.fail"
+expect_wait "the workflow files are refused, with a run from after ready: /work-on goes on" 0
+expect_list "the workflow files are refused, with a run from after ready: another workflow may still start" "$STUCK"
+before; edit files '.data.repository = {merge: null, head: null, base: null}'
+expect_list "GitHub answers without the workflow files: not passed" "$STUCK"
+before; edit files '.data.repository.merge = null | .data.repository.head = null'
+expect_list "GitHub answers with the default branch's files only: not passed" "$STUCK"
+
+# trigger <label> <held|green|stuck> <text>: one form of `on:`, with an older run.
+trigger() {
+    fixture; workflow gate.yml "$3"; run_ 100 gate.yml -200 completed success; check gate gate.yml 100 pass -190
+    case "$2" in held) expect_list "trigger form: $1" "$HELD" ;; green) expect_list "trigger form: $1" "$GREEN" ;; *) expect_list "trigger form: $1" "$STUCK" ;; esac
+}
+trigger "a string" green 'on: pull_request # not ready_for_review
+jobs: {}
+env: {X: ready_for_review}'
+trigger "a list" green 'on: [push, pull_request]
+env: {X: ready_for_review}'
+trigger "a list over lines" green 'on:
+- push
+- pull_request
+env: {X: ready_for_review}'
+trigger "a quoted key and a list of types" held '"on":
+  workflow_dispatch: {}
+  pull_request:
+    branches: ["**"]
+    types:
+      - opened
+      - "ready_for_review"
+jobs: {}'
+trigger "types over several lines" held 'on:
+  pull_request:
+    types: [opened,
+      ready_for_review]
+  push:'
+trigger "another event's types" green 'on:
+  pull_request:
+  pull_request_review:
+    types: [ready_for_review]'
+trigger "pull_request_target's types, with no run of that event yet" held 'on:
+  pull_request:
+  pull_request_target:
+    types: [ready_for_review]'
+ODD='on: {pull_request: {types: [ready_for_review]}}'
+trigger "a form the reader doesn't know" stuck "$ODD"
+expect_says "a form the reader doesn't know: the message names the file and the reason" "gate: its triggers can't be told from $WF/gate.yml (its \`on:\` gives an event's settings on one line), so it isn't known"
+fixture; workflow gate.yml "$ODD"; run_ 100 gate.yml -200 completed success; run_ 101 gate.yml 3 completed success; check gate gate.yml 101 pass
+expect_list "triggers that can't be told, with a run from after ready: its result counts" "$GREEN"
+fixture 30; workflow gate.yml "$ODD"; run_ 100 gate.yml -200 completed success; check gate gate.yml 100 pass -190
+expect_list "triggers that can't be told: pending in the first minute" "$HELD and ($STUCK | not)"
+# Two events, and only pull_request has a run: the other's may not be listed yet.
+fixture 30; workflow gate.yml 'on: {pull_request: {types: [ready_for_review]}, pull_request_target: {types: [ready_for_review]}}'
+run_ 101 gate.yml 3 completed success; check gate gate.yml 101 pass
+expect_list "triggers that can't be told, a second event with no run: pending at 30 seconds" "any(.[]; .name == \"$WF/gate.yml\" and .bucket == \"pending\")"
+clock 90
+expect_list "triggers that can't be told, a second event with no run: not waited for at 90 seconds" "$GREEN"
+
+# ---------------------------------------------------------------------------
+# The gates in the templates
+# ---------------------------------------------------------------------------
+
+# The filter both CI gates apply: true, false, or stuck for a check waiting
+# can't settle, unless one failed and can be fixed.
+for g in work-on:ci_passing execute:owned_ci_passing; do
+    f=$(koto_unquote_scalar "$(koto_gate_command "$REPO_ROOT/skills/${g%%:*}/koto-templates/${g%%:*}.md" "${g#*:}")" | grep -oE "\-\-jq '[^']*'" | tail -1 | sed "s/^--jq '//; s/'\$//")
+    got=$(for l in '[{"bucket":"pass","state":"SUCCESS"}]' '[{"bucket":"pending","state":"EXPECTED"},{"bucket":"unreadable","state":"UNSETTLED"}]' \
+              '[{"bucket":"fail","state":"FAILURE"},{"bucket":"unreadable","state":"UNSETTLED"}]' '[{"bucket":"unreadable","state":"UNREADABLE"}]'; do
+        jq -r "$f" <<<"$l"; done | tr '\n' ' ')
+    if [ "$got" = "true stuck false false " ]; then pass "$g tells a check waiting can't settle apart"; else fail "$g answered [$got]"; fi
+done
+
+# /work-on's gate beside scripts of another version. gate_exit <label> <code>
+# <gate> <scripts>: a gate's exit code over the folder of scripts it is given.
+FIND="\$(gh pr list --head \$(git rev-parse --abbrev-ref HEAD) --json number --jq '.[0].number // empty')"
+NOW=$(koto_unquote_scalar "$(koto_gate_command "$REPO_ROOT/skills/work-on/koto-templates/work-on.md" ci_passing)")
+EARLIER='"{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-relevant.sh" --session "{{SESSION_NAME}}" --ci-wait "{{CI_WAIT}}" 7; case $? in 0) exit 0 ;; 1) ;; *) "{{PLUGIN_ROOT}}/skills/work-on/scripts/pr-checks.sh" 7 --json bucket --jq '"'"'length > 0 and ([.[] | select(.bucket != "pass" and .bucket != "skipping")] | length == 0)'"'"' | grep -q true && exit 0 ;; esac; "{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-cancel-after-merge.sh" "{{SESSION_NAME}}" || "{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-none-declared.sh" "{{SESSION_NAME}}" || exit 1'
+gate_exit() {
+    # Patterns in variables: bash 3.2 misreads a quoted one that holds a brace.
+    local cmd="$3" rc dir='{{PLUGIN_ROOT}}/skills/work-on/scripts' name='{{SESSION_NAME}}' wait='{{CI_WAIT}}'
+    cmd=${cmd//"$FIND"/7}
+    cmd=${cmd//"$dir"/$4}
+    cmd=${cmd//"$name"/s}
+    cmd=${cmd//"$wait"/}
+    case "$cmd" in *'{{'* | *'gh pr list'*) fail "$1: the gate wasn't filled in: $cmd"; return ;; esac
+    sut sh -c "$cmd" >/dev/null
+    rc=$?
+    if [ "$rc" = "$2" ]; then pass "$1"; else fail "$1: the gate exited $rc, not $2: $(cat "$T/err")"; fi
+}
+before; run_ 101 gate.yml 3 completed success; echo '[]' > "$FIX/checks.json"; check gate gate.yml 101 pass
+gate_exit "every check passed: a run opened on the earlier template goes on" 0 "$EARLIER" "$T/work-on"
+gate_exit "every check passed: the gate goes on" 0 "$NOW" "$T/work-on"
+before; run_ 101 gate.yml 3 completed success; echo '[]' > "$FIX/checks.json"; check other gate.yml 101 pass
+LIMIT=200
+gate_exit "a relevant check no run listed, and the wait runs out: a run opened on the earlier template waits" 1 "$EARLIER" "$T/work-on"
+gate_exit "a relevant check no run listed, and the wait runs out: the gate stops the run" 4 "$NOW" "$T/work-on"
+LIMIT=""
+# A stand-in for ci-relevant.sh that isn't green, over a list that is.
+mkdir "$T/other" && cp "$T"/work-on/* "$T/other/" || exit 1
+answers() { { echo '#!/usr/bin/env bash'; printf '%s\n' "$1" "exit 1"; } > "$T/other/ci-relevant.sh"; }
+answers ":"
+gate_exit "a script that prints nothing: the gate waits" 1 "$NOW" "$T/other"
+answers "echo '$STUCK_LINE'"
+gate_exit "a script that prints the line: the gate stops the run" 4 "$NOW" "$T/other"
+answers "echo '$STUCK_LINE'; echo more"
+gate_exit "a script that prints more than the line: the gate waits" 1 "$NOW" "$T/other"
+# A check named like the line, not reported yet.
+fixture; never_draft; run_ 100 gate.yml -200 in_progress null
+check "$STUCK_LINE" gate.yml 100 pending; relevant gate.yml "$STUCK_LINE"
+expect_wait "a pending check named like the line: only stderr has its name" 1
+expect_says "a pending check named like the line: stderr names it" "relevant, not passed: $STUCK_LINE (gate): pending"
+gate_exit "a pending check named like the line: the gate waits" 1 "$NOW" "$T/work-on"
+
+echo
+echo "checks-newest_test: $PASS_COUNT passed, $FAIL_COUNT failed"
+[ "$FAIL_COUNT" -eq 0 ]

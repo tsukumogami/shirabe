@@ -150,11 +150,30 @@ gh_issue_stand_in "$WORKDIR/claimgh"
 PATH=$_path
 {
     echo '#!/usr/bin/env bash'
+    printf 'PR="%s/pr"\n' "$WORKDIR"
+    # The branch's pull request, acme/widgets#7, from $WORKDIR/pr/checks and
+    # $WORKDIR/pr/head; a missing file is a read that fails. checks-newest.sh
+    # also reads its URL with its head, and when it was marked ready (never). A
+    # read of another pull request is refused.
+    cat <<'GH'
+args="$*"
+refuse() { echo "gh stand-in: refused, $1: $args" >&2; exit 1; }
+case "$1 $2" in
+    "pr checks"|"pr view") case "${3:-}" in -*) ;; *) refuse "not the branch's pull request" ;; esac ;;
+esac
+case "$args" in
+    "pr checks "*) cat "$PR/checks"; exit ;;
+    "pr view --json url,headRefOid --jq "*) head=$(cat "$PR/head") || exit 1; printf 'https://github.com/acme/widgets/pull/7\t%s\n' "$head"; exit ;;
+    "pr view --json headRefOid --jq .headRefOid") cat "$PR/head"; exit ;;
+    "pr view "*) refuse "unknown fields" ;;
+    "api graphql "*READY_FOR_REVIEW_EVENT*)
+        case "$args" in "api graphql --include -f owner=acme -f name=widgets -F pr=7 "*" --hostname github.com") ;; *) refuse "not pull request 7 of acme/widgets" ;; esac
+        printf 'HTTP/2.0 200 OK\r\nDate: %s\r\n\r\n' "$(jq -nr 'now | strftime("%a, %d %b %Y %H:%M:%S GMT")')"
+        echo '{"data": {"repository": {"pullRequest": {"state": "OPEN", "isDraft": false, "mergeable": "MERGEABLE", "timelineItems": {"nodes": []}}}}}'
+        exit ;;
+esac
+GH
     printf '[ "$1" = api ] && exec "%s/gh" "$@"\n' "$WORKDIR/claimgh"
-    # The pull request, from $WORKDIR/pr/checks and $WORKDIR/pr/head; a missing
-    # file is a read that fails.
-    printf '[ "$1 $2" = "pr checks" ] && { cat "%s/pr/checks"; exit; }\n' "$WORKDIR"
-    printf '[ "$1 $2" = "pr view" ] && { cat "%s/pr/head"; exit; }\n' "$WORKDIR"
     echo '[ "$1 $2" = "issue view" ] || { echo "gh stand-in: unsupported $*" >&2; exit 1; }'
     printf 'f="%s/$3.json"\n' "$GH_ISSUES"
     echo '[ -f "$f" ] || { echo "gh stand-in: no issue $3" >&2; exit 1; }'

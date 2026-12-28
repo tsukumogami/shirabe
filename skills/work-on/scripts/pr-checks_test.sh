@@ -80,6 +80,8 @@ mkdir -p "$T/bin" || exit 1
 #                                  $FIX/checks.json, with --jq applied
 #   pr view ...                    $FIX/view.json, with --jq applied
 #   pr list ...                    $FIX/prs.json, by --state as gh filters
+#   api graphql ...                $FIX/facts.json: whether the pull request was
+#                                  marked ready, after GitHub's Date header
 #   api user                       {"login": $ME}
 #   api repos/<r>/contents/...     404: no hosted-CI declaration
 #   api repos/<r>                  {"default_branch": "main"}
@@ -135,6 +137,7 @@ case "$1 ${2:-}" in
         jq --arg s "$state" '[.[] | select($s == "all" or ($s == "open" and .state == "OPEN")
             or ($s == "merged" and .state == "MERGED"))]' "$FIX/prs.json" | out
         ;;
+    "api graphql") printf 'HTTP/2.0 200 OK\r\nDate: %s\r\n\r\n' "$(cat "$FIX/date")"; cat "$FIX/facts.json" ;;
     "api user") echo '{"login": "octo"}' | out ;;
     "api --method")
         path="${4%%\?*}"
@@ -142,6 +145,8 @@ case "$1 ${2:-}" in
             repos/*/*/actions/runs) serve runs '{total_count: length, workflow_runs: .}' "$FIX/runs.list" ;;
             repos/*/*/actions/runs/*/jobs)
                 id="${path%/jobs}"; id="${id##*/}"
+                # A run no case made is a 404, never an empty list.
+                [ -f "$FIX/jobs-$id.list" ] || [ -f "$FIX/jobs-$id.fail" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
                 serve "jobs-$id" '{total_count: length, jobs: .}' "$FIX/jobs-$id.list" ;;
             repos/*/*/commits/*/status) serve status '{state: "pending", total_count: length, statuses: .}' "$FIX/statuses.list" ;;
             repos/*/*/rules/branches/*) serve rules '.' "$FIX/rules.list" ;;
@@ -194,6 +199,9 @@ fixture() {
         '[{number: 7, url: $u, state: "OPEN", isCrossRepository: false, author: {login: $me},
            baseRefName: "main", headRefName: $b, body: "Fixes #1.\n\n<!-- shirabe-run: \($m) -->\n"}]' \
         > "$FIX/prs.json"
+    # Never a draft, on a clock a few minutes after the runs below start.
+    echo '{"data": {"repository": {"pullRequest": {"state": "OPEN", "isDraft": false, "mergeable": "MERGEABLE", "timelineItems": {"nodes": []}}}}}' > "$FIX/facts.json"
+    echo 'Wed, 21 Oct 2026 07:05:00 GMT' > "$FIX/date"
     printf '%s' "$R" > "$FIX/ctx-repos"
     printf '%s' "$BRANCH" > "$FIX/ctx-settled_branch"
     printf '%s' "$MINE" > "$FIX/ctx-run_id"
@@ -209,6 +217,7 @@ run_() {
         '{id: $id, name: $n, workflow_id: ($n | explode | add), event: $e, head_sha: $h, status: $s,
           conclusion: (if $c == "null" then null else $c end), run_attempt: 1, created_at: $at,
           run_started_at: $at, html_url: "https://github.com/\($r)/actions/runs/\($id)"}' >> "$FIX/runs.list"
+    : >> "$FIX/jobs-$1.list"
 }
 # job_ <run> <id> <name> <status> <conclusion|null> [started_at]
 job_() {
@@ -288,14 +297,18 @@ green_by_gate() { printf '%s' "$OUT" | jq -r "$GATE_JQ" 2>/dev/null; }
 # Allowed: gh pr checks answers
 # ---------------------------------------------------------------------------
 
+# What gh is asked for under --json, whatever fields the caller names.
+ALL=bucket,completedAt,description,event,link,name,startedAt,state,workflow
+REL_ALL=name,workflow,link,state,bucket,description,event,startedAt,completedAt
+
 fixture
 echo '[{"bucket":"pass","name":"test"},{"bucket":"fail","name":"lint"}]' > "$FIX/checks.json"
 pc 7 --json bucket,name --jq '.[] | .name'
 expect_exit "allowed: gh's answer passes through" 0
 expect_out "allowed: stdout is gh's, --jq applied by gh" "$(printf 'test\nlint')"
-if [ "$(calls 'api ')" = 0 ] && [ "$(calls 'pr view')" = 0 ]; then pass "allowed: nothing but the check read"
+if [ "$(calls 'api ')" = 1 ] && [ "$(calls 'api graphql')" = 1 ] && [ "$(calls 'pr view')" = 1 ]; then pass "allowed: with no run in the list, only the pull request is read as well"
 else fail "allowed: other reads were made: $(cat "$FIX/gh.log")"; fi
-if [ "$(head -n 1 "$FIX/gh.log")" = "pr checks 7 --json bucket,name" ]; then pass "allowed: gh pr checks gets the arguments as given, the --jq kept back for after the sign-off filter"
+if [ "$(head -n 1 "$FIX/gh.log")" = "pr checks 7 --json $ALL" ]; then pass "allowed: gh pr checks is asked for every field, the --jq kept back until the list is judged"
 else fail "allowed: gh pr checks was called as [$(head -n 1 "$FIX/gh.log")]"; fi
 
 fixture
@@ -316,7 +329,7 @@ fixture
 echo '[{"bucket":"pass","name":"test"}]' > "$FIX/checks.json"
 pc 7 --required --json bucket
 expect_exit "allowed: a flag the fallback can't serve still reaches gh" 0
-if [ "$(head -n 1 "$FIX/gh.log")" = "pr checks 7 --required --json bucket,name" ]; then pass "allowed: gh gets the flag as given, with the names asked for"
+if [ "$(head -n 1 "$FIX/gh.log")" = "pr checks 7 --required --json $ALL" ]; then pass "allowed: gh gets the flag as given, with every field asked for"
 else fail "allowed: gh was called as [$(head -n 1 "$FIX/gh.log")]"; fi
 
 fixture
@@ -357,7 +370,7 @@ jq -n --arg s "$SIGNOFF" '[{bucket: "pass", name: "test"}, {bucket: "pass", name
 pc 7 --json bucket --jq 'length'
 expect_exit "sign-offs: --json with --jq passes gh's exit" 0
 expect_out "sign-offs: --jq sees the list without local-ci rows" 2
-if [ "$(head -n 1 "$FIX/gh.log")" = "pr checks 7 --json bucket,name" ]; then pass "sign-offs: gh is asked for the names, and the --jq is applied here"
+if [ "$(head -n 1 "$FIX/gh.log")" = "pr checks 7 --json $ALL" ]; then pass "sign-offs: gh is asked for every field, and the --jq is applied here"
 else fail "sign-offs: gh pr checks was called as [$(head -n 1 "$FIX/gh.log")]"; fi
 pc 7 --json bucket
 expect_list "sign-offs: fields not asked for are not added" 'length == 2 and all(.[]; keys == ["bucket"])'
@@ -396,7 +409,8 @@ expect_list "refused: a job carries its workflow and its link" \
     'any(.[]; .name == "test" and .workflow == "CI" and .link == "https://github.com/acme/widgets/actions/runs/100/job/1001")'
 eq_green=$(green_by_gate)
 [ "$eq_green" = true ] && pass "refused: the gate filter reads it green" || fail "refused: the gate filter read [$eq_green]"
-if grep -q -- '--hostname github.com' "$FIX/gh.log" && ! grep 'api ' "$FIX/gh.log" | grep -qv -- '--method GET'; then
+if [ "$(calls 'api ')" = "$(calls 'hostname github.com')" ] && ! grep -q 'mutation' "$FIX/gh.log" \
+    && ! grep 'api ' "$FIX/gh.log" | grep -v 'api graphql' | grep -qv -- '--method GET'; then
     pass "refused: every fallback read is a GET on the pull request's host"
 else fail "refused: reads were $(cat "$FIX/gh.log")"; fi
 if grep 'actions/runs/100/jobs' "$FIX/gh.log" | grep -q 'filter=all'; then pass "shirabe#2524: refused: jobs are listed with filter=all, every attempt"
@@ -864,7 +878,7 @@ expect_list "relevant: a same-named job in another workflow is dropped" \
     'all(.[]; .workflow != "Another workflow")'
 expect_list "relevant: a slice the twin needs is not the twin" \
     'all(.[]; .name != "skill-gate-suites (ubuntu-latest, 2)")'
-if [ "$(head -n 1 "$FIX/gh.log")" = "pr checks 7 --json bucket,name,workflow" ]; then pass "relevant: gh reads the full list, name and workflow added, no --jq"
+if [ "$(head -n 1 "$FIX/gh.log")" = "pr checks 7 --json $REL_ALL" ]; then pass "relevant: gh reads the full list with every field, no --jq"
 else fail "relevant: gh pr checks was called as [$(head -n 1 "$FIX/gh.log")]"; fi
 if grep -q -- '--relevant\|--outside' "$FIX/gh.log"; then fail "relevant: the flag reached gh: $(cat "$FIX/gh.log")"
 else pass "relevant: the flag never reaches gh"; fi
@@ -886,7 +900,7 @@ pc 7 --relevant "$REL"
 expect_exit "relevant: without --json the list is printed as lines" 0
 expect_out "relevant: one tab-separated line per check" \
     "$(printf 'skill-gate (ubuntu-latest)\tpass\tCheck skill gate\thttps://x/1\nshipped-paths\tpass\tCheck public content\thttps://x/3')"
-if [ "$(head -n 1 "$FIX/gh.log")" = "pr checks 7 --json name,bucket,workflow,link" ]; then pass "relevant: without --json gh is asked for the line's fields"
+if [ "$(head -n 1 "$FIX/gh.log")" = "pr checks 7 --json $REL_ALL" ]; then pass "relevant: without --json gh is asked for every field too"
 else fail "relevant: gh pr checks was called as [$(head -n 1 "$FIX/gh.log")]"; fi
 
 # A relevant check not reported at all is pending, never absent.
@@ -992,6 +1006,12 @@ else pass "relevant, refused: the flag never reaches gh"; fi
 # Wiring: the gates as the templates ship them, under a refused check read
 # ---------------------------------------------------------------------------
 
+# from_old_run: `test` passed in run 100, `lint` in run 200.
+from_old_run() {
+    jq -n --arg r "https://github.com/$R/actions/runs" '[["test", 100], ["lint", 200]]
+        | map({name: .[0], workflow: "CI", bucket: "pass", state: "SUCCESS", event: "pull_request", link: "\($r)/\(.[1])/job/1"})'
+}
+
 gate_command() {
     local raw
     raw=$(koto_gate_command "$1" "$2") || return 1
@@ -1058,6 +1078,20 @@ for entry in "$WORK_ON:ci_passing" "$EXECUTE:owned_ci_passing"; do
     echo '[{"bucket":"pass"},{"bucket":"pending"}]' > "$FIX/checks.json"
     run_gate "$CMD"
     expect_exit "$gate: allowed, pending as before" 1
+
+    # The newest run ended without a check an older run passed: 4, which stops
+    # the wait. With a failed check beside it there is something to fix: 1.
+    fixture
+    run_ 100 CI completed success "$H" 2026-10-21T06:00:00Z
+    run_ 200 CI completed success
+    job_ 200 2001 lint completed success
+    from_old_run > "$FIX/checks.json"
+    run_gate "$CMD"
+    expect_exit "$gate: a check the newest run ended without stops the wait" 4
+    expect_stderr "$gate: and is named with its runs" "test (CI): run 100 passed it, but the newest run 200 ended without it"
+    from_old_run | jq '. + [{name: "other", bucket: "fail", state: "FAILURE"}]' > "$FIX/checks.json"
+    run_gate "$CMD"
+    expect_exit "$gate: with a failed check beside it, not green" 1
 done
 
 # The coordinated loop reads checks by the same rule (#752): coord-common.sh's

@@ -105,18 +105,30 @@ esac
 EOF
 # The gh stand-in: `pr list` prints $GH_STUB/pr (the pull request's number)
 # when it exists; `pr checks` prints $GH_STUB/checks, or $GH_STUB/checks.err
-# on stderr with exit 1, or gh's own answer for a head with no checks.
+# on stderr with exit 1, or gh's own answer for a head with no checks. The two
+# reads checks-newest.sh makes to judge a list are answered too: the pull
+# request's URL and head, and when it was marked ready (never). Only
+# acme/widgets#7 is answered; anything else exits 9.
 cat > "$WORKDIR/bin/gh" <<'EOF'
 #!/bin/sh
-echo "$*" >> "$GH_STUB/calls"
-case "$1 ${2-}" in
-    "pr list") [ -f "$GH_STUB/pr" ] && cat "$GH_STUB/pr"; exit 0 ;;
-    "pr checks")
+args="$*"
+echo "$args" >> "$GH_STUB/calls"
+case "$args" in
+    "pr list "*) [ -f "$GH_STUB/pr" ] && cat "$GH_STUB/pr"; exit 0 ;;
+    "pr view 7 --json url,headRefOid --jq "*)
+        head=$(git rev-parse HEAD) || exit 1
+        printf 'https://github.com/acme/widgets/pull/7\t%s\n' "$head"; exit 0 ;;
+    "api graphql --include -f owner=acme -f name=widgets -F pr=7 "*READY_FOR_REVIEW_EVENT*" --hostname github.com")
+        printf 'HTTP/2.0 200 OK\r\nDate: %s\r\n\r\n' "$(jq -nr 'now | strftime("%a, %d %b %Y %H:%M:%S GMT")')"
+        echo '{"data": {"repository": {"pullRequest": {"state": "OPEN", "isDraft": false, "mergeable": "MERGEABLE", "timelineItems": {"nodes": []}}}}}'
+        exit 0 ;;
+    "pr checks 7 "*)
         if [ -f "$GH_STUB/checks" ]; then cat "$GH_STUB/checks"; exit 0; fi
         if [ -f "$GH_STUB/checks.err" ]; then cat "$GH_STUB/checks.err" >&2; exit 1; fi
         echo "no checks reported on the 'work' branch" >&2
         exit 1 ;;
 esac
+echo "gh stand-in: refused: $args" >&2
 exit 9
 EOF
 chmod +x "$WORKDIR/bin/koto" "$WORKDIR/bin/gh"
@@ -547,6 +559,10 @@ has "hosted, past the window: it says so" "no hosted checks on $HEAD_NOW after t
 echo '[{"bucket":"pass"}]' > "$GH_STUB/checks"
 mode n-hosted --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
 eq "hosted, with a check: exit 0" 0 "$RC"
+case "$ERR" in
+    *"could not read the checks"*) fail "hosted, with a check: the checks were read: $ERR" ;;
+    *) pass "hosted, with a check: the checks were read" ;;
+esac
 echo '[]' > "$GH_STUB/checks"
 mode n-hosted --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
 eq "hosted, an empty list reads as no checks: exit 3" 3 "$RC"

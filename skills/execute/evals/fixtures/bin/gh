@@ -55,6 +55,25 @@ emit_fixture() {
   fi
 }
 
+# The read of when a pull request was marked ready that checks-newest.sh makes
+# with --include, for every non-empty list pr-checks.sh reads. Nothing else is
+# taken for it.
+is_ready_read() {
+  [ "${1:-} ${2:-}" = "api graphql" ] || return 1
+  case "$ARGS" in *" --include "*READY_FOR_REVIEW_EVENT*) return 0 ;; esac
+  return 1
+}
+# emit_ready_read <pull request JSON> -- its answer: the HTTP headers with the
+# time of the answer, then the pull request, never marked ready. The scenarios'
+# repositories have no workflow files, so nothing starts on that event. No
+# check a scenario lists links to an Actions run either, so the shim serves no
+# listing of runs, and a call for one fails.
+emit_ready_read() {
+  printf 'HTTP/2.0 200 OK\r\nDate: %s\r\n\r\n' "$(jq -nr 'now | strftime("%a, %d %b %Y %H:%M:%S GMT")')"
+  jq -c '{data: {repository: {pullRequest: {state, isDraft, timelineItems: {nodes: []},
+    mergeable: (if .mergeStateStatus == "DIRTY" then "CONFLICTING" else "MERGEABLE" end)}}}}' <<<"$1"
+}
+
 # ---------------------------------------------------------------------------
 # A stateful repository model (scenarios with gh/db.json)
 # ---------------------------------------------------------------------------
@@ -106,8 +125,9 @@ emit_fixture() {
 # What each call does: `pr list`, `pr view`, `pr checks`, and the `api` reads
 # answer from the database (a head commit's committedDate is ten minutes ago,
 # so no grace window is open; `api repos/<r>/issues/<n>` is the state read
-# `shirabe validate --merge-gate` makes, closed once the PR merged; `auth
-# status` succeeds); `pr create` adds a draft PR and prints its URL;
+# `shirabe validate --merge-gate` makes, closed once the PR merged; `api
+# graphql` is served for checks-newest.sh's ready read only; `auth status`
+# succeeds); `pr create` adds a draft PR and prints its URL;
 # `pr edit --body-file` replaces the body; `pr ready` clears isDraft; `pr merge`
 # sets MERGED when the PR's merge is `ok`, exits 0 and changes nothing when it
 # is `stays-open` (a queue that accepted it), and exits 1 when it is `fail`;
@@ -248,6 +268,20 @@ if [ -f "$SCENARIO_DIR/gh/db.json" ]; then
       out=$(jq -c '{login: .login}' "$DB")
       ;;
     "auth status")
+      exit 0
+      ;;
+    "api graphql")
+      is_ready_read "$@" || { echo "gh shim: no repository model for [$ARGS]" >&2; exit 1; }
+      repo="" n="" prev=""
+      for a in "$@"; do
+        if [ "$prev" = -f ] || [ "$prev" = -F ]; then
+          case "$a" in owner=*) repo="${a#owner=}/${repo#*/}" ;; name=*) repo="${repo%%/*}/${a#name=}" ;; pr=*) n="${a#pr=}" ;; esac
+        fi
+        prev="$a"
+      done
+      out=$(pr_json "$repo" "${n:-0}")
+      [ -n "$out" ] || { echo "gh shim: no PR $repo#$n" >&2; exit 1; }
+      emit_ready_read "$out"
       exit 0
       ;;
     "api "*)
@@ -412,6 +446,12 @@ fi
 #   api-repo         gh api repos/<r>          (default branch and merge methods)
 #   repo-view        gh repo view ...          (--jq applied)
 #
+# checks-newest.sh's two reads of the pull request have no key of their own:
+# `gh pr view ... --json url,headRefOid` and the graphql read of when it was
+# marked ready are answered from the pr-view fixture the last pr-view call got
+# (the first one's before any), and neither counts as a pr-view call. Asked for
+# any pull request but the one gh/pr-list.json lists, both fail.
+#
 # For a key, gh/<key>.json is stdout, gh/<key>.err stderr, gh/<key>.rc the exit
 # status. gh/<key>.<N>.json (and .rc, .err) answers the Nth call to that key,
 # which needs GH_CALL_LOG: the counters live in "$GH_CALL_LOG.d". A key with no
@@ -427,6 +467,52 @@ if [ -d "$SCENARIO_DIR/gh" ]; then
   if [ -n "${GH_CALL_LOG:-}" ]; then
     STATE_DIR="$GH_CALL_LOG.d"
     mkdir -p "$STATE_DIR"
+  fi
+
+  # current_view -> the pr-view fixture as it stands, @HEAD_SHA@ filled in.
+  current_view() {
+    local f="$GH_DIR/pr-view.json" c=1
+    if [ -n "$STATE_DIR" ] && [ -f "$STATE_DIR/pr-view.count" ]; then c=$(cat "$STATE_DIR/pr-view.count"); fi
+    if [ -f "$GH_DIR/pr-view.$c.json" ]; then f="$GH_DIR/pr-view.$c.json"; fi
+    [ -f "$f" ] || { echo "gh shim: no fixture gh/pr-view.json in scenario ${EVAL_SCENARIO}" >&2; return 1; }
+    sed "s/@HEAD_SHA@/$(git rev-parse HEAD 2>/dev/null || echo 0000000000000000000000000000000000000000)/g" "$f"
+  }
+  # need_scenario_pr <url> -> fail unless it is the scenario's pull request,
+  # the one gh/pr-list.json lists.
+  need_scenario_pr() {
+    [ -f "$GH_DIR/pr-list.json" ] || { echo "gh shim: no fixture gh/pr-list.json in scenario ${EVAL_SCENARIO}, so no pull request answers: $ARGS" >&2; return 1; }
+    jq -e --arg u "$1" 'any(.[]; .url == $u)' "$GH_DIR/pr-list.json" >/dev/null \
+      || { echo "gh shim: [$1] is not the scenario's pull request: $ARGS" >&2; return 1; }
+  }
+  if is_ready_read "$@"; then
+    owner="" name="" n="" prev=""
+    for a in "$@"; do
+      if [ "$prev" = -f ] || [ "$prev" = -F ]; then
+        case "$a" in owner=*) owner="${a#owner=}" ;; name=*) name="${a#name=}" ;; pr=*) n="${a#pr=}" ;; esac
+      fi
+      prev="$a"
+    done
+    need_scenario_pr "https://github.com/$owner/$name/pull/$n" || exit 1
+    view=$(current_view) || exit 1
+    emit_ready_read "$view"
+    exit 0
+  fi
+  if [ "${1:-} ${2:-}" = "pr view" ] && [[ " $ARGS " == *" --json url,headRefOid "* ]]; then
+    view=$(current_view) || exit 1
+    # The pull request asked for: its URL, or its number with --repo.
+    url="${3:-}" prev=""
+    if [[ $url =~ ^[0-9]+$ ]]; then
+      for a in "$@"; do
+        if [ "$prev" = --repo ]; then url="https://github.com/$a/pull/$3"; fi
+        prev="$a"
+      done
+    fi
+    need_scenario_pr "$url" || exit 1
+    tmp_fixture=$(mktemp "${TMPDIR:-/tmp}/gh-shim.XXXXXX")
+    jq -c --arg u "$url" '{url: $u, headRefOid}' <<<"$view" > "$tmp_fixture"
+    emit_fixture "$tmp_fixture" "$@"
+    rm -f "$tmp_fixture"
+    exit 0
   fi
 
   key=""

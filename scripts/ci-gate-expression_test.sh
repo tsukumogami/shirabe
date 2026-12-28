@@ -101,13 +101,15 @@ build_payload() {
     local fields="$1"
     shift
     local out="[" first=1
-    local bucket obj f value
+    local bucket state obj f value
     for bucket in "$@"; do
         obj=""
+        state=UNCHECKED_STATE
+        case "$bucket" in *:*) state="${bucket#*:}"; bucket="${bucket%%:*}" ;; esac
         while IFS= read -r f; do
             case "$f" in
                 bucket) value="$bucket" ;;
-                state)  value="UNCHECKED_STATE" ;;
+                state)  value="$state" ;;
                 name)   value="some check" ;;
                 *)      value="" ;;
             esac
@@ -189,9 +191,11 @@ for entry in "${TEMPLATES[@]}"; do
     # their kind on the line. If a future edit reorders them, they would silently
     # return the pull-request-number filter instead and every assertion below
     # would fail for a reason that has nothing to do with the gate's semantics.
-    if [[ "$filter" != *"$fields"* ]]; then
-        echo "FAIL: [$label] the extracted filter does not mention the requested field."
-        echo "       Requested: $fields"
+    unmentioned=""
+    for f in ${fields//,/ }; do [[ "$filter" == *".$f"* ]] || unmentioned="$unmentioned $f"; done
+    if [[ -n "$unmentioned" ]]; then
+        echo "FAIL: [$label] the extracted filter does not mention every requested field."
+        echo "       Requested: $fields; not mentioned:$unmentioned"
         echo "       Filter:    $filter"
         echo "       Look at extract_json_fields and extract_jq_filter in this file:"
         echo "       they take the last --json and --jq on the line."
@@ -232,6 +236,19 @@ for entry in "${TEMPLATES[@]}"; do
     # when GitHub refuses the check read (#1132): it gates like any other.
     assert_gate "$label" false "an unreadable required check gates (#1132)" \
         "$fields" "$filter" pass unreadable
+
+    # `stuck` is the gate's exit 4: waiting can't settle a check (UNSETTLED), and
+    # nothing failed that a fix could change.
+    assert_gate "$label" stuck "a check that waiting can't settle stops the wait (#3588)" \
+        "$fields" "$filter" pass unreadable:UNSETTLED
+    assert_gate "$label" stuck "a check that waiting can't settle stops it beside a pending one (#3588)" \
+        "$fields" "$filter" pending unreadable:UNSETTLED
+    assert_gate "$label" false "a failed check beside it is there to fix (#3588)" \
+        "$fields" "$filter" fail unreadable:UNSETTLED
+    assert_gate "$label" false "so is a cancelled one (#3588)" \
+        "$fields" "$filter" cancel unreadable:UNSETTLED
+    assert_gate "$label" false "a check the newest run failed without gates (#3588)" \
+        "$fields" "$filter" pass unreadable:MISSING
 
     # A pull request with no checks at all is not green (#1018): no checks yet
     # is the window just after a push, and a list that stays empty is CI that
