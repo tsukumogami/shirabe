@@ -86,7 +86,8 @@ fold_default_merge() {
 # in some repositories (a stale line in objects/info/alternates, a branch named HEAD),
 # so the words can't tell the two apart and aren't looked at. rev-list walks the whole
 # history of both commits and fails on one it can't read: where it ends well, the no
-# stands. What merge-base wrote to stderr is passed on.
+# stands. The closing -- keeps it from failing on a file named HEAD, which it could take
+# for the commit. What merge-base wrote to stderr is passed on.
 ask_merge_base() {
     local rc=0 said
     { said=$(git merge-base "$@" 2>&1 >&3 3>&-); } 3>&1 || rc=$?
@@ -94,7 +95,7 @@ ask_merge_base() {
     printf '%s\n' "$said" >&2
     [ "$rc" -eq 1 ] || return "$rc"
     case "$1" in -*) shift ;; esac
-    git rev-list --count "$@" >/dev/null 2>&1 || return 2
+    git rev-list --count "$@" -- >/dev/null 2>&1 || return 2
     return 1
 }
 

@@ -417,7 +417,7 @@ _tc_since_judged() {
         # not every script that sources this file sources that one.
         if [ "$rc" = 1 ]; then
             [ -n "$said" ] || continue
-            ! git rev-list --count "$at" "$head" >/dev/null 2>&1 || continue
+            ! git rev-list --count "$at" "$head" -- >/dev/null 2>&1 || continue
         fi
         # Neither yes nor no: a commit this clone doesn't hold is outside the
         # history too, and any other failure is no answer.

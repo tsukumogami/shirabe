@@ -135,6 +135,9 @@ unset -f git
 # Repositories where git writes to stderr on every call, with nothing wrong.
 echo "$R/no-such-objects" > "$R/.git/objects/info/alternates"
 asked "a no with a stale line in alternates" 1 "" --is-ancestor HEAD HEAD~1
+: > "$R/HEAD"
+asked "and with a file named HEAD in the folder" 1 "" --is-ancestor HEAD HEAD~1
+rm "$R/HEAD"
 rm "$R/.git/objects/info/alternates"
 GIT_TRACE=1 asked "a no with GIT_TRACE set" 1 "" --is-ancestor HEAD HEAD~1
 git -C "$R" update-ref refs/heads/HEAD "$BASE"

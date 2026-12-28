@@ -273,7 +273,12 @@ at_pass_counting
 counts "stale_alternates: what the panels judged is counted (pass_counting)"
 at_ci
 counts "stale_alternates: what the panels judged is counted (ci)"
-rm .git/objects/info/alternates
+# A file of that name must not be taken for the commit when git is asked again.
+: > HEAD
+counts "stale_alternates: the same with a file named HEAD (ci)"
+at_pass_counting
+counts "stale_alternates: the same with a file named HEAD (pass_counting)"
+rm HEAD .git/objects/info/alternates
 
 echo
 echo "late-test-edit-git-fails: $PASS passed, $FAIL failed"
