@@ -219,7 +219,7 @@ has "list: and the way for a test that needs it" "git worktree add" "$OUT"
 git config core.splitIndex true
 BEFORE=$(find .git | sort)
 run make --list "$SETTINGS"
-eq "make: nothing is written into the repository's git folder" "0 $BEFORE" "$RC $(find .git | sort)"
+eq "list: nothing is written into the repository's git folder" "0 $BEFORE" "$RC $(find .git | sort)"
 git config --unset core.splitIndex
 ONLY=$(
     export GIT_INDEX_FILE="$W/only-index"
