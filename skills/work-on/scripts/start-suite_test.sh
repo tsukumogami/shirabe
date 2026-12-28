@@ -497,6 +497,25 @@ wait "$holder"
 eq "a signal before the record: stopped, not passed or failed" "143|stopped" "$?|$(field early .outcome)"
 if gone_soon "$held"; then ok "a signal before the record: the command is over"; else no "a signal before the record: the command is over"; fi
 
+# A start that is refused removes the lock's files. This start sends itself a
+# signal while it names the first of them.
+mkdir -p "$W/refused"
+cat > "$W/refused/start.sh" <<'EOF'
+. "$1/suite-start-lib.sh" || exit 1
+traps=$2/traps
+trap 'echo trap >> "$traps"; suite_start_held TERM || exit 143' TERM
+suite_start_room() { SS_WHY=load; at_drop=true; return 1; }
+ss_command_file() {
+    if [ "${at_drop:-}" = true ]; then kill -TERM "$$"; sleep 0.2; fi
+    printf '%s\n' "${LCI_SLOT%/*}/command"
+}
+suite_start_take "$2/state" key it
+echo "went on" >> "$traps"
+EOF
+bash "$W/refused/start.sh" "$HERE" "$W/refused" > "$W/refused/out" 2>&1
+eq "a signal while a refused start removes the lock's files: remembered, then handled" "143|trap trap" "$?|$(xargs < "$W/refused/traps")"
+eq "a signal while a refused start removes the lock's files: nothing is left" "" "$(ls "$W/refused/state/lock/key")"
+
 mkdir "$locks/session-a/gate"
 run nopipe -- sh -c 'echo ran > ignored'
 eq "a pipe that can't be made: starts nothing" "75|no" "$RC|$([ -e ignored ] && echo yes || echo no)"

@@ -48,7 +48,11 @@
 #       a process that moved to a group of its own is stopped too. One that
 #       detaches from its parent and moves group within that second can
 #       be missed. However the command ends, what it started is stopped
-#       before this returns. Sets SS_EXIT, SS_TIMED_OUT and SS_SECS.
+#       before this returns. A group is signalled only when the last list of
+#       processes shows that one in it is the command's: a number is given
+#       away again once its group is empty. Without the lock there is no
+#       helper, so what a command leaves behind can be missed when it ends
+#       before the first list. Sets SS_EXIT, SS_TIMED_OUT and SS_SECS.
 #       While the lock is held, the command starts only once the lock's
 #       `command` file names it. A script killed before that leaves no command
 #       running, and one killed later leaves one the next start stops. When
@@ -75,7 +79,7 @@ SS_LIB_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 # shellcheck disable=SC2034 # the callers read them
 SS_LOAD="" SS_LIMIT="" SS_LIMIT_FROM="" SS_WHY="" SS_SAY=""
-SS_PID="" SS_GROUPS="" SS_EXIT=0 SS_TIMED_OUT=false SS_ENDED=false SS_SECS=0
+SS_PID="" SS_GROUPS="" SS_OURS="" SS_EXIT=0 SS_TIMED_OUT=false SS_ENDED=false SS_SECS=0
 SS_HOLD=false SS_HELD=""
 SS_NUMBER='^[0-9]+([.][0-9]+)?$'
 
@@ -169,6 +173,16 @@ ss_command_file() { printf '%s\n' "${LCI_SLOT%/*}/command"; }
 # ss_gate_file: the pipe a launched command waits on until it is recorded.
 ss_gate_file() { printf '%s\n' "${LCI_SLOT%/*}/gate"; }
 
+# ss_helper_file: the process id of the helper ss_launch starts.
+ss_helper_file() { printf '%s\n' "${LCI_SLOT%/*}/helper"; }
+
+# ss_known <pid> <start time>: makes this process the one SS_OURS names, in the
+# one word ss_follow makes of a process.
+ss_known() {
+    local start="${2//  / }"
+    SS_OURS=${1}_${start// /_}
+}
+
 # ss_leftover <file>: stops the command a gone holder left running. Its leader
 # has to be the process the holder recorded, by id and start time, so a reused
 # id is never signalled. Only the lock's holder calls this, so the file is
@@ -180,6 +194,7 @@ ss_leftover() {
     case "$pid" in ""|0|1|*[!0-9]*) return 0 ;; esac
     [ -n "$start" ] && [ "$(lci_proc_start "$pid")" = "$start" ] || return 0
     SS_PID=$pid SS_GROUPS=$pid
+    ss_known "$pid" "$start"
     ss_follow
     suite_start_stop
 }
@@ -237,29 +252,42 @@ ss_holder() {
 }
 
 suite_start_drop() {
-    [ -z "$LCI_SLOT" ] || rm -f "$(ss_command_file)" "$(ss_gate_file)"
+    if [ -n "$LCI_SLOT" ]; then
+        # One command substitution in a command, as suite_start_run says.
+        rm -f "$(ss_command_file)"
+        rm -f "$(ss_gate_file)"
+        rm -f "$(ss_helper_file)"
+    fi
     lci_slot_release
 }
 
-# ss_follow: adds to SS_GROUPS the group of every process that is in one of
-# them or descends from a process that is, and drops the groups with nobody
-# left in them. This shell's own group is never one of them.
+# ss_follow: reads the list of processes and finds the command's in it: those
+# in SS_OURS, which an earlier list had, the ones in a group with one of them,
+# and what any of them started. SS_OURS and SS_GROUPS then name these and their
+# groups. While the helper is in the command's group, that group is the
+# command's whoever else is in it. The helper itself doesn't count as left
+# running, and this shell's own group is never one of them.
 ss_follow() {
-    local table
-    table=$(ps -A -o pid= -o ppid= -o pgid= -o stat=) || return 0
+    local table helper=""
+    [ -z "$LCI_SLOT" ] || IFS= read -r helper 2>/dev/null < "$(ss_helper_file)"
+    table=$(LC_ALL=C ps -A -o pid= -o ppid= -o pgid= -o stat= -o lstart=) || return 0
     [ -n "$table" ] || return 0
-    SS_GROUPS=$(printf '%s\n' "$table" | awk -v known="$SS_GROUPS" -v self="$$" '
-        BEGIN { n = split(known, k, " "); for (i = 1; i <= n; i++) in_g[k[i]] = 1 }
+    table=$(printf '%s\n' "$table" | awk -v known="$SS_OURS" -v lead="$SS_PID" -v helper="$helper" -v self="$$" '
+        BEGIN { n = split(known, k, " "); for (i = 1; i <= n; i++) seen[k[i]] = 1 }
         # A zombie is dead already and waits only for its parent.
-        $4 !~ /^Z/ { pid[++count] = $1; parent[$1] = $2; group[$1] = $3 }
+        $4 !~ /^Z/ {
+            pid[++count] = $1; parent[$1] = $2; group[$1] = $3
+            id[$1] = $1 "_" $5 "_" $6 "_" $7 "_" $8 "_" $9
+        }
         END {
             own = group[self]
+            if (group[helper] == lead) in_g[lead] = 1; else helper = ""
             do {
                 more = 0
                 for (i = 1; i <= count; i++) {
                     p = pid[i]
-                    if (p in ours) continue
-                    if ((group[p] in in_g) || (parent[p] in ours)) {
+                    if (p == helper || p in ours) continue
+                    if ((id[p] in seen) || (p in seen) || (group[p] in in_g) || (parent[p] in ours)) {
                         ours[p] = 1; more = 1
                         if (group[p] > 1 && group[p] != own) in_g[group[p]] = 1
                     }
@@ -267,7 +295,10 @@ ss_follow() {
             } while (more)
             for (p in ours) if (group[p] in in_g) live[group[p]] = 1
             for (g in live) printf "%s ", g
+            print ""
+            for (p in ours) printf "%s ", id[p]
         }')
+    SS_GROUPS=${table%%$'\n'*} SS_OURS=${table#*$'\n'}
 }
 
 ss_signal() {
@@ -276,18 +307,22 @@ ss_signal() {
 }
 
 suite_start_stop() {
-    local n=0
+    local n=0 running
     [ -n "$SS_PID" ] || return 0
     ss_follow
     ss_signal TERM
     while [ "$n" -lt 8 ]; do
         sleep 0.25
+        # A command that was still there when the list was begun may have
+        # started a process the list doesn't have.
+        running=true
+        kill -0 "$SS_PID" 2>/dev/null || running=false
         ss_follow
-        [ -n "$SS_GROUPS" ] || break
+        [ -n "$SS_GROUPS" ] || [ "$running" = true ] || break
         n=$((n + 1))
     done
     ss_signal KILL
-    SS_PID="" SS_GROUPS=""
+    SS_PID="" SS_GROUPS="" SS_OURS=""
 }
 
 suite_start_ended() {
@@ -302,21 +337,48 @@ suite_start_ended() {
     SS_EXIT=$? SS_ENDED=true
 }
 
-# Prints the command's standard input. While the lock is held, it first waits
-# for the line suite_start_run sends once the command is recorded. When the
-# pipe closes without one, it prints nothing: the redirection then fails, and
-# the command doesn't start.
-ss_input() {
-    [ -z "$LCI_SLOT" ] || IFS= read -r -u 98 || return
-    echo /dev/null
+# ss_launch <command> [<arg>...]: what the launched process does. While the
+# lock is held, it first waits for the line suite_start_run sends once the
+# command is recorded, and ends when the pipe closes without one. It then
+# starts the helper and becomes the command.
+#
+# The helper keeps the command's group from getting empty, so its number isn't
+# given away, and a list that shows the helper in it shows the command's group.
+# It ends when the pipe closes, which is also when this script ends.
+ss_launch() {
+    if [ -n "$LCI_SLOT" ]; then
+        # Its own writing end first, or it would never see the pipe close.
+        exec 99>&-
+        IFS= read -r -u 98 || exit
+        # Not the command's own child, or a command that waits for all of its
+        # children would wait for the helper.
+        (
+            (trap '' HUP INT TERM; IFS= read -r -u 98) < /dev/null > /dev/null 2>&1 &
+            echo $! > "$(ss_helper_file)"
+        )
+        exec 98<&-
+    fi
+    # Bash becomes a -c command that is one program, and for one that can't
+    # start it exits with the shell's own code, which exec's isn't. The file
+    # BASH_ENV names is for the command, so this bash doesn't get to read it.
+    # shellcheck disable=SC2016 # that bash expands it
+    local code='"$@"'
+    if [ -n "${BASH_ENV+set}" ]; then
+        code="BASH_ENV=$(printf %q "$BASH_ENV") $code"
+        unset BASH_ENV
+    fi
+    exec "$BASH" -c "$code" "$0" "$@"
 }
 
 suite_start_run() {
-    local limit="$1" log="$2" start n=0 record="" gate=""
+    local limit="$1" log="$2" start n=0 record="" gate="" born=""
     shift 2
     SS_TIMED_OUT=false SS_ENDED=false SS_EXIT=0
     start=$(date +%s)
     [ -z "$LCI_SLOT" ] || record=$(ss_command_file) gate=$(ss_gate_file)
+    # From here to ss_release this shell opens no command substitution. On bash
+    # 5.2.21, a trap that returned while the first of two in one command was open
+    # ended the script with a syntax error.
     SS_HOLD=true
     # Opened for reading and writing first, since opening one end alone waits
     # for the other. 98 and 99 are out of the way of descriptors a caller uses.
@@ -324,19 +386,19 @@ suite_start_run() {
     # Job control gives the command a process group whose id is its pid. It is
     # on for the launch alone.
     set -m
-    # The launched process sets up these redirections from left to right before
-    # it becomes the command, so ss_input holds it back. It closes its writing
-    # end first, or ss_input would never see the pipe close.
-    "$@" 99>&- >"$log" 2>&1 <"$(ss_input)" 98<&- &
+    ss_launch "$@" > "$log" 2>&1 < /dev/null &
     SS_PID=$!
     set +m
     local pid=$SS_PID
-    SS_GROUPS=$pid
+    # The bare id stands for the command until its start time is known.
+    SS_GROUPS=$pid SS_OURS=$pid
     if [ -n "$LCI_SLOT" ]; then
         # The ps in there may outlive this script, so it gets no end of the pipe.
         (exec 98<&- 99>&-; echo "$pid"; lci_proc_start "$pid") > "$record"
+        { read -r && IFS= read -r born && ss_known "$pid" "$born"; } < "$record"
         echo go >&99
-        exec 98<&- 99>&-
+        # The writing end stays open until the end: the helper waits on it.
+        exec 98<&-
     fi
     ss_release
     while kill -0 "$pid" 2>/dev/null; do
@@ -358,7 +420,8 @@ suite_start_run() {
         ss_follow
         if [ -n "$SS_GROUPS" ]; then suite_start_stop; fi
     fi
-    SS_PID="" SS_GROUPS=""
+    SS_PID="" SS_GROUPS="" SS_OURS=""
+    [ -z "$LCI_SLOT" ] || exec 99>&-
     # shellcheck disable=SC2034 # the caller reads it
     SS_SECS=$(($(date +%s) - start))
 }
