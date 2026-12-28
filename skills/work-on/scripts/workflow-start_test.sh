@@ -31,7 +31,9 @@
 #   - the check names a twin is looked for by: a matrix job named bare covers
 #     every leg, one named with its values covers that leg, and each says
 #     whether that may be more than one check; a job named by an expression
-#     alone can't be told from the others, so it isn't said to start.
+#     alone can't be told from the others, so it isn't said to start;
+#   - which of those names are the job's own, how many checks it reports and
+#     which names other jobs of its workflow can report.
 #
 # Usage: workflow-start_test.sh
 # Exit codes: 0 all pass, 1 any failed, 2 the harness could not run.
@@ -281,6 +283,30 @@ jobs:
   all-expr: {name: "${{ matrix.n }}", strategy: {matrix: {n: [a, b]}}, runs-on: ubuntu-latest, steps: [{run: "true"}]}
   part-expr: {name: "part ${{ matrix.n }}", strategy: {matrix: {n: [a, b]}}, runs-on: ubuntu-latest, steps: [{run: "true"}]}
 EOF
+LONG=$(printf '%090d' 0 | tr 0 x)
+cat > .github/workflows/shared.yml <<EOF
+on:
+  pull_request:
+jobs:
+  test: {name: Test, strategy: {matrix: {os: [ubuntu-latest]}}, runs-on: ubuntu-latest, steps: [{run: "true"}]}
+  mac: {name: "Test (macOS, \${{ matrix.n }})", strategy: {matrix: {n: [1, 2]}}, runs-on: ubuntu-latest, steps: [{run: "true"}]}
+  plain: {runs-on: ubuntu-latest, steps: [{run: "true"}]}
+  two: {strategy: {fail-fast: false, matrix: {os: [x, y], n: [1, 2]}}, runs-on: ubuntu-latest, steps: [{run: "true"}]}
+  expr: {strategy: {matrix: {os: "\${{ fromJSON('[1]') }}"}}, runs-on: ubuntu-latest, steps: [{run: "true"}]}
+  whole: {strategy: {matrix: "\${{ fromJSON('{}') }}"}, runs-on: ubuntu-latest, steps: [{run: "true"}]}
+  value: {strategy: {matrix: {os: [a, "\${{ vars.OS }}"]}}, runs-on: ubuntu-latest, steps: [{run: "true"}]}
+  incl: {strategy: {matrix: {os: [a], include: [{os: b}]}}, runs-on: ubuntu-latest, steps: [{run: "true"}]}
+  excl: {strategy: {matrix: {os: [a, b], exclude: [{os: b}]}}, runs-on: ubuntu-latest, steps: [{run: "true"}]}
+  bool: {strategy: {matrix: {os: [true, a]}}, runs-on: ubuntu-latest, steps: [{run: "true"}]}
+  part: {strategy: {matrix: {os: [1.5]}}, runs-on: ubuntu-latest, steps: [{run: "true"}]}
+  empty: {strategy: {matrix: {os: ["", a]}}, runs-on: ubuntu-latest, steps: [{run: "true"}]}
+  twice: {strategy: {matrix: {os: [a, a]}}, runs-on: ubuntu-latest, steps: [{run: "true"}]}
+  axes: {strategy: {matrix: {a: [1], b: [1], c: [1], d: [1]}}, runs-on: ubuntu-latest, steps: [{run: "true"}]}
+  long: {strategy: {matrix: {os: [$LONG]}}, runs-on: ubuntu-latest, steps: [{run: "true"}]}
+  same-a: {name: Same, runs-on: ubuntu-latest, steps: [{run: "true"}]}
+  same-b: {name: Same, runs-on: ubuntu-latest, steps: [{run: "true"}]}
+  call: {uses: ./.github/workflows/inner.yml}
+EOF
 git add -A && git commit -q -m init
 "$CIAJ" model "$REPO" HEAD .claude/map.json "$WORKDIR/jobs.m" >/dev/null 2>"$WORKDIR/err" \
     || { echo "the jobs' workflows could not be read: $(cat "$WORKDIR/err")" >&2; exit 2; }
@@ -365,6 +391,34 @@ job named part-expr true -
 echo "--- the legs of a matrix a name covers"
 job ci legs true - '^(legs( \(.*\))?)$' true
 job ci "legs (macos-latest)" true - '^(legs \(macos-latest\))$' false
+
+echo "--- a job's own names, its number of checks and the other jobs' names"
+# own <job> <names json> <legs> [<name> <whether another job can report it>]...
+own() {
+    local got j=$1
+    got=$("$CIAJ" twins "$WORKDIR/jobs.m" "$(jq -cn --arg j "$j" '[{key: "k", workflow: ".github/workflows/shared.yml", job: $j}]')" \
+        '["a.txt"]' main | jq -c '.[0]')
+    eq "shared/$j: its own names" "$2" "$(jq -c '.names' <<<"$got")"
+    eq "shared/$j: how many checks it reports" "$3" "$(jq -c '.legs' <<<"$got")"
+    shift 3
+    while [ $# -ge 2 ]; do
+        eq "shared/$j: whether another job can report [$1]" "$2" "$(jq --arg n "$1" '.others as $o | $n | test($o)' <<<"$got")"
+        shift 2
+    done
+}
+own test '["Test","Test (ubuntu-latest)"]' 1 "Test (ubuntu-latest)" false "Test (macOS, 1)" true \
+    'Test (macOS, ${{ matrix.n }})' true "plain" true
+own "Test (ubuntu-latest)" '["Test (ubuntu-latest)"]' 1 "Test (ubuntu-latest)" false
+own plain '["plain"]' 1 plain false "two (x, 1)" true
+own two '["two","two (x, 1)","two (1, x)","two (x, 2)","two (2, x)","two (y, 1)","two (1, y)","two (y, 2)","two (2, y)"]' 4 "two (x, 1)" false
+for j in expr whole value incl excl bool part empty twice axes long; do own $j null 1 "$j (a)" false; done
+own mac null 1 "Test (macOS, 1)" true
+own Same '["Same"]' 2 Same false
+own same-a '["Same"]' 1 Same true
+own call null 1 "call / ok" false
+own "call / ok" null 1 "call / ok" false
+eq "a workflow of one job: no other names" null "$("$CIAJ" twins "$WORKDIR/jobs.m" \
+    '[{"key": "k", "workflow": ".github/workflows/typed.yml", "job": "j"}]' '["a.txt"]' main | jq -c '.[0].others')"
 
 # --- the no-map route reads the same patterns ---------------------------------------------
 
