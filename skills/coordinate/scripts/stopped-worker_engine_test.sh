@@ -268,6 +268,20 @@ if from dispatch; then
     eq "a success on the leg: nobody is launched" 0 "$(launches)"
     said "a success on the leg: the message says the wait takes it in" "holds a success: its worker's work is done"
 fi
+# The run this one carries: what it continues can't be read, then it continues none.
+if from dispatch; then
+    q_session "$T/work" earlier-run
+    (cd "$WD" && printf earlier-run | koto context add "$S" coord/predecessor \
+        && echo '[]' | koto context add earlier-run record/rotation) > /dev/null 2> "$T/w.err" || bad "an unreadable predecessor: set it up" "$(cat "$T/w.err")"
+    dispatch_new
+    exits "an unreadable predecessor: exit 10" 10
+    untouched "an unreadable predecessor"
+    said "an unreadable predecessor: the message names the run" "the runs that earlier-run continues can't be read"
+    (cd "$WD" && koto context remove earlier-run record/rotation > /dev/null)
+    dispatch_new
+    exits "a predecessor that continues none: exit 0" 0
+    one_worker "a predecessor that continues none"
+fi
 # taken: the worker's run ended in success and the wait took that in.
 taken() {
     (cd "$T/work" && koto next "$CHILD" --with-data '{"finish":"go"}' --no-cleanup > /dev/null 2>&1)

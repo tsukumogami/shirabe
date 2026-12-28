@@ -10,7 +10,8 @@
 # run has dispatched; the write going through state-write.sh into the run's
 # session, with nothing written on GitHub, and its refusals (a directed
 # transition in the run, 10); both scopes; a pushed head kept beside its row;
-# --strand only on a dispatched message-path holding, and --retire of a
+# --strand only on a dispatched holding, on the message path or on a leg that
+# has ended with no success or with one `wait` took in, and --retire of a
 # stranded one or of a merged one whose removed teardown teardown-pass.sh
 # check confirms, never of a live leg-bound holding or a merged one the check
 # doesn't confirm; and --retire of a holding torn down outside the run, merged

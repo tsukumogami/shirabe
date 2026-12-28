@@ -3511,6 +3511,31 @@ eq  "a brief under the old topic is exit 2" 2 "$?"
 has "  ... with the new topic and why" "$(cat "$T/rd.err")" \
     "names topic [plugin-api], not [relaunch]: clear to dispatch under the new topic relaunch, not plugin-api: its worker was launched"
 nothing_out
+
+# One unit under its two spellings, pick's rule: an issue with and without the
+# host, and a roadmap's `Feature 2` it now heads `Milestone 2`. The row is
+# written under the first, the brief under the second.
+PICK_ISSUE='{"scope":"discipline","name":"ci-health","host":"acme/widgets","units":[{"unit":"#12","number":12,"title":"flaky upload"},{"unit":"#120","number":120,"title":"another"}]}'
+PICK_RENAMED='{"scope":"roadmap","name":"plugin-system","host":"acme/widgets","units":[{"unit":"Milestone 2","title":"the plugin API","issue":"acme/widgets#12"}]}'
+two_spellings() { # two_spellings <topic given> <continues> <status> <the row's unit> <the brief's unit>
+    reset "$(printf '%s' "$INPUT_DELIVER" | jq -c --arg u "$5" '.topic = "relaunch" | .unit = $u')" relaunch
+    old_row "$3"
+    jq -c --arg u "$4" '.unit = $u' "$ST/rows/plugin-api.json" >"$T/row.json" && cp "$T/row.json" "$ST/rows/plugin-api.json"
+    case "$5" in Milestone*) printf '%s' "$PICK_RENAMED" ;; *) printf '%s' "$PICK_ISSUE" ;; esac >"$ST/ctx/coord/pick.json"
+    checked "$1" "$2" "$3"
+    export NIWA_NAME=relaunch-1a2b3c4d
+    OUT=$(run 2>"$T/rd.err"); RC=$?
+}
+for pair in "#12|acme/widgets#12" "acme/widgets#12|#12" "Feature 2: the plugin API|Milestone 2"; do
+    two_spellings relaunch "" dispatched "${pair%%|*}" "${pair#*|}"
+    eq  "held as ${pair%%|*}, redispatched as ${pair#*|}: exit 10" 10 "$RC"
+    has "  ... naming the holding" "$(cat "$T/rd.err")" "is held by plugin-api (dispatched)"
+    nothing_out
+    two_spellings relaunch plugin-api stranded "${pair%%|*}" "${pair#*|}"
+    eq  "stranded as ${pair%%|*}, taken over as ${pair#*|}: dispatched" "0 session=relaunch-1a2b3c4d" "$RC $OUT"
+done
+two_spellings relaunch "" dispatched "#12" "#120"
+eq  "another issue whose number starts the same isn't held" "0 session=relaunch-1a2b3c4d" "$RC $OUT"
 fi
 
 # --- --releg-imported: a worker that moved here with the session (PRD R15) ------------------------------------

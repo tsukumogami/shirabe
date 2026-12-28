@@ -675,9 +675,10 @@ kept_read() {
             return 0
         fi
         ! "$KOTO" context exists "$s" "$1" < /dev/null > /dev/null 2>&1 || lib_die2 "cannot read $1 of $s"
-        # A session whose predecessors can't be read has none to look through.
-        more=$(bash "$HERE/state-read.sh" --predecessors --session "$s" 2> /dev/null < /dev/null | tr '\n' ' ')
-        todo="$todo${todo:+ }${more% }"
+        # A run the store no longer holds reads as continuing none.
+        more=$(bash "$HERE/state-read.sh" --predecessors --session "$s" < /dev/null) \
+            || lib_die2 "cannot read the runs that $s continues, so what $TOPIC was given out for can't be told"
+        todo="$todo $(tr '\n' ' ' <<< "$more")"
     done
 }
 

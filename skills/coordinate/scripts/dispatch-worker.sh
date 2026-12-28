@@ -3120,9 +3120,12 @@ hand_inherited() {
             return 0
         fi
         ! "$KOTO" context exists "$s" "$key" </dev/null >/dev/null 2>&1 || return 1
-        # A session whose predecessors can't be read has none to look through.
-        more=$(bash "$HERE/state-read.sh" --predecessors --session "$s" 2>/dev/null </dev/null | tr '\n' ' ')
-        todo="$todo${todo:+ }${more% }"
+        # A run the store no longer holds reads as continuing none.
+        more=$(bash "$HERE/state-read.sh" --predecessors --session "$s" 2>"$WORK/pred.err" </dev/null) || {
+            HAND_WHY="the runs that $s continues can't be read ($(head -c 300 "$WORK/pred.err" | tr '\n' ' ' | sed 's/ *$//'))"
+            return 1
+        }
+        todo="$todo $(tr '\n' ' ' <<<"$more")"
     done
 }
 
@@ -3167,7 +3170,8 @@ hand_questions() {
 # (the line added with the stranded branch, below), and /coordinate's opener
 # takes its run over, so neither is held here. A holding stranded before this
 # doesn't come through here and is dispatched as it always was. hand_standing
-# only names what stands, in HAND_STANDS.
+# names what stands, in HAND_STANDS, and itself refuses only when koto can't
+# say whether a run has ended.
 hand_standing() {
     local s v log live="" open
     HAND_STANDS=""
@@ -3613,6 +3617,22 @@ names_scope() {
     read -r first _ <<<"$1"
     [ "$first" = /shirabe:scope ] || [ "$first" = /scope ]
 }
+# unit_rule: sets UNIT_HOST and UNIT_DEFS, what pick-facts.sh pairs a Unit
+# cell with a unit by. The host is coord/pick.json's, as read for the gate, or
+# read here on a resumed dispatch, which skips the gate. UNIT_DEFS starts a jq
+# program: tag_key is state-common.sh's JQ_TAG_KEY, taken in a subshell, since
+# sourcing that file here would reset this script's KOTO from KOTO_BIN;
+# unit_key($h) is a cell's key. A cell may be the tag alone or `<tag>:
+# <title>`, an issue `#12` or `<host>#12`, and `Feature 2` is a renamed
+# roadmap's `Milestone 2` (dc_unit_forms and pick-facts.sh's header), so two
+# cells are compared by unit_key and never as text.
+unit_rule() {
+    local pick
+    if [ -s "$WORK/pick.json" ]; then pick=$(cat "$WORK/pick.json"); else pick=$(ctx coord/pick.json 2>/dev/null) || pick=""; fi
+    UNIT_HOST=$(printf '%s' "$pick" | jq -r '.host // "" | strings' 2>/dev/null) || UNIT_HOST=""
+    UNIT_DEFS=$(PROG=$PROG; . "$HERE/state-common.sh" >/dev/null 2>&1; printf '%s' "$JQ_TAG_KEY")'
+        def unit_key($h): split(": ")[0] | (if $h != "" and startswith($h + "#") then .[($h | length):] else . end) | tag_key;'
+}
 # clear_follow_up <unit cell>: a unit whose landed explore recommended /scope
 # carries a follow-up row naming /scope. A holding's Work row at phase
 # scoping doesn't take that row (state-stored-set.sh), so a /scope dispatch
@@ -3624,18 +3644,12 @@ names_scope() {
 # The row is found the way pick-facts.sh found the follow_up the gate let
 # through: by tag_key, or by the pick's host prefixed to either side (an
 # issue unit `#12` and its row `acme/widgets#12`). A narrower match would
-# admit the dispatch and then leave the row standing. The host is
-# coord/pick.json's, as read for the gate, or read here on a resumed
-# dispatch, which skips the gate. tag_key is state-common.sh's JQ_TAG_KEY,
-# taken in a subshell: sourcing that file here would reset this script's
-# KOTO from KOTO_BIN.
+# admit the dispatch and then leave the row standing.
 clear_follow_up() {
-    local row item host pick tag_key
+    local row item
     [ "$ENTRY" = scope ] || return 0
-    if [ -s "$WORK/pick.json" ]; then pick=$(cat "$WORK/pick.json"); else pick=$(ctx coord/pick.json 2>/dev/null) || pick=""; fi
-    host=$(printf '%s' "$pick" | jq -r '.host // "" | strings') || host=""
-    tag_key=$(PROG=$PROG; . "$HERE/state-common.sh" >/dev/null 2>&1; printf '%s' "$JQ_TAG_KEY")
-    row=$(jq -c --arg u "$1" --arg h "$host" "$tag_key"'
+    unit_rule
+    row=$(jq -c --arg u "$1" --arg h "$UNIT_HOST" "$UNIT_DEFS"'
         ($u | split(": ")[0]) as $tag
         | [(.work // [])[] | select(.kind == "follow-up") | .item as $x
            | select(($x | tag_key) == ($tag | tag_key) or ($h != "" and (($h + $x) == $tag or $x == ($h + $tag))))][0] // empty' \
@@ -3671,19 +3685,18 @@ CONTINUES_BAD=""
 jq -e '(.continues // "") | type == "string"' "$INPUT" >/dev/null || CONTINUES_BAD=1
 CONTINUES=$(jq -r '.continues // "" | strings' "$INPUT")
 STRANDED='[]'
+unit_rule
 if [ -n "$CONTINUES" ]; then
-    STRANDED=$(jq -c --arg u "$UNIT_IN" --arg c "$CONTINUES" \
-        'def tag: split(": ")[0]; [.[] | select(.dispatch_status == "stranded" and (.unit | tag) == ($u | tag) and .worker == $c)]' <<<"$ALL_ROWS") ||
+    STRANDED=$(jq -c --arg u "$UNIT_IN" --arg c "$CONTINUES" --arg h "$UNIT_HOST" "$UNIT_DEFS"'
+        [.[] | select(.dispatch_status == "stranded" and (.unit | unit_key($h)) == ($u | unit_key($h)) and .worker == $c)]' <<<"$ALL_ROWS") ||
         die 2 "the holdings are not JSON"
 fi
-# A Unit cell may be the tag alone or `<tag>: <title>` (dc_unit_forms), so the
-# two are compared by tag.
 # The holding of a worker on a leg that stopped, taken over by this dispatch
 # (step 4a); it joins STRANDED here, and is stranded before the leg opens.
 HANDOVER=0
 if [ -z "$STATUS" ] && [ -n "$CONTINUES" ] && [ "$CONTINUES" != "$TOPIC" ] && [ "$STRANDED" = '[]' ]; then
-    STRANDED=$(jq -c --arg u "$UNIT_IN" --arg c "$CONTINUES" \
-        'def tag: split(": ")[0]; [.[] | select(.dispatch_status == "dispatched" and (.unit | tag) == ($u | tag) and .worker == $c
+    STRANDED=$(jq -c --arg u "$UNIT_IN" --arg c "$CONTINUES" --arg h "$UNIT_HOST" "$UNIT_DEFS"'
+        [.[] | select(.dispatch_status == "dispatched" and (.unit | unit_key($h)) == ($u | unit_key($h)) and .worker == $c
             and (.return_path // "" | strings | startswith("leg ")))]' <<<"$ALL_ROWS") || die 2 "the holdings are not JSON"
     [ "$STRANDED" = '[]' ] || HANDOVER=1
 fi
@@ -3696,8 +3709,8 @@ if [ -z "$STATUS" ]; then
         [ "$CONTINUES" != "$TOPIC" ] ||
             die 1 "refused: continues [$CONTINUES] is this dispatch's own topic; a dispatch continues the stranded holding of another topic on unit [$UNIT_IN]"
         [ "$STRANDED" != '[]' ] ||
-            die 1 "refused: continues [$CONTINUES] names no stranded holding of unit [$UNIT_IN], nor one dispatched on a request leg$(jq -r --arg c "$CONTINUES" --arg u "$UNIT_IN" \
-                'def tag: split(": ")[0]; [.[] | select(.worker == $c)][0] // empty | if (.unit | tag) != ($u | tag) then " (its unit is [\(.unit)])" else " (it is \(.dispatch_status) on \(.return_path))" end' <<<"$ALL_ROWS"); name a topic the record shows so on that unit, or leave continues out"
+            die 1 "refused: continues [$CONTINUES] names no stranded holding of unit [$UNIT_IN], nor one dispatched on a request leg$(jq -r --arg c "$CONTINUES" --arg u "$UNIT_IN" --arg h "$UNIT_HOST" \
+                "$UNIT_DEFS"'[.[] | select(.worker == $c)][0] // empty | if (.unit | unit_key($h)) != ($u | unit_key($h)) then " (its unit is [\(.unit)])" else " (it is \(.dispatch_status) on \(.return_path))" end' <<<"$ALL_ROWS"); name a topic the record shows so on that unit, or leave continues out"
     fi
 fi
 # unit_held: a redispatch launches nobody while another holding of the unit
@@ -3713,8 +3726,8 @@ fi
 unit_held() {
     local held other st who branch
     [ "$CHECK_CHOICE" = redispatch ] || [ -n "$CONTINUES" ] || return 0
-    held=$(jq -r --arg u "$UNIT_IN" --arg t "$TOPIC" --arg c "$CONTINUES" 'def tag: split(": ")[0];
-        [.[] | select(.worker != $t and .worker != $c and (.unit | tag) == ($u | tag) and .dispatch_status != "dispatch-failed")]
+    held=$(jq -r --arg u "$UNIT_IN" --arg t "$TOPIC" --arg c "$CONTINUES" --arg h "$UNIT_HOST" "$UNIT_DEFS"'
+        [.[] | select(.worker != $t and .worker != $c and (.unit | unit_key($h)) == ($u | unit_key($h)) and .dispatch_status != "dispatch-failed")]
         | ([.[] | select(.dispatch_status != "stranded")] + (if $c == "" then . else [] end))[0] // empty
         | "\(.worker) \(.dispatch_status)"' <<<"$ALL_ROWS") || die 2 "the holdings are not JSON"
     [ -n "$held" ] || return 0

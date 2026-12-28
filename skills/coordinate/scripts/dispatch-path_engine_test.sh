@@ -116,7 +116,7 @@ S="$PR/skills/coordinate/scripts"
 mkdir -p "$S" "$PR/skills/coordinate/references" "$PR/skills/coordinate/koto-templates"
 for f in dispatch-common.sh holding-recorded.sh wait-target.sh report-source.sh leg-origin.sh origin-hold.sh \
     inventory-common.sh github-refs.sh coord-log.sh dispatch-worker.sh render-brief.sh \
-    state-common.sh worker-join.sh state-schema.jq resume-route.sh archive-common.sh teardown-questions.sh; do
+    state-common.sh state-read.sh worker-join.sh state-schema.jq resume-route.sh archive-common.sh teardown-questions.sh; do
     cp "$HERE/$f" "$S/$f"
 done
 cp "$HERE/../references/entry-points.tsv" "$PR/skills/coordinate/references/"

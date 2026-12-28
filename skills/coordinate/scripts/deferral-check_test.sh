@@ -440,6 +440,13 @@ S1=$S
 again beta-2 "$FAILED2"
 printf '%s' "$S1" | koto context add "$S" coord/predecessor
 eq "  ... also when the run it continues gave the topic out" "ok beta-3 beta" "$(check) $(said .continues)"
+# That run's own predecessors can't be read: whether it was given out isn't known.
+koto context remove "$S1" coord/given/beta-2.json
+echo '[]' | koto context add "$S1" record/rotation
+eq "  ... when the runs before that one can't be read, nothing is cleared" "" "$(check)"
+grep -q "cannot read the runs that $S1 continues" "$T/err" && ok "  ... and the check names the run" || bad "  ... and the check names the run" "$(cat "$T/err")"
+koto context remove "$S1" record/rotation
+eq "  ... and with none before it, the check goes on" "ok beta-2-2 null" "$(check) $(said .continues)"
 # Two units handed over in turn: each new topic keeps its own old worker.
 seven() { jq -c '.unit = "Feature 7"'; }
 FAILROW='{"dispatch_status": "dispatch-failed", "pull_request": ""}'
