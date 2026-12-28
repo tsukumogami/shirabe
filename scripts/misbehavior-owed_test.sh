@@ -6,7 +6,8 @@
 # The step a finding owes is misbehavior_test.sh's subject. This suite holds
 # that the read fetches in full only the findings the asking run opened and
 # those whose opener can't be told, that none of the run's own is left out
-# without a word, and that a read which can't be finished prints nothing.
+# without a word, and that a read which can't be finished ends with 2 and
+# hands over no list.
 #
 # The slow case has 50 findings of other runs beside three of this one's, and
 # each read of an issue or its comments takes 0.3 seconds. It runs
@@ -24,7 +25,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 SCRIPT="$HERE/misbehavior.sh"
 command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 T=$(mktemp -d "${TMPDIR:-/tmp}/misbehavior-owed-test.XXXXXX") || { echo "no temporary directory" >&2; exit 2; }
-trap 'rm -rf "$T"' EXIT
+ktg_on_exit 'rm -rf "$T"'
 . "$HERE/lib/misbehavior-testlib.sh" || exit 2
 mbt_setup "$T"
 
