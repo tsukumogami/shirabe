@@ -393,6 +393,19 @@ fn own_words_the_harness_repeats_are_not_compared() {
         s.accepts(&line(n));
     }
 
+    // The person's answer stands in the message alone.
+    let mut s = Scene::new();
+    s.calls(
+        AFTER,
+        "AskUserQuestion",
+        json!({"questions": [{"question": line(1)}]}),
+        json!({"shown": format!("\"{}\"=\"{}\"", line(1), line(2))}),
+    );
+    let result = s.entries.last_mut().unwrap().as_object_mut().unwrap();
+    result.remove("toolUseResult").unwrap();
+    s.accepts(&line(1));
+    s.refuses(&line(2));
+
     // A helper's brief and its answer.
     let mut s = Scene::new();
     s.calls(
