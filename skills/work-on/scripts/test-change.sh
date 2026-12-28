@@ -905,7 +905,7 @@ budget_spent() {
 # short_way <session>: asks panel-scope.sh --late-open whether one judgment,
 # made where the run stands, may stand in for the panels the held items are
 # due for (red-first.md, A late edit, judged once in place). Sets SHORT_OPEN
-# when it may, and otherwise adds the reason to the held lines. An answer that
+# when it may, and otherwise adds each reason to the held lines. An answer that
 # isn't a plain yes is a no, and SHORT_UNREAD is set when it is no answer at
 # all, because the pull request could not be read.
 SHORT_OPEN="" SHORT_UNREAD=""
@@ -917,8 +917,10 @@ short_way() {
         return 0
     fi
     [ "$rc" != 3 ] || SHORT_UNREAD=1
-    why=$(sed -n 's/^closed: //p' "$TMP/late")
-    echo "can't be judged in place: $(clean "${why:-could not decide}")" >> "$TMP/held"
+    grep -q '^closed: .' "$TMP/late" || echo "closed: could not decide" > "$TMP/late"
+    while IFS= read -r why; do
+        echo "can't be judged in place: $(clean "$why")" >> "$TMP/held"
+    done < <(sed -n 's/^closed: //p' "$TMP/late")
 }
 
 # short_way_commands <session>: what clears the hold in place, in order, as

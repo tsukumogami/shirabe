@@ -373,6 +373,36 @@ sent_back "conflict_kept: the same at ci_pass_counting" \
     "one reader can't stand in for the panels: merging the default branch conflicts in it"
 case_done
 
+# One merge into two tests, each back to the panels for a reason of its own.
+case_of two_reasons
+printf '# mine\n' >> "$P"
+awk 'NR != 9' "$P" > "$W/t" && cat "$W/t" > "$P"
+git commit -q -am "test: one name less, and a remark"
+rejudged "$P"
+theirs
+line_after 3 "# main says so" "$T"
+line_after 1 "# main says so" "$P"
+ours "a line in each test"
+conflicted "$T"
+git checkout -q --ours -- "$T" 2>/dev/null
+line_after 3 "# main says so" "$T"
+printf '# mine too\n' >> "$P"
+git add -- "$T" "$P" && git commit -q -m "merge main"
+WHY_T="held: can't be judged in place: the default branch was merged since qa judged $T, and one reader can't stand in for the panels: merging the default branch conflicts in it"
+WHY_P="held: can't be judged in place: the default branch was merged since qa judged $P, and one reader can't stand in for the panels: the branch's own change to it is another one now"
+at_pass_counting
+sent_back "two_reasons: the hold names the first test's" "${WHY_T#*place: }"
+says "two_reasons: as a line of its own" "$WHY_T" <(printf '%s\n' "$OUT")
+says "two_reasons: and the other's" "$WHY_P" <(printf '%s\n' "$OUT")
+fixture_eq "two_reasons: one line for each test" 2 "$(printf '%s\n' "$OUT" | grep -c "^held: can't be judged in place: ")"
+at_ci
+sent_back "two_reasons: the same at ci_pass_counting" "${WHY_T#*place: }"
+says "two_reasons: for the other test too" "$WHY_P" <(printf '%s\n' "$OUT")
+finding_on "$T" open
+sent_back "two_reasons: a finding on one closes the way first" "$T has a blocking finding"
+says "two_reasons: and the other's reason is still there" "$WHY_P" <(printf '%s\n' "$OUT")
+case_done
+
 case_of own_edit_after
 main_line "# main says so"
 late_edit
@@ -419,7 +449,7 @@ case_of stale_main_ref
 main_line
 case_done
 at_pass_counting
-sent_back "stale_main_ref: main's lines that can't be told from the branch's" "one reader can't stand in for the panels: the branch's own"
+sent_back "stale_main_ref: main's lines that can't be told from the branch's" "another branch, or a default branch this clone has only an older copy of, was merged since qa judged $T, and one reader can't stand in for the panels: the branch's own"
 
 case_of rebased
 theirs

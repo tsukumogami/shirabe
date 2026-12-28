@@ -1,5 +1,8 @@
-# default-merge.sh: sourced, never run. Sets a merge of the default branch
-# aside when a diff measures a branch's own change.
+# default-merge.sh: sourced, never run. Tells a branch's own change from what a
+# merge of the default branch brought in. fold_default_merge sets the merge aside
+# when a diff measures the change. own_difference, further down, says whether the
+# branch's own change to one file is still the same after the merge;
+# panel-scope-late.sh asks it, and default_branch_tip for the commit it takes.
 #
 # A branch that merges the default branch after the commit a diff starts from
 # carries everything that merge brought in, so `git diff <base> HEAD` reports
@@ -26,7 +29,7 @@
 # source this library and fold with it, so the facts, the changed-paths record,
 # the panel round's size and the review packet all measure one change.
 #
-# Callers run under `set -u`; the function never exits the shell and always
+# Callers run under `set -u`; no function here exits the shell, and each always
 # returns 0.
 
 FOLDED_BASE=""
@@ -93,7 +96,8 @@ default_branch_tip() {
 #
 #   OWN_DIFF          same, changed, or unknown when it can't tell
 #   OWN_DIFF_REASON   a word for why it isn't `same`, below; empty for `same`
-#   OWN_DIFF_WHY      that reason as a clause to put after the file's name
+#   OWN_DIFF_WHY      that reason as a clause of its own, to put after a colon;
+#                     "it" in it is the file
 #   OWN_DIFF_LINES    for `changed`, how many added and removed lines are in one
 #                     difference and not in the other, a repeated line counted
 #                     each time; `unknown` when lines can't say (a binary file,
@@ -167,7 +171,9 @@ _od_say() { # <answer> <reason> <lines> <why>
 }
 
 # _od_git <file> <arg>...: one git call in the throwaway repository, its output
-# in <file>. Returns git's status, or 128 when git wrote to stderr.
+# in <file>. Returns git's status, or 128 when git wrote to stderr. The repository's
+# commit graph is a cache that can name a parent whose commit isn't there any more,
+# so it isn't read: history comes from the commits themselves.
 _od_git() {
     local to="$1" rc=0
     shift
@@ -352,9 +358,9 @@ _own_difference() {
         printf 'binary %s\n' "$v" >>"$_od_dir/after"
     fi
     replay=$(_od_replay)
-    # A file the branch added has no mode to change from, so its mode is compared
-    # at the two commits.
-    if [ "${_od_mode[1]}${_od_mode[3]}" = nonenone ] && [ "${_od_mode[2]}" != "${_od_mode[4]}" ] \
+    # Where a merge base lacks the file, the branch has no mode to change from, so
+    # the file's mode is compared at the two commits.
+    if { [ "${_od_mode[1]}" = none ] || [ "${_od_mode[3]}" = none ]; } && [ "${_od_mode[2]}" != "${_od_mode[4]}" ] \
         && [ "${_od_mode[2]}" != none ] && [ "${_od_mode[4]}" != none ]; then
         _od_chmod=1
     fi

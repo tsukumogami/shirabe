@@ -393,7 +393,7 @@ if command -v jq >/dev/null 2>&1; then
     git commit -q -m "main: one gone, one renamed"
     git checkout -q drops && git merge -q --no-edit main
     dropped() { test_classify_unit "$D_BASE" HEAD "$RULES" "" "$W/ledger_drops.json" 2>/dev/null; }
-    eq "both came from main and went with it" "tests/moved_test.sh" \
+    eq "the fixture: main renamed one of the two tests" "tests/moved_test.sh" \
         "$(git diff --name-only --no-renames --diff-filter=A "$D_BASE" main)"
     eq "a test main deleted is no row" "tests/unit_test.sh" "$(dropped | cut -f 2 | grep -v moves_test)"
     eq "a test main renamed is no row" "tests/unit_test.sh" "$(dropped | cut -f 2 | grep -v theirs_test)"

@@ -310,6 +310,9 @@ on_main rm t.txt
 (cd "$R" && git merge -q --no-edit main; git add -A; git commit -q --no-edit) >/dev/null 2>&1
 compare
 answers "a file main deleted and the branch edited" changed conflict 20
+on_work chmod +x t.txt
+compare
+answers "a changed mode on a file main deleted" changed conflict unknown
 
 # What the lines and the replay tell apart.
 branch conflict
@@ -319,7 +322,7 @@ compare
 answers "a conflict someone resolved" changed conflict 2
 
 branch replay
-on_main sh -c 'seq 1 20 | sed "s/^10\$/10/" > t.txt; { seq 1 20; echo; seq 1 20; } > t.txt'
+on_main sh -c '{ seq 1 20; echo; seq 1 20; } > t.txt'
 merge_main
 # The branch's line moves from the first copy to the second in the merge commit.
 (cd "$R" && { seq 1 20; echo; seq 1 20; } > t.txt && edit_line t.txt 31 "the branch's line" && git commit -q --amend -a --no-edit) >/dev/null 2>&1

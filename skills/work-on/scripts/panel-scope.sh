@@ -199,7 +199,8 @@
 #                                place). Exit 0 open, 1 closed, 2 can't decide,
 #                                3 can't decide because a read of the pull
 #                                request failed; all but 0 print
-#                                `closed: <reason>`.
+#                                `closed: <reason>`, and 1 a line for each other
+#                                test a merge sends to the panels.
 #   --late-plan <session> <packet-file>
 #                                the agent, when it is open: mints the read's
 #                                run id (or keeps it and counts one more plan,

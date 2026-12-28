@@ -9,8 +9,10 @@
 #
 #   --late-open <session>    0 open; 1 closed, 2 can't decide and 3 can't
 #                            decide because a read of the pull request failed,
-#                            each with one `closed: <reason>` line. Writes
-#                            nothing to the session.
+#                            each with a `closed: <reason>` line. A closed
+#                            one adds a line for each other test a merge sends
+#                            to the panels (late_closed). Writes nothing to
+#                            the session.
 #   --late-plan <session> <packet-file>
 #                            the same question; when open, mints a run,
 #                            stores late_edit_scope.json {run, plans, head,
@@ -601,7 +603,7 @@ late_merge_since() {
 # This is the one place that asks own_difference. Returns 1 when git could not
 # say what was merged.
 late_merged() {
-    local p="$1" item="$2" at="$3" kind why
+    local p="$1" item="$2" at="$3" kind why merge
     kind=$(late_merge_since "$at") || return 1
     [ "$kind" != none ] || { printf 'late\t-\t-\n'; return 0; }
     own_difference . "$at" "$HEAD" "$(default_branch_tip)" "$item"
@@ -610,11 +612,13 @@ late_merged() {
     elif [ "$OWN_DIFF" = same ] || [ "$kind:$OWN_DIFF_MAIN" = main:untouched ]; then
         printf 'late\t-\t-\n'
     else
+        merge="the default branch was merged"
+        [ "$kind" = main ] || merge="another branch, or a default branch this clone has only an older copy of, was merged"
         why=$(late_switched_off "$at" "$item") || why=""
         # The reason comes first: test-change.sh cuts a long line at its end.
         [ -z "$why" ] || why="; perhaps by the default branch's doing, $item $why"
-        printf 'no\t-\tthe default branch was merged since %s judged %s, and one reader can'"'"'t stand in for the panels: %s%s\n' \
-            "$p" "$item" "$OWN_DIFF_WHY" "$why"
+        printf 'no\t-\t%s since %s judged %s, and one reader can'"'"'t stand in for the panels: %s%s\n' \
+            "$merge" "$p" "$item" "$OWN_DIFF_WHY" "$why"
     fi
 }
 
@@ -664,6 +668,9 @@ late_merges() {
             printf '%s\t%s\t%s\n' "$p" "$item" "$row" >> "$WORK/late.merged"
         done < "$WORK/late.due.$p"
     done
+    # A row whose <bases> hold a third commit rests on a reader's judgment, not the
+    # panel's own. Calling it `reader` here keeps its test off the list, so a closed
+    # finding on that test still counts.
     LC_ALL=C awk -F '\t' '{ due[$2] } $3 != "read" { other[$2] } END { for (i in due) if (!(i in other)) print i }' \
         <(awk -F '\t' -v OFS='\t' '$4 ~ / .* / { $3 = "reader" } { print }' "$WORK/late.merged") > "$WORK/late.merge_reads" || { late_doubt "the tests a merge changed could not be listed"; return; }
     LATE_ONLY_MERGED=0
@@ -887,6 +894,19 @@ late_question() {
         || { late_doubt "the items could not be listed"; return; }
 }
 
+# late_closed <exit>: the `closed:` lines for late_question's answer: LATE_WHY,
+# and when the way is closed, the reason of every other test a merge sends to the
+# panels, once for each test. late_question stops at the first reason it meets,
+# and each of those tests needs its own.
+late_closed() {
+    printf 'closed: %s\n' "$LATE_WHY"
+    [ "$1" -eq 1 ] && [ -s "$WORK/late.merged" ] || return 0
+    WHY=$LATE_WHY LC_ALL=C awk -F '\t' '
+        $3 != "no" { next }
+        FNR == NR { if ($5 == ENVIRON["WHY"]) said[$2]; next }
+        !($2 in said) { said[$2]; print "closed: " $5 }' "$WORK/late.merged" "$WORK/late.merged"
+}
+
 # ------------------------------------------------------------- the packet ---
 
 LATE_CODE_CAP=65536
@@ -1046,7 +1066,7 @@ EOF_MERGED
 late_plan() {
     local run plans
     [ -n "$LATE_FILE" ] || die 67 "--late-plan needs the file to write the reader's packet to"
-    late_question || { echo "closed: $LATE_WHY"; exit 1; }
+    late_question || { late_closed "$?"; exit 1; }
     # A run id stands for one question: the tests, their content and HEAD. An
     # answer to a packet about anything else names another run, and is refused.
     # A plan asked for again before its answer was recorded is the same
@@ -1137,7 +1157,7 @@ late_main() {
     case "$MODE" in
         --late-open)
             late_question || rc=$?
-            [ "$rc" -eq 0 ] || echo "closed: $LATE_WHY"
+            [ "$rc" -eq 0 ] || late_closed "$rc"
             exit "$rc" ;;
         --late-plan) late_plan; exit 0 ;;
         --late-record) late_record; exit 0 ;;

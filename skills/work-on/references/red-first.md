@@ -316,8 +316,8 @@ replays the merge from the judged commit. `own_difference` in
   of the test as `corrects` in the panel's place, after the panel's newest judgment,
   the same question is asked from the commit it read, and a match there is one
   reader's too, unless a blocking finding, open or closed, is on the test. Otherwise the
-  panels judge the test. The
-  `can't be judged in place` line names the file and the reason: the branch's own
+  panels judge the test. Each such test gets a
+  `can't be judged in place` line of its own, naming the file and the reason: the branch's own
   change is another one now, the replayed merge gives another text, the merge
   conflicted in the file, or what couldn't be read. A merge of some other branch,
   or of a default branch this clone has only an older copy of, ends here too when it
