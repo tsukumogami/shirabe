@@ -99,6 +99,7 @@ case "$1 $2" in
     "context list")
         p=""; [ "${4-}" = --prefix ] && p=$5
         (cd "$ST/ctx" && find . -type f | sed 's#^\./##') | awk -v p="$p" 'index($0, p) == 1' | jq -R . | jq -sc . ;;
+    "session dir") [ -f "$ST/koto-$3.state.jsonl" ] || exit 1; echo "$ST" ;;
     "request get")
         [ -f "$ST/req/$3.gone" ] && exit 2
         [ -f "$ST/req/$3.json" ] || exit 1; cat "$ST/req/$3.json" ;;
@@ -199,6 +200,38 @@ eq  "select: a leg missing from its request counts as waiting" req_g "$(sel)"
 reset "$ROWS"
 req req_a scope open; req req_g execute open
 eq  "select: the oldest open leg when none resolved" req_a "$(sel)"
+
+# A ring's leg tick doesn't open a leg that is still open; one made for a
+# worker gone quiet does. wait_log <wait fields>...: the run's log, with each
+# as evidence at wait, in order.
+wait_log() {
+    echo '{"schema_version":1}' >"$ST/koto-coord.state.jsonl"
+    local f
+    for f in "$@"; do
+        jq -nc --argjson f "$f" '{type: "evidence_submitted", timestamp: "2026-10-01T10:00:00Z", payload: {state: "wait", fields: $f}}' >>"$ST/koto-coord.state.jsonl"
+    done
+}
+wait_log '{"event":"leg","wake":"ring"}'
+eq  "ring: only open legs, so nothing is picked" none "$(sel)"
+eq  "ring: wait_target path none" none "$(target .path)"
+printf '%s\n' '{"questions":[{"identity":"aaaa1111/bbbb22223333","raiser":"w","raised":"2026-10-01T09:59:00Z","age_minutes":1,"decision":null}],"unhandled":[]}' >"$ST/oq.json"
+echo 1 >"$ST/oq.rc"
+eq  "ring: a question raised here with no entry is still named on the way back" "none aaaa1111/bbbb22223333" \
+    "$(sel) $(target '[.unentered[].identity] | join(" ")')"
+rm -f "$ST/oq.json" "$ST/oq.rc"
+wait_log '{"event":"leg","wake":"ring"}' '{"event":"leg"}'
+eq  "ring: the leg tick that follows a ring's picks nothing either" none "$(sel)"
+wait_log '{"event":"leg","wake":"ring"}' '{"event":"quiet"}' '{"event":"leg"}'
+eq  "quiet: a leg tick after a quiet one opens the oldest open leg" req_a "$(sel)"
+wait_log '{"event":"leg","wake":"ring"}'
+echo 'not json' >>"$ST/koto-coord.state.jsonl"
+eq  "ring: a log that can't be read opens the leg" req_a "$(sel 2>"$ST/err")"
+case "$(cat "$ST/err")" in *"the oldest open leg is opened"*) ok "ring:   ... and says so on stderr" ;; *) bad "ring:   ... and says so on stderr" "$(cat "$ST/err")" ;; esac
+wait_log '{"event":"leg","wake":"ring"}'
+req req_g execute resolved
+eq  "ring: a leg with a result is picked" req_g "$(sel)"
+req req_g execute abandoned
+eq  "ring: an abandoned leg is picked" "req_g abandoned" "$(sel) $(target .disposition)"
 
 # delta is still dispatching; its leg has resolved, and it comes first. It
 # must not be picked: only a dispatched worker is watched.

@@ -333,6 +333,26 @@ eq "one over the cap after the merge is stopped, exit 1" "1 60" "$? $(live | jq 
 grep -q "took 60 of the brief's lines; 1 of its lines can't be taken under the caps" "$T/err" \
     && ok "  ... with the intake's message" || bad "  ... with the intake's message" "$(cat "$T/err")"
 
+echo "== a line restated after the parent lifted it =="
+seed "$EMPTY"
+DG=$(brief worker "$T/b/worker.md")
+bash "$RS" "${W[@]}" --intake worker --by coord >/dev/null 2>"$T/err" || bad "the brief is taken in" "$(cat "$T/err")"
+bash "$RS" "${W[@]}" --narrowing worker --on merge --what "Keep merges for the dispatcher." --by coord >/dev/null 2>"$T/err"
+NID=$(live | jq -r ".standing[-1].standing")
+STATE=$(live | jq -c --arg on "lift $NID" '.standing + [{standing: "s90", kind: "parent-word", on: $on, until: "",
+    what: "Merge again.", owner: "", relayed_by: "", set: "2026-10-01T09:30Z", source: "parent lead-coord"}]')
+printf '%s' "$STATE" | koto context add "$SR" record/standing
+eq "the row reads lifted" "lifted" "$(rules | jq -r --arg n "$NID" 'select(.standing == $n) | .status')"
+SNAP=$(session_snapshot "$SR")
+bash "$RS" "${W[@]}" --narrowing worker --on merge --what "Keep merges for the dispatcher." --by coord >/dev/null 2>"$T/err"
+eq "the same brief read again leaves the lift standing" "0 same" "$? $( [ "$SNAP" = "$(session_snapshot "$SR")" ] && echo same || echo changed)"
+printf "## Decisions already made\n\n- Keep merges for the dispatcher. (dispatch rules, 2026-12-01)\n" > "$T/b/later.md"
+DG2=$(brief later "$T/b/later.md")
+bash "$RS" "${W[@]}" --intake later --by coord >/dev/null 2>"$T/err" || bad "the later brief is taken in" "$(cat "$T/err")"
+bash "$RS" "${W[@]}" --narrowing later --on merge --what "Keep merges for the dispatcher." --by coord >/dev/null 2>"$T/err"
+eq "a later brief stating the same line holds the step again, in a row of its own" "0 in-force pinned later $DG2" \
+    "$? $(rules | jq -r "select(.kind == \"narrowing\") | select(.status == \"in-force\") | \"\\(.status) \\(.source)\"")"
+
 echo "== no niwa =="
 eq "nothing here called niwa" "" "$(cat "$T/niwa.calls" 2>/dev/null)"
 
