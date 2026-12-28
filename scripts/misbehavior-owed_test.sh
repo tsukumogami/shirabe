@@ -276,6 +276,12 @@ chmod +x "$T/nosort/sort"
 PATH="$T/nosort:$PATH" owed
 expect "search results that can't be sorted end the read" 2 "" ""
 
+mkdir "$T/nolist"
+printf '#!/bin/sh\n"%s" "$@" || exit\ncase "$1" in *found.own) rm -f "$2" ;; esac\n' "$(command -v mv)" >"$T/nolist/mv"
+chmod +x "$T/nolist/mv"
+PATH="$T/nolist:$PATH" owed
+expect "a list of findings that can't be opened ends the read" 2 "" ""
+
 mbt_search "$R"
 owed
 expect "a repository with no findings owes nothing" 0 "" ""

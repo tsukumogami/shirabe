@@ -1781,6 +1781,7 @@ read_scope_owed() {
         jq -s '.[0] + [.[1] | del(.view, .passed_fixes)]' "$T/reads.json" "$T/owed.json" >"$T/reads.tmp" \
             && mv "$T/reads.tmp" "$T/reads.json" || die_read "$r#$num: the read doesn't parse"
     done <"$T/found.sorted"
+    [ "$n" = "$(awk 'END { print NR }' "$T/found.sorted")" ] || die_read "read $n findings, not all that were found"
     jq 'sort_by(.number)' "$T/reads.json" >"$out" || die_read "the findings can't be sorted"
 }
 
