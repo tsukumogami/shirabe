@@ -15,7 +15,8 @@
 #                that ignore TERM; each signal to the script, also while it
 #                launches the command and after the command failed; a script
 #                that was killed, also before it recorded its command. The
-#                lock is free after each
+#                lock is free after each. What a command left behind, also when
+#                a list of processes missed it, and what isn't the command's
 #   the command  what it is given: its input, its group and its descriptors
 #   the result   what it holds, and that the repository's index and objects
 #                are left as they were
@@ -294,6 +295,136 @@ done
 run left -- bash -c 'sleep 60 & echo $! > "$0/left"' "$W"
 if gone_soon "$(cat "$W/left")"; then ok "a process left behind is over once the command ended"; else no "a process left behind is over once the command ended"; fi
 
+# On Linux ps reads the process ids first and the states afterwards. The first
+# list this ps gives once `arm` is there is such a one: its ids are from before
+# the command started its last process, its states from after the command ended.
+mkdir -p "$W/late-ps"
+cat > "$W/late-ps/ps" <<EOF
+#!/usr/bin/env bash
+if [ "\$1" = -A ] && [ -e "$W/arm" ]; then
+    rm "$W/arm"
+    : > "$W/asked"
+    for ((n = 0; n < 100; n++)); do
+        if [ -s "$W/left" ]; then
+            case "\$($(type -P ps) -o stat= -p "\$(cat "$W/leader")" || echo Z)" in Z*) break ;; esac
+        fi
+        sleep 0.1
+    done
+    $(type -P ps) "\$@" | awk -v left="\$(cat "$W/left")" '\$1 != left'
+    echo yes > "$W/late-list"
+    exit
+fi
+exec $(type -P ps) "\$@"
+EOF
+chmod +x "$W/late-ps/ps"
+rm -f "$W/left" "$W/leader"
+: > "$W/arm"
+# shellcheck disable=SC2016 # the command's shell expands it
+PATH="$W/late-ps:$PATH" run late-list -- bash -c '
+    echo $$ > "$0/leader"
+    while [ ! -e "$0/asked" ]; do sleep 0.1; done
+    sleep 60 & echo $! > "$0/left"' "$W"
+eq "a list that shows neither the command nor what it left: read, and the exit code is kept" "yes|0" "$(cat "$W/late-list")|$RC"
+name="a process that a very short command leaves behind is over once the command ended, also when an earlier list showed neither of them running"
+if gone_soon "$(cat "$W/left")"; then ok "$name"; else no "$name"; fi
+
+# The command starts its last process when it is told to stop.
+cat > "$W/last.sh" <<'EOF'
+trap ': > "$1/arm"; while [ ! -e "$1/asked" ]; do sleep 0.1; done; sleep 60 & echo $! > "$1/left"; exit' TERM
+echo $$ > "$1/leader"
+while :; do sleep 1; done
+EOF
+rm -f "$W/left" "$W/leader" "$W/asked" "$W/late-list"
+PATH="$W/late-ps:$PATH" run late-limit --timeout 3 -- bash "$W/last.sh" "$W"
+eq "at the time limit, a list that shows neither the command nor what it left: read, and the command was stopped" "yes|124" "$(cat "$W/late-list")|$RC"
+name="at the time limit: a process the command leaves behind is over, also when a list showed neither of them running"
+if gone_soon "$(cat "$W/left")"; then ok "$name"; else no "$name"; fi
+
+# Once a group is empty, its number may go to somebody else's process. This ps
+# changes the lists read after the command ended. With `unseen`, the command's
+# group holds one process only, which no earlier list had. With `again`, the
+# process that leads a group of its own has another start time than before.
+mkdir -p "$W/other-ps"
+cat > "$W/other-ps/ps" <<EOF
+#!/usr/bin/env bash
+[ "\$1" = -A ] || exec $(type -P ps) "\$@"
+for ((n = 0; n < 100; n++)); do [ ! -s "$W/left" ] || break; sleep 0.1; done
+over=false
+case "\$($(type -P ps) -o stat= -p "\$(cat "$W/leader")" || echo Z)" in Z*) over=true ;; esac
+$(type -P ps) "\$@" | awk -v how="\$(cat "$W/how")" -v over="\$over" -v left="\$(cat "$W/left")" -v lead="\$(cat "$W/leader")" '
+    how == "unseen" && over == "false" && \$1 == left { next }
+    how == "unseen" && over == "true" && \$3 == lead && \$1 != left { next }
+    how == "again" && over == "true" && \$1 == left { \$NF = 1999 }
+    { print }'
+echo "\$over" >> "$W/lists"
+EOF
+chmod +x "$W/other-ps/ps"
+for how in unseen again; do
+    rm -f "$W/left" "$W/leader" "$W/lists"
+    echo "$how" > "$W/how"
+    # shellcheck disable=SC2016 # the command's shell expands it
+    PATH="$W/other-ps:$PATH" run "other-$how" -- bash -c '
+        echo $$ > "$0/leader"
+        [ "$1" = unseen ] || set -m
+        sleep 60 & echo $! > "$0/left"
+        while [ ! -s "$0/lists" ]; do sleep 0.1; done' "$W" "$how"
+    case "$how" in
+        unseen) name="a process that nothing shows to be the command's is left alone" ;;
+        again) name="a group whose number has gone to another process is left alone" ;;
+    esac
+    eq "$name: a list was read before the command ended, and one after" "$(printf 'false\ntrue')" "$(sort -u "$W/lists")"
+    if kill -0 "$(cat "$W/left")" 2>/dev/null; then ok "$name"; else no "$name"; fi
+    kill -KILL "$(cat "$W/left")" 2>/dev/null
+done
+
+# The helper that holds the command's group number, seen from outside: a process
+# in the command's group beside a command that starts none.
+# helper <command pid>: prints its id once it is there.
+helper() {
+    local n p=""
+    for ((n = 0; n < 50; n++)); do
+        p=$(ps -A -o pid= -o pgid= | awk -v g="$1" '$2 == g && $1 != g { print $1 }')
+        [ -z "$p" ] || break
+        sleep 0.1
+    done
+    printf '%s\n' "$p"
+}
+# open_files <pid>: the files it has open, by name.
+open_files() {
+    if [ -d "/proc/$1/fd" ]; then ls -l "/proc/$1/fd"; else lsof -a -p "$1" -d 0-250 -Fn; fi 2>/dev/null
+}
+mkfifo "$W/hold"
+for how in ended TERM KILL timeout; do
+    rm -f "$W/up"
+    limit=60
+    [ "$how" != timeout ] || limit=3
+    # shellcheck disable=SC2016 # the command's shell expands it
+    "$SUITE" run --run "helper-$how" --timeout "$limit" -- bash -c 'echo $$ > "$0/up"; read -r < "$0/hold"' "$W" > "$W/helper.out" 2>&1 &
+    holder=$!
+    wait_for "$W/up" || no "the command with a helper started"
+    held=$(helper "$(cat "$W/up")")
+    case "$how" in
+        ended)
+            files=$(open_files "${held:-none}")
+            has "the helper waits on the lock's pipe" /gate "$files"
+            hasnt "the helper doesn't keep the command's output open" /log "$files"
+            echo > "$W/hold" ;;
+        TERM|KILL) kill "-$how" "$holder" ;;
+    esac
+    wait "$holder" 2>/dev/null
+    if gone_soon "$held"; then ok "the helper is over after the script ($how)"; else no "the helper is over after the script ($how)" "helper: [$held]"; fi
+    kill -KILL "$(cat "$W/up")" 2>/dev/null
+done
+
+rm -f "$W/left"
+run children -- perl -e 'print wait()'
+eq "a command that waits for its children has none it didn't start" "0|-1" "$RC|$(cat "$(result children)/log")"
+
+# shellcheck disable=SC2016 # the command's shell expands it
+run outer -- env CLAUDE_CODE_SESSION_ID=session-inner "$SUITE" run --run inner -- bash -c 'sleep 60 & echo $! > "$0/left"' "$W"
+eq "a suite that starts a suite: both end" "0|ended|ended" "$RC|$(field outer .outcome)|$(field inner .outcome)"
+if gone_soon "$(cat "$W/left")"; then ok "a suite that starts a suite: what the inner one left is over"; else no "a suite that starts a suite: what the inner one left is over"; fi
+
 rm -f "$W/up"
 "$SUITE" run --run killed -- sh -c 'echo $$ > "$0/up"; sleep 60' "$W" > /dev/null 2>&1 &
 holder=$!
@@ -348,6 +479,17 @@ else
 fi
 eq "a script killed before the record: its command never ran" no "$([ -e "$W/up" ] && echo yes || echo no)"
 
+# A script killed while it writes the record can leave an id with no start time.
+# The id may be somebody else's by the next start.
+sleep 60 &
+other=$!
+echo "$other" > "$locks/session-a/command"
+run half -- true
+eq "a record without a start time: the next start runs" 0 "$RC"
+if kill -0 "$other" 2>/dev/null; then ok "a record without a start time: the process with that id is left alone"; else no "a record without a start time: the process with that id is left alone"; fi
+kill -KILL "$other" 2>/dev/null
+wait "$other" 2>/dev/null
+
 held_start early
 kill -TERM "$holder"
 : > "$W/answer"
@@ -395,6 +537,31 @@ out=$(cannot no-interpreter)
 code=$(sed -n 's/^shell://p' <<<"$out")
 eq "a program whose interpreter is missing: the shell's own code, with the lock and without it" \
     "$(printf 'shell:%s\nwithout the lock:%s\nwith it:%s' "$code" "$code" "$code")" "$out"
+
+# Between the script and the command there is one more bash. The file BASH_ENV
+# names would show in the output and the directory if that bash read it.
+mkdir -p "$W/env"
+echo 'echo read; cd /' > "$W/env/it's a \$file"
+cat > "$W/env/start.sh" <<'EOF'
+. "$1/suite-start-lib.sh" || exit 1
+cd "$2" || exit 1
+a-b() { :; }
+export -f a-b
+export SHELLOPTS BASH_ENV="$2/it's a \$file"
+suite_start_take "$2/state" key it || exit 1
+env > "$2/before"
+suite_start_run 60 "$2/after" env
+suite_start_run 60 "$2/where" pwd
+suite_start_drop
+EOF
+# A few variables only, since a failing case prints them.
+env -i PATH="$PATH" HOME="$W" bash "$W/env/start.sh" "$HERE" "$W/env" > /dev/null 2>&1
+# Every bash that starts sets SHLVL and _, and an old one drops OLDPWD. Job
+# control, on for the launch, shows in an exported SHELLOPTS.
+own_env() { grep -vE '^(SHLVL|_|OLDPWD|PATH)=' "$1" | sed '/^SHELLOPTS=/s/:monitor//' | LC_ALL=C sort; }
+has "the environment to compare has a function with a dash in its name" a-b "$(cat "$W/env/before")"
+eq "the command gets the script's environment as it is" "$(own_env "$W/env/before")" "$(own_env "$W/env/after")"
+eq "the command starts in its own directory, whatever BASH_ENV names" "$W/env" "$(cat "$W/env/where")"
 
 # --- the result ------------------------------------------------------------------
 run kept -- sh good_test.sh "two words"
