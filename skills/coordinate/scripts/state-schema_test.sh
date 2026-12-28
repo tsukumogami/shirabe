@@ -291,6 +291,8 @@ same "an inferred brief with a label that isn't one" "$(STS "$(RULE "inferred br
 passes "a rule row with an imported Source passes" "$(STS "$(RULE "imported acme/widgets#7")")"
 same "an imported Source with no issue number" "$(STS "$(RULE "imported acme/widgets")")" "is not \`imported <owner/repo>#<n>\`"
 same "an imported Source with a stray word" "$(STS "$(RULE "imported acme/widgets#7 by-hand")")" "is not \`imported <owner/repo>#<n>\`"
+same "a rule row can't name a parent as its Source" "$(STS "$(RULE "parent sibling-coord")")" "standing.s3: only a parent-word row's Source is \`parent <address>\`"
+same "  ... nor can an event row" "$(STS "$(ST approval "" "" | jq -c '.source = "parent sibling-coord"')")" "standing.s1: only a parent-word row's Source is"
 same "a rule row whose Owner is filled names what it reads" "$(STS "$(RULE inferred | jq -c '.owner = "the human"')")" \
     "standing.s3: a rule row's Owner must be blank, but it reads \`the human\`"
 same "  ... and one whose Relayed by is filled" "$(STS "$(RULE inferred | jq -c '.relayed_by = "a lead"')")" \
@@ -298,6 +300,29 @@ same "  ... and one whose Relayed by is filled" "$(STS "$(RULE inferred | jq -c 
 same "an event row's Source is held to the same forms" "$(STS "$(ST approval "" "" | jq -c '.source = "decision s 7"')")" "standing.s1: the Source"
 same "a Source naming a repository that isn't public" "$(STS "$(RULE "skill acme/secret skills/x/SKILL.md $SHA40")")" "standing.s3: the Source names acme/secret" acme/secret
 same "an event row's empty Owner is still refused" "$(STS "$(ST approval "" "" | jq -c '.owner = ""')")" "standing.owner: empty"
+# Parent-word rows: a message from the parent, `parent <address>` its Source.
+PW() { jq -nc --arg on "$1" --arg s "${2:-parent lead-coord}" '{standing: "s4", kind: "parent-word", on: $on, until: "", what: "Merge your own pull requests.", owner: "", relayed_by: "", set: "2026-10-20T09:00Z", source: $s}'; }
+passes "a parent-word lift row passes" "$(STS "$(PW "lift s1 s2")")"
+passes "  ... and a hold and a naming" "$(STS "$(PW "hold s1"),$(PW "name deputy-coord" | jq -c '.standing = "s5"')")"
+same "a parent-word row whose On is no action" "$(STS "$(PW "allow merges")")" "standing.s4: a parent-word row's On"
+same "  ... one naming an address that isn't a session name" "$(STS "$(PW "name ../x")")" "standing.s4: a parent-word row's On"
+same "a parent-word row with another Source" "$(STS "$(PW "lift s1" "inferred")")" "standing.s4: a parent-word row's Source is"
+same "  ... or an answer on a row that names nobody" "$(STS "$(PW "lift s1" "decision asker 000000000007")")" "standing.s4: a parent-word row's Source is"
+passes "a naming whose Source is the person's answer passes" "$(STS "$(PW "name next-coord" "decision asker 000000000007")")"
+# A half-written row, or one that isn't a row, never reaches a reader.
+same "a parent-word row with no Standing id" "$(STS "$(PW "lift s1" | jq -c 'del(.standing)')")" "standing.standing"
+same "  ... with an id that isn't s<n>" "$(STS "$(PW "lift s1" | jq -c '.standing = "x"')")" "standing.standing"
+same "  ... with no Source" "$(STS "$(PW "lift s1" | jq -c 'del(.source)')")" "standing.s4: a parent-word row's Source is"
+same "  ... with no On" "$(STS "$(PW "lift s1" | jq -c 'del(.on)')")" "standing.s4: a parent-word row's On"
+same "  ... with no What" "$(STS "$(PW "lift s1" | jq -c 'del(.what)')")" "standing.what"
+same "  ... with a What that isn't a string" "$(STS "$(PW "lift s1" | jq -c '.what = {a: 1}')")" "standing.what"
+same "a parent-word row that is a bare string" "$(STS '"parent-word"')" "standing"
+same "  ... or an Owner" "$(STS "$(PW "lift s1" | jq -c '.owner = "the human"')")" "standing.s4: a parent-word row's Owner must be blank"
+eq "rule_lifted: an ordinary rule row is lifted, the person's own answer isn't" "lifted in-force" \
+    "$(jq -nr -L "$HERE" 'include "state-schema"; {s1: {action: "lift", by: "s4"}} as $e
+        | [("inferred", "owner-said") | {standing: "s1", kind: "rule", status: "in-force", class: .} | rule_lifted($e) | .status] | join(" ")')"
+eq "parent_word_effects: the latest row naming a row decides it" '{"s1":{"action":"hold","by":"s5"},"s2":{"action":"lift","by":"s4"}}' \
+    "$(jq -nc -L "$HERE" --argjson a "$(PW "lift s1 s2")" --argjson b "$(PW "hold s1" | jq -c '.standing = "s5"')" 'include "state-schema"; parent_word_effects([$b, $a])')"
 # normal <standing-json>: the Standing rows normalize_state gives back.
 normal() { full_record | jq -c --argjson s "$1" '.standing = $s' | jq -c -L "$HERE" 'include "state-schema"; normalize_state([]) | .standing'; }
 eq "an empty Source is left out of the normal form" "$(jq -c '[.[0] | del(.source)] + [.[1]]' "$SD/standing-empty-source.json")" \
