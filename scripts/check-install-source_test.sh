@@ -13,8 +13,14 @@ FAIL=0
 # unsourced: the lines on stdin that install koto or shirabe by name alone.
 unsourced() { grep -E 'tsuku install +(-[^ ]+ +)*(koto|shirabe)([^A-Za-z0-9_/-]|$)'; }
 
-FOUND=$(cd "$REPO" && grep -rn --exclude='*_test.sh' 'tsuku install' scripts skills references docs/guides README.md | unsourced)
-if [ -z "$FOUND" ]; then
+INSTALLS=$(cd "$REPO" && grep -rn --exclude='*_test.sh' 'tsuku install' \
+    scripts skills references hooks koto-templates crates/shirabe/src docs/guides README.md install.sh)
+SCAN=$?
+FOUND=$(printf '%s\n' "$INSTALLS" | unsourced)
+if [ "$SCAN" -ne 0 ]; then
+    echo "FAIL the search for install commands exited $SCAN"
+    FAIL=1
+elif [ -z "$FOUND" ]; then
     echo "ok   every koto and shirabe install names its source"
 else
     printf 'FAIL write tsukumogami/koto or tsukumogami/shirabe in:\n%s\n' "$FOUND"
