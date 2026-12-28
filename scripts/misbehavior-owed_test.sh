@@ -35,6 +35,8 @@ export MISBEHAVIOR_NOW=2026-12-10T12:00Z
 unset FINDINGS_READ_DEADLINE GH_ISSUE_DELAY
 putj "repos/$R/collaborators/drive-by/permission" '{"permission": "read"}'
 putj "repos/$R/collaborators/sweeper[bot]/permission" '{"permission": "write"}'
+putj "repos/$R/collaborators/helper[bot]/permission" '{"permission": "read"}'
+putj "repos/$R/collaborators/helper/permission" '{"permission": "write"}'
 
 ckey() { printf '%s' "$FX/$(mbt_key "repos/$R/issues/$1/comments?per_page=100&page=1")"; }
 ikey() { printf '%s' "$FX/$(mbt_key "repos/$R/issues/$1")"; }
@@ -187,11 +189,16 @@ change "$(ikey 2)" '.comments = 13'
 owed
 expect "a finding whose first audit comment comes after many others is read in full" 0 "#2 ask-owed" "2 "
 
-# A bot's login has no [bot] suffix in the first request's answer.
+# A bot's login has no [bot] suffix in the first request's answer. Without it,
+# 3's bot, which has no write access, would pass for the person of that name.
 mk 1 "$OTHER" 'sweeper[bot]'
 mk 2 "$OWN" 'sweeper[bot]'
+mk 3 "$OTHER" 'helper[bot]'
+mbt_search "$R" 1 2 3
 owed
-expect "a finding a bot account wrote is told by its opener" 0 "#2 ask-owed" "2 "
+expect "a finding a bot account wrote is told by its opener" 0 "#2 ask-owed
+skipped #3 foreign" "2 3 "
+mbt_search "$R" 1 2
 
 # ---- findings the first version of the writer left --------------------------
 
