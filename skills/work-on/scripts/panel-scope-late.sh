@@ -187,7 +187,7 @@ late_held_read() {
                 } while (grew)
                 for (p in name) print p "\t" ENVIRON["JUDGMENT"] "\t" ENVIRON["ITEM"]
             }' "$WORK/late.moves" >> "$WORK/late.held" || return 2
-    done < "$WORK/late.adverse"
+    done < "$WORK/late.adverse" || return 2
 }
 
 # --------------------------------------------------------------- the diff ---
@@ -517,7 +517,7 @@ late_since() {
         _tc_is_test "$item" "$globs" || { late_no "$item changed since $p judged, and it is not a test"; return; }
         why=$(late_switched_off "$from" "$item") || { late_doubt "the change to $item could not be read"; return; }
         [ -z "$why" ] || { late_no "$item $why since $p judged"; return; }
-    done < "$WORK/late.paths"
+    done < "$WORK/late.paths" || { late_doubt "the paths changed since $p judged could not be read"; return; }
     cp "$WORK/late.paths" "$WORK/late.since.$at" || { late_doubt "the paths changed since $p judged could not be kept"; return; }
 }
 
@@ -531,6 +531,7 @@ late_covered() {
         [ "$item" = "$1" ] && [ "$content" = "$now" ] || continue
         is_commit "$at" && git merge-base --is-ancestor "$at" HEAD && return 0
     done < "$WORK/late.counted"
+    # Also when the list can't be opened: what no row vouches for isn't covered.
     return 1
 }
 
@@ -543,7 +544,7 @@ late_at() {
     while IFS= read -r c; do
         is_commit "$c" && git merge-base --is-ancestor "$c" HEAD \
             || { late_no "a commit $p judged at is no longer in HEAD's history"; return; }
-    done < "$WORK/late.commits"
+    done < "$WORK/late.commits" || { late_doubt "the commits $p judged at could not be read"; return; }
     LATE_AT=$(pick_commit newest < "$WORK/late.commits")
     [ -n "$LATE_AT" ] || { late_no "$p recorded no commit it judged at"; return; }
 }
@@ -622,7 +623,7 @@ late_brought() {
             git merge-base --is-ancestor "$1" "$c" || rc=$?
             case "$rc" in 0) ;; 1) printf '%s\n' "$c" || return 1 ;; *) return 1 ;; esac
         done
-    done < "$WORK/late.parents"
+    done < "$WORK/late.parents" || return 1
 }
 
 # late_tip_silent <tip>: 0 when the default branch can't say anything about what was
@@ -663,7 +664,7 @@ late_kept() {
         fi
         own_difference . "$1" "$HEAD" "$c" "$2"
         [ "$OWN_DIFF" = same ] || return 1
-    done < "$WORK/late.brought"
+    done < "$WORK/late.brought" || { OWN_DIFF_WHY="what was merged can't be read"; return 1; }
 }
 
 # late_came_in <commit> <item>: sets LATE_CAME_IN to a commit merged since that has the
@@ -671,13 +672,15 @@ late_kept() {
 # change of its own in the test at either commit, so that one reader may judge what
 # came in. Compared with a default branch that is behind, it would read as the branch's.
 # With such a commit it also sets OWN_DIFF_WHY, which late_merged prints on a 1.
+# Returns 2 when what was merged can't be read.
 late_came_in() {
     local c now rc=0
     LATE_CAME_IN=""
-    now=$(git rev-parse -q --verify "HEAD:$2") && late_brought "$1" > "$WORK/late.brought" || return 1
+    now=$(git rev-parse -q --verify "HEAD:$2") || return 1
+    late_brought "$1" > "$WORK/late.brought" || return 2
     while IFS= read -r c; do
         [ "$(git rev-parse -q --verify "$c:$2")" != "$now" ] || LATE_CAME_IN=$c
-    done < "$WORK/late.brought"
+    done < "$WORK/late.brought" || return 2
     [ -n "$LATE_CAME_IN" ] || return 1
     late_kept "$1" "$2" all || rc=1
     OWN_DIFF_WHY="it has the text the merge brought in, which no panel has judged"
@@ -762,7 +765,7 @@ late_touched() {
         done
         tr '\0' '\n' < "$WORK/late.names" | LC_ALL=C awk -v at="$at" '!seen[$0]++ { print at "\tfile\t" $0 }' \
             || return 1
-    done < "$WORK/late.tips"
+    done < "$WORK/late.tips" || return 1
 }
 
 # late_undone <panel> <items-file>: takes out of $WORK/judged, due_items's rows,
@@ -786,7 +789,7 @@ late_undone() {
         # A commit that is gone or not in HEAD's history counts for nothing anyway.
         is_commit "$at" && git merge-base --is-ancestor "$at" HEAD || continue
         late_touched "$at" >> "$WORK/late.touched" || return 1
-    done < "$WORK/late.commits"
+    done < "$WORK/late.commits" || return 1
     LC_ALL=C awk -F '\t' 'FILENAME == ARGV[1] { asked[$1 "\t" $2 "\t" $3]; next }
         FILENAME == ARGV[2] { if ($2 == "all") all[$1]; else if ($2 == "file") file[$1 "\t" $3]; next }
         !($0 in asked) && ($1 in all || ($1 "\t" $2) in file)' \
@@ -794,7 +797,7 @@ late_undone() {
     while IFS=$'\t' read -r at item content; do
         row=$(late_merged "$1" "$item" "$at") || return 1
         printf '%s\t%s\t%s\t%s\n' "$at" "$item" "$content" "${row%%$'\t'*}" >> "$WORK/late.asked" || return 1
-    done < "$WORK/late.ask"
+    done < "$WORK/late.ask" || return 1
     LC_ALL=C awk -F '\t' 'FILENAME == ARGV[1] { if ($4 == "no") gone[$2 "\t" $3 "\t" $1]; next } !($0 in gone)' \
         "$WORK/late.asked" "$WORK/judged" > "$WORK/late.standing" && cp "$WORK/late.standing" "$WORK/judged"
 }
@@ -828,13 +831,14 @@ late_own_gone() {
 # at which a reader judged the test as corrects in the panel's place, whose rows
 # are in $WORK/late.reads; empty when there is none. Only a commit after LATE_AT
 # counts: what the panel has judged since a reader did replaces that judgment.
+# Returns 1 when the rows can't be read.
 late_read_at() {
     local item content at
     while IFS=$'\t' read -r item content at; do
         [ "$item" = "$1" ] && is_commit "$at" && git merge-base --is-ancestor "$at" HEAD || continue
         [ "$at" != "$LATE_AT" ] && git merge-base --is-ancestor "$LATE_AT" "$at" || continue
         printf '%s\n' "$at"
-    done < "$WORK/late.reads" > "$WORK/late.read_at"
+    done < "$WORK/late.reads" > "$WORK/late.read_at" || return 1
     LATE_READ_AT=$(pick_commit newest < "$WORK/late.read_at")
 }
 
@@ -859,7 +863,9 @@ late_merges() {
             row=$(late_merged "$p" "$item" "$LATE_AT") \
                 || { late_doubt "what was merged since $p judged $item could not be read"; return; }
             LATE_READ_AT=""
-            case "$row" in no*) late_read_at "$item" ;; esac
+            case "$row" in
+                no*) late_read_at "$item" || { late_doubt "the late judgments made for $p could not be read"; return; } ;;
+            esac
             if [ -n "$LATE_READ_AT" ]; then
                 again=$(late_merged "$p" "$item" "$LATE_READ_AT") \
                     || { late_doubt "what was merged since $item was last judged could not be read"; return; }
@@ -867,10 +873,9 @@ late_merges() {
                     read*) row=$(printf 'read\t%s %s\t-' "$(printf '%s\n' "$again" | cut -f 2)" "$LATE_READ_AT") ;;
                 esac
             fi
-            # A row that is missing would read as `late`.
             printf '%s\t%s\t%s\n' "$p" "$item" "$row" >> "$WORK/late.merged" \
                 || { late_doubt "what was merged since $p judged $item could not be kept"; return; }
-        done < "$WORK/late.due.$p"
+        done < "$WORK/late.due.$p" || { late_doubt "the tests due for $p could not be read"; return; }
     done
     # A row whose <bases> hold a third commit rests on a reader's judgment, not the
     # panel's own. Calling it `reader` here keeps its test off the list, so a closed
@@ -886,7 +891,9 @@ late_merges() {
 
 # late_merged_row <panel> <item>: sets LATE_ANSWER, LATE_BASES (two commits) and
 # LATE_MERGE_WHY from the row late_merges wrote, and LATE_READ_AT to the commit of
-# the reader the answer was taken from, empty when it was the panel.
+# the reader the answer was taken from, empty when it was the panel. Returns 1 when
+# there is no such row or it can't be read: late_merges writes one for every due
+# test, so without it nothing is known about the merge.
 late_merged_row() {
     local p item
     while IFS=$'\t' read -r p item LATE_ANSWER LATE_BASES LATE_MERGE_WHY; do
@@ -897,7 +904,8 @@ late_merged_row() {
         esac
         return 0
     done < "$WORK/late.merged"
-    LATE_ANSWER=late LATE_BASES=- LATE_MERGE_WHY=- LATE_READ_AT=""
+    LATE_ANSWER="" LATE_BASES=- LATE_MERGE_WHY=- LATE_READ_AT=""
+    return 1
 }
 
 # late_label_at <commit> <item>: what the unit's own change to the test was at
@@ -937,9 +945,9 @@ late_panel() {
     late_at "$p" || return
     at=$LATE_AT
     while IFS=$'\t' read -r item content; do
-        late_merged_row "$p" "$item"
+        late_merged_row "$p" "$item" || { late_doubt "what was merged since $p judged $item could not be read"; return; }
         [ "$LATE_ANSWER" != no ] || { late_no "$LATE_MERGE_WHY"; return; }
-    done < "$WORK/late.due.$p"
+    done < "$WORK/late.due.$p" || { late_doubt "the tests due for $p could not be read"; return; }
 
     globs=$(late_globs)
     [ -n "$globs" ] || { late_no "the stored rules copy has no test class"; return; }
@@ -955,17 +963,18 @@ late_panel() {
         while IFS= read -r item; do
             LC_ALL=C grep -Fxq -- "$item" "$WORK/late.due.paths" || late_covered "$item" \
                 || { late_no "$item changed since $p judged, isn't due for it, and no counted late judgment covers it as it is now"; return; }
-        done < "$WORK/late.since.$at"
+        done < "$WORK/late.since.$at" || { late_doubt "the paths changed since $p judged could not be read"; return; }
     fi
 
     while IFS=$'\t' read -r item content; do
         case "$content" in *[!0-9a-f]*|"") late_no "$item is not a file at HEAD"; return ;; esac
         _tc_is_test "$item" "$globs" || { late_no "$item is not in the test class of the stored rules"; return; }
         c=$(git rev-parse -q --verify "$at:$item") || { late_no "$item was not there when $p judged"; return; }
-        late_merged_row "$p" "$item"
+        late_merged_row "$p" "$item" || { late_doubt "what was merged since $p judged $item could not be read"; return; }
         if [ "$LATE_ANSWER" = read ] && [ -n "$LATE_READ_AT" ]; then
             c=$(git rev-parse -q --verify "$LATE_READ_AT:$item") || { late_doubt "$item could not be read as a reader judged it"; return; }
-            printf '%s\t%s\t%s\t%s\t%s\t%s\treader\n' "$p" "$item" "$content" "$LATE_READ_AT" "$c" "$LATE_BASES" >> "$WORK/late.rows"
+            printf '%s\t%s\t%s\t%s\t%s\t%s\treader\n' "$p" "$item" "$content" "$LATE_READ_AT" "$c" "$LATE_BASES" >> "$WORK/late.rows" \
+                || { late_doubt "that $item is due for $p could not be kept"; return; }
             continue
         fi
         if [ "$LATE_ANSWER" = read ]; then
@@ -974,7 +983,8 @@ late_panel() {
             label=$(late_label_at "$at" "$item") || { late_doubt "what the change did to $item when $p judged could not be read"; return; }
             [ "$label" != edited ] || ! late_unjudged "$p" "$item" "$c" \
                 || { late_no "$p never judged $item, though it was edited when $p judged"; return; }
-            printf '%s\t%s\t%s\t%s\t%s\t%s\tpanel\n' "$p" "$item" "$content" "$at" "$c" "$LATE_BASES" >> "$WORK/late.rows"
+            printf '%s\t%s\t%s\t%s\t%s\t%s\tpanel\n' "$p" "$item" "$content" "$at" "$c" "$LATE_BASES" >> "$WORK/late.rows" \
+                || { late_doubt "that $item is due for $p could not be kept"; return; }
             continue
         fi
         [ "$c" != "$content" ] || { late_no "$p never judged $item, though it was as it is now when $p judged"; return; }
@@ -991,8 +1001,9 @@ late_panel() {
         # From the commit itself this time, with nothing set aside.
         why=$(late_switched_off "$at" "$item") || { late_doubt "the change to $item could not be read"; return; }
         [ -z "$why" ] || { late_no "$item $why since $p judged"; return; }
-        printf '%s\t%s\t%s\t%s\t%s\t-\tpanel\n' "$p" "$item" "$content" "$at" "$c" >> "$WORK/late.rows"
-    done < "$WORK/late.due.$p"
+        printf '%s\t%s\t%s\t%s\t%s\t-\tpanel\n' "$p" "$item" "$content" "$at" "$c" >> "$WORK/late.rows" \
+            || { late_doubt "that $item is due for $p could not be kept"; return; }
+    done < "$WORK/late.due.$p" || { late_doubt "the tests due for $p could not be read"; return; }
 }
 
 # late_question: 0 when one judgment can stand in for every panel a late edit
@@ -1023,13 +1034,13 @@ late_question() {
     for p in $panels; do
         [ -n "$(seats_of "$p")" ] || { late_doubt "$LEDGER names an unknown panel [$p]"; return; }
         due_items "$p" "$WORK/ledger.json" "$WORK/late.due.$p"
-        cat "$WORK/late.due.$p" >> "$WORK/late.all"
+        cat "$WORK/late.due.$p" >> "$WORK/late.all" || { late_doubt "the tests due for $p could not be listed"; return; }
     done
     [ -s "$WORK/late.all" ] || { late_no "no edited test is due for a panel"; return; }
     if cut -f 1 "$WORK/late.all" | grep -Fxq observation; then
         late_no "the observation pair is due, and only a panel judges it"; return
     fi
-    LC_ALL=C sort -u "$WORK/late.all" > "$WORK/late.distinct"
+    LC_ALL=C sort -u "$WORK/late.all" > "$WORK/late.distinct" || { late_doubt "the due tests could not be listed"; return; }
     # shellcheck disable=SC2086  # one word per panel
     late_merges $panels || return
     # An open weakens or not-shown finding holds the run whatever is due, so
@@ -1081,11 +1092,12 @@ late_question() {
     done
     # The packet has to hold each whole difference, one for each content a
     # panel had judged.
-    cut -f 2,4,5,6 "$WORK/late.rows" | LC_ALL=C sort -t "$(printf '\t')" -u -k1,1 -k3,4 > "$WORK/late.diffs"
+    cut -f 2,4,5,6 "$WORK/late.rows" | LC_ALL=C sort -t "$(printf '\t')" -u -k1,1 -k3,4 > "$WORK/late.diffs" \
+        || { late_doubt "the differences to show a reader could not be listed"; return; }
     while IFS=$'\t' read -r item at blob bases; do
         n=$(late_shown "$at" "$item" "$bases" | LC_ALL=C wc -c | tr -d ' ') || { late_doubt "the difference of $item ($blob) could not be read"; return; }
         used=$((used + n))
-    done < "$WORK/late.diffs"
+    done < "$WORK/late.diffs" || { late_doubt "the differences to show a reader could not be listed"; return; }
     [ "$used" -le "$TEST_HUNKS_CAP" ] || { late_no "the differences are $used bytes, too large to show a reader whole"; return; }
 
     late_basis || return
@@ -1148,7 +1160,7 @@ late_shown() {
 # whole (late_question refused otherwise), and one that can't be read fails the
 # packet. What else isn't whole says so.
 late_packet() {
-    local item at blob bases n base globs
+    local item at blob bases n base globs rc
     cat <<EOF_PACKET
 # A late test edit to judge ($1)
 
@@ -1208,7 +1220,10 @@ EOF_MERGED
             continue
         fi
         printf '\n### Edited: %s\n\nSince %s, where its content was %s.\n\n' "$item" "$at" "$blob"
-        if late_came_in "$at" "$item"; then
+        rc=0
+        late_came_in "$at" "$item" || rc=$?
+        [ "$rc" -le 1 ] || return 1
+        if [ "$rc" -eq 0 ]; then
             printf 'These lines came in with a merge of %s; the change itself did not write them.\n' "$LATE_CAME_IN"
             git merge-base --is-ancestor "$LATE_CAME_IN" "$(default_branch_tip)" 2>"$WORK/late.git" \
                 || echo "The default branch as this clone has it doesn't hold that commit, so it may be another branch's."
@@ -1216,7 +1231,7 @@ EOF_MERGED
         fi
         late_diff "$at" "$item" > "$WORK/late.text" && [ -s "$WORK/late.text" ] || return 1
         late_fenced
-    done < "$WORK/late.diffs"
+    done < "$WORK/late.diffs" || return 1
 
     # context.md holds the issue's text, or for a unit with a design document an
     # excerpt of it, which may carry no criteria: the packet says when none are
@@ -1264,7 +1279,7 @@ EOF_MERGED
         _tc_is_test "$item" "$globs" && continue
         late_diff "$base" "$item" >> "$WORK/late.text" \
             || printf '[not shown: the difference of %s could not be read]\n' "$item" >> "$WORK/late.text"
-    done < "$WORK/late.paths"
+    done < "$WORK/late.paths" || return 1
     if [ ! -s "$WORK/late.text" ]; then
         echo "[the change touches nothing but tests]"
         return 0

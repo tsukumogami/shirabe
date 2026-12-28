@@ -93,8 +93,10 @@ default_branch_tip() {
 # change to one file is the same at two of its commits, whatever it took in from
 # the default branch between them. <repo> is any directory of the repository, a
 # bare one included; <judged>, <later> and <main> are object ids, <main> the
-# default branch's commit. The caller names everything: no HEAD, branch name or
-# current directory is read. Always returns 0, and sets:
+# default branch's commit. <path> is exactly the name git stores for the file, from
+# the top of the tree: `./dir/a` and `dir//a` name nothing and give unknown. The
+# caller names everything: no HEAD, branch name or current directory is read. Always
+# returns 0, and sets:
 #
 #   OWN_DIFF          same, changed, or unknown when it can't tell
 #   OWN_DIFF_REASON   a word for why it isn't `same`, below; empty for `same`
@@ -197,12 +199,15 @@ _od_unnamed() { _od_main=unknown; _od_say unknown missing "" "git has no file of
 # in <file>. Returns git's status, or 128 when git wrote to stderr, which goes
 # through no file, or when <file> can't be made. The repository's
 # commit graph is a cache that can name a parent whose commit isn't there any more,
-# so it isn't read: history comes from the commits themselves.
+# so it isn't read: history comes from the commits themselves. On macOS git would
+# also compose the letters of a name it is given, and then find no file whose name
+# is stored decomposed.
 _od_git() {
     local to="$1" rc=0 err
     shift
     : >"$_od_dir/$to" || return 128
-    err=$(git --git-dir="$_od_dir/repo" --literal-pathspecs -c core.commitGraph=false "$@" \
+    err=$(git --git-dir="$_od_dir/repo" --literal-pathspecs -c core.commitGraph=false \
+        -c core.precomposeunicode=false "$@" \
         2>&1 >"$_od_dir/$to" </dev/null) || rc=$?
     [ -z "$err" ] || rc=128
     return "$rc"

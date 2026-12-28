@@ -548,6 +548,195 @@ at_ci
 lost_row '%s\t%s\t%s\n' 'no*' "lost_answer: that the branch's own change is another one now"
 main_at "$BASE"
 
+# ------------------------------------------------- a list that can't be opened ---
+#
+# `while read ... done < list` goes on as if the list were empty when it can't be
+# opened, and an empty list holds nothing. Each case takes lists out of the script's
+# own folder just before one of its commands runs, and some put them back before a
+# later one, so that only what reads them in between fails.
+
+# at_command <command> <arg>...: what a command the script under test calls runs as.
+# shellcheck disable=SC2329  # called by the script under test
+at_command() {
+    local f
+    if [ -z "${WORK:-}" ]; then
+        :
+    elif [ "$1" = "$BACK_AT" ] && [[ "$*" == *"$BACK_WORDS"* ]]; then
+        for f in "$WORK"/$AWAY_FILE.away; do
+            [ ! -f "$f" ] || [ -e "${f%.away}" ] || mv "$f" "${f%.away}"
+        done
+    elif [ "$1" = "$AWAY_AT" ] && [[ "$*" == *"$AWAY_WORDS"* ]] && [ -e "$WORK/$AWAY_FROM" ] \
+        && { [ -z "$AWAY_UNTIL" ] || [ ! -e "$WORK/$AWAY_UNTIL" ]; }; then
+        for f in "$WORK"/$AWAY_FILE; do
+            case "$f" in *.away) continue ;; esac
+            [ ! -f "$f" ] || { mv "$f" "$f.away" && : > "$AWAY_LOG"; }
+        done
+    fi
+    command "$@"
+}
+export -f at_command
+# unopened <check> <name> <files> <from>[:<until>] <command> <words> [<command> <words>]:
+# the check, with those files gone from the first command on, once the file <from> is
+# there and <until> isn't yet, and back at the second.
+unopened() {
+    local check="$1" name="$2" cmd
+    export AWAY_FILE="$3" AWAY_FROM="${4%%:*}" AWAY_UNTIL="" AWAY_AT="$5" AWAY_WORDS="$6"
+    export BACK_AT="${7:-}" BACK_WORDS="${8:-}" AWAY_LOG="$W/away"
+    case "$4" in *:*) AWAY_UNTIL=${4#*:} ;; esac
+    rm -f "$AWAY_LOG"
+    for cmd in "$AWAY_AT" $BACK_AT; do
+        eval "$cmd() { at_command $cmd \"\$@\"; }"
+        export -f "${cmd?}"
+    done
+    "$check" "$name"
+    for cmd in "$AWAY_AT" $BACK_AT; do unset -f "$cmd"; done
+    [ -e "$AWAY_LOG" ] || bad "$name" "fixture: no $AWAY_FILE was there to take away"
+    unset AWAY_FILE AWAY_FROM AWAY_UNTIL AWAY_AT AWAY_WORDS BACK_AT BACK_WORDS AWAY_LOG
+}
+# no_packet <name>: --late-plan fails and leaves no packet.
+no_packet() {
+    local rc=0
+    rm -f "$W/packet"
+    "$PS" --late-plan "$S" "$W/packet" >"$W/out" 2>"$W/err" || rc=$?
+    [ "$FIXTURE_BAD" -eq 0 ] || return
+    if [ "$rc" != 0 ] && [ ! -e "$W/packet" ]; then
+        ok "$1"
+    else
+        bad "$1" "exit $rc: $(cat "$W/out" "$W/err" "$W/packet")"
+    fi
+}
+# failing <command> <words> <name>: undecided, with that command failing, its output lost.
+failing() {
+    export FAIL_WORDS="$2"
+    eval "$1() { [[ \"\$*\" != *\"\$FAIL_WORDS\"* ]] || return 1; command $1 \"\$@\"; }"
+    export -f "${1?}"
+    undecided "$3"
+    unset -f "$1"
+    unset FAIL_WORDS
+}
+# finding_on <path>: a blocking finding of the review panel on it, closed since.
+finding_on() {
+    jq --arg p "$1" --arg c "$JUDGED" '
+        .findings["0123456789abcdef"] = {id: "0123456789abcdef", panel: "review", severity: "blocking", round: 1,
+            raiser: {kind: "reviewer", name: "architect"}, summary: "too narrow", location: {kind: "file", path: $p},
+            records: [{kind: "raised", commit: $c}, {kind: "reverified", commit: $c,
+                writer: {kind: "reviewer", name: "architect", run: (.judgments.review[0].run)}}]}' \
+        "$STORE/$S/verdict_ledger.json" > "$W/l" && cp "$W/l" "$STORE/$S/verdict_ledger.json"
+}
+
+# What only these commands of the script say.
+# shellcheck disable=SC2016  # words of the script's own
+{
+WORDS_MERGED='--rawfile merged '
+WORDS_AT='mine($k)'
+WORDS_GLOBS='$2 == "test"'
+WORDS_JUDGED='(.late_edits // []) | length'
+WORDS_COMMITS='{ known[$1]; next }'
+WORDS_ASK='{ asked[$1 "\t" $2 "\t" $3]; next }'
+}
+WORDS_DIFFS='-u -k1,1 -k3,4'
+
+case_of unopened_undone
+on_main "a check" add_check "$T"
+settled ours
+at_pass_counting
+unopened undecided "unopened_undone: the commits a panel judged at" late.commits late.matching awk "$WORDS_COMMITS"
+unopened undecided "unopened_undone: the judgments to ask about" late.ask late.matching awk "$WORDS_ASK"
+main_at "$BASE"
+
+# The branch's own change is another one now, which only the panels can judge.
+case_of unopened_merged
+on_main "a line" comment "$T"
+merged
+late_edit
+at_pass_counting
+sent_back "unopened_merged: with every list there" "$BY_DIFFERENCE"
+unopened undecided "unopened_merged: what a merge did to each test" late.merged late.merge_reads jq "$WORDS_MERGED"
+unopened undecided "unopened_merged: what a merge did to a test, the first time it is read" late.merged late.merge_reads \
+    jq "$WORDS_AT" awk "$WORDS_GLOBS"
+unopened undecided "unopened_merged: the due tests, when a merge is asked about" 'late.due.*' late.all:late.merge_reads \
+    jq "$WORDS_JUDGED" jq "$WORDS_MERGED"
+unopened undecided "unopened_merged: the due tests, when the answers are read" 'late.due.*' late.merge_reads \
+    jq "$WORDS_AT" awk "$WORDS_GLOBS"
+main_at "$BASE"
+
+# One reader may judge this one, as a merge, not as an edit of the branch's.
+case_of unopened_read
+on_main "a line" comment "$T"
+merged
+at_pass_counting
+is_open "unopened_read: with every list there"
+unopened undecided "unopened_read: what a merge did to a test, the second time it is read" late.merged late.merge_reads \
+    awk "$WORDS_GLOBS" jq "$WORDS_AT"
+main_at "$BASE"
+
+# Another test is new since the panels judged, and nobody has read it.
+case_of unopened_since
+late_edit
+# shellcheck disable=SC2016  # the fixture script's own expansion
+printf '#!/bin/sh\n[ -n "$(./greet.sh Eve)" ] || exit 1\n' > tests/added_test.sh
+git add -- tests/added_test.sh && git commit -q -m "test: greet Eve"
+at_pass_counting
+sent_back "unopened_since: with every list there" "tests/added_test.sh changed since qa judged"
+unopened undecided "unopened_since: the paths changed since a panel judged" 'late.since.*' late.merge_reads \
+    jq "$WORDS_JUDGED" jq "$WORDS_AT"
+
+# A finding on one of two due tests, whose row is lost from the list of due tests.
+case_of lost_due
+late_edit
+reword "$U"
+commit_all "test: another wording in another test"
+at_pass_counting
+is_open "lost_due: two edited tests" "$T"
+finding_on "$T"
+sent_back "lost_due: with every row there" "$T has a blocking finding, open or closed"
+# lost_item <path> <name>: undecided, with each cat of a panel's due tests failing and
+# leaving that one's row out.
+lost_item() {
+    export LOST_ITEM="$1"
+    # shellcheck disable=SC2329  # called by the script under test
+    cat() {
+        case "${1:-}" in */late.due.*) command grep -vF "$LOST_ITEM" "$1"; return 1 ;; esac
+        command cat "$@"
+    }
+    export -f cat
+    undecided "$2"
+    unset -f cat
+    unset LOST_ITEM
+}
+lost_item "$T" "lost_due: a panel's due tests can't be added to the list"
+failing sort '/late.all' "lost_due: the list of due tests can't be sorted"
+
+# What a reader is shown.
+case_of unopened_diffs
+late_edit
+at_pass_counting
+is_open "unopened_diffs: with every list there"
+failing sort "$WORDS_DIFFS" "unopened_diffs: the differences can't be listed"
+unopened undecided "unopened_diffs: the differences, when they are measured" late.diffs late.diffs sort "$WORDS_DIFFS"
+unopened no_packet "unopened_diffs: the differences, when the packet is written" late.diffs late.scope jq 'due for \('
+unopened no_packet "unopened_diffs: the code the tests cover" late.paths late.scope awk "$WORDS_GLOBS"
+
+case_of unread_came_in
+on_main "another wording" reword "$U"
+merged
+main_at "$BASE"
+at_pass_counting
+is_open "unread_came_in: with the merge to be read" "$U"
+# unread_merges <name>: no packet, with git not saying what was merged once the packet
+# is being written. The question before it asks for the merges too.
+unread_merges() {
+    # shellcheck disable=SC2329  # called by the script under test
+    git() {
+        case "$*" in *--ancestry-path*) [ ! -e "${WORK:-}/late.scope" ] || return 128 ;; esac
+        command git "$@"
+    }
+    export -f git
+    no_packet "$1"
+    unset -f git
+}
+unread_merges "unread_came_in: whether the lines came in with a merge"
+
 ! grep -n '<<<' "$HERE/panel-scope-late.sh" \
     && ok "panel-scope-late.sh reads nothing through a here-string, which bash 3.2 keeps in a file" \
     || bad "panel-scope-late.sh reads through a here-string"

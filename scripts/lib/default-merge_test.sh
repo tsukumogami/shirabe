@@ -632,8 +632,34 @@ compare T.txt
 answers "a name in other letter case" unknown missing "" unknown
 compare no-such-file.txt
 answers "a name no version has" unknown missing "" unknown
+compare d/in.txt
+answers "a file in a directory" same "" "" untouched
+compare ./d/in.txt
+answers "that file with a dot before its directory" unknown missing "" unknown
+compare d//in.txt
+answers "that file with two slashes" unknown missing "" unknown
 compare d/
 answers "a directory's name with a slash, which git answers with what is in it" unknown missing "" unknown
+
+# A name stored decomposed, an e and an accent. On macOS git composes the names it is
+# given unless told not to, and the composed one isn't stored.
+if [ "$(uname -s)" = Darwin ]; then
+    branch decomposed
+    NAME=$(printf 'e\314\201.txt')
+    # Through the index, so the name is stored as it is whatever the file system does.
+    stored() {
+        git -c core.precomposeunicode=false update-index --add --cacheinfo "100644,$(git hash-object -w "$1"),$NAME" \
+            && git commit -q -m "$1"
+    }
+    (cd "$R" && stored t.txt) >/dev/null 2>&1 || bad "decomposed: setup"
+    J=$(git -C "$R" rev-parse HEAD)
+    on_main edit_line t.txt 1 "main's line"
+    merge_main
+    compare "$NAME"
+    answers "a name stored decomposed" same "" "" untouched
+else
+    echo "SKIP: own_difference: a name stored decomposed: only git on macOS composes the names it is given, and this is $(uname -s)"
+fi
 
 # What can't be written may not end in `same`. A write that is lost leaves a file
 # empty, and main has the branch's very change here, so nothing but these lines tells
