@@ -737,6 +737,170 @@ unread_merges() {
 }
 unread_merges "unread_came_in: whether the lines came in with a merge"
 
+# The comparison asks for the merges a second time, on its own.
+MERGES_ASKED="$W/merges_asked"
+unread_in_comparison() {
+    # shellcheck disable=SC2329  # called by the script under test
+    git() {
+        case "$*" in
+            *--ancestry-path*)
+                if [ -e "${WORK:-}/late.scope" ]; then
+                    echo x >> "$MERGES_ASKED"
+                    [ "$(command grep -c x "$MERGES_ASKED")" != 2 ] || return 128
+                fi ;;
+        esac
+        command git "$@"
+    }
+    export -f git
+    export MERGES_ASKED
+    : > "$MERGES_ASKED"
+    no_packet "$1"
+    unset -f git
+    [ "$(grep -c x "$MERGES_ASKED")" -ge 2 ] || bad "$1" "fixture: the merges were not asked for twice"
+}
+unread_in_comparison "unread_came_in: whether the branch's own change is still there"
+
+# ------------------------------------------------ a name git finds at no commit ---
+#
+# "Nothing there" twice over looks like one text left alone. For a test the panels
+# judged it can only be a failed look.
+
+# unfound <check> <arg>...: the check, with git finding no entry of the judged test,
+# whatever the commit. own_difference asks in a repository of its own, with --git-dir,
+# and still finds it.
+unfound() {
+    export UNFOUND_NAME="$T"
+    # shellcheck disable=SC2329  # called by the script under test
+    git() {
+        case "$*" in
+            *--git-dir=*) ;;
+            *"ls-tree "*"$UNFOUND_NAME") return 0 ;;
+        esac
+        command git "$@"
+    }
+    export -f git
+    "$@"
+    unset -f git
+    unset UNFOUND_NAME
+}
+
+case_of unfound_behind
+on_main "a check" add_check "$T"
+settled ours
+main_at "$BASE"
+unfound at_both sent_back "unfound_behind: a name found at no commit isn't a test left alone" "$BY_CONFLICT"
+
+case_of unfound_has_head
+on_main "a check" add_check "$T"
+settled ours
+main_at HEAD
+unfound at_both sent_back "unfound_has_head: a name found at no commit isn't a test left alone" "$BY_CONFLICT"
+main_at "$BASE"
+
+# A test only the branch has is missing both at the merge base and in what was merged,
+# and that is left alone. A test that was only added is held for no panel, so this is
+# asked of the function itself.
+# left_alone <want> <judged> <merged> <test> <name>: late_left_alone's exit.
+left_alone() {
+    local rc=0
+    # shellcheck source=panel-scope-late.sh
+    (. "$HERE/panel-scope-late.sh" && late_left_alone "$2" "$3" "$4") || rc=$?
+    if [ "$rc" = "$1" ]; then ok "$5"; else bad "$5" "exit $rc"; fi
+}
+case_of only_the_branchs
+cp "$U" tests/added_test.sh
+git add -- tests/added_test.sh && git commit -q -m "test: one more"
+on_main "a page" cp greet.sh page.md
+left_alone 0 HEAD main tests/added_test.sh "only_the_branchs: a test only the branch has is left alone"
+left_alone 1 HEAD main tests/no_such_test.sh "only_the_branchs: a name none of the commits has isn't"
+main_at "$BASE"
+
+# A name stored decomposed, an e and an accent. On macOS git composes the names it is
+# given unless told not to, and the composed one isn't stored. A stand-in does elsewhere
+# what git does there, to every argument.
+ACCENT=$(printf 'tests/e\314\201_test.sh')
+composing() {
+    # shellcheck disable=SC2329  # called by the script under test
+    git() {
+        local a args=()
+        case " $* " in
+            *" core.precomposeunicode=false "*) command git "$@"; return ;;
+        esac
+        for a in "$@"; do args+=("${a//$DECOMPOSED/$COMPOSED}"); done
+        command git "${args[@]}"
+    }
+    export -f git
+    DECOMPOSED=$(printf 'e\314\201') COMPOSED=$(printf '\303\251')
+    export DECOMPOSED COMPOSED
+    "$@"
+    unset -f git
+    unset DECOMPOSED COMPOSED
+}
+# accented: a test of that name on main and on the branch, which the panels judged with
+# a line of it changed by the branch.
+accented() {
+    on_main "an accent" cp "$U" "$ACCENT"
+    merged
+    reword "$ACCENT"
+    commit_all "test: another wording"
+    rejudged "$T"
+    rejudged "$ACCENT"
+    MAIN_ACCENT=$(git rev-parse main)
+    printf '%s\n' "$MAIN_ACCENT" > "$STORE/$S/impl_base"
+}
+if [ "$(uname -s)" != Darwin ]; then
+    case_of decomposed_dropped
+    accented
+    on_main "a line" comment "$ACCENT"
+    merged -s ours
+    main_at "$MAIN_ACCENT"
+    composing at_both sent_back "decomposed_dropped: main's line is dropped and this clone's main is behind" "$BY_DIFFERENCE"
+    main_at HEAD
+    composing at_both sent_back "decomposed_dropped: and main has the head already" "$BY_DIFFERENCE"
+    main_at "$BASE"
+
+    case_of decomposed_left_alone
+    accented
+    on_main "a page" cp greet.sh page.md
+    merged
+    main_at "$MAIN_ACCENT"
+    composing at_both counts "decomposed_left_alone: what was merged leaves the judged test alone"
+    main_at "$BASE"
+
+    case_of decomposed_edit
+    accented
+    comment "$ACCENT"
+    commit_all "test: a line"
+    main_at "$MAIN_ACCENT"
+    at_pass_counting
+    composing is_open "decomposed_edit: a late edit" "$ACCENT"
+    composing plan_read
+    in_packet "decomposed_edit: the packet shows it" "+# main says so"
+    main_at "$BASE"
+fi
+
+# The function itself, which on macOS is asked with macOS's own git. The name is stored
+# through the index, and no work tree holds it, since macOS would list it composed.
+case_of decomposed_asked
+# stored <parent> <file>: a commit on the parent with the test's text from <file>.
+stored() {
+    local tree blob
+    blob=$(git hash-object -w "$2") && GIT_INDEX_FILE="$W/index" git read-tree "$1" \
+        && GIT_INDEX_FILE="$W/index" git -c core.precomposeunicode=false update-index --add --cacheinfo "100644,$blob,$ACCENT" \
+        && tree=$(GIT_INDEX_FILE="$W/index" git write-tree) && git commit-tree -m "$2" -p "$1" "$tree"
+}
+ROOT=$(stored "$JUDGED" "$U") && OURS=$(stored "$ROOT" "$T") && THEIRS=$(stored "$ROOT" "$P") \
+    && SAME=$(git commit-tree -m same -p "$ROOT" "$ROOT^{tree}") || fixture_bad "the commits" "$S"
+AS_MACOS=composing
+if [ "$(uname -s)" = Darwin ]; then
+    AS_MACOS=""
+    git config core.precomposeunicode true
+else
+    echo "SKIP: decomposed_asked: with macOS's own git: only git on macOS composes the names it is given, and this is $(uname -s), so a stand-in does it"
+fi
+$AS_MACOS left_alone 1 "$OURS" "$THEIRS" "$ACCENT" "decomposed_asked: a name stored decomposed that the merged commit changed isn't left alone"
+$AS_MACOS left_alone 0 "$OURS" "$SAME" "$ACCENT" "decomposed_asked: and one it didn't change is"
+
 ! grep -n '<<<' "$HERE/panel-scope-late.sh" \
     && ok "panel-scope-late.sh reads nothing through a here-string, which bash 3.2 keeps in a file" \
     || bad "panel-scope-late.sh reads through a here-string"

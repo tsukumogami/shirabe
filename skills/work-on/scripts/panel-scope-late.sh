@@ -59,6 +59,17 @@ late_no() { LATE_WHY=$1; return 1; }
 late_doubt() { LATE_WHY="could not decide: $1"; return 2; }
 late_unread() { LATE_WHY="could not decide: $1"; return 3; }
 
+# late_git <arg>...: git, for a call that is given the name of a stored file. On macOS
+# git composes the letters of the names it is given unless told not to, and then finds
+# nothing under a name stored decomposed, while the names it prints are the stored ones.
+# So every such call goes through here, as own_difference's go through its _od_git:
+# two that disagree about a name would compare a test with nothing.
+late_git() { git -c core.precomposeunicode=false "$@"; }
+
+# late_entry <commit> <path>: the path's mode and blob at the commit, as git ls-tree
+# prints them, and nothing when it isn't there. Fails when git could not say.
+late_entry() { late_git ls-tree --full-tree "$1" -- "$2"; }
+
 # late_get <key> <file>: the key's content, empty when it is absent. Returns 1
 # when koto could not answer, which ctx_get reads as absent.
 late_get() {
@@ -235,14 +246,14 @@ LATE_CASE_RE="$LATE_CASE_RE"'|(^|[^a-z0-9_])(t|b|s|suite)[.](run|step)[[:space:]
 # late_diff <from> <path> [<context-lines>]: the path's diff to HEAD, with no
 # configured diff program or text conversion, and the path taken literally.
 late_diff() {
-    git --literal-pathspecs diff --no-color --no-ext-diff --no-textconv --no-renames --inter-hunk-context=0 --unified="${3:-3}" "$1" HEAD -- "$2"
+    late_git --literal-pathspecs diff --no-color --no-ext-diff --no-textconv --no-renames --inter-hunk-context=0 --unified="${3:-3}" "$1" HEAD -- "$2"
 }
 
 # late_merge_diff <from> <to> <path>: the path's diff between the two, for a
 # test a merge changed. Its lines are always shown, since the reader has to see
 # them: an attribute that calls the file binary doesn't count.
 late_merge_diff() {
-    git --literal-pathspecs diff --no-color --no-ext-diff --no-textconv --no-renames --text --unified=3 "$1" "$2" -- "$3"
+    late_git --literal-pathspecs diff --no-color --no-ext-diff --no-textconv --no-renames --text --unified=3 "$1" "$2" -- "$3"
 }
 
 # late_has <regex> <file>: 0 when a line matches, 1 when none does, 2 when grep
@@ -309,7 +320,7 @@ late_unpaired() {
 # sign of it. Returns 1 when the change can't be read.
 late_switched_off() {
     local w="$WORK/late.sw" raw old new st rc
-    raw=$(git --literal-pathspecs diff --raw --no-abbrev --no-renames "$1" HEAD -- "$2") || return 1
+    raw=$(late_git --literal-pathspecs diff --raw --no-abbrev --no-renames "$1" HEAD -- "$2") || return 1
     [ -n "$raw" ] || return 0
     [ "$(printf '%s\n' "$raw" | wc -l | tr -d ' ')" = 1 ] || return 1
     # :<old mode> <new mode> <old blob> <new blob> <status>\t<path>
@@ -325,7 +336,7 @@ late_switched_off() {
     late_diff "$1" "$2" 0 > "$w.diff" || return 1
     if ! LC_ALL=C grep -aq '^@@ ' "$w.diff"; then
         # An empty new file has no hunk; anything else without one is binary.
-        [ "$st" = A ] && [ "$(git cat-file -s "HEAD:$2")" = 0 ] && return 0
+        [ "$st" = A ] && [ "$(late_git cat-file -s "HEAD:$2")" = 0 ] && return 0
         echo "has a difference that can't be read as text"
         return 0
     fi
@@ -526,7 +537,7 @@ late_since() {
 # commit in HEAD's history.
 late_covered() {
     local now item content at
-    now=$(git rev-parse -q --verify "HEAD:$1") || return 1
+    now=$(late_git rev-parse -q --verify "HEAD:$1") || return 1
     while IFS=$'\t' read -r item content at; do
         [ "$item" = "$1" ] && [ "$content" = "$now" ] || continue
         is_commit "$at" && git merge-base --is-ancestor "$at" HEAD && return 0
@@ -634,16 +645,23 @@ late_tip_silent() { [ -z "$1" ] || git merge-base --is-ancestor HEAD "$1"; }
 # as it was at the merge base of the two, so that it brought the test no change. After
 # two branches merged each other there is more than one base. Then it has to be as at
 # every one, or as at the commit: as at one base alone, it may be a change put back.
+# A test only the branch has is missing at the bases and in what was merged, and that is
+# left alone too. One found at none of these commits, the judged one included, is no
+# test git found, and says nothing.
 late_left_alone() {
-    local base bases theirs n=0 differs=""
-    bases=$(git merge-base --all "$1" "$2") && theirs=$(git ls-tree --full-tree "$2" -- "$3") || return 1
+    local base bases theirs judged entry found n=0 differs=""
+    bases=$(git merge-base --all "$1" "$2") && theirs=$(late_entry "$2" "$3") \
+        && judged=$(late_entry "$1" "$3") || return 1
+    found=$theirs$judged
     for base in $bases; do
         n=$((n + 1))
-        [ "$(git ls-tree --full-tree "$base" -- "$3" || echo unread)" = "$theirs" ] || differs=1
+        entry=$(late_entry "$base" "$3") || return 1
+        found=$found$entry
+        [ "$entry" = "$theirs" ] || differs=1
     done
-    [ "$n" -gt 0 ] || return 1
+    [ "$n" -gt 0 ] && [ -n "$found" ] || return 1
     [ -n "$differs" ] || return 0
-    [ "$n" -gt 1 ] && [ "$(git ls-tree --full-tree "$1" -- "$3" || echo unread)" = "$theirs" ]
+    [ "$n" -gt 1 ] && [ "$judged" = "$theirs" ]
 }
 
 # late_kept <commit> <item> [<tip>|all]: 0 when the branch's own change to the test is the
@@ -652,11 +670,12 @@ late_left_alone() {
 # when the default branch can't answer: this clone's copy is behind what was merged,
 # or has HEAD already. With <tip>, the commits the default branch holds are left out
 # too, since it answered for them. With `all`, no commit is left out: the answer then
-# also says that the branch's own change to the test is still there. When it returns 1,
-# OWN_DIFF_WHY says what differs.
+# also says that the branch's own change to the test is still there. When it doesn't
+# return 0, OWN_DIFF_WHY says why: 1, what differs, or 2, that what was merged can't be
+# read.
 late_kept() {
     local c
-    late_brought "$1" > "$WORK/late.brought" || { OWN_DIFF_WHY="what was merged can't be read"; return 1; }
+    late_brought "$1" > "$WORK/late.brought" || { OWN_DIFF_WHY="what was merged can't be read"; return 2; }
     while IFS= read -r c; do
         if [ "${3:-}" != all ]; then
             [ -z "${3:-}" ] || ! git merge-base --is-ancestor "$c" "$3" || continue
@@ -664,25 +683,25 @@ late_kept() {
         fi
         own_difference . "$1" "$HEAD" "$c" "$2"
         [ "$OWN_DIFF" = same ] || return 1
-    done < "$WORK/late.brought" || { OWN_DIFF_WHY="what was merged can't be read"; return 1; }
+    done < "$WORK/late.brought" || { OWN_DIFF_WHY="what was merged can't be read"; return 2; }
 }
 
 # late_came_in <commit> <item>: sets LATE_CAME_IN to a commit merged since that has the
 # test's very text, or to nothing. Returns 0 when there is one and the branch had no
 # change of its own in the test at either commit, so that one reader may judge what
 # came in. Compared with a default branch that is behind, it would read as the branch's.
-# With such a commit it also sets OWN_DIFF_WHY, which late_merged prints on a 1.
+# With such a commit it also sets OWN_DIFF_WHY, which late_merged prints on a 1 or 2.
 # Returns 2 when what was merged can't be read.
 late_came_in() {
     local c now rc=0
     LATE_CAME_IN=""
-    now=$(git rev-parse -q --verify "HEAD:$2") || return 1
+    now=$(late_git rev-parse -q --verify "HEAD:$2") || return 1
     late_brought "$1" > "$WORK/late.brought" || return 2
     while IFS= read -r c; do
-        [ "$(git rev-parse -q --verify "$c:$2")" != "$now" ] || LATE_CAME_IN=$c
+        [ "$(late_git rev-parse -q --verify "$c:$2")" != "$now" ] || LATE_CAME_IN=$c
     done < "$WORK/late.brought" || return 2
     [ -n "$LATE_CAME_IN" ] || return 1
-    late_kept "$1" "$2" all || rc=1
+    late_kept "$1" "$2" all || rc=$?
     OWN_DIFF_WHY="it has the text the merge brought in, which no panel has judged"
     return "$rc"
 }
@@ -706,8 +725,8 @@ late_merged() {
     tip=$(default_branch_tip)
     [ "$kind" = other ] || git merge-base --is-ancestor HEAD "$tip" || behind=""
     own_difference . "$at" "$HEAD" "$tip" "$item"
-    if [ -n "$behind" ] && was=$(git rev-parse -q --verify "$at:$item") \
-        && now=$(git rev-parse -q --verify "HEAD:$item") && [ "$was" = "$now" ]; then
+    if [ -n "$behind" ] && was=$(late_git rev-parse -q --verify "$at:$item") \
+        && now=$(late_git rev-parse -q --verify "HEAD:$item") && [ "$was" = "$now" ]; then
         kept=no
         # What the default branch here does hold counts too.
         if [ "$OWN_DIFF" = same ] || [ "$OWN_DIFF_MAIN" = untouched ] || late_tip_silent "$tip"; then
@@ -819,9 +838,9 @@ late_own_gone() {
         "$WORK/ledger.json" > "$WORK/late.once" || return 1
     while IFS=$'\t' read -r at item; do
         [ "$item" != observation ] && is_commit "$at" && git merge-base --is-ancestor "$at" HEAD || continue
-        [ "$(git ls-tree --full-tree "$now" -- "$item")" = "$(git ls-tree --full-tree HEAD -- "$item")" ] || continue
+        [ "$(late_entry "$now" "$item")" = "$(late_entry HEAD "$item")" ] || continue
         kind=$(late_merge_since "$at") && was=$(git merge-base "$at" "$tip") || return 1
-        [ "$kind" != none ] && [ "$(git ls-tree --full-tree "$was" -- "$item")" != "$(git ls-tree --full-tree "$at" -- "$item")" ] || continue
+        [ "$kind" != none ] && [ "$(late_entry "$was" "$item")" != "$(late_entry "$at" "$item")" ] || continue
         printf 'this branch has no change of its own in %s after the merge; the panels had judged one\n' "$item"
     done < "$WORK/late.once" | LC_ALL=C sort -u
     return "${PIPESTATUS[0]}"
@@ -969,10 +988,10 @@ late_panel() {
     while IFS=$'\t' read -r item content; do
         case "$content" in *[!0-9a-f]*|"") late_no "$item is not a file at HEAD"; return ;; esac
         _tc_is_test "$item" "$globs" || { late_no "$item is not in the test class of the stored rules"; return; }
-        c=$(git rev-parse -q --verify "$at:$item") || { late_no "$item was not there when $p judged"; return; }
+        c=$(late_git rev-parse -q --verify "$at:$item") || { late_no "$item was not there when $p judged"; return; }
         late_merged_row "$p" "$item" || { late_doubt "what was merged since $p judged $item could not be read"; return; }
         if [ "$LATE_ANSWER" = read ] && [ -n "$LATE_READ_AT" ]; then
-            c=$(git rev-parse -q --verify "$LATE_READ_AT:$item") || { late_doubt "$item could not be read as a reader judged it"; return; }
+            c=$(late_git rev-parse -q --verify "$LATE_READ_AT:$item") || { late_doubt "$item could not be read as a reader judged it"; return; }
             printf '%s\t%s\t%s\t%s\t%s\t%s\treader\n' "$p" "$item" "$content" "$LATE_READ_AT" "$c" "$LATE_BASES" >> "$WORK/late.rows" \
                 || { late_doubt "that $item is due for $p could not be kept"; return; }
             continue
@@ -988,7 +1007,7 @@ late_panel() {
             continue
         fi
         [ "$c" != "$content" ] || { late_no "$p never judged $item, though it was as it is now when $p judged"; return; }
-        if [ "$c" != "$(git rev-parse -q --verify "$IMPL_BASE:$item")" ] && late_unjudged "$p" "$item" "$c"; then
+        if [ "$c" != "$(late_git rev-parse -q --verify "$IMPL_BASE:$item")" ] && late_unjudged "$p" "$item" "$c"; then
             # Changed by then, and the panel's own record holds no judgment of it.
             label=$(late_label_at "$at" "$item") || { late_doubt "what the change did to $item when $p judged could not be read"; return; }
             if [ "$label" = added ]; then
