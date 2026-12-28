@@ -1242,7 +1242,19 @@ fn a_copy_is_found_under_its_marks() {
     let mut s = Scene::new();
     let longer = json!("we harvest seven ledgers now and then");
     s.calls(BEFORE, "Bash", shell("make"), longer);
-    for ended in ["harvest seven ledgers now.", "(harvest seven ledgers now)"] {
+    for ended in [
+        "harvest seven ledgers now.",
+        "(harvest seven ledgers now)",
+        "\u{201c}harvest seven ledgers now\u{201d}.",
+        "(\"harvest seven ledgers now\")",
+    ] {
+        s.refuses(ended);
+    }
+    // Of twenty characters with the sign, when the longer line has it too.
+    for ended in ["harvest nine ledger.", "(harvest nine ledge)"] {
+        let mut s = Scene::new();
+        let longer = json!(format!("we saw {ended} then it went on"));
+        s.calls(BEFORE, "Bash", shell("make"), longer);
         s.refuses(ended);
     }
     // The marks can also stand in the source. The line is too short for a part
@@ -1390,6 +1402,11 @@ fn the_text_an_edit_takes_away_is_not_the_sessions() {
     let (mut s, places, file) = of_the_checked_file();
     let edit = json!({"file_path": file, "old_string": line(1), "new_string": "x"});
     s.calls(AFTER, "Edit", edit, json!("ok"));
+    // Nor is one it tried to write.
+    let write = json!({"file_path": file, "content": line(1)});
+    s.calls(AFTER, "Write", write, json!("no such folder"));
+    let last = s.entries.last_mut().unwrap();
+    last["message"]["content"][0]["is_error"] = json!(true);
     let shown = json!({"shown": line(1)});
     s.calls(LATER, "Read", json!({"file_path": file}), shown);
     s.places();
@@ -1430,6 +1447,21 @@ fn what_the_checked_file_held_before_an_edit_is_compared() {
     for other in [2, 3] {
         assert_eq!(s.look_in(&places, &line(other)).found.len(), 1);
     }
+
+    // A part that runs over two of these lines counts as in any other text.
+    let (mut s, places, file) = of_the_checked_file();
+    let lines = [
+        " two pails of dry",
+        " sand for the forge",
+        "-wall by dusk",
+        "+y",
+    ];
+    let result = json!({"filePath": file, "structuredPatch": [{"lines": lines}]});
+    let edit = json!({"file_path": file, "old_string": "wall by dusk", "new_string": "y"});
+    s.calls(LATER, "Edit", edit, result);
+    s.places();
+    let copied = ["Take two pails of dry sand", "for the forge wall by dusk"].join(" ");
+    assert_eq!(s.look_in(&places, &copied).found.len(), 1);
 }
 
 #[test]
@@ -1442,12 +1474,14 @@ fn a_line_changed_in_parts_is_still_the_sessions() {
     s.calls(LATER, "Edit", edit, json!("ok"));
     let edit = json!({"file_path": file, "old_string": "It says", "new_string": "It prints"});
     s.calls(LATER, "Edit", edit, json!("ok"));
-    let now = format!("It prints {} and goes on.", line(1));
     // One that failed changed nothing.
     let edit = json!({"file_path": file, "old_string": "It prints", "new_string": "Then"});
     s.calls(LATER, "Edit", edit, json!("two matches"));
     let last = s.entries.last_mut().unwrap();
     last["message"]["content"][0]["is_error"] = json!(true);
+    let edit = json!({"file_path": file, "old_string": "goes on", "new_string": "waits"});
+    s.calls(LATER, "Edit", edit, json!("ok"));
+    let now = format!("It prints {} and waits.", line(1));
     let shown = json!({"shown": format!("1\u{2192}# A step\n2\u{2192}{now}\n")});
     s.calls(LAST, "Read", json!({"file_path": file}), shown);
     s.places();

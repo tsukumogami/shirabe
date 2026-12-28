@@ -59,7 +59,7 @@ A text is read from standard input. Nothing is sent anywhere.
   not-private <id>     put an unsure private finding among the ordinary ones,
                        in a terminal of your own
   check <file>         look for private details in a text before you file it;
-                       prints the rule and the line, never the words
+                       prints the rule and the place, never the words
   contract             print the number the calling script checks
   help                 print this
 
@@ -837,7 +837,7 @@ const NAMES_LIMIT: Duration = Duration::from_secs(20);
 /// session worked in and the session's record.
 const COPIES_LIMIT: Duration = Duration::from_secs(120);
 
-/// Check the text in `file` and print the rule and the line of each finding.
+/// Check the text in `file` and print the rule and the place of each finding.
 /// A source that can't be read is a failure, never a pass.
 fn check_file(plugin: Option<&Path>, file: &Path) -> Result<(), Fault> {
     let plugin =

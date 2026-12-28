@@ -621,7 +621,7 @@ fn the_word_in_which_a_name_starts_is_said_for_every_hit() {
     let files = |c: &Checked| {
         let all = Command::new("find")
             .arg(c.w.at(""))
-            .args(["-type", "f"])
+            .args(["-type", "f", "-exec", "cksum", "{}", "+"])
             .output();
         String::from_utf8(all.unwrap().stdout).unwrap()
     };

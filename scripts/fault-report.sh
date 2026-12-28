@@ -21,7 +21,7 @@
 #                      in a terminal of your own
 #   check <file>       look for private details in a text before you file it by
 #                      hand. Prints the rule and the line of each finding,
-#                      never the words
+#                      for a name also which word it is, never the words
 #   help               what the program itself says
 #
 # The rules are in the `shirabe` program (`shirabe fault-report`). This script

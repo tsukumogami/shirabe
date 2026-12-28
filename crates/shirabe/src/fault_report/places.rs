@@ -192,7 +192,7 @@ struct Named {
 
 /// Add the full paths in the calls of one entry: those the file tools were
 /// given, and in a command those after `cd` and `git -C`. Nothing is run, and
-/// only a `~/` at the start is filled in: a path with a variable in it isn't
+/// only a `~` at the start is filled in: a path with a variable in it isn't
 /// one written out in full.
 fn in_calls(entry: &Value, home: &Path, all: &mut BTreeSet<Named>) {
     let input = match entry {
@@ -202,6 +202,7 @@ fn in_calls(entry: &Value, home: &Path, all: &mut BTreeSet<Named>) {
         _ => return,
     };
     let full = |path: &str| match path.strip_prefix("~/") {
+        None if path == "~" => Some(home.to_path_buf()),
         Some(rest) => Some(home.join(rest.trim_start_matches('/'))),
         None => path.starts_with('/').then(|| PathBuf::from(path)),
     };

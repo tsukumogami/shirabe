@@ -223,9 +223,19 @@ fn fold(text: &str) -> String {
     out
 }
 
-/// A line without the sign a sentence ends with and without brackets.
+/// A folded line without the marks at its ends, the signs a sentence ends with
+/// and brackets, in whatever order they stand. It can be too short to be looked
+/// for when the line itself isn't.
 fn inner(line: &str) -> &str {
-    line.trim_matches(['.', ',', ':', ';', '!', '?', '(', ')', '[', ']', '\u{2026}'])
+    const SIGNS: &[char] = &['.', ',', ':', ';', '!', '?', '(', ')', '[', ']', '\u{2026}'];
+    let mut line = line;
+    loop {
+        let less = bare(line).trim_matches(SIGNS);
+        if less == line {
+            return line;
+        }
+        line = less;
+    }
 }
 
 /// A folded line without the marks at its ends: a list's mark or number and
@@ -389,8 +399,10 @@ impl Wanted {
                     }),
                 }
                 before = Some(*no);
-                let piece = Some(inner(bare(&folded)));
-                let piece = piece.filter(|p| long(p)).map(str::to_string);
+                // A sign at its end counts when it's too short without.
+                let whole = bare(&folded);
+                let piece = [inner(whole), whole].into_iter().find(|p| long(p));
+                let piece = piece.map(str::to_string);
                 lines.push(Sought {
                     no: *no,
                     folded,
@@ -841,8 +853,9 @@ struct Known {
 
 /// What one call wrote into a file of the report.
 struct Written {
-    /// The id of the call.
-    call: String,
+    /// The id of the call. None for a command: one that failed may have written
+    /// its lines first.
+    call: Option<String>,
     at: i64,
     change: Change,
 }
@@ -905,9 +918,8 @@ fn record(search: &Search) -> io::Result<()> {
     }
     let mut known = known.into_inner();
     let mut writes = std::mem::take(&mut known.writes);
-    // An edit that failed changed nothing. A command that did may have written
-    // its lines first.
-    writes.retain(|w| matches!(w.change, Change::Lines(_)) || !known.failed.contains(&w.call));
+    // A call that failed wrote nothing.
+    writes.retain(|w| !w.call.as_ref().is_some_and(|id| known.failed.contains(id)));
     known.drafted = drafted(writes);
     for id in &known.helpers {
         let name = format!("agent-{id}.jsonl");
@@ -1088,8 +1100,9 @@ fn learn(search: &Search, entry: &Entry, known: &mut Known) {
         let again = known.calls.insert(id.to_string(), call).is_some();
         if let (Call::Report, false, Some(at)) = (call, again, entry.time) {
             let changes = changes(input).into_iter();
+            let command = input.get("command").is_some();
             known.writes.extend(changes.map(|change| Written {
-                call: id.to_string(),
+                call: (!command).then(|| id.to_string()),
                 at,
                 change,
             }));
@@ -1322,12 +1335,16 @@ fn compare(search: &Search, entry: &Entry, known: &Known) {
                     if of == Some(Own::Checked) {
                         not_drafted(search, text(value, "originalFile"), known, entry.time);
                         // Without that, the lines around the change tell it.
-                        if let Some(patch) = value.get("structuredPatch") {
-                            strings(patch, &mut |s| {
+                        let hunks = value.get("structuredPatch").and_then(Value::as_array);
+                        for hunk in hunks.into_iter().flatten() {
+                            let mut held = String::new();
+                            strings(hunk, &mut |s| {
                                 if let Some(line) = s.strip_prefix([' ', '-']) {
-                                    not_drafted(search, line, known, entry.time);
+                                    held.push_str(line);
+                                    held.push('\n');
                                 }
                             });
+                            not_drafted(search, &held, known, entry.time);
                         }
                     }
                 }
