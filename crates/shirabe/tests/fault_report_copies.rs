@@ -5,31 +5,36 @@ mod fault_report_support;
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::os::unix::fs::{symlink, PermissionsExt};
+use std::os::unix::fs::{symlink, FileExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use fault_report_support::{Said, Who, World};
 use serde_json::{json, Value};
-use shirabe::fault_report::check::{Draft, Published, Rule};
-use shirabe::fault_report::copies::{copies, Copies, Places};
+use shirabe::fault_report::check::{check, Checked, Draft, Published, Rule};
+use shirabe::fault_report::names::Names;
+use shirabe::fault_report::places::Places;
 use shirabe::question_guard::parse_timestamp;
 
 const OPENING: &str = include_str!("../../../scripts/fault-report/opening-line.txt");
 const SESSION: &str = "5e55e55e-1111-4222-8333-444455556666";
+
+/// The shortest shared part of a line that counts.
+const RUN: usize = 40;
 
 const BEFORE: &str = "2026-01-05T10:00:00.000Z";
 const START: &str = "2026-01-05T11:00:00.000Z";
 const AFTER: &str = "2026-01-05T12:00:00.000Z";
 
 /// An invented private line of 40 characters or more. It's put together here,
-/// so that no published file has it, this one included.
+/// so that no published file has it, this one included. Two of them have less
+/// than [`RUN`] characters in common.
 fn line(n: usize) -> String {
     let words = [
         "harvest", "ledger", "wants", "seven", "baskets", "before", "dusk",
     ];
     let turned: Vec<&str> = (0..words.len()).map(|i| words[(i + n) % 7]).collect();
-    format!("{} q{n}", turned.join(" "))
+    format!("{} q{n} {}", turned[..4].join(" "), turned[4..].join(" "))
 }
 
 struct Scene {
@@ -46,7 +51,7 @@ impl Scene {
             ("invented-names.txt", "demo\nacme\ndemo-run\n"),
             (
                 "exempt-words.txt",
-                "the\nstep\nstopped\nwithout\na\nmessage\n",
+                "a\nmessage\nstep\nstopped\nthe\nwithout\n",
             ),
         ] {
             w.write(&format!("plugin/scripts/fault-report/{path}"), text);
@@ -81,7 +86,8 @@ impl Scene {
             );
         }
         Places {
-            repository: Some(self.w.at("repo")),
+            folders: vec![self.w.at("repo")],
+            missing: Vec::new(),
             home: Some(self.w.at("account")),
             session: Some(SESSION.to_string()),
             since: self.since.then(|| parse_timestamp(START).unwrap()),
@@ -91,18 +97,24 @@ impl Scene {
     }
 
     /// What's found when `said` is a line of the text.
-    fn look(&self, said: &str) -> Copies {
+    fn look(&self, said: &str) -> Checked {
         self.look_in(&self.places(), said)
     }
 
-    fn look_in(&self, places: &Places, said: &str) -> Copies {
+    fn look_in(&self, places: &Places, said: &str) -> Checked {
+        self.look_for(places, said, Duration::from_secs(60))
+    }
+
+    fn look_for(&self, places: &Places, said: &str, limit: Duration) -> Checked {
         let published = Published::read(&self.w.at("plugin"), BTreeSet::new()).unwrap();
         let text = format!(
             "A step stops\n\n{}\n\n## What happened\n\nIt stopped.\n{said}\n",
             OPENING.trim_end()
         );
         let draft = Draft::parse(text.as_bytes()).unwrap();
-        copies(&draft, &published, places, Duration::from_secs(60))
+        let mut looked = check(&draft, &published, &Names::default(), places, limit);
+        looked.found.retain(|f| f.rule == Rule::Copies);
+        looked
     }
 
     #[track_caller]
@@ -247,6 +259,13 @@ fn twenty_characters_are_a_copy_and_nineteen_are_not() {
     s.refuses(&format!("It said {twenty} here."));
     s.accepts(nineteen);
     s.accepts(&format!("It said {nineteen} here."));
+    // Characters, not bytes.
+    let signs =
+        |n: usize| "\u{4e00}\u{4e8c}\u{4e09}\u{56db}\u{4e94}".repeat(4)[..n * 3].to_string();
+    s.w.write("repo/c.txt", &format!("{}\n", signs(19)));
+    s.accepts(&signs(19));
+    s.w.write("repo/c.txt", &format!("{}\n", signs(20)));
+    s.refuses(&signs(20));
     s.refuses(&line(3)[..20]);
     s.accepts(&line(3)[..19]);
 }
@@ -561,14 +580,15 @@ fn what_shirabe_publishes_may_stand_in_a_report() {
         "Write each outline before its first issue.\n\
          no outline for demo in the run demo-run today\n\
          no outline for harvest in the run demo-run today\n\
-         The step stopped without a message\n\
-         The step stopped without a ledger\n",
+         shirabe plan, acme, demo-run\n\
+         The step stopped without a message\n",
     );
     s.accepts("Write each outline before its first issue.");
     s.accepts("It said: no outline for demo in the run demo-run today");
-    s.accepts("The step stopped without a message");
+    s.accepts("shirabe plan, acme, demo-run");
     s.refuses("no outline for harvest in the run demo-run today");
-    s.refuses("The step stopped without a ledger");
+    // Ordinary words that are free as names are no less a copy.
+    s.refuses("The step stopped without a message");
 }
 
 #[test]
@@ -614,6 +634,13 @@ fn a_source_that_can_not_be_read_is_missing() {
     }
     fs::remove_file(record(&s)).unwrap();
     assert_eq!(missing(&s, &places), ["the session's record"]);
+    // A pipe nobody writes to doesn't hold the check.
+    let made = std::process::Command::new("mkfifo")
+        .arg(record(&s))
+        .status();
+    assert!(made.unwrap().success());
+    assert_eq!(missing(&s, &places), ["the session's record"]);
+    fs::remove_file(record(&s)).unwrap();
 
     let places = s.places();
     for without in [
@@ -633,7 +660,7 @@ fn a_source_that_can_not_be_read_is_missing() {
         assert_eq!(missing(&s, &without), ["the session's record"]);
     }
     let gone = Places {
-        repository: Some(s.w.at("nowhere")),
+        folders: vec![s.w.at("nowhere")],
         ..places.clone()
     };
     assert_eq!(missing(&s, &gone), ["the repository's files"]);
@@ -641,7 +668,9 @@ fn a_source_that_can_not_be_read_is_missing() {
     // No time at all: neither was looked at to its end.
     let published = Published::read(&s.w.at("plugin"), BTreeSet::new()).unwrap();
     let draft = Draft::parse(b"A title").unwrap();
-    let looked = copies(&draft, &published, &places, Duration::ZERO);
+    let names = Names::default();
+    let looked = check(&draft, &published, &names, &places, Duration::ZERO);
+    assert!(!looked.passed());
     assert_eq!(
         looked.missing,
         ["the repository's files", "the session's record"]
@@ -727,4 +756,507 @@ fn the_command_refuses_a_copy_and_fails_when_the_record_can_not_be_read() {
         );
     }
     assert!(Path::new(&record).exists());
+}
+
+/// The folder beside the session's record.
+fn beside(below: &str) -> String {
+    format!("account/.claude/projects/p/{SESSION}/{below}")
+}
+
+/// Whether taking the rights off `path` keeps this account from reading it.
+/// Root reads everything.
+fn closed(path: &Path) -> bool {
+    fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
+    if path.is_dir() {
+        fs::read_dir(path).is_err()
+    } else {
+        fs::read(path).is_err()
+    }
+}
+
+fn open(path: &Path) {
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn each_part_of_the_record_that_can_not_be_read_is_missing() {
+    let record = ["the session's record"];
+    let missing = |s: &Scene, places: &Places| s.look_in(places, "Short.").missing;
+
+    // A helper's record, its folder, a kept result, and a second copy.
+    let mut s = Scene::new();
+    s.helper
+        .push(assistant(AFTER, json!([{"type": "text", "text": "x"}])));
+    s.w.write(&beside("tool-results/b1.txt"), "x\n");
+    s.w.write(
+        &format!("account/.claude/projects/other/{SESSION}.jsonl"),
+        "{\"type\":\"user\"}\n",
+    );
+    let places = s.places();
+    assert!(missing(&s, &places).is_empty());
+    for part in [
+        beside("subagents"),
+        beside("subagents/agent-a.jsonl"),
+        beside("tool-results"),
+        beside("tool-results/b1.txt"),
+        beside(""),
+        "account/.claude/projects/other".to_string(),
+        format!("account/.claude/projects/other/{SESSION}.jsonl"),
+    ] {
+        let path = s.w.at(&part);
+        if closed(&path) {
+            assert_eq!(missing(&s, &places), record, "{part}");
+        }
+        open(&path);
+    }
+    assert!(missing(&s, &places).is_empty());
+    symlink(s.w.at("nowhere"), s.w.at(&beside("tool-results/b2.txt"))).unwrap();
+    assert_eq!(missing(&s, &places), record);
+
+    // Links are followed.
+    let s = Scene::new();
+    s.w.write(
+        "moved/agent-b.jsonl",
+        &format!("{}\n", json!({"type": "user", "x": line(1)})),
+    );
+    fs::create_dir_all(s.w.at(&beside(""))).unwrap();
+    symlink(s.w.at("moved"), s.w.at(&beside("subagents"))).unwrap();
+    s.refuses(&line(1));
+
+    // The record names a helper whose own record is gone.
+    let mut s = Scene::new();
+    s.calls(
+        AFTER,
+        "Agent",
+        json!({"prompt": "x"}),
+        json!({"agentId": "a", "shown": "x"}),
+    );
+    let places = s.places();
+    assert_eq!(missing(&s, &places), record);
+    s.w.write(&beside("subagents/agent-a.jsonl"), "{\"type\":\"user\"}\n");
+    assert!(missing(&s, &places).is_empty());
+
+    // A long result is named only in what stands in its place.
+    let mut s = Scene::new();
+    let kept = at(s.w.at(&beside("tool-results/b1.txt")));
+    s.calls(
+        BEFORE,
+        "Bash",
+        shell("make"),
+        json!(format!(
+            "<persisted-output>\nOutput too large (70KB). Full output saved to: {kept}\n\nPreview"
+        )),
+    );
+    let places = s.places();
+    assert_eq!(missing(&s, &places), record);
+    s.w.write(
+        &beside("tool-results/b1.txt"),
+        &format!("\0\n{}\n", line(1)),
+    );
+    s.refuses(&line(1));
+    // Who only speaks of such a file names none.
+    let mut s = Scene::new();
+    s.calls(
+        BEFORE,
+        "Bash",
+        shell("make"),
+        json!("It was saved to: /x/tool-results/b9.txt"),
+    );
+    assert!(missing(&s, &s.places()).is_empty());
+}
+
+#[test]
+fn a_closed_file_or_folder_of_the_work_tree_is_missing() {
+    let s = Scene::new();
+    s.w.write("repo/sub/a.txt", "x\n");
+    let places = s.places();
+    for part in ["repo/sub", "repo/sub/a.txt"] {
+        let path = s.w.at(part);
+        if closed(&path) {
+            let missing = s.look_in(&places, "Short.").missing;
+            assert_eq!(missing, ["the repository's files"], "{part}");
+        }
+        open(&path);
+    }
+    // A link that leads nowhere is no file.
+    symlink("nowhere", s.w.at("repo/link")).unwrap();
+    assert!(s.look_in(&places, "Short.").missing.is_empty());
+}
+
+#[test]
+fn a_typed_line_counts_also_when_the_session_quotes_it() {
+    let quoted = format!("The person wrote: {} and more.", line(1));
+    let typed = |at: &str, words: String| json!({"type": "user", "timestamp": at, "message": {"role": "user", "content": words}});
+    // In a summary, in a task, in a helper's brief and in its answer.
+    let mut s = Scene::new();
+    s.entries.push(typed(AFTER, line(1)));
+    s.entries.push(
+        json!({"type": "user", "isCompactSummary": true, "timestamp": AFTER,
+        "message": {"role": "user", "content": quoted}}),
+    );
+    s.calls(AFTER, "TaskCreate", json!({"subject": quoted}), json!("ok"));
+    s.calls(AFTER, "Agent", json!({"prompt": quoted}), json!("ok"));
+    s.helper
+        .push(assistant(AFTER, json!([{"type": "text", "text": quoted}])));
+    s.refuses(&line(1));
+
+    // The same when it waited in the queue or came as an attachment.
+    for entry in [
+        json!({"type": "queue-operation", "timestamp": AFTER, "content": line(1)}),
+        json!({"type": "attachment", "timestamp": AFTER,
+            "attachment": {"type": "queued_command", "prompt": line(1)}}),
+    ] {
+        let mut s = Scene::new();
+        s.helper
+            .push(assistant(AFTER, json!([{"type": "text", "text": line(1)}])));
+        s.entries.push(entry);
+        s.refuses(&line(1));
+    }
+}
+
+#[test]
+fn a_part_of_an_answer_nobody_knows_is_compared() {
+    let mut s = Scene::new();
+    s.entries.push(assistant(
+        AFTER,
+        json!([
+            {"type": "text", "text": line(1)},
+            {"type": "a-new-kind", "result": line(2)},
+            {"type": "text", "text": "x", "citations": [{"cited_text": line(3)}]},
+        ]),
+    ));
+    s.accepts(&line(1));
+    s.refuses(&line(2));
+    s.refuses(&line(3));
+}
+
+#[test]
+fn a_command_with_unusual_white_space_comes_to_an_end() {
+    let mut s = Scene::new();
+    for blank in ["\u{a0}", "\r", "\u{3000}", "\u{b}"] {
+        s.calls(
+            BEFORE,
+            "Bash",
+            shell(&format!("cat{blank}x {blank} y{blank}")),
+            json!("ok"),
+        );
+    }
+    s.accepts(&line(1));
+}
+
+#[test]
+fn a_long_part_of_a_line_is_a_copy() {
+    let mut s = Scene::new();
+    let private = format!("Yesterday {}, which was late", line(1));
+    s.calls(BEFORE, "Bash", shell("make"), json!(private));
+    let part = |n: usize| line(1)[..n].to_string();
+    assert!(line(1).len() > RUN);
+    s.refuses(&format!("It says {} at the end.", line(1)));
+    // Of whole words: a word that goes on in another way isn't shared.
+    let words = part(RUN).rfind(' ').unwrap();
+    s.accepts(&format!("It says {}, nothing more.", part(words)));
+
+    // Over the ends of lines, in the text and in what it was taken from.
+    let mut s = Scene::new();
+    let (first, second) = line(1)
+        .split_once(" q1 ")
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .unwrap();
+    s.calls(
+        BEFORE,
+        "Bash",
+        shell("make"),
+        json!(format!("x {first}\n> q1 {second} y")),
+    );
+    s.refuses(&format!("It says {} here.", line(1)));
+    let looked = s.look(&format!(
+        "It says {}\n{} here.",
+        first,
+        format_args!("q1 {second}")
+    ));
+    assert_eq!(looked.found.len(), 1, "{:?}", looked.found);
+}
+
+#[test]
+fn a_long_part_of_the_sessions_own_words_is_no_copy() {
+    let long = format!("Yesterday {}, which was late", line(1));
+    let part = format!("It says {} at the end.", line(1));
+    let content = json!([{"type": "text", "text": long}]);
+    let mut s = Scene::new();
+    s.says(BEFORE, &long);
+    s.calls(
+        BEFORE,
+        "Bash",
+        shell(&format!("echo {long} | wc")),
+        json!("1"),
+    );
+    s.helper.push(assistant(BEFORE, content.clone()));
+    s.accepts(&part);
+    // Whole lines still are.
+    s.refuses(&long);
+    s.says(BEFORE, &format!("One.\n{}\nTwo.", line(1)));
+    s.refuses(&part);
+
+    // An entry that doesn't clearly say whose it is.
+    for (kind, message) in [
+        ("user", json!({"role": "assistant", "content": content})),
+        ("assistant", json!({"role": "user", "content": content})),
+        ("assistant", json!({"content": content})),
+        (
+            "a-new-kind",
+            json!({"role": "assistant", "content": content}),
+        ),
+        (
+            "assistant",
+            json!({"role": "assistant", "model": "<synthetic>", "content": content}),
+        ),
+        (
+            "assistant",
+            json!({"role": "assistant", "content": [{"type": "a-new-kind", "text": long}]}),
+        ),
+    ] {
+        for when in [BEFORE, AFTER] {
+            let mut s = Scene::new();
+            let entry = json!({"type": kind, "timestamp": when, "message": message});
+            s.entries.push(entry.clone());
+            let looked = s.look(&part);
+            assert_eq!(looked.found.len(), 1, "{entry}");
+        }
+    }
+}
+
+#[test]
+fn what_the_session_quotes_is_found_where_it_was_first() {
+    let private = format!("Yesterday {}, which was late", line(1));
+    let part = format!("It says {} at the end.", line(1));
+    let typed = json!({"type": "user", "timestamp": BEFORE,
+        "message": {"role": "user", "content": private}});
+    let [_, shown] = call(BEFORE, "t1", "Bash", shell("make"), json!(private));
+    for source in [typed, shown] {
+        for compacted in [false, true] {
+            for when in [BEFORE, AFTER] {
+                let mut s = Scene::new();
+                s.entries.push(source.clone());
+                if compacted {
+                    s.entries.push(json!({"type": "system", "timestamp": when,
+                        "subtype": "compact_boundary", "content": "Conversation compacted"}));
+                    s.entries.push(json!({"type": "user", "timestamp": when,
+                        "isCompactSummary": true,
+                        "message": {"role": "user", "content": "It went on."}}));
+                }
+                s.says(when, &format!("They wrote: {private}"));
+                s.refuses(&part);
+            }
+        }
+    }
+}
+
+#[test]
+fn an_entry_counts_from_the_start_on_and_a_result_may_come_before_its_call() {
+    let mut s = Scene::new();
+    s.says(START, &line(1));
+    s.accepts(&line(1));
+
+    s.w.write("plugin/scripts/fault-report.sh", "");
+    let ours = at(s.w.at("plugin/scripts/fault-report.sh"));
+    let show = shell(&format!("{ours} show 1234"));
+    let mut pair = call(BEFORE, "t1", "Bash", show, json!(line(2)));
+    pair.reverse();
+    s.entries.extend(pair);
+    s.accepts(&line(2));
+}
+
+#[test]
+fn a_kept_result_in_lines_of_json_is_compared() {
+    let mut s = Scene::new();
+    let file = beside("tool-results/b1.jsonl");
+    s.w.write(
+        &file,
+        &format!("{}\n{}\n", json!({"a": 1}), json!({"text": line(1)})),
+    );
+    let kept = at(s.w.at(&file));
+    s.calls(
+        BEFORE,
+        "Bash",
+        shell("make"),
+        json!({"shown": "long", "persistedOutputPath": kept}),
+    );
+    s.refuses(&line(1));
+}
+
+#[test]
+fn a_message_of_shirabe_may_be_quoted_with_invented_values() {
+    let mut s = Scene::new();
+    s.w.write(
+        "plugin/scripts/b.sh",
+        "echo \"step: the outline of $name isn't written yet, so nothing can be filed for it\"\n",
+    );
+    s.w.write(
+        "plugin/crates/a/src/main.rs",
+        "fn main() {\n    eprintln!(\n        \"the leg {leg} has no answer on record, and \\\n         \\\"{}\\\" can't be \\\n         taken for one\",\n        x\n    );\n}\n",
+    );
+    let script = |v: &str| {
+        format!("step: the outline of {v} isn't written yet, so nothing can be filed for it")
+    };
+    let program = |v: &str| {
+        format!("the leg {v} has no answer on record, and \"{v}\" can't be taken for one")
+    };
+    for v in ["harvest", "acme"] {
+        s.calls(
+            BEFORE,
+            "Bash",
+            shell("make"),
+            json!(format!("{}\n{}", script(v), program(v))),
+        );
+    }
+    s.accepts(&script("demo"));
+    s.accepts(&program("demo"));
+    s.accepts(&format!("It printed `{}` twice.", script("acme")));
+    s.accepts(&format!("It printed `{}` twice.", program("acme")));
+    s.refuses(&script("harvest"));
+    s.refuses(&program("harvest"));
+}
+
+#[test]
+fn a_copy_is_found_under_its_marks() {
+    let mut s = Scene::new();
+    let l = line(1);
+    s.calls(
+        BEFORE,
+        "Bash",
+        shell("make"),
+        json!(format!("{}\n{}", l, line(2).replace("seven", "s\u{e9}ven"))),
+    );
+    for dressed in [
+        l.replace("seven", "[seven](https://example.com)"),
+        l.replace("seven", "~~seven~~"),
+        line(2).replace("seven", "se\u{301}ven"),
+        line(2),
+    ] {
+        s.refuses(&dressed);
+    }
+    // The marks can also stand in the source. The line is too short for a part
+    // of it to be found without them.
+    let short = "harvest seven ledgers now";
+    for marked in ["[seven](https://example.com)", "~~seven~~", "**seven**"] {
+        let mut s = Scene::new();
+        let said = json!(short.replace("seven", marked));
+        s.calls(BEFORE, "Bash", shell("make"), said);
+        s.refuses(short);
+    }
+}
+
+#[test]
+fn a_line_is_found_after_what_a_tool_puts_before_it() {
+    for before in [
+        "a/file-12-",
+        "0001_init.sql:12:",
+        "0001_init.sql-12-",
+        "a.txt:",
+        "12:",
+    ] {
+        let mut s = Scene::new();
+        let twenty = &line(1)[..20];
+        s.calls(
+            BEFORE,
+            "Grep",
+            json!({"pattern": "x"}),
+            json!(format!("{before}{twenty}")),
+        );
+        s.refuses(&format!("It says {twenty} here."));
+    }
+}
+
+#[test]
+fn a_file_in_an_older_code_and_one_after_a_long_line_are_compared() {
+    let s = Scene::new();
+    let accented = line(1).replace("seven", "s\u{e9}ven");
+    let old: Vec<u8> = accented.chars().map(|c| c as u8).collect();
+    fs::write(s.w.at("repo/old.txt"), old).unwrap();
+    s.w.write(
+        "repo/long.txt",
+        &format!("{} {}\n", "x ".repeat(1_500_000), line(2)),
+    );
+    s.refuses(&accented);
+    s.refuses(&line(2));
+    // Wherever such a line is cut to be read in pieces.
+    let cut = |at: usize| format!("{}{} x", " ".repeat(at - 12), line(3));
+    for at in [1 << 20, 1 << 21] {
+        s.w.write("repo/long.txt", &cut(at));
+        s.refuses(&line(3));
+    }
+}
+
+#[test]
+fn only_what_was_written_into_the_checked_file_is_left_out() {
+    let mut s = Scene::new();
+    let file = at(s.w.at("report/draft.md"));
+    let mut places = s.places();
+    places.file = Some(s.w.at("report/draft.md"));
+    s.calls(
+        AFTER,
+        "Write",
+        json!({"file_path": file, "content": line(1)}),
+        json!("ok"),
+    );
+    // Something else put a second line there.
+    let shown = format!("1\u{2192}{}\n2\u{2192}{}\n", line(1), line(2));
+    for (tool, input) in [
+        ("Read", json!({"file_path": file})),
+        ("Bash", shell(&format!("cat {file}"))),
+    ] {
+        s.entries.truncate(3);
+        s.calls(
+            AFTER,
+            tool,
+            input,
+            json!({"shown": shown, "file": {"content": shown}}),
+        );
+        s.places();
+        assert!(s.look_in(&places, &line(1)).found.is_empty(), "{tool}");
+        assert_eq!(s.look_in(&places, &line(2)).found.len(), 1, "{tool}");
+    }
+}
+
+#[test]
+fn a_result_that_only_names_a_kept_file_does_not_hide_it() {
+    // Whichever of the two calls stands first.
+    for ours_first in [false, true] {
+        let mut s = Scene::new();
+        s.since = false;
+        s.w.write("plugin/scripts/fault-report.sh", "");
+        s.w.write(&beside("tool-results/b1.txt"), &line(1));
+        let ours = at(s.w.at("plugin/scripts/fault-report.sh"));
+        let kept = at(s.w.at(&beside("tool-results/b1.txt")));
+        let mut commands = ["make".to_string(), format!("{ours} show 1234")];
+        if ours_first {
+            commands.reverse();
+        }
+        for (when, command) in [BEFORE, AFTER].into_iter().zip(&commands) {
+            let said = json!(format!("Full output saved to: {kept}"));
+            s.calls(when, "Bash", shell(command), said);
+        }
+        s.refuses(&line(1));
+    }
+}
+
+#[test]
+fn every_repository_the_session_worked_in_is_compared() {
+    let s = Scene::new();
+    s.w.write("second/.git/HEAD", "");
+    s.w.write("second/a.txt", &line(1));
+    let mut places = s.places();
+    assert!(s.look_in(&places, &line(1)).found.is_empty());
+    places.folders.push(s.w.at("second"));
+    assert_eq!(s.look_in(&places, &line(1)).found.len(), 1);
+
+    // One that takes longer than there is time for: a line without an end.
+    let endless = fs::File::create(s.w.at("second/b.txt")).unwrap();
+    endless
+        .write_all_at("x ".repeat(5000).as_bytes(), 0)
+        .unwrap();
+    endless.set_len(1 << 36).unwrap();
+    let looked = s.look_for(&places, "Short.", Duration::from_secs(2));
+    assert!(!looked.passed());
+    assert_eq!(looked.missing, ["the repository's files"]);
 }

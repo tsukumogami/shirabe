@@ -2,27 +2,45 @@
 //! this machine, as far as a program can tell.
 //!
 //! It works on the canonical form and in a fixed order: characters, form,
-//! shapes, names; [`super::copies`] comes last. A [`Finding`] says which rule it breaks and in which line,
-//! never the words. What a rule can't see, a detail in ordinary words above
-//! all, is for a reader.
+//! shapes, names, copied lines. [`check`] does all of it. A [`Finding`] says
+//! which rule the text breaks and in which line, never the words. What a rule
+//! can't see, a detail in ordinary words above all, is for a reader.
 //!
-//! Two lists in `scripts/fault-report/` belong to it. `invented-names.txt`
-//! holds the names, addresses and paths an example may use,
-//! `exempt-words.txt` the words that may be used although something on the
-//! machine has that name. Both are matched as literal text and only as a
-//! whole.
+//! Two lists in `scripts/fault-report/` belong to it, matched as literal text
+//! and only as a whole.
+//!
+//! `invented-names.txt` holds the names, addresses and paths an example may
+//! use. Such an entry is no shape, but it's refused as a name when something
+//! on this machine has it too. A line made only of them is no copy, and a
+//! published message counts as shirabe's with them in place of its values.
+//!
+//! `exempt-words.txt` holds the words that may be used although something on
+//! the machine has that name. An entry there does two things: a name that is
+//! that word is never looked for, on anybody's machine, and an entry with a
+//! sign in it, such as `e.g.`, is no shape. So only words of the English
+//! language and of the tools shirabe works with belong there. First and last
+//! names, months that are one, companies, products and the words of a trade
+//! don't, however plain they look. Whoever reviews a change to the list asks
+//! of each word whether a project, a branch or a person could be called that
+//! and whether it would tell something.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 use regex::Regex;
 use saphyr::{LoadableYamlNode, Yaml};
 
+use super::copies::copies;
+use super::git::{git, Unread};
 use super::names::Names;
+use super::places::Places;
 use super::text::{canonical, MAX_BYTES};
 use super::Fault;
+
+/// How long git may take to list the plugin's files.
+const PLUGIN_LIMIT: Duration = Duration::from_secs(30);
 
 /// The first line of every report, without its line feed.
 pub const OPENING_LINE: &str = include_str!("../../../../scripts/fault-report/opening-line.txt");
@@ -153,7 +171,7 @@ impl Published {
     /// Read the plugin in `plugin`. `commands` are those the program's help
     /// lists, each with its full path, `roadmap populate` for one.
     pub fn read(plugin: &Path, commands: BTreeSet<String>) -> Result<Published, Fault> {
-        let files = files(plugin)?;
+        let files = published_files(plugin)?;
         let read = |path: &str| {
             std::fs::read_to_string(plugin.join(path))
                 .map_err(|_| Fault::broken(format!("the plugin's {path} can't be read")))
@@ -175,7 +193,7 @@ impl Published {
             }
         }
         let listed = |path: &str| {
-            entries(&read(path)?)
+            list_entries(&read(path)?)
                 .map_err(|no| Fault::broken(format!("{path}: line {no} isn't one literal text")))
         };
         let mut invented = listed("scripts/fault-report/invented-names.txt")?;
@@ -204,6 +222,7 @@ impl Published {
     }
 
     /// The lines of `draft` that aren't fixed by the form, with their numbers.
+    /// An empty one is among them.
     pub(super) fn free_lines<'a>(&self, draft: &'a Draft) -> Vec<(usize, &'a str)> {
         let fixed = form(draft, self, &mut Vec::new());
         draft
@@ -213,28 +232,34 @@ impl Published {
             .collect()
     }
 
-    /// Whether `text` is made only of exempt words, invented names and
-    /// shirabe's own names.
-    pub(super) fn only_own_words(&self, text: &str) -> bool {
+    /// Whether `text` is made only of invented names and shirabe's own names.
+    pub(super) fn only_own_names(&self, text: &str) -> bool {
         let mut line = text.to_string();
-        for entry in self.invented.iter().chain(&self.exempt_literals) {
+        for entry in &self.invented {
             line = blank(&line, entry);
+        }
+        let mut commands: Vec<_> = self.commands.iter().collect();
+        commands.sort_by_key(|c| std::cmp::Reverse(c.len()));
+        for command in commands {
+            line = blank(&line, &format!("shirabe {command}"));
         }
         without_published(&line, self).split_whitespace().all(|w| {
             let w = w.trim_matches(|c: char| !c.is_alphanumeric());
             w.is_empty()
-                || self.exempt.contains(&run_together(w))
+                || w == "shirabe"
+                || self.skills.contains(w)
                 || self.states.contains(w)
                 || self.gates.contains(w)
         })
     }
 
-    /// The parts of `text` between the invented names in it.
+    /// The parts of `text`, which is in small letters, between the invented
+    /// names in it.
     pub(super) fn between_invented(&self, text: &str) -> Vec<String> {
         const HERE: char = '\0';
         let mut line = text.to_string();
         for entry in &self.invented {
-            line = replace_whole(&line, entry, HERE);
+            line = replace_whole(&line, &entry.to_ascii_lowercase(), HERE);
         }
         line.split(HERE)
             .map(str::trim)
@@ -245,16 +270,14 @@ impl Published {
 
     /// The published files as they were published, as far as this machine can
     /// tell: in a checkout, those somebody changed are left out.
-    pub(super) fn unchanged_files(&self) -> std::io::Result<Vec<PathBuf>> {
+    pub(super) fn unchanged_files(&self, by: Instant) -> Result<Vec<PathBuf>, Unread> {
         let mut changed = BTreeSet::new();
         if self.root.join(".git").symlink_metadata().is_ok() {
-            let out = git_in(&self.root)
-                .args(["diff", "--name-only", "--no-ext-diff", "-z", "HEAD"])
-                .output()?;
-            if !out.status.success() {
-                return Err(std::io::Error::other("git failed"));
-            }
-            let names = String::from_utf8_lossy(&out.stdout);
+            let names = git(
+                &self.root,
+                &["diff", "--name-only", "--no-ext-diff", "-z", "HEAD"],
+                by,
+            )?;
             changed.extend(names.split('\0').map(str::to_string));
         }
         Ok(self
@@ -301,7 +324,7 @@ impl Published {
 /// The entries of a list: one literal text a line, in ASCII, with single
 /// spaces at most, and nothing a pattern would need. The error is the number
 /// of the first line that's something else.
-pub fn entries(list: &str) -> Result<Vec<String>, usize> {
+pub fn list_entries(list: &str) -> Result<Vec<String>, usize> {
     let mut seen = HashSet::new();
     let body = list.strip_suffix('\n').unwrap_or(list);
     body.split('\n')
@@ -325,37 +348,20 @@ pub fn entries(list: &str) -> Result<Vec<String>, usize> {
 
 /// The paths of the plugin's files. In a checkout they're those git tracks,
 /// so that a private file beside them doesn't count.
-fn files(plugin: &Path) -> Result<BTreeSet<String>, Fault> {
+fn published_files(plugin: &Path) -> Result<BTreeSet<String>, Fault> {
     let unread = || Fault::broken("the plugin's files can't be listed");
     if plugin.join(".git").symlink_metadata().is_err() {
         let mut found = BTreeSet::new();
         walk(plugin, "", &mut found).map_err(|_| unread())?;
         return Ok(found);
     }
-    let out = git_in(plugin)
-        .args(["ls-files", "-z"])
-        .output()
-        .map_err(|_| unread())?;
-    if !out.status.success() {
-        return Err(unread());
-    }
-    Ok(String::from_utf8_lossy(&out.stdout)
+    let by = Instant::now() + PLUGIN_LIMIT;
+    let all = git(plugin, &["ls-files", "-z"], by).map_err(|_| unread())?;
+    Ok(all
         .split('\0')
         .filter(|p| !p.is_empty())
         .map(str::to_string)
         .collect())
-}
-
-/// Git in `dir`, whatever the environment says about another place.
-fn git_in(dir: &Path) -> Command {
-    let mut git = Command::new("git");
-    git.args(["-c", "core.fsmonitor=false", "-C"])
-        .arg(dir)
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .stdin(Stdio::null());
-    git
 }
 
 fn walk(dir: &Path, below: &str, found: &mut BTreeSet<String>) -> std::io::Result<()> {
@@ -393,8 +399,49 @@ fn steps(
 // ---------------------------------------------------------------------------
 // The check
 
-/// Everything in `draft` that breaks a rule, by rule and line.
-pub fn check(draft: &Draft, published: &Published, names: &Names) -> Vec<Finding> {
+/// What the check says about a text.
+#[must_use]
+pub struct Checked {
+    /// By rule and line.
+    pub found: Vec<Finding>,
+    /// The sources that couldn't be read. With one of them missing nobody
+    /// knows whether the text is clean.
+    pub missing: Vec<&'static str>,
+}
+
+impl Checked {
+    /// Whether everything was looked at and nothing was found.
+    pub fn passed(&self) -> bool {
+        self.found.is_empty() && self.missing.is_empty()
+    }
+}
+
+/// The whole check of `draft`: against the plugin in use, the `names` of this
+/// machine, and for copied lines against `places`, for `limit` at most.
+pub fn check(
+    draft: &Draft,
+    published: &Published,
+    names: &Names,
+    places: &Places,
+    limit: Duration,
+) -> Checked {
+    let mut found = by_its_words(draft, published, names);
+    let copies = copies(draft, published, places, limit);
+    found.extend(copies.found);
+    let mut missing = Vec::new();
+    for label in [&names.missing, &places.missing, &copies.missing]
+        .into_iter()
+        .flatten()
+    {
+        if !missing.contains(label) {
+            missing.push(*label);
+        }
+    }
+    Checked { found, missing }
+}
+
+/// What breaks a rule by its own words: characters, form, shapes and names.
+fn by_its_words(draft: &Draft, published: &Published, names: &Names) -> Vec<Finding> {
     let mut found = Vec::new();
     characters(draft, &mut found);
     let fixed = form(draft, published, &mut found);
@@ -478,7 +525,7 @@ fn readable(c: char) -> bool {
         )
 }
 
-fn is_mark(c: char) -> bool {
+pub(super) fn is_mark(c: char) -> bool {
     matches!(c, '\u{300}'..='\u{36f}')
 }
 
@@ -500,7 +547,7 @@ const LATIN_MORE: &str = concat!(
 
 /// The plain letters of a Latin letter with a mark or of a joined one, in
 /// lower case. Two spellings of one name, composed or not, come out the same.
-fn latin(c: char) -> Option<&'static str> {
+pub(super) fn latin(c: char) -> Option<&'static str> {
     let (table, first) = match c {
         '\u{c0}'..='\u{17f}' => (LATIN, 0xc0),
         '\u{1e00}'..='\u{1eff}' => (LATIN_MORE, 0x1e00),
@@ -672,7 +719,7 @@ fn is_heading(line: &str) -> bool {
 /// Where a shape of [`KEYS`] comes from. Those of the two scripts are kept as
 /// they stand there, so that a test can compare them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum From {
+pub enum KeySource {
     /// `mb_scan_local` in `scripts/lib/misbehavior.jq`, which
     /// `scripts/misbehavior.sh` runs.
     Misbehavior,
@@ -689,79 +736,85 @@ pub const BEFORE_MISBEHAVIOR: &str = "(^|[^A-Za-z0-9_-])";
 pub const SECRET_WORDS: &str = "KEY|TOKEN|SECRET|PASS|PWD|CREDENTIAL|AUTH";
 
 /// The shapes of keys, tokens and passwords.
-pub const KEYS: &[(From, &str)] = &[
-    (From::Misbehavior, "gh[pousr]_[A-Za-z0-9]{20,}"),
-    (From::Misbehavior, "github_pat_[A-Za-z0-9_]{20,}"),
-    (From::Misbehavior, "sk-[A-Za-z0-9_-]{20,}"),
-    (From::Misbehavior, "xox[abprs]-[A-Za-z0-9-]{10,}"),
-    (From::Misbehavior, "AKIA[0-9A-Z]{16}"),
-    (From::HandoffBrief, "gh[pousr]_[A-Za-z0-9]{20,}"),
-    (From::HandoffBrief, "github_pat_[A-Za-z0-9_]{20,}"),
-    (From::HandoffBrief, "sk-ant-[A-Za-z0-9_-]{16,}"),
-    (From::HandoffBrief, "sk-(proj|svcacct|admin)-[A-Za-z0-9_-]{20,}"),
-    (From::HandoffBrief, "(AKIA|ASIA)[0-9A-Z]{16}"),
-    (From::HandoffBrief, "xox[abprs]-[A-Za-z0-9-]{10,}"),
-    (From::HandoffBrief, "glpat-[A-Za-z0-9_-]{20,}"),
-    (From::HandoffBrief, "npm_[A-Za-z0-9]{36}"),
-    (From::HandoffBrief, "AIza[0-9A-Za-z_-]{35}"),
-    (From::HandoffBrief, "(sk|rk)_live_[0-9A-Za-z]{20,}"),
+pub const KEYS: &[(KeySource, &str)] = &[
+    (KeySource::Misbehavior, "gh[pousr]_[A-Za-z0-9]{20,}"),
+    (KeySource::Misbehavior, "github_pat_[A-Za-z0-9_]{20,}"),
+    (KeySource::Misbehavior, "sk-[A-Za-z0-9_-]{20,}"),
+    (KeySource::Misbehavior, "xox[abprs]-[A-Za-z0-9-]{10,}"),
+    (KeySource::Misbehavior, "AKIA[0-9A-Z]{16}"),
+    (KeySource::HandoffBrief, "gh[pousr]_[A-Za-z0-9]{20,}"),
+    (KeySource::HandoffBrief, "github_pat_[A-Za-z0-9_]{20,}"),
+    (KeySource::HandoffBrief, "sk-ant-[A-Za-z0-9_-]{16,}"),
+    (KeySource::HandoffBrief, "sk-(proj|svcacct|admin)-[A-Za-z0-9_-]{20,}"),
+    (KeySource::HandoffBrief, "(AKIA|ASIA)[0-9A-Z]{16}"),
+    (KeySource::HandoffBrief, "xox[abprs]-[A-Za-z0-9-]{10,}"),
+    (KeySource::HandoffBrief, "glpat-[A-Za-z0-9_-]{20,}"),
+    (KeySource::HandoffBrief, "npm_[A-Za-z0-9]{36}"),
+    (KeySource::HandoffBrief, "AIza[0-9A-Za-z_-]{35}"),
+    (KeySource::HandoffBrief, "(sk|rk)_live_[0-9A-Za-z]{20,}"),
     (
-        From::HandoffBrief,
+        KeySource::HandoffBrief,
         "-----BEGIN ([A-Z0-9]+ )*PRIVATE KEY( BLOCK)?-----",
     ),
     (
-        From::HandoffBrief,
+        KeySource::HandoffBrief,
         r"eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
     ),
     (
-        From::HandoffBrief,
+        KeySource::HandoffBrief,
         "[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+[A-Za-z0-9._~+/=-]{20,}",
     ),
     (
-        From::HandoffBrief,
+        KeySource::HandoffBrief,
         "[Aa]uthorization:[[:space:]]*(Basic|Token|token)[[:space:]]+[A-Za-z0-9._~+/=-]{8,}",
     ),
     (
-        From::HandoffBrief,
+        KeySource::HandoffBrief,
         "[A-Za-z][A-Za-z0-9+.-]*://[^/?#@[:space:]:]+:[^/?#@[:space:]]+@",
     ),
     (
-        From::HandoffBrief,
+        KeySource::HandoffBrief,
         r#""(private_key|private_key_id|client_secret|aws_secret_access_key|secret_access_key)"[[:space:]]*:"#,
     ),
     (
-        From::HandoffBrief,
+        KeySource::HandoffBrief,
         "[Aa][Ww][Ss]_[Ss][Ee][Cc][Rr][Ee][Tt]_[Aa][Cc][Cc][Ee][Ss][Ss]_[Kk][Ee][Yy][[:space:]]*[=:]",
     ),
     // GitLab's other tokens: runner, deploy, trigger, feed and the like.
-    (From::Here, "gl[a-z]{2,6}-[A-Za-z0-9_-]{20,}"),
+    (KeySource::Here, "gl[a-z]{2,6}-[A-Za-z0-9_-]{20,}"),
     // A Slack token of an app, and an address that posts to a channel.
-    (From::Here, "xapp-[A-Za-z0-9-]{10,}"),
-    (From::Here, "hooks[.]slack[.]com/[A-Za-z]+/[A-Za-z0-9/]+"),
-    (From::Here, "ssh-(rsa|ed25519|dss) +AAAA[A-Za-z0-9+/=]+"),
+    (KeySource::Here, "xapp-[A-Za-z0-9-]{10,}"),
+    (KeySource::Here, "hooks[.]slack[.]com/[A-Za-z]+/[A-Za-z0-9/]+"),
+    (KeySource::Here, "ssh-(rsa|ed25519|dss) +AAAA[A-Za-z0-9+/=]+"),
     // A password written as one.
     (
-        From::Here,
+        KeySource::Here,
         r"(?i)(pass(word|wd|phrase|code)?|pwd|secret|token|credentials?|api[ _-]?key|private[ _-]?key|access[ _-]?key)s?[\x22'`*]*[[:space:]]*(:|=+|[[:space:]]is[[:space:]]*:?)[[:space:]]*[\x22'`*]*[^[:space:]\x22'`*<]*[0-9][^[:space:]]*",
     ),
     (
-        From::Here,
+        KeySource::Here,
         r"(?i)(password|passwd|passphrase|passcode|pwd|secret|api[ _-]?key)[\x22'`*]*[[:space:]]*[:=][[:space:]]*[\x22'`*]*[^[:space:]\x22'`*<]",
     ),
     (
-        From::Here,
+        KeySource::Here,
         r"(?i)--(password|passwd|passphrase|token|secret|api-?key)[[:space:]=]+[^[:space:]<-]",
     ),
     // The same without a sign between, or the other way round.
     (
-        From::Here,
+        KeySource::Here,
         r"(?i)\b(password|passwd|passphrase|passcode|pwd|secret|token|bearer)[[:space:]]+([a-z]+[0-9]|[0-9]+[a-z])[^[:space:]]*",
     ),
     (
-        From::Here,
+        KeySource::Here,
         r"(?i)\b([a-z]+[0-9]|[0-9]+[a-z])[^[:space:]]*[[:space:]]+(is|was|as)[[:space:]]+([a-z]+[[:space:]]+)?(password|passwd|passphrase|passcode|pwd|secret|token)\b",
     ),
-    (From::Here, r"(?i)\bpin[[:space:]:=]+[0-9]{4,}"),
+    (KeySource::Here, r"(?i)\bpin[[:space:]:=]+[0-9]{4,}"),
+    (
+        KeySource::Here,
+        r"(?i)\b(pw|psw|passw|pword)[[:space:]]*[:=][[:space:]]*[^[:space:]<]",
+    ),
+    (KeySource::Here, "(sk|rk|pk)_(test|live)_[0-9A-Za-z]{10,}"),
+    (KeySource::Here, "hf_[A-Za-z0-9]{20,}"),
 ];
 
 const KEY: &str = "a key, a token or a password";
@@ -773,11 +826,11 @@ fn keys(draft: &Draft, found: &mut Vec<Finding>) {
     let all = ALL.get_or_init(|| {
         KEYS.iter()
             .map(|(from, shape)| match from {
-                From::Misbehavior => format!("{BEFORE_MISBEHAVIOR}({shape})"),
-                From::HandoffBrief | From::Here => shape.to_string(),
+                KeySource::Misbehavior => format!("{BEFORE_MISBEHAVIOR}({shape})"),
+                KeySource::HandoffBrief | KeySource::Here => shape.to_string(),
             })
             .chain([format!(
-                "(^|[^A-Za-z0-9])[A-Z0-9_]*({SECRET_WORDS})[A-Z0-9_]*=[^[:space:]<]"
+                "(?i)(^|[^A-Za-z0-9])[A-Z0-9_]*({SECRET_WORDS})[A-Z0-9_]*=[^[:space:]<]"
             )])
             .map(|p| Regex::new(&p).expect("a pattern of this file"))
             .collect()
@@ -802,40 +855,39 @@ fn keys(draft: &Draft, found: &mut Vec<Finding>) {
     }
     // Only the shapes that start with a mark of their own: words that happen
     // to meet at a line's end make up the others too easily.
-    for (_, shape) in KEYS.iter().filter(|(from, _)| *from != From::Here) {
+    for (from, shape) in KEYS.iter().filter(|(from, _)| *from != KeySource::Here) {
         for hit in Regex::new(shape)
             .expect("a pattern of this file")
             .find_iter(&joined)
         {
             let line = |at| starts.partition_point(|(start, _)| *start <= at) - 1;
             let (first, last) = (line(hit.start()), line(hit.end() - 1));
-            let marked = shape != &"sk-[A-Za-z0-9_-]{20,}"
-                || joined[..hit.start()]
-                    .chars()
-                    .next_back()
-                    .is_none_or(|c| !c.is_alphanumeric());
-            if first != last && marked {
+            // `sk-` ends many a word, `task-` for one. That's why the shapes
+            // of `scripts/misbehavior.sh` need a sign before them. The start
+            // of a line is as good as one.
+            let apart = *from != KeySource::Misbehavior
+                || starts[first].0 == hit.start()
+                || !joined[..hit.start()].ends_with(|c: char| c.is_alphanumeric());
+            if first != last && apart {
                 add(starts[first].1);
             }
         }
     }
 }
 
-/// Whether `text` has a long run of letters of both cases and digits, which
-/// no word is.
+/// Whether `text` has a long run of letters and digits, which no word is.
 fn random(text: &str) -> bool {
     text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '+' || c == '='))
         .any(|run| {
             run.len() >= 32
                 && run.bytes().any(|b| b.is_ascii_digit())
-                && run.bytes().any(|b| b.is_ascii_lowercase())
-                && run.bytes().any(|b| b.is_ascii_uppercase())
+                && run.bytes().any(|b| b.is_ascii_alphabetic())
         })
 }
 
 /// A line as it stands and, when that's different, as GitHub shows it: without
 /// the marks of Markdown and the tags of HTML that can stand inside a word.
-fn views(line: &str) -> Vec<String> {
+pub(super) fn views(line: &str) -> Vec<String> {
     let plain = alike(line);
     let shown = pattern!(r"\\([[:punct:]])").replace_all(&plain, "$1");
     let shown = pattern!(r"\]\([^)]*\)|\]\[[^\]]*\]|<[^<>]*>|\*+|`+|~~|[\[\]]")
@@ -902,7 +954,7 @@ fn shapes(view: &str, published: &Published, mut add: impl FnMut(&'static str)) 
     take(&mut line, pattern!(r"@[\p{L}\p{N}_-][^\s@]*"), MENTION);
     take(
         &mut line,
-        pattern!(r"(?i)\b[0-9]{1,3}(\.[0-9]{1,3}){3}\b|\b[0-9a-f]{2}([:-][0-9a-f]{2}){5}\b"),
+        pattern!(r"(?i)\b[0-9]{1,3}([.-][0-9]{1,3}){3}\b|\b[0-9a-f]{2}([:-][0-9a-f]{2}){5}\b"),
         IP,
     );
     let v6 = pattern!(r"[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*:[0-9A-Fa-f.]*");
@@ -925,7 +977,11 @@ fn shapes(view: &str, published: &Published, mut add: impl FnMut(&'static str)) 
             .any(|f| f.rsplit('/').next() == Some(name))
     };
     if host.find_iter(&rest).any(|m| !named(m.as_str()))
-        || pattern!(r"\b[A-Za-z][A-Za-z0-9-]*:[0-9]{4,5}\b").is_match(&rest)
+        // With a port: the common short ones, and every long one.
+        || pattern!(
+            r"\b[A-Za-z][A-Za-z0-9-]*:(2[1-5]|53|80|110|143|389|443|465|587|636|873|99[35]|[0-9]{4,5})\b"
+        )
+        .is_match(&rest)
     {
         add(HOST);
     }
@@ -941,14 +997,21 @@ fn shapes(view: &str, published: &Published, mut add: impl FnMut(&'static str)) 
         add(HASH);
     }
     if pattern!(
-        r"(?i)(^|[^0-9])([01]?[0-9]|2[0-4])[:h][0-5][0-9]([^0-9]|$)|\b[0-9]{1,2}\s?([ap]\.?m\b|o'clock)|\bT?[0-2][0-9][0-5][0-9]([0-5][0-9])?Z\b"
+        r"(?i)(^|[^0-9])([01]?[0-9]|2[0-4])[:h][0-5][0-9]([^0-9]|$)|\b[0-9]{1,2}\s?([ap]\.?m\b|o'clock)|\bT?[0-2][0-9][0-5][0-9]([0-5][0-9])?Z\b|\bat\s([01][0-9]|2[0-3])\.[0-5][0-9]\b"
     )
     .is_match(&line)
     {
         add(TIME);
     }
     if pattern!(
-        r"(?i)#[0-9]|\b(issues?|prs?|mrs?|pulls?|pull requests?|merge requests?|tickets?|gh)[\s:#=_-]*((no|nr)\.?|number|id)?[\s:#=_-]*[0-9]|\b(runs?|jobs?|builds?|workflows?|sessions?)[\s:#=_-]*((no|nr)\.|number|id|[:#=])[\s:#=_-]*[0-9]|\b(runs?|jobs?|builds?)\s[0-9]{4,}|[0-9]{6,}"
+        concat!(
+            r"(?i)#[0-9]|(^|[\s(])![0-9]|",
+            r"\b(issues?|bugs?|prs?|mrs?|pulls?|pull requests?|merge requests?|tickets?|gh)[\s:#=_(!-]*((no|nr)\.?|number|id)?[\s:#=_(!-]*[0-9]|",
+            r"\b[0-9]+(st|nd|rd|th)\s(issue|bug|pr|mr|pull|merge|ticket|run|job|build|pipeline)\b|",
+            r"\b(runs?|jobs?|builds?|pipelines?|workflows?|sessions?)[\s:#=_(-]*((no|nr)\.|number|id|[:#=(])[\s:#=_-]*[0-9]|",
+            r"\b(runs?|jobs?|builds?|pipelines?)\s[0-9]{3,}|",
+            r"[0-9]{6,}"
+        )
     )
     .is_match(&line)
         || pattern!(r"\b[A-Z][A-Z0-9]{1,9}-[0-9]+\b").is_match(&line)

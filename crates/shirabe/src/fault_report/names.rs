@@ -6,41 +6,25 @@
 //! isn't done by then is reported as missing, never as a source without names.
 //! Nothing here asks a server.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{CStr, OsStr};
-use std::io::{self, Read};
+use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use super::git::{asked, git, Unread};
+use super::places::stat;
 use super::settings::Repo;
 use crate::harness_record::{account_home, harness_id, newest_record};
 use crate::koto_store::{locate_store, KotoEnv, StoreError};
 
-/// Folders whose own folders are named by the packages a tool put there.
-const PACKAGES: [&str; 5] = [
-    "node_modules",
-    "site-packages",
-    "__pycache__",
-    ".venv",
-    ".tox",
-];
-
-/// The longest answer of git that's taken.
-const MAX_ANSWER: u64 = 64 * 1024 * 1024;
-
-/// A source that couldn't be read. Says nothing about why: that could quote a
-/// name.
-struct Unread;
-
-impl From<io::Error> for Unread {
-    fn from(_: io::Error) -> Unread {
-        Unread
-    }
-}
+/// Folders a tool puts packages into. The names of the packages count, those
+/// of the many folders inside them don't. So do a folder's with a
+/// `CACHEDIR.TAG` in it.
+const PACKAGES: [&str; 3] = ["node_modules", "site-packages", "dist-packages"];
 
 /// Names by what they are, a fixed phrase. Without `Debug`, so that nothing
 /// prints one by accident.
@@ -54,31 +38,53 @@ pub struct Names {
 
 type Source = Box<dyn FnOnce(Instant) -> Result<List, Unread> + Send>;
 
+/// The sources that hang on a place: what's missing without one, and how it's
+/// read.
+type OfPlace = fn(&Path, Instant) -> Result<List, Unread>;
+const OF_REPOSITORY: [(&str, OfPlace); 3] = [
+    ("the repository", repository),
+    ("the folders", folders),
+    ("the branches", branches),
+];
+const OF_FOLDER: (&str, OfPlace) = ("the git user", git_user);
+
 impl Names {
     /// The names as they are now for a process in `cwd`, collected within
     /// `limit`. Without a `cwd`, the folder being gone, whatever hangs on it is
     /// missing: it isn't a place outside a repository.
     pub fn collect(cwd: Option<&Path>, limit: Duration) -> Names {
+        match cwd {
+            Some(cwd) => Names::collect_in(&[cwd.to_path_buf()], limit),
+            None => {
+                let mut names = Names::collect_in(&[], limit);
+                let of_place = OF_REPOSITORY.iter().chain([&OF_FOLDER]);
+                names.missing.extend(of_place.map(|(label, _)| *label));
+                names
+            }
+        }
+    }
+
+    /// The names as they are now for a session that worked in `folders`,
+    /// collected within `limit`.
+    pub fn collect_in(folders: &[PathBuf], limit: Duration) -> Names {
         let mut names = Names::default();
         let mut sources: Vec<(&'static str, Source)> = Vec::new();
-        if let Some(root) = cwd.and_then(Repo::root_of) {
-            let (a, b, c) = (root.clone(), root.clone(), root);
-            sources.push(("the repository", Box::new(move |by| repository(&a, by))));
-            sources.push(("the folders", Box::new(move |by| folders(&b, by))));
-            sources.push(("the branches", Box::new(move |by| branches(&c, by))));
-        }
-        match cwd.map(Path::to_path_buf) {
-            Some(at) => sources.push(("the git user", Box::new(move |by| git_user(&at, by)))),
-            None => names.missing.extend([
-                "the repository",
-                "the folders",
-                "the branches",
-                "the git user",
-            ]),
+        let mut places = BTreeSet::new();
+        for folder in folders {
+            let root = root_of(folder);
+            let place = root.clone().unwrap_or_else(|| folder.clone());
+            if !places.insert(place.clone()) {
+                continue;
+            }
+            let of_place = OF_REPOSITORY.iter().filter(|_| root.is_some());
+            for (label, read) in of_place.chain([&OF_FOLDER]) {
+                let (at, read) = (place.clone(), *read);
+                sources.push((label, Box::new(move |by| read(&at, by))));
+            }
         }
         sources.push(("the system user", Box::new(|_| system_user())));
         sources.push(("the host", Box::new(|_| host())));
-        sources.push(("the sessions", Box::new(|_| sessions())));
+        sources.push(("the sessions", Box::new(sessions)));
 
         let by = Instant::now() + limit;
         let waiting: Vec<_> = sources
@@ -101,11 +107,22 @@ impl Names {
                         names.found.entry(name).or_insert(what);
                     }
                 }
+                _ if names.missing.contains(&label) => {}
                 _ => names.missing.push(label),
             }
         }
         names
     }
+}
+
+/// The repository that holds `dir`: its work tree, or the repository itself
+/// when it's a bare one.
+fn root_of(dir: &Path) -> Option<PathBuf> {
+    Repo::root_of(dir).or_else(|| dir.ancestors().find(|d| is_bare(d)).map(Path::to_path_buf))
+}
+
+fn is_bare(dir: &Path) -> bool {
+    dir.join("HEAD").is_file() && dir.join("objects").is_dir() && dir.join("refs").is_dir()
 }
 
 #[derive(Default)]
@@ -194,23 +211,18 @@ fn folders(root: &Path, by: Instant) -> Result<List, Unread> {
             list.parts(&name.to_string_lossy(), 3, "a folder above the repository");
         }
     }
-    let mut open = vec![root.to_path_buf()];
-    while let Some(dir) = open.pop() {
+    // A bare one has no folders but git's own.
+    let mut open = Vec::new();
+    if !is_bare(root) {
+        open.push((root.to_path_buf(), Inside::Tree));
+    }
+    while let Some((dir, inside)) = open.pop() {
         if Instant::now() >= by {
             return Err(Unread);
         }
         let entries = match std::fs::read_dir(&dir) {
             Ok(e) => e,
-            // Gone since, or closed to this account and so to its sessions.
-            Err(e)
-                if dir != root
-                    && matches!(
-                        e.kind(),
-                        io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
-                    ) =>
-            {
-                continue
-            }
+            Err(e) if dir != root && e.kind() == io::ErrorKind::NotFound => continue,
             Err(e) => return Err(e.into()),
         };
         for entry in entries {
@@ -225,19 +237,34 @@ fn folders(root: &Path, by: Instant) -> Result<List, Unread> {
             if !kind.is_dir() && !folder_link {
                 continue;
             }
-            list.parts(
-                &name.to_string_lossy(),
-                3,
-                "the name of a folder in the repository",
-            );
+            let text = name.to_string_lossy();
+            if inside == Inside::Packages {
+                // Their parts are mostly plain words.
+                list.whole(&text, "the name of a package in the repository");
+            } else {
+                list.parts(&text, 3, "the name of a folder in the repository");
+            }
+            if !kind.is_dir() {
+                continue;
+            }
             let packages = PACKAGES.iter().any(|p| OsStr::new(p) == name)
-                || entry.path().join("CACHEDIR.TAG").is_file();
-            if kind.is_dir() && !packages {
-                open.push(entry.path());
+                || stat(&entry.path().join("CACHEDIR.TAG"))?.is_some();
+            // The packages of one owner stand in a folder `@owner`.
+            if packages || (inside == Inside::Packages && text.starts_with('@')) {
+                open.push((entry.path(), Inside::Packages));
+            } else if inside == Inside::Tree {
+                open.push((entry.path(), Inside::Tree));
             }
         }
     }
     Ok(list)
+}
+
+/// What the folders in a folder are.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Inside {
+    Tree,
+    Packages,
 }
 
 fn branches(root: &Path, by: Instant) -> Result<List, Unread> {
@@ -253,7 +280,26 @@ fn branches(root: &Path, by: Instant) -> Result<List, Unread> {
         ],
         by,
     )?;
-    for name in all.lines() {
+    // Git leaves out a reference it can't read, and says so only in passing.
+    let mut names: BTreeSet<String> = all.lines().map(str::to_string).collect();
+    let common = git(root, &["rev-parse", "--git-common-dir"], by)?;
+    let common = root.join(common.trim_end_matches('\n'));
+    let mut open = vec!["refs/heads".to_string(), "refs/remotes".to_string()];
+    while let Some(at) = open.pop() {
+        if !stat(&common.join(&at))?.is_some_and(|m| m.is_dir()) {
+            continue;
+        }
+        for entry in std::fs::read_dir(common.join(&at))? {
+            let entry = entry?;
+            let name = format!("{at}/{}", entry.file_name().to_string_lossy());
+            if entry.file_type()?.is_dir() {
+                open.push(name);
+            } else {
+                names.insert(name.trim_end_matches(".lock").to_string());
+            }
+        }
+    }
+    for name in &names {
         if let Some(local) = name.strip_prefix("refs/heads/") {
             list.levels(local, BRANCH);
         } else if let Some(remote) = name.strip_prefix("refs/remotes/") {
@@ -366,7 +412,7 @@ fn host() -> Result<List, Unread> {
 /// This session's id and names, the names of the sessions the harness lists
 /// as running, and those of koto's runs. The parts of a name count only for
 /// this session: the others are many, and their parts are mostly plain words.
-fn sessions() -> Result<List, Unread> {
+fn sessions(by: Instant) -> Result<List, Unread> {
     const SESSION: &str = "the name of a session or a run";
     let mut list = List::default();
     let harness = account_home().ok_or(Unread)?.join(".claude");
@@ -383,15 +429,8 @@ fn sessions() -> Result<List, Unread> {
         if entry.extension() != Some(OsStr::new("json")) {
             continue;
         }
-        // A session that ends takes its file along.
-        let Ok(text) = std::fs::read(&entry) else {
-            continue;
-        };
-        let name = serde_json::from_slice::<Value>(&text)
-            .ok()
-            .and_then(|v| Some(v.get("name")?.as_str()?.to_string()));
-        if let Some(name) = name {
-            list.whole(&name, SESSION);
+        if let Some(name) = running(&entry, by)?.get("name").and_then(Value::as_str) {
+            list.whole(name, SESSION);
         }
     }
     match locate_store(&KotoEnv::from_process()) {
@@ -409,6 +448,29 @@ fn sessions() -> Result<List, Unread> {
     Ok(list)
 }
 
+/// What the harness says about a running session. Its file can be half written
+/// for a moment. One that's gone belonged to a session that ended.
+fn running(file: &Path, by: Instant) -> Result<Value, Unread> {
+    let by = by.min(Instant::now() + Duration::from_millis(200));
+    loop {
+        // A pipe would hold the read for ever.
+        match super::places::stat(file)? {
+            None => return Ok(Value::Null),
+            Some(m) if !m.is_file() => return Err(Unread),
+            Some(_) => {}
+        }
+        let text = match std::fs::read(file) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Value::Null),
+            text => text?,
+        };
+        match serde_json::from_slice(&text) {
+            Ok(says) => return Ok(says),
+            Err(_) if Instant::now() < by => std::thread::sleep(Duration::from_millis(20)),
+            Err(_) => return Err(Unread),
+        }
+    }
+}
+
 /// What a folder holds; nothing when there is no such folder.
 fn entries(dir: &Path) -> Result<Vec<PathBuf>, Unread> {
     match std::fs::read_dir(dir) {
@@ -422,6 +484,9 @@ fn entries(dir: &Path) -> Result<Vec<PathBuf>, Unread> {
 fn titles(record: &Path) -> Result<Vec<String>, Unread> {
     use std::io::BufRead;
     let mut names = Vec::new();
+    if !record.metadata()?.is_file() {
+        return Err(Unread);
+    }
     let mut file = io::BufReader::new(std::fs::File::open(record)?);
     let mut line = Vec::new();
     while file.read_until(b'\n', &mut line)? > 0 {
@@ -451,65 +516,4 @@ fn config(dir: &Path, pattern: &str, by: Instant) -> Result<Vec<(String, String)
         .filter_map(|entry| entry.split_once('\n'))
         .map(|(key, value)| (key.to_string(), value.to_string()))
         .collect())
-}
-
-fn git(dir: &Path, args: &[&str], by: Instant) -> Result<String, Unread> {
-    asked(dir, args, by)?.ok_or(Unread)
-}
-
-/// What git prints, or `None` when it exits 1, its word for "there is none".
-fn asked(dir: &Path, args: &[&str], by: Instant) -> Result<Option<String>, Unread> {
-    let mut command = Command::new("git");
-    // No program of the repository's own choice runs.
-    command.args(["-c", "core.fsmonitor=false", "-C"]);
-    command.arg(dir).args(args);
-    for key in [
-        "GIT_DIR",
-        "GIT_WORK_TREE",
-        "GIT_COMMON_DIR",
-        "GIT_INDEX_FILE",
-        "GIT_NAMESPACE",
-    ] {
-        command.env_remove(key);
-    }
-    let mut child = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()?;
-    let out = child.stdout.take().ok_or(Unread)?;
-    let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        let read = out.take(MAX_ANSWER + 1).read_to_end(&mut bytes);
-        let _ = tx.send(read.map(|_| bytes));
-    });
-    let read = rx.recv_timeout(by.saturating_duration_since(Instant::now()));
-    let Ok(Ok(bytes)) = read else {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err(Unread);
-    };
-    if bytes.len() as u64 > MAX_ANSWER {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err(Unread);
-    }
-    // It closed its output, so it's as good as gone.
-    let status = loop {
-        match child.try_wait()? {
-            Some(status) => break status,
-            None if Instant::now() < by => std::thread::sleep(Duration::from_millis(2)),
-            None => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(Unread);
-            }
-        }
-    };
-    match status.code() {
-        Some(0) => Ok(Some(String::from_utf8_lossy(&bytes).into_owned())),
-        Some(1) => Ok(None),
-        _ => Err(Unread),
-    }
 }

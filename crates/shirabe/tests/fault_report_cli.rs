@@ -1479,7 +1479,7 @@ fn a_line_is_noted_outside_a_repository_with_the_names_there_are() {
 
 #[test]
 fn a_line_is_noted_when_a_source_of_names_fails_or_hangs() {
-    for (git, most) in [("exit 3", 10), ("exec sleep 60", 10)] {
+    for (git, most) in [("exit 3", 5), ("exec sleep 60", 5)] {
         let w = World::new();
         named_place(&w);
         w.write("bin/git", &format!("#!/bin/sh\n{git}\n"));

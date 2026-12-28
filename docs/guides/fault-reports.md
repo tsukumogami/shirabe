@@ -64,20 +64,25 @@ keeps and sends nothing. For each finding it prints the line, the rule and what
 kind of thing it is, but never the words themselves:
 
 ```text
+line 22: shapes: a time of day
 line 1: names: the name of a branch or a part of it
-line 22: shapes: a path that isn't published
 ```
 
-Run it in the repository the text is about, since that's where the names come
-from. It looks for four things, in this order:
+The session that wrote the text runs it. The harness's record of that session
+says which folders it and its helpers worked in, and the check takes the names
+and the files of every repository there, besides the one it runs in. When there
+is none at all, it says so and looks at the rest.
+
+It looks for five things, in this order:
 
 1. **Characters** that can't be seen, that turn the direction of writing, or
    that only look like a letter, HTML comments, and letters written as HTML codes.
 2. **Form.** The text needs the six fields below, in that order.
 3. **Shapes** of keys, tokens, passwords, addresses, paths, links, commit
    hashes, times of day and numbers of issues.
-4. **Names** of this repository and its owner, folders and branches, of the git
-   user, the system user and the machine, and of your sessions.
+4. **Names** of these repositories and their owners, folders and branches, of
+   the git user, the system user and the machine, and of your sessions.
+5. **Copies** of lines from the repositories' files or from the session's record.
 
 A title is a line of its own, with an empty line after it. Then comes this
 line, followed by the fields:
@@ -112,20 +117,33 @@ For anything of yours, use an invented name from
 `scripts/fault-report/invented-names.txt`, such as `acme/widgets` or
 `/tmp/demo+notes`. Links may only lead to an issue of shirabe or to one of its
 files at a release. If an invented name is also a real one on your machine, the
-check asks for another.
+check asks for another. Common words that are also the name of something, such as
+a folder `docs`, are listed in `scripts/fault-report/exempt-words.txt` and don't
+count as names.
 
-It also refuses a line of 20 characters or more that was copied from a text
-file of the repository, those git ignores included, or from what the harness
-recorded of the session and its helpers. White space, capitals, list marks and
-quote marks make no difference, and a piece of a longer line counts too. Lines
-that shirabe publishes itself are allowed. The file you check isn't compared with
-itself, nor with the call that wrote it. It is compared with whatever else the
-session said before, so run it on a file the session wrote in one go.
+A copied line counts from 20 characters on, also when it stands inside a longer
+one. It can come from any text file of the repositories, those git ignores
+included, or from what the harness recorded of the session and its helpers.
+White space, capitals, accents, list marks and quote marks make no difference.
+Part of a line counts too, from 40 characters of whole words on, when it comes
+from a file, from what you typed or from what a command printed.
 
-It can't tell a private detail in ordinary words. So read the text yourself too.
-When the names, the files or the record can't all be read, it says which are
-missing and ends with an error instead of a pass. The record is that of the
-session that runs the check, so the check never passes in a terminal of your own.
+Two kinds of lines are allowed: those that shirabe publishes, where a message can
+have invented names in place of its values, and those made only of invented names
+and names of shirabe's own. The file you check isn't compared with itself, nor
+with the call that wrote it. It is compared with whatever else the session said
+before, so run the check on a file the session wrote in one go.
+
+The check can't tell a private detail in ordinary words, or one in a copied line
+that's shorter than that. Something the session put into its own words is found
+only as a whole line when the record doesn't have what it came from. So read the
+text yourself too.
+
+When the names, the files or the record can't all be read, the check says which
+are missing and ends with an error instead of a pass. So it does when a folder the
+session worked in is gone, or when a source takes too long. With large
+repositories it can run for a minute or more. In a terminal of your own there's no
+session and no record, so it never passes there.
 
 ## Looking after what is kept
 

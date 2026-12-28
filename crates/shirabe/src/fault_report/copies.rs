@@ -1,10 +1,18 @@
-//! Copied lines: whether a line of a text stands in a file of the repository
-//! or in the harness's record of the session and its helpers.
+//! Copied lines: whether a line of a text, or a long part of one, stands in a
+//! file of a repository the session worked in or in the harness's record of the
+//! session and its helpers.
 //!
 //! White space is folded, and list marks, quote marks and back quotes at a
 //! line's ends are taken off. A line of the text is refused when it holds a
 //! compared line of [`LEAST`] characters or more, or stands inside one with as
-//! many of its own. What shirabe publishes itself is allowed.
+//! many of its own. Marks of code, bold and struck text aren't counted. It's
+//! also refused when it shares [`RUN`] characters or more of whole words with a
+//! compared text, wherever the lines of the two end. That doesn't hold for what
+//! the session and its helpers wrote themselves: they describe a fault in the
+//! same words more than once, and what they quote has its first place elsewhere.
+//!
+//! What shirabe publishes itself is allowed: a line of a published file, and a
+//! message of a script or of the program with invented values in it.
 //!
 //! From the record two things are left out: calls that only run
 //! `fault-report.sh` or read or write a file of the report itself, with their
@@ -15,68 +23,62 @@
 //! A source that can't be read, or not in time, is named as missing.
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{mpsc, Mutex};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use regex::Regex;
 use serde_json::Value;
 
-use super::check::{Draft, Finding, Published, Rule};
+use super::check::{is_mark, latin, views, Draft, Finding, Published, Rule};
+use super::git::Unread;
 use super::hidden_character;
+use super::places::{below, in_time, Links, Places, Record, RESULTS};
+use super::shell::simple;
 use crate::question_guard::parse_timestamp;
 
 /// The shortest line that counts as copied, in characters.
-pub const LEAST: usize = 20;
+const LEAST: usize = 20;
 
-const IN_FILE: &str = "a line that stands in a file of the repository or of the report's folder";
-const IN_RECORD: &str = "a line that stands in the record of this session or its helpers";
+/// The shortest part of a line that counts as copied, in characters.
+const RUN: usize = 40;
+
+const IN_FILE: &str =
+    "a line, or a long part of one, that stands in a file of a repository or of the report's folder";
+const IN_RECORD: &str =
+    "a line, or a long part of one, that stands in the record of this session or its helpers";
 
 /// What's missing when a source couldn't be read to its end.
 const FILES: &str = "the repository's files";
 const RECORD: &str = "the session's record";
 const PUBLISHED: &str = "shirabe's published files";
 
-/// Where a copied line can come from.
-#[derive(Clone, Default)]
-pub struct Places {
-    /// The work tree, or `None` outside a repository.
-    pub repository: Option<PathBuf>,
-    /// The home the harness keeps its records under.
-    pub home: Option<PathBuf>,
-    /// The harness's id of the session. Without one there's no record to look
-    /// into, and it's missing.
-    pub session: Option<String>,
-    /// When the report was started, as [`parse_timestamp`] counts. The words of
-    /// the session and its helpers since then aren't compared.
-    pub since: Option<i64>,
-    /// The report's folder.
-    pub folder: Option<PathBuf>,
-    /// The checked file, when it's one of its own.
-    pub file: Option<PathBuf>,
-}
-
 /// What [`copies`] found, and the sources it couldn't read.
-pub struct Copies {
+pub(super) struct Copies {
     pub found: Vec<Finding>,
     pub missing: Vec<&'static str>,
 }
 
 /// Look for the lines of `draft` in `places`, for `limit` at most.
-pub fn copies(draft: &Draft, published: &Published, places: &Places, limit: Duration) -> Copies {
+pub(super) fn copies(
+    draft: &Draft,
+    published: &Published,
+    places: &Places,
+    limit: Duration,
+) -> Copies {
     let by = Instant::now() + limit;
     let lines = published.free_lines(draft);
-    let numbers: Vec<usize> = lines.iter().map(|(no, _)| *no).collect();
-    let mut missing = Vec::new();
-    let Some(wanted) = Wanted::new(lines.iter().map(|(_, text)| *text)) else {
+    let Some(wanted) = Wanted::new(&lines) else {
         return Copies {
             found: Vec::new(),
             missing: vec![FILES, RECORD],
         };
     };
+    let wanted = Arc::new(wanted);
+    let mut missing = Vec::new();
     // On threads of their own, never joined past the limit: a file of a
     // network that's gone can hold a read for ever.
     let (tx, rx) = mpsc::channel();
@@ -119,7 +121,7 @@ pub fn copies(draft: &Draft, published: &Published, places: &Places, limit: Dura
     missing.extend(open);
 
     let shared: BTreeSet<&str> = hits.keys().map(|(_, text)| text.as_str()).collect();
-    let ours = match ours(published, &shared) {
+    let ours = match ours(published, &shared, by) {
         Ok(ours) => ours,
         Err(_) => {
             missing.push(PUBLISHED);
@@ -129,9 +131,9 @@ pub fn copies(draft: &Draft, published: &Published, places: &Places, limit: Dura
     let mut found: Vec<Finding> = hits
         .iter()
         .filter(|((_, text), _)| !ours.contains(text.as_str()))
-        .map(|((at, _), what)| Finding {
+        .map(|((no, _), what)| Finding {
             rule: Rule::Copies,
-            line: numbers[*at],
+            line: *no,
             what,
         })
         .collect();
@@ -145,11 +147,11 @@ pub fn copies(draft: &Draft, published: &Published, places: &Places, limit: Dura
 // ---------------------------------------------------------------------------
 // Lines
 
-/// `text` in the form lines are compared in: without the characters that show
-/// nothing, the codes that colour a terminal and the marks of code and bold
-/// text, with plain quote marks and dashes, each run of white space as one
-/// blank, and a line feed at every line's end. Capitals stay; [`Wanted`] looks
-/// past them.
+/// `text` in the form lines are compared in: in small letters without their
+/// marks, without the characters that show nothing, the codes that colour a
+/// terminal and the marks of code, bold and struck text, with plain quote marks
+/// and dashes, each run of white space as one blank, and a line feed at every
+/// line's end.
 fn fold(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
@@ -173,23 +175,34 @@ fn fold(text: &str) -> String {
                         }
                     }
                 }
+                // The choice of an alphabet has one letter more.
+                Some(' '..='/') => {
+                    chars.next_if(|c| *c != '\n');
+                }
                 _ => {}
             },
             '`' | '*' => {}
+            '~' if chars.peek() == Some(&'~') => {
+                chars.next();
+            }
             c if c.is_whitespace() => blank = true,
-            c if c.is_control() || hidden_character(c) => {}
+            c if c.is_control() || hidden_character(c) || is_mark(c) => {}
             c => {
                 if blank && !out.is_empty() && !out.ends_with('\n') {
                     out.push(' ');
                 }
                 blank = false;
                 match c {
+                    c if c.is_ascii() => out.push(c.to_ascii_lowercase()),
                     '\u{2018}'..='\u{201b}' | '\u{2032}' => out.push('\''),
                     '\u{201c}'..='\u{201f}' | '\u{2033}' => out.push('"'),
                     '\u{2010}'..='\u{2013}' | '\u{2212}' => out.push('-'),
                     '\u{2014}' | '\u{2015}' => out.push_str("--"),
                     '\u{2026}' => out.push_str("..."),
-                    c => out.push(c),
+                    c => match latin(c) {
+                        Some(plain) if !plain.trim().is_empty() => out.push_str(plain),
+                        _ => out.extend(c.to_lowercase()),
+                    },
                 }
             }
         }
@@ -223,72 +236,158 @@ fn bare(line: &str) -> &str {
     }
 }
 
-/// `line` without what a tool puts before the lines it shows: the number of a
-/// line, a file's name with it, or the sign of a change.
-fn unprefixed(line: &str) -> Option<&str> {
+/// `line` without what a tool may have put before the lines it shows: the sign
+/// of a change, the number of a line, or a file's name with one or without.
+/// Each way to read it that fits.
+fn unprefixed(line: &str) -> [Option<&str>; 3] {
     let line = line.trim_start();
-    if let Some(rest) = line.strip_prefix(['+', '-']) {
-        return Some(bare(rest));
-    }
-    let digits = line.bytes().take_while(u8::is_ascii_digit).count();
-    if digits > 0 {
-        let rest = line[digits..].strip_prefix([' ', ':', '-', '\u{2192}', '|'])?;
-        return Some(bare(rest));
-    }
-    // `file:12:the line`, and `file-12-the line` around a match.
-    let (name, rest) = line.split_once(':')?;
-    if name.contains(' ') {
-        return None;
-    }
-    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-    let rest = match digits {
-        0 => rest,
-        _ => rest[digits..].strip_prefix(':').unwrap_or(rest),
+    let digits = |text: &str| text.bytes().take_while(u8::is_ascii_digit).count();
+    let sign = line.strip_prefix(['+', '-']);
+    let number = match digits(line) {
+        0 => None,
+        n => line[n..].strip_prefix([' ', ':', '-', '\u{2192}', '|']),
     };
-    Some(bare(rest))
+    // `file:12:the line`, and `file-12-the line` around a match.
+    let name = line.split(' ').next().unwrap_or("");
+    let around = name.match_indices('-').find_map(|(at, _)| {
+        let rest = &line[at + 1..];
+        let n = digits(rest);
+        (n > 0).then(|| rest[n..].strip_prefix('-'))?
+    });
+    let file = name.find(':').filter(|at| *at > 0).map(|at| {
+        let rest = &line[at + 1..];
+        match digits(rest) {
+            0 => rest,
+            n => rest[n..].strip_prefix(':').unwrap_or(rest),
+        }
+    });
+    [sign.or(number), around, file].map(|rest| rest.map(bare))
 }
 
 fn long(text: &str) -> bool {
     text.len() >= LEAST && text.chars().take(LEAST).count() == LEAST
 }
 
-/// One line looked for.
-#[derive(Clone)]
-struct Line {
-    /// In small letters.
-    small: String,
+/// Folded text as one line, without the marks that stand before the lines of a
+/// quote, a comment, a list or a shown file.
+fn flow(folded: &str) -> String {
+    let mut out = String::with_capacity(folded.len());
+    for line in folded.split('\n') {
+        let mut line = line.trim_start();
+        let digits = line.bytes().take_while(u8::is_ascii_digit).count();
+        if digits > 0 {
+            line = line[digits..]
+                .strip_prefix(['\u{2192}', ' '])
+                .unwrap_or(line);
+        }
+        let line = bare(line.trim_start_matches(['/', '#', '!', '|', ' ']));
+        if !line.is_empty() {
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            out.push_str(line);
+        }
+    }
+    out
+}
+
+/// Whether a byte belongs to a word. Every byte of a letter beyond ASCII does.
+fn in_word(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b >= 0x80
+}
+
+/// The places in `text` where a word starts and [`RUN`] bytes follow.
+fn word_starts(text: &[u8]) -> impl Iterator<Item = usize> + '_ {
+    (0..(text.len() + 1).saturating_sub(RUN))
+        .filter(|&i| in_word(text[i]) && (i == 0 || !in_word(text[i - 1])))
+}
+
+/// One line looked for, or one view of it.
+struct Sought {
+    /// The number of the line.
+    no: usize,
+    folded: String,
     /// Without the marks at its ends, when it's long enough to be a copy.
     piece: Option<String>,
 }
 
-/// The lines looked for. Capitals don't count, those of ASCII at least. Holds text, so it has no `Debug`.
-#[derive(Clone)]
+/// Lines that follow each other without an empty one, as [`flow`] has them.
+struct Paragraph {
+    text: String,
+    /// Where each line starts, and its number.
+    lines: Vec<(usize, usize)>,
+}
+
+/// The lines looked for. Holds text, so it has no `Debug`.
 struct Wanted {
-    lines: Vec<Line>,
+    lines: Vec<Sought>,
     /// The first [`LEAST`] bytes at every place of every line.
     starts: HashSet<[u8; LEAST]>,
     /// Every line of [`LEAST`] characters or more, without its marks.
     pieces: Option<Regex>,
+    paragraphs: Vec<Paragraph>,
+    /// Where the first [`RUN`] bytes from a word's start stand: a paragraph
+    /// and the place in it.
+    runs: HashMap<[u8; RUN], Vec<(usize, usize)>>,
+    /// A bit for the first bytes of each of them, to tell quickly that most
+    /// places of a text are none.
+    maybe: Vec<u64>,
+}
+
+/// The bit of [`Wanted::maybe`] for the text that starts `text`.
+fn bit(text: &[u8]) -> (usize, u64) {
+    let first = u64::from_le_bytes(text[..8].try_into().expect("eight bytes"));
+    let hash = first.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 48;
+    ((hash / 64) as usize, 1 << (hash % 64))
 }
 
 impl Wanted {
-    fn new<'a>(lines: impl Iterator<Item = &'a str>) -> Option<Wanted> {
-        let lines: Vec<Line> = lines
-            .map(fold)
-            .map(|l| Line {
-                small: l.to_ascii_lowercase(),
-                piece: Some(bare(&l)).filter(|p| long(p)).map(str::to_string),
-            })
-            .collect();
+    fn new(draft: &[(usize, &str)]) -> Option<Wanted> {
+        let mut lines: Vec<Sought> = Vec::new();
+        let mut paragraphs: Vec<Paragraph> = Vec::new();
+        // As it stands, and as GitHub shows it.
+        for view in 0..2 {
+            let mut before = None;
+            for (no, text) in draft {
+                let mut views = views(text);
+                if view == 1 && views.len() < 2 && !lines.iter().any(|l| l.no == *no) {
+                    continue;
+                }
+                let folded = fold(&views.swap_remove(view.min(views.len() - 1)));
+                let part = flow(&folded);
+                if part.is_empty() {
+                    before = None;
+                    continue;
+                }
+                match paragraphs.last_mut() {
+                    Some(p) if before.is_some_and(|b| b + 1 == *no) => {
+                        p.text.push(' ');
+                        p.lines.push((p.text.len(), *no));
+                        p.text.push_str(&part);
+                    }
+                    _ => paragraphs.push(Paragraph {
+                        text: part,
+                        lines: vec![(0, *no)],
+                    }),
+                }
+                before = Some(*no);
+                let piece = Some(bare(&folded)).filter(|p| long(p)).map(str::to_string);
+                lines.push(Sought {
+                    no: *no,
+                    folded,
+                    piece,
+                });
+            }
+        }
         let starts = lines
             .iter()
-            .flat_map(|l| l.small.as_bytes().windows(LEAST))
+            .flat_map(|l| l.folded.as_bytes().windows(LEAST))
             .map(|w| w.try_into().expect("a window of that size"))
             .collect();
         let pieces: BTreeSet<String> = lines
             .iter()
             .filter_map(|l| l.piece.as_deref())
-            .map(|p| regex::escape(&p.to_ascii_lowercase()))
+            .map(regex::escape)
             .collect();
         let pieces = if pieces.is_empty() {
             None
@@ -302,61 +401,135 @@ impl Wanted {
                     .ok()?,
             )
         };
+        let mut runs: HashMap<[u8; RUN], Vec<(usize, usize)>> = HashMap::new();
+        let mut maybe = vec![0; 1024];
+        for (p, paragraph) in paragraphs.iter().enumerate() {
+            let text = paragraph.text.as_bytes();
+            for at in word_starts(text) {
+                let first = text[at..].first_chunk::<RUN>().expect("that many follow");
+                runs.entry(*first).or_default().push((p, at));
+                let (word, mask) = bit(first);
+                maybe[word] |= mask;
+            }
+        }
         Some(Wanted {
             lines,
             starts,
             pieces,
+            paragraphs,
+            runs,
+            maybe,
         })
     }
 
-    /// Give `hit` every line that shares enough with `text`, and what they
-    /// share.
-    fn look(&self, text: &str, mut hit: impl FnMut(usize, &str)) {
+    /// Give `hit` the number of every line that shares enough with `text`, and
+    /// what they share.
+    fn look(&self, text: &str, whose: Whose, mut hit: impl FnMut(usize, &str)) {
         if text.len() < LEAST {
             return;
         }
-        let text = fold(text);
+        let folded = fold(text);
+        self.look_folded(&folded, whose, &mut hit);
+        // A link's words are what's shown of it.
+        if folded.contains("](") {
+            let shown: Vec<String> = folded
+                .split('\n')
+                .map(|l| views(l).pop().unwrap_or_default())
+                .collect();
+            self.look_folded(&shown.join("\n"), whose, &mut hit);
+        }
+    }
+
+    fn look_folded(&self, text: &str, whose: Whose, hit: &mut impl FnMut(usize, &str)) {
         for line in text.split('\n').filter(|l| l.len() >= LEAST) {
-            for part in [Some(bare(line)), unprefixed(line)].into_iter().flatten() {
+            let parts = [Some(bare(line))].into_iter().chain(unprefixed(line));
+            for part in parts.flatten() {
                 let Some(start) = part.as_bytes().first_chunk::<LEAST>() else {
                     continue;
                 };
-                if self.starts.contains(&start.to_ascii_lowercase()[..]) && long(part) {
-                    let small = part.to_ascii_lowercase();
-                    for (at, line) in self.lines.iter().enumerate() {
-                        if line.small.contains(&small) {
-                            hit(at, part);
+                if self.starts.contains(start) && long(part) {
+                    for sought in &self.lines {
+                        if sought.folded.contains(part) {
+                            hit(sought.no, part);
                         }
                     }
                 }
             }
         }
-        let Some(pieces) = &self.pieces else {
-            return;
-        };
-        let text = text.to_ascii_lowercase();
-        for m in pieces.find_iter(&text) {
-            let start = text[..m.start()].rfind('\n').map_or(0, |i| i + 1);
-            let end = text[m.end()..]
-                .find('\n')
-                .map_or(text.len(), |i| m.end() + i);
-            let line = &text[start..end];
-            for (at, wanted) in self.lines.iter().enumerate() {
-                let Some(piece) = &wanted.piece else {
-                    continue;
-                };
-                if line.contains(&piece.to_ascii_lowercase()) {
-                    hit(at, piece);
+        if let Some(pieces) = &self.pieces {
+            let mut at = 0;
+            while let Some(m) = pieces.find_at(text, at) {
+                let start = text[..m.start()].rfind('\n').map_or(0, |i| i + 1);
+                let end = text[m.end()..]
+                    .find('\n')
+                    .map_or(text.len(), |i| m.end() + i);
+                for sought in &self.lines {
+                    if let Some(piece) = &sought.piece {
+                        if text[start..end].contains(piece.as_str()) {
+                            hit(sought.no, piece);
+                        }
+                    }
+                }
+                // Once is enough for a line, however long it is.
+                at = end;
+            }
+        }
+        if whose == Whose::Other && !self.runs.is_empty() {
+            self.look_runs(&flow(text), hit);
+        }
+    }
+
+    fn look_runs(&self, text: &str, hit: &mut impl FnMut(usize, &str)) {
+        let bytes = text.as_bytes();
+        for at in word_starts(bytes) {
+            let (word, mask) = bit(&bytes[at..]);
+            if self.maybe[word] & mask == 0 {
+                continue;
+            }
+            let first = bytes[at..].first_chunk::<RUN>().expect("that many follow");
+            for (p, from) in self.runs.get(first).into_iter().flatten() {
+                let paragraph = &self.paragraphs[*p];
+                let own = &paragraph.text.as_bytes()[*from..];
+                let same = own
+                    .iter()
+                    .zip(&bytes[at..])
+                    .take_while(|(a, b)| a == b)
+                    .count();
+                // Whole words only: a value that starts like another one isn't
+                // shared.
+                let goes_on = |text: &[u8]| text.get(same).copied().is_some_and(in_word);
+                let mut end = same;
+                if goes_on(own) || goes_on(&bytes[at..]) {
+                    while end > 0 && in_word(own[end - 1]) {
+                        end -= 1;
+                    }
+                }
+                while end > 0 && !in_word(own[end - 1]) {
+                    end -= 1;
+                }
+                let shared = &paragraph.text[*from..from + end];
+                if shared.chars().count() >= RUN {
+                    let line = paragraph.lines.partition_point(|(start, _)| start <= from) - 1;
+                    hit(paragraph.lines[line].1, shared);
                 }
             }
         }
     }
 }
 
+/// Who wrote a compared text.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Whose {
+    /// The session or a helper, in an entry of its own.
+    Own,
+    Other,
+}
+
 struct Search {
-    wanted: Wanted,
+    wanted: Arc<Wanted>,
     places: Places,
     plugin: PathBuf,
+    /// The number of a line, and what it shares.
     hits: Mutex<HashSet<(usize, String)>>,
     by: Instant,
 }
@@ -365,25 +538,30 @@ fn unread(why: &'static str) -> io::Error {
     io::Error::other(why)
 }
 
+/// What a file of the report is to the check.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Own {
+    /// The one that's checked. Anything can have been put there.
+    Checked,
+    /// One the workflow keeps for this report.
+    Kept,
+}
+
 impl Search {
     fn look(&self, text: &str) {
-        self.wanted.look(text, |at, shared| {
+        self.look_of(Whose::Other, text);
+    }
+
+    fn look_of(&self, whose: Whose, text: &str) {
+        self.wanted.look(text, whose, |no, shared| {
             if let Ok(mut hits) = self.hits.lock() {
-                hits.insert((at, shared.to_string()));
+                hits.insert((no, shared.to_string()));
             }
         });
     }
 
-    fn in_time(&self) -> io::Result<()> {
-        if Instant::now() < self.by {
-            Ok(())
-        } else {
-            Err(unread("out of time"))
-        }
-    }
-
-    /// Look through a file, when it's one of text.
-    fn look_file(&self, path: &Path) -> io::Result<()> {
+    /// Look through a file. With `all`, also when it doesn't look like text.
+    fn look_file(&self, path: &Path, all: bool) -> io::Result<()> {
         let mut file = std::fs::File::open(path)?;
         let mut start = Vec::new();
         file.by_ref().take(8000).read_to_end(&mut start)?;
@@ -407,81 +585,102 @@ impl Search {
             return Ok(());
         }
         // Git's own test for a file that isn't text.
-        if start.contains(&0) {
+        if !all && start.contains(&0) {
             return Ok(());
         }
+        const BLOCK: usize = 1 << 20;
+        const KEPT: usize = 1 << 12;
         let mut file = BufReader::with_capacity(1 << 16, io::Cursor::new(start).chain(file));
         let mut block = Vec::new();
         loop {
-            self.in_time()?;
-            // Whole lines, so that none is cut at a block's end.
-            while block.len() < 1 << 20 {
-                if file.read_until(b'\n', &mut block)? == 0 {
+            in_time(self.by)?;
+            // Whole lines, so that none is cut at a block's end, unless one is
+            // longer than a block.
+            let before = block.len();
+            while block.len() < BLOCK {
+                let most = 2 * BLOCK - block.len();
+                let mut some = file.by_ref().take(most as u64);
+                if some.read_until(b'\n', &mut block)? == 0 {
                     break;
                 }
             }
-            if block.is_empty() {
+            if block.len() == before {
                 return Ok(());
             }
-            self.look(&String::from_utf8_lossy(&block));
-            block.clear();
+            match std::str::from_utf8(&block) {
+                Ok(text) => self.look(text),
+                Err(_) => {
+                    self.look(&String::from_utf8_lossy(&block));
+                    // An older way to write the letters of Western Europe.
+                    self.look(&block.iter().map(|b| char::from(*b)).collect::<String>());
+                }
+            }
+            // The last lines once more, for what goes on in the next block.
+            let tail = block.len().saturating_sub(KEPT);
+            let line = block[tail..].iter().position(|b| *b == b'\n');
+            block.drain(..line.map_or(tail, |i| tail + i + 1));
         }
     }
 
-    /// Whether `path` is the checked file or one the workflow keeps for this
-    /// report.
-    fn of_report(&self, path: &Path) -> bool {
+    /// Whether `path` is a file of the report.
+    fn of_report(&self, path: &Path) -> Option<Own> {
         // A file can be gone or not there yet; its folder says where it is.
         let real = path.canonicalize().ok().or_else(|| {
             let folder = path.parent()?.canonicalize().ok()?;
             Some(folder.join(path.file_name()?))
-        });
-        let Some(real) = real else {
-            return false;
-        };
+        })?;
         let same = |own: &Path| own == real || own.canonicalize().is_ok_and(|own| own == real);
         if self.places.file.as_deref().is_some_and(same) {
-            return true;
+            return Some(Own::Checked);
         }
-        let Some(folder) = &self.places.folder else {
-            return false;
-        };
+        let folder = self.places.folder.as_ref()?;
         let folder = folder.canonicalize().unwrap_or_else(|_| folder.clone());
-        real.strip_prefix(&folder).is_ok_and(|below| {
-            ["draft.md", "attempt.sh", "report.json"]
-                .iter()
-                .any(|own| below == Path::new(own))
-                || below.starts_with("pack-read")
-                || below.starts_with("pack-compare")
-        })
+        let below = real.strip_prefix(&folder).ok()?;
+        let kept = ["draft.md", "attempt.sh", "report.json"]
+            .iter()
+            .any(|own| below == Path::new(own))
+            || below.starts_with("pack-read")
+            || below.starts_with("pack-compare");
+        kept.then_some(Own::Kept)
     }
 }
 
 // ---------------------------------------------------------------------------
 // Files
 
-/// Every text file of the work tree, those git ignores too, and those of the
-/// report's folder the workflow doesn't know.
+/// Every text file of the work trees, those git ignores too, and those of the
+/// report's folder the workflow doesn't know. A closed one is an error: the
+/// session may have read it in another way.
 fn files(search: &Search) -> io::Result<()> {
+    for folder in &search.places.folders {
+        std::fs::read_dir(folder)?;
+    }
     let mut all = Vec::new();
-    for (root, needed) in [
-        (&search.places.repository, true),
-        (&search.places.folder, false),
-    ] {
-        if let Some(root) = root {
-            match below(root, search, &mut all) {
-                Err(e) if !needed && e.kind() == io::ErrorKind::NotFound => {}
-                done => done?,
-            }
+    let mut last: Option<PathBuf> = None;
+    // In their order a work tree inside another one comes after it.
+    for root in search.places.repositories() {
+        if !last.as_ref().is_some_and(|above| root.starts_with(above)) {
+            below(&root, Links::Left, search.by, &mut all)?;
+            last = Some(root);
+        }
+    }
+    if let Some(folder) = &search.places.folder {
+        match below(folder, Links::Left, search.by, &mut all) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            done => done?,
         }
     }
     let next = AtomicUsize::new(0);
     let workers = std::thread::available_parallelism().map_or(2, |n| n.get().clamp(1, 4));
     let work = || -> io::Result<()> {
         while let Some(path) = all.get(next.fetch_add(1, Ordering::Relaxed)) {
-            search.in_time()?;
-            if !search.of_report(path) {
-                allow_gone(search.look_file(path))?;
+            in_time(search.by)?;
+            if search.of_report(path).is_none() {
+                match search.look_file(path, false) {
+                    // Gone since.
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                    done => done?,
+                }
             }
         }
         Ok(())
@@ -498,59 +697,35 @@ fn files(search: &Search) -> io::Result<()> {
     })
 }
 
-/// A file that's gone since, or closed to this account and so to its sessions,
-/// can't have been copied by them.
-fn allow_gone(read: io::Result<()>) -> io::Result<()> {
-    match read {
-        Err(e)
-            if matches!(
-                e.kind(),
-                io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
-            ) =>
-        {
-            Ok(())
-        }
-        other => other,
-    }
-}
-
-/// Add the files at and below `root`, without what git keeps for itself.
-fn below(root: &Path, search: &Search, all: &mut Vec<PathBuf>) -> io::Result<()> {
-    let mut open = vec![root.to_path_buf()];
-    while let Some(dir) = open.pop() {
-        search.in_time()?;
-        let entries = match std::fs::read_dir(&dir) {
-            Err(e) if dir != root => {
-                allow_gone(Err(e))?;
-                continue;
-            }
-            entries => entries?,
-        };
-        for entry in entries {
-            let entry = entry?;
-            if entry.file_name() == ".git" {
-                continue;
-            }
-            let path = entry.path();
-            let kind = entry.file_type()?;
-            if kind.is_dir() {
-                open.push(path);
-            } else if kind.is_file() || (kind.is_symlink() && path.is_file()) {
-                all.push(path);
-            }
-        }
-    }
-    Ok(())
-}
-
 // ---------------------------------------------------------------------------
 // The record
+//
+// What this file knows of the form of an entry, besides `Record`, which knows
+// the files:
+//
+// - `type` says what it is and `timestamp` when it was written.
+// - `assistant` has what the session or a helper wrote in `message.content`,
+//   in parts of the kinds `text`, `thinking` and `tool_use`, the last with
+//   `id`, `name` and `input`. `call-started` has a call once more.
+// - `user` has what somebody typed, or a part `tool_result` with the
+//   `tool_use_id` of its call. `toolUseResult` beside it has the same as an
+//   object, whose form depends on the tool. `isCompactSummary` marks the
+//   summary of a session that was compacted.
+// - `api-request-blob` has a message of either side once more.
+// - `queue-operation` and `attachment` have what came in between: messages,
+//   reminders of tasks, and a helper's answer in `<task-notification>`.
+//
+// An entry or a part of another kind is compared as a whole.
 
 /// What a call in the record has to do with the report.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Call {
-    /// It only runs `fault-report.sh` or reads or writes a file of the report.
+    /// It only runs `fault-report.sh`, writes a file of the report or reads one
+    /// the workflow keeps.
     Report,
+    /// It only reads the checked file. What didn't get there by a call that
+    /// wrote it is compared.
+    Reads,
     /// Its result repeats what the session put in.
     Repeats,
     /// Its result gives back a helper's own words, too.
@@ -596,10 +771,12 @@ struct Known {
     tasks: Vec<String>,
     /// Summaries made when the session was compacted.
     summaries: Vec<String>,
-    /// The files beside the record that hold a call's long result.
-    results: HashMap<String, Call>,
-    /// Such files by their whole path.
-    kept: BTreeSet<PathBuf>,
+    /// The lines that calls wrote into the checked file, at any time.
+    drafted: HashSet<String>,
+    /// The files that hold a call's long result, and the call.
+    kept: BTreeMap<PathBuf, Call>,
+    /// The ids of the helpers.
+    helpers: BTreeSet<String>,
 }
 
 /// One entry of a record, with the time it was written at.
@@ -618,35 +795,12 @@ fn record(search: &Search) -> io::Result<()> {
     let (Some(home), Some(session)) = (&places.home, &places.session) else {
         return Err(unread("no session"));
     };
-    let mut mains = Vec::new();
-    let mut beside = Vec::new();
-    for project in std::fs::read_dir(home.join(".claude/projects"))? {
-        let project = project?.path();
-        let main = project.join(format!("{session}.jsonl"));
-        if main.is_file() {
-            mains.push(main);
-        }
-        let folder = project.join(session);
-        if folder.is_dir() {
-            below(&folder, search, &mut beside)?;
-        }
-    }
-    if mains.is_empty() {
-        return Err(unread("no record"));
-    }
+    let files = Record::find(home, session, search.by)?;
     // What's written after this moment belongs to the next look.
-    let mut logs: Vec<(PathBuf, u64, bool)> = Vec::new();
-    let mut others = Vec::new();
-    for path in mains {
-        let size = path.metadata()?.len();
-        logs.push((path, size, false));
-    }
-    for path in beside {
-        if entries_in(&path)? {
-            let size = path.metadata()?.len();
-            logs.push((path, size, true));
-        } else {
-            others.push(path);
+    let mut logs: Vec<(&Path, u64, bool)> = Vec::new();
+    for (paths, side) in [(&files.mains, false), (&files.helpers, true)] {
+        for path in paths {
+            logs.push((path, path.metadata()?.len(), side));
         }
     }
 
@@ -669,6 +823,13 @@ fn record(search: &Search) -> io::Result<()> {
         }
     }
     let mut known = known.into_inner();
+    for id in &known.helpers {
+        let name = format!("agent-{id}.jsonl");
+        let own = |p: &PathBuf| p.file_name().is_some_and(|n| n == name.as_str());
+        if !files.helpers.iter().any(own) {
+            return Err(unread("a helper's record is gone"));
+        }
+    }
     let lists = [
         &mut known.briefs,
         &mut known.answers,
@@ -691,45 +852,35 @@ fn record(search: &Search) -> io::Result<()> {
             |torn| search.look(&loose(torn)),
         )?;
     }
-    for path in &known.kept {
-        if !others.contains(path) {
-            // The record says that the result is there, so not to find it is
-            // an error.
-            others.push(path.clone());
-        }
+    // The record says that a long result is there, so not to find it is an
+    // error.
+    let mut others = BTreeMap::new();
+    for (path, call) in &known.kept {
+        others.insert(path.canonicalize()?, Some(*call));
     }
-    for path in others {
-        let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
-        match name.and_then(|n| known.results.get(&n)) {
+    for path in &files.others {
+        others.entry(path.canonicalize()?).or_insert(None);
+    }
+    for (path, call) in others {
+        in_time(search.by)?;
+        let read = || std::fs::read(&path).map(|b| String::from_utf8_lossy(&b).into_owned());
+        match call {
             Some(Call::Report) => {}
-            Some(Call::Repeats | Call::Helper) => {
-                let bytes = std::fs::read(&path)?;
-                without(search, &String::from_utf8_lossy(&bytes), &[&known.answers]);
-            }
-            _ if path.extension().is_some_and(|e| e == "json") => {
-                let bytes = std::fs::read(&path)?;
-                match serde_json::from_slice::<Value>(&bytes) {
+            Some(Call::Reads) => not_drafted(search, &read()?, &known),
+            Some(Call::Repeats | Call::Helper) => look_without(search, &read()?, &[&known.answers]),
+            None if path.extension().is_some_and(|e| e == "json") => {
+                let text = read()?;
+                match serde_json::from_str::<Value>(&text) {
                     Ok(value) => strings(&value, &mut |s| {
-                        without(search, s, &[&known.briefs, &known.answers])
+                        look_without(search, s, &[&known.briefs, &known.answers])
                     }),
-                    Err(_) => search.look(&loose(&String::from_utf8_lossy(&bytes))),
+                    Err(_) => search.look(&loose(&text)),
                 }
             }
-            _ => search.look_file(&path)?,
+            _ => search.look_file(&path, true)?,
         }
     }
     Ok(())
-}
-
-/// Whether a file beside the record holds entries, one JSON object a line.
-fn entries_in(path: &Path) -> io::Result<bool> {
-    if path.extension().is_some_and(|e| e == "jsonl") {
-        return Ok(true);
-    }
-    let mut first = Vec::new();
-    BufReader::new(std::fs::File::open(path)?).read_until(b'\n', &mut first)?;
-    Ok(first.ends_with(b"\n")
-        && serde_json::from_slice::<Value>(&first).is_ok_and(|v| v.get("type").is_some()))
 }
 
 /// Give `each` the entries in the first `size` bytes of `path`, and `torn` the
@@ -747,7 +898,7 @@ fn entries(
     // Some entries have no time; they were written after the one before.
     let mut time = None;
     while file.read_until(b'\n', &mut line)? > 0 {
-        search.in_time()?;
+        in_time(search.by)?;
         match serde_json::from_slice::<Value>(&line) {
             Ok(value) if value.is_object() => {
                 let own = value.get("timestamp").and_then(Value::as_str);
@@ -800,25 +951,41 @@ fn blocks(entry: &Value) -> &[Value] {
     }
 }
 
-/// Whether the session or a helper wrote the entry itself.
+/// Whether the entry clearly says that the session or a helper wrote it. One
+/// that says so only in part is somebody else's.
 fn written(entry: &Value) -> bool {
-    text(entry, "type") == "assistant"
-        || entry.pointer("/message/role").and_then(Value::as_str) == Some("assistant")
+    let of_message = |key: &str| entry["message"].get(key).and_then(Value::as_str);
+    matches!(text(entry, "type"), "assistant" | "api-request-blob")
+        && of_message("role") == Some("assistant")
+        // The harness's own words in the session's place.
+        && of_message("model") != Some("<synthetic>")
 }
 
 fn learn(search: &Search, entry: &Entry, known: &mut Known) {
     let e = entry.value;
     let cwd = Path::new(text(e, "cwd"));
+    let call_of = |known: &mut Known, id: &str, tool: &str, input: &Value| {
+        let call = kind(search, tool, input, cwd);
+        if call == Call::Report {
+            strings(input, &mut |s| {
+                known.drafted.extend(fold(s).split('\n').map(as_drafted))
+            });
+        }
+        known.calls.insert(id.to_string(), call);
+    };
     if text(e, "type") == "call-started" {
-        let call = kind(search, text(e, "name"), &e["input"], cwd);
-        known.calls.insert(text(e, "toolUseId").to_string(), call);
+        call_of(known, text(e, "toolUseId"), text(e, "name"), &e["input"]);
         return;
     }
     if written(e) {
         for block in blocks(e) {
             if text(block, "type") == "tool_use" {
-                let call = kind(search, text(block, "name"), &block["input"], cwd);
-                known.calls.insert(text(block, "id").to_string(), call);
+                call_of(
+                    known,
+                    text(block, "id"),
+                    text(block, "name"),
+                    &block["input"],
+                );
             }
             if entry.later {
                 own_words(block, entry.side, known);
@@ -831,35 +998,56 @@ fn learn(search: &Search, entry: &Entry, known: &mut Known) {
             strings(block, &mut |s| add(&mut known.summaries, s));
         }
     }
+    for key in ["agentId", "agent_id"] {
+        if let Some(id) = e.get("toolUseResult").map(|r| text(r, key)) {
+            if !id.is_empty() {
+                known.helpers.insert(id.to_string());
+            }
+        }
+    }
     for block in blocks(e) {
         if text(block, "type") != "tool_result" {
             continue;
         }
         let id = text(block, "tool_use_id");
         let call = known.calls.get(id).copied().unwrap_or(Call::Other);
-        if let Some(path) = e.pointer("/toolUseResult/persistedOutputPath") {
-            if let Some(path) = path.as_str().filter(|p| !p.is_empty()) {
-                known.kept.insert(PathBuf::from(path));
-                if let Some(name) = Path::new(path).file_name() {
-                    let name = name.to_string_lossy().into_owned();
-                    known.results.insert(name, call);
-                }
-            }
-        }
-        // Named in the shortened result alone.
-        let mut named = |s: &str| {
-            for (at, folder) in s.match_indices("tool-results/") {
-                let name = s[at + folder.len()..]
-                    .split(|c: char| c.is_whitespace() || "/\"'`<>".contains(c))
-                    .next()
-                    .unwrap_or("");
-                known.results.entry(name.to_string()).or_insert(call);
+        let mut keep = |path: &str| {
+            let path = PathBuf::from(path);
+            // Two calls that name one file: nothing says whose it is.
+            let own = known.kept.entry(path).or_insert(call);
+            if *own != call {
+                *own = Call::Other;
             }
         };
-        if call != Call::Other && (call == Call::Report || entry.later) {
-            strings(block, &mut named);
+        let path = e.pointer("/toolUseResult/persistedOutputPath");
+        if let Some(path) = path.and_then(Value::as_str).filter(|p| !p.is_empty()) {
+            keep(path);
         }
+        let session = search.places.session.as_deref().unwrap_or("");
+        strings(block, &mut |s| {
+            if let Some(path) = kept_elsewhere(s, session) {
+                keep(path);
+            }
+        });
     }
+}
+
+/// The file a result was put into because it was too long, by what stands in
+/// its place. A result that only quotes such a sentence names a file too; it
+/// counts when the file would be one of this session.
+fn kept_elsewhere<'a>(result: &'a str, session: &str) -> Option<&'a str> {
+    static SAVED: OnceLock<Regex> = OnceLock::new();
+    let saved = SAVED.get_or_init(|| {
+        Regex::new(&format!(
+            r#"saved to:? (/[^\n"]*?/{RESULTS}/[^\s"'`<>\\]+)"#
+        ))
+        .expect("a pattern of this file")
+    });
+    let marked = result.trim_start().starts_with("<persisted-output>");
+    let path = saved.captures(result)?.get(1)?.as_str();
+    let path = path.trim_end_matches(['.', ',', ')', ':', ';']);
+    let own = !session.is_empty() && path.contains(&format!("/{session}/{RESULTS}/"));
+    (marked || own).then_some(path)
 }
 
 fn is_summary(entry: &Value) -> bool {
@@ -896,12 +1084,37 @@ fn own_words(block: &Value, side: bool, known: &mut Known) {
     known.inputs.insert(text(block, "id").to_string(), all);
 }
 
+/// The key of a part of a message that holds the writer's own words.
+fn own_key(kind: &str) -> &'static [&'static str] {
+    match kind {
+        "text" => &["text"],
+        "thinking" => &["thinking", "signature"],
+        "redacted_thinking" => &["data"],
+        "tool_use" => &["input"],
+        _ => &[],
+    }
+}
+
 /// Compare what an entry holds.
 fn compare(search: &Search, entry: &Entry, known: &Known) {
     let e = entry.value;
     let look = |v: &Value| strings(v, &mut |s| search.look(s));
-    let without = |v: &Value, own: &[&[String]]| strings(v, &mut |s| without(search, s, own));
+    let cleared = |v: &Value, own: &[&[String]]| strings(v, &mut |s| look_without(search, s, own));
+    // A helper's answer comes in a notice. Whatever else comes the same way,
+    // somebody may have typed.
+    let noticed = |v: &Value| {
+        strings(v, &mut |s| {
+            if s.trim_start().starts_with("<task-") {
+                look_without(search, s, &[&known.answers]);
+            } else {
+                search.look(s);
+            }
+        })
+    };
     let call_of = |id: &str| known.calls.get(id).copied().unwrap_or(Call::Other);
+    let Some(all) = e.as_object() else {
+        return;
+    };
 
     if text(e, "type") == "call-started" {
         if !entry.later && call_of(text(e, "toolUseId")) != Call::Report {
@@ -910,12 +1123,28 @@ fn compare(search: &Search, entry: &Entry, known: &Known) {
         return;
     }
     if written(e) {
-        if !entry.later {
-            for block in blocks(e) {
-                if call_of(text(block, "id")) != Call::Report {
-                    look(block);
-                }
+        for block in blocks(e) {
+            if call_of(text(block, "id")) == Call::Report {
+                continue;
             }
+            match block {
+                Value::String(_) if entry.later => {}
+                Value::String(words) => search.look_of(Whose::Own, words),
+                Value::Object(parts) => {
+                    let own = own_key(text(block, "type"));
+                    for (key, value) in parts {
+                        if !own.contains(&key.as_str()) {
+                            look(value);
+                        } else if !entry.later {
+                            strings(value, &mut |s| search.look_of(Whose::Own, s));
+                        }
+                    }
+                }
+                _ => look(block),
+            }
+        }
+        for (_, value) in all.iter().filter(|(key, _)| *key != "message") {
+            look(value);
         }
         return;
     }
@@ -928,8 +1157,9 @@ fn compare(search: &Search, entry: &Entry, known: &Known) {
             let input = known.inputs.get(id).map_or(&[][..], Vec::as_slice);
             match call {
                 Call::Report => {}
-                Call::Repeats if entry.later => without(block, &[input]),
-                Call::Helper if entry.later => without(block, &[input, &known.answers]),
+                Call::Reads => strings(block, &mut |s| not_drafted(search, s, known)),
+                Call::Repeats if entry.later => cleared(block, &[input]),
+                Call::Helper if entry.later => cleared(block, &[input, &known.answers]),
                 _ => look(block),
             }
             // An entry has the result of one call. With more of them, nothing
@@ -938,59 +1168,51 @@ fn compare(search: &Search, entry: &Entry, known: &Known) {
                 None => (Some(call), input),
                 Some(_) => (Some(Call::Other), &[][..]),
             };
-            continue;
-        }
-        let words = block.as_str().unwrap_or_else(|| text(block, "text"));
-        if !entry.later {
+        } else if !entry.later {
             look(block);
         } else if entry.side {
-            without(block, &[&known.briefs]);
-        } else if words.trim_start().starts_with("<task-") {
-            without(block, &[&known.answers]);
-        } else {
+            cleared(block, &[&known.briefs]);
+        } else if is_summary(e) || text(e, "type") == "api-request-blob" {
             // The summary is the session's; what it quotes stands elsewhere.
-            without(block, &[&known.summaries]);
+            cleared(block, &[&known.summaries]);
+        } else {
+            noticed(block);
         }
     }
     let attachment = e.get("attachment").map_or("", |a| text(a, "type"));
-    let own_file = e
+    let kept = e
         .pointer("/attachment/filename")
         .and_then(Value::as_str)
-        .is_some_and(|f| search.of_report(Path::new(f)));
-    let Some(all) = e.as_object() else {
-        return;
-    };
+        .and_then(|f| search.of_report(Path::new(f)));
     for (key, value) in all {
         match key.as_str() {
             "message" => {}
             "toolUseResult" => match result {
                 Some(Call::Report) => {}
-                Some(Call::Repeats) if entry.later => without(value, &[own]),
-                Some(Call::Helper) if entry.later => without(value, &[own, &known.answers]),
+                Some(Call::Reads) => strings(value, &mut |s| not_drafted(search, s, known)),
+                Some(Call::Repeats) if entry.later => cleared(value, &[own]),
+                Some(Call::Helper) if entry.later => cleared(value, &[own, &known.answers]),
                 Some(Call::Writes) if entry.later => {
                     for (key, value) in value.as_object().into_iter().flatten() {
                         match key.as_str() {
                             "originalFile" => look(value),
-                            // Lines with a plus are the session's own.
-                            "structuredPatch" => strings(value, &mut |s| {
-                                if !s.starts_with('+') {
-                                    search.look(s);
-                                }
-                            }),
-                            _ => without(value, &[own]),
+                            "structuredPatch" => {
+                                strings(value, &mut |s| look_patch(search, s, own))
+                            }
+                            _ => cleared(value, &[own]),
                         }
                     }
                 }
                 _ => look(value),
             },
-            "attachment" | "rendered" if own_file => {}
+            "attachment" | "rendered" if kept == Some(Own::Kept) => {}
+            "attachment" | "rendered" if kept == Some(Own::Checked) => {
+                strings(value, &mut |s| not_drafted(search, s, known))
+            }
             "attachment" | "rendered" if entry.later && REMINDERS.contains(&attachment) => {
-                without(value, &[&known.tasks])
+                cleared(value, &[&known.tasks])
             }
-            // A helper's answer can come this way.
-            "attachment" | "rendered" | "content" if entry.later => {
-                without(value, &[&known.answers])
-            }
+            "attachment" | "rendered" | "content" if entry.later => noticed(value),
             _ => look(value),
         }
     }
@@ -998,10 +1220,16 @@ fn compare(search: &Search, entry: &Entry, known: &Known) {
 
 /// Compare `text` without the words of `own`, which were put into the place it
 /// comes from.
-fn without(search: &Search, text: &str, own: &[&[String]]) {
-    // The harness shortens some of them.
-    let start = text.trim().trim_end_matches(['\u{2026}', '.']);
-    if own.iter().copied().flatten().any(|o| o.contains(start)) {
+fn look_without(search: &Search, text: &str, own: &[&[String]]) {
+    // The harness shortens some of them, and shows that it did.
+    let shown = text.trim();
+    let start = shown
+        .strip_suffix('\u{2026}')
+        .or_else(|| shown.strip_suffix("..."));
+    if start.is_some_and(|start| {
+        let mut own = own.iter().copied().flatten();
+        long(start) && own.any(|o| o.starts_with(start))
+    }) {
         return;
     }
     let mut rest = text.to_string();
@@ -1013,17 +1241,54 @@ fn without(search: &Search, text: &str, own: &[&[String]]) {
     search.look(&rest);
 }
 
+/// Compare a line of a patch. One with a plus can hold more than what the
+/// session put in: the rest of a line it changed.
+fn look_patch(search: &Search, line: &str, own: &[String]) {
+    let Some(line) = line.strip_prefix('+') else {
+        return search.look(line);
+    };
+    let mut rest = line.to_string();
+    for words in own.iter().flat_map(|o| o.lines()).map(str::trim) {
+        if long(words) && rest.contains(words) {
+            rest = rest.replace(words, "\n");
+        }
+    }
+    search.look(&rest);
+}
+
+/// A folded line in the form the lines of the checked file are kept in.
+fn as_drafted(line: &str) -> String {
+    bare(line).to_string()
+}
+
+/// Compare the lines of `text`, which was read from the checked file, that no
+/// call wrote there.
+fn not_drafted(search: &Search, text: &str, known: &Known) {
+    let folded = fold(text);
+    let drafted = |line: &str| {
+        let ways = [Some(bare(line))].into_iter().chain(unprefixed(line));
+        ways.flatten().any(|l| known.drafted.contains(l))
+    };
+    let rest: Vec<&str> = folded.split('\n').filter(|l| !drafted(l)).collect();
+    search.look(&rest.join("\n"));
+}
+
 fn kind(search: &Search, tool: &str, input: &Value, cwd: &Path) -> Call {
     let path = ["file_path", "notebook_path"]
         .iter()
         .map(|k| text(input, k))
         .find(|p| !p.is_empty());
-    let on_report = path.is_some_and(|p| search.of_report(&cwd.join(p)));
-    if on_report && (tool == "Read" || WRITING.contains(&tool)) {
+    let own = path.and_then(|p| search.of_report(&cwd.join(p)));
+    if own.is_some() && WRITING.contains(&tool) {
         return Call::Report;
     }
-    if tool == "Bash" && only_report(search, text(input, "command"), cwd) {
-        return Call::Report;
+    if let Some(own) = own.filter(|_| tool == "Read") {
+        return reading([own].into_iter());
+    }
+    if tool == "Bash" {
+        if let Some(call) = only_report(search, text(input, "command"), cwd) {
+            return call;
+        }
     }
     if WRITING.contains(&tool) {
         Call::Writes
@@ -1036,225 +1301,87 @@ fn kind(search: &Search, tool: &str, input: &Value, cwd: &Path) -> Call {
     }
 }
 
-/// Whether a shell command does nothing but run the plugin's
-/// `fault-report.sh`, or show or write files of the report with `cat`.
-fn only_report(search: &Search, command: &str, cwd: &Path) -> bool {
-    let Some(simple) = simple(command, &search.plugin) else {
-        return false;
-    };
+/// What a call is that only reads `files`.
+fn reading(mut files: impl Iterator<Item = Own>) -> Call {
+    if files.any(|f| f == Own::Checked) {
+        Call::Reads
+    } else {
+        Call::Report
+    }
+}
+
+/// What a shell command is to the report when it does nothing but run the
+/// plugin's `fault-report.sh`, or show or write files of the report with `cat`.
+fn only_report(search: &Search, command: &str, cwd: &Path) -> Option<Call> {
+    let simple = simple(command, &search.plugin)?;
     let mut words = simple.words.iter().map(String::as_str);
     let mut program = words.next();
     if matches!(program, Some("bash" | "sh")) {
         program = words.next();
     }
-    let Some(program) = program else {
-        return false;
-    };
+    let program = program?;
     let of_report = |p: &str| search.of_report(&cwd.join(p));
     if program == "cat" && simple.words[0] == "cat" {
-        let mut read = words.chain(simple.from.as_deref()).peekable();
-        let some = read.peek().is_some() || simple.to.is_some();
-        return some && read.all(of_report) && simple.to.as_deref().is_none_or(of_report);
+        let read: Option<Vec<Own>> = words.chain(simple.from.as_deref()).map(of_report).collect();
+        let read = read?;
+        return match simple.to.as_deref() {
+            Some(to) => of_report(to).map(|_| Call::Report),
+            None if read.is_empty() => None,
+            None => Some(reading(read.into_iter())),
+        };
     }
     let ours = search.plugin.join("scripts/fault-report.sh");
     let same = match (cwd.join(program).canonicalize(), ours.canonicalize()) {
         (Ok(a), Ok(b)) => a == b,
         _ => false,
     };
-    same && simple.to.is_none()
-}
-
-/// One command of plain words, with the files its input and output go to.
-#[derive(Default)]
-struct Simple {
-    words: Vec<String>,
-    from: Option<String>,
-    to: Option<String>,
-}
-
-/// Read `command` when it's one simple command: no list, no pipe, nothing in
-/// it that runs another. `None` for whatever else, and for what this small
-/// reader doesn't know.
-fn simple(command: &str, plugin: &Path) -> Option<Simple> {
-    let mut out = Simple::default();
-    let mut chars = command.trim().chars().peekable();
-    // What the next word is for.
-    enum Next {
-        Word,
-        From,
-        To,
-        End,
-    }
-    let mut next = Next::Word;
-    let mut end: Option<(String, bool)> = None;
-    loop {
-        loop {
-            let mut ahead = chars.clone();
-            match (ahead.next(), ahead.next()) {
-                (Some(' ' | '\t'), _) => {}
-                // The line goes on.
-                (Some('\\'), Some('\n')) => {
-                    chars.next();
-                }
-                _ => break,
-            }
-            chars.next();
-        }
-        match chars.peek() {
-            None | Some('\n') => {
-                chars.next();
-                break;
-            }
-            Some('<') => {
-                chars.next();
-                next = Next::From;
-                if chars.next_if_eq(&'<').is_some() {
-                    chars.next_if_eq(&'-');
-                    next = Next::End;
-                }
-                continue;
-            }
-            Some('>') => {
-                chars.next();
-                chars.next_if_eq(&'>');
-                next = Next::To;
-                continue;
-            }
-            Some(';' | '|' | '&' | '(' | ')' | '#') => return None,
-            Some(_) => {}
-        }
-        let (word, quoted) = word(&mut chars, plugin)?;
-        // `2>&1` and `2>/dev/null` add nothing to what's shown.
-        if word == "2" && !quoted && chars.peek() == Some(&'>') {
-            chars.next();
-            let rest: String = std::iter::from_fn(|| {
-                chars.next_if(|c| !c.is_whitespace() && !";|()<>".contains(*c))
-            })
-            .collect();
-            if rest != "&1" && rest != "/dev/null" {
-                return None;
-            }
-            continue;
-        }
-        match std::mem::replace(&mut next, Next::Word) {
-            Next::Word if out.words.is_empty() && word.contains('=') => return None,
-            Next::Word => out.words.push(word),
-            Next::From if out.from.is_none() => out.from = Some(word),
-            Next::To if out.to.is_none() => out.to = Some(word),
-            Next::End if end.is_none() => end = Some((word, quoted)),
-            _ => return None,
-        }
-    }
-    if !matches!(next, Next::Word) {
-        return None;
-    }
-    let rest: String = chars.collect();
-    match end {
-        None => rest.trim().is_empty().then_some(out),
-        Some((end, quoted)) => {
-            let closes = |l: &str| l.trim_start_matches('\t') == end;
-            let mut lines = rest.split('\n');
-            let mut body = lines.by_ref().take_while(|l| !closes(l));
-            // Without quotes around the word, the shell runs what's in it.
-            let plain = body.by_ref().all(|l| quoted || !l.contains(['$', '`']));
-            body.for_each(drop);
-            let closed = rest.split('\n').any(closes);
-            (plain && closed && lines.all(|l| l.trim().is_empty())).then_some(out)
-        }
-    }
-}
-
-/// The next word of a shell command, and whether a part of it was quoted.
-fn word(chars: &mut std::iter::Peekable<std::str::Chars>, plugin: &Path) -> Option<(String, bool)> {
-    let mut out = String::new();
-    let mut quoted = false;
-    let mut double = false;
-    loop {
-        let Some(&c) = chars.peek() else {
-            return (!double).then_some((out, quoted));
-        };
-        if !double && (c.is_whitespace() || ";|&()<>".contains(c)) {
-            return Some((out, quoted));
-        }
-        chars.next();
-        match c {
-            '"' => {
-                quoted = true;
-                double = !double;
-            }
-            '\'' if !double => {
-                quoted = true;
-                loop {
-                    match chars.next()? {
-                        '\'' => break,
-                        c => out.push(c),
-                    }
-                }
-            }
-            '\\' => match chars.next()? {
-                '\n' => {}
-                c if double && !"$`\"\\".contains(c) => {
-                    out.push('\\');
-                    out.push(c);
-                }
-                c => out.push(c),
-            },
-            '`' => return None,
-            '$' => {
-                let braces = chars.next_if_eq(&'{').is_some();
-                let mut name = String::new();
-                while let Some(c) = chars.next_if(|c| c.is_ascii_alphanumeric() || *c == '_') {
-                    name.push(c);
-                }
-                if name.is_empty() || (braces && chars.next() != Some('}')) {
-                    return None;
-                }
-                if name == "CLAUDE_PLUGIN_ROOT" {
-                    out.push_str(&plugin.to_string_lossy());
-                } else {
-                    // No path has this in it, so nothing is taken for ours.
-                    out.push('\0');
-                }
-            }
-            c => out.push(c),
-        }
-    }
+    (same && simple.to.is_none()).then_some(Call::Report)
 }
 
 // ---------------------------------------------------------------------------
 // What shirabe publishes
 
-/// Those of `shared` that shirabe publishes: made only of its own names, of
-/// exempt words and of invented names, or a line of a published file, also
-/// with invented names where the file has other values.
-fn ours<'a>(published: &Published, shared: &BTreeSet<&'a str>) -> io::Result<HashSet<&'a str>> {
+/// Those of `shared` that shirabe publishes: made only of its own names and of
+/// invented names, or a part of a published file, also with invented names
+/// where a message has other values.
+fn ours<'a>(
+    published: &Published,
+    shared: &BTreeSet<&'a str>,
+    by: Instant,
+) -> Result<HashSet<&'a str>, Unread> {
     let mut ours = HashSet::new();
-    // What's left of each between the invented names.
+    // What's left of each between the invented names, when it has one.
     let mut open: Vec<(&str, Vec<String>)> = Vec::new();
     for text in shared {
-        if published.only_own_words(text) {
+        if published.only_own_names(text) {
             ours.insert(*text);
         } else {
             let parts = published.between_invented(text);
-            let parts = parts.iter().map(|p| p.to_ascii_lowercase()).collect();
-            open.push((text, parts));
+            open.push((text, if parts == [*text] { Vec::new() } else { parts }));
         }
     }
     if open.is_empty() {
         return Ok(ours);
     }
-    for path in published.unchanged_files()? {
+    for path in published.unchanged_files(by)? {
         if open.is_empty() {
             break;
         }
+        in_time(by)?;
         let bytes = std::fs::read(&path)?;
-        let folded = fold(&String::from_utf8_lossy(&bytes)).to_ascii_lowercase();
+        let source = String::from_utf8_lossy(&bytes);
+        let mut forms = vec![fold(&source)];
+        if source.contains('\\') {
+            forms.push(fold(&literals(&source)));
+        }
+        let flows: Vec<String> = forms.iter().map(|f| flow(f)).collect();
         open.retain(|(text, parts)| {
-            let small = text.to_ascii_lowercase();
-            let found = folded.split('\n').any(|line| {
-                line.contains(&small)
-                    || (parts.len() > 1 && line.len() < 4096 && in_order(line, parts))
-            });
+            let lines = forms.iter().flat_map(|f| f.split('\n'));
+            let found = forms.iter().chain(&flows).any(|f| f.contains(text))
+                || (!parts.is_empty()
+                    && lines
+                        .filter(|l| l.len() < 4096)
+                        .any(|line| in_order(line, parts)));
             if found {
                 ours.insert(*text);
             }
@@ -1262,6 +1389,15 @@ fn ours<'a>(published: &Published, shared: &BTreeSet<&'a str>) -> io::Result<Has
         });
     }
     Ok(ours)
+}
+
+/// Source code with the texts in quote marks as the program prints them, as
+/// far as that's easy: a text that goes on in the next line is one.
+fn literals(source: &str) -> String {
+    static NEXT_LINE: OnceLock<Regex> = OnceLock::new();
+    let next =
+        NEXT_LINE.get_or_init(|| Regex::new(r"\\\r?\n[ \t]*").expect("a pattern of this file"));
+    loose(&next.replace_all(source, ""))
 }
 
 fn in_order(line: &str, parts: &[String]) -> bool {
@@ -1284,8 +1420,8 @@ mod tests {
     #[test]
     fn a_line_is_folded_and_its_marks_are_taken_off() {
         assert_eq!(
-            fold("a \t b\r\n\u{1b}[31mred\u{1b}[0m  \n c"),
-            "a b\n\nred\nc"
+            fold("A \t b\r\n\u{1b}[31mred\u{1b}[0m \u{1b}(B \n c ~~d~~ Caf\u{e9} e\u{301}"),
+            "a b\n\nred\nc d cafe e"
         );
         for marked in [
             "- the line",
@@ -1305,54 +1441,28 @@ mod tests {
             "+the line",
             "a/b.c:12:the line",
             "7\u{2192}the line",
+            "a/b.c-12-the line",
+            "0001_init.sql:12:the line",
+            "2-b.sql-7-the line",
         ] {
-            assert_eq!(unprefixed(shown), Some("the line"), "{shown}");
+            assert!(
+                unprefixed(shown).contains(&Some("the line")),
+                "{shown}: {:?}",
+                unprefixed(shown)
+            );
         }
     }
 
     #[test]
-    fn only_one_plain_command_is_read_as_one() {
-        let plugin = Path::new("/plugin");
-        let words = |c: &str| simple(c, plugin).map(|s| s.words);
-        let ours = Some(vec![
-            "/plugin/scripts/fault-report.sh".to_string(),
-            "check".into(),
-        ]);
-        assert_eq!(
-            words("\"${CLAUDE_PLUGIN_ROOT}/scripts/fault-report.sh\" check"),
-            ours
-        );
-        assert_eq!(
-            words("$CLAUDE_PLUGIN_ROOT/scripts/fault-report.sh \\\n check 2>&1"),
-            ours
-        );
-        assert_eq!(
-            words("/plugin/scripts/fault-report.sh check <<'E'\na $(b)\nE\n"),
-            ours
-        );
-        for more in [
-            "a; b",
-            "a | b",
-            "a && b",
-            "a & b",
-            "a\nb",
-            "a $(b)",
-            "a `b`",
-            "a \"$(b)\"",
-            "(a)",
-            "X=1 a",
-            "a <<E\n$(b)\nE",
-            "a <<'E'\nb\nE\nc",
-            "a <<'E'\nb",
-            "a <(b)",
-            "a 'b",
-            "a >",
-            "a ${b:-$(c)}",
-            "a 2>b",
+    fn a_text_flows_over_the_ends_of_its_lines() {
+        for shown in [
+            "one two\nthree",
+            "> one two\n> three",
+            "// one two\n// three",
+            "12\u{2192}one two\n13\u{2192}three",
+            "- one two\n\n  three",
         ] {
-            assert!(words(more).is_none(), "{more}");
+            assert_eq!(flow(&fold(shown)), "one two three", "{shown}");
         }
-        let to = simple("cat >/r/draft.md <<'E'\nx\nE", plugin).unwrap();
-        assert_eq!(to.to.as_deref(), Some("/r/draft.md"));
     }
 }

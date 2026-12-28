@@ -9,9 +9,13 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use fault_report_support::{run, Said, Who, World};
-use shirabe::fault_report::check::{entries, From, BEFORE_MISBEHAVIOR, KEYS, SECRET_WORDS};
+use shirabe::fault_report::check::{
+    list_entries, KeySource, BEFORE_MISBEHAVIOR, KEYS, SECRET_WORDS,
+};
+use shirabe::fault_report::names::Names;
 
 const OPENING: &str = include_str!("../../../scripts/fault-report/opening-line.txt");
 const SESSION: &str = "5e55e55e-1111-4222-8333-444455556666";
@@ -93,6 +97,20 @@ impl Checked {
             .output()
             .unwrap();
         assert!(done.status.success(), "git {args:?}");
+    }
+
+    /// Let the session's record say that it worked in these folders too.
+    fn worked_in(&self, folders: &[&str]) {
+        let path = format!("account/.claude/projects/p/{SESSION}.jsonl");
+        let mut record = fs::read_to_string(self.w.at(&path)).unwrap();
+        for folder in folders {
+            let cwd = self.w.at(folder);
+            record.push_str(&format!(
+                "{}\n",
+                serde_json::json!({"type": "user", "cwd": cwd})
+            ));
+        }
+        self.w.write(&path, &record);
     }
 
     fn command(&self, text: &str) -> Command {
@@ -295,6 +313,14 @@ fn each_kind_of_shape_is_refused_in_a_title_a_body_and_a_comment() {
         "hunter2 was the password".to_string(),
         "PIN 4711".to_string(),
         "DEMO_API_KEY=qwertz".to_string(),
+        "signing_key=qwertz".to_string(),
+        "encryption_key=qwertz".to_string(),
+        "db_credential=qwertz".to_string(),
+        "registry_auth=qwertz".to_string(),
+        "pw=qwertz".to_string(),
+        "zq8".repeat(12),
+        format!("s{}_test_{long}", "k"),
+        format!("h{}_{long}", "f"),
         // Addresses.
         "someone@corp.test".to_string(),
         "@somebody".to_string(),
@@ -304,6 +330,9 @@ fn each_kind_of_shape_is_refused_in_a_title_a_body_and_a_comment() {
         "fe80::1ff:fe23:4567".to_string(),
         "build7.corp.test".to_string(),
         "buildbox:8080".to_string(),
+        "ledgerbox:80".to_string(),
+        "ip-10-0-3-17".to_string(),
+        "10-0-3-17".to_string(),
         // Paths and repositories.
         "/srv/ledger".to_string(),
         "~/ledger".to_string(),
@@ -320,11 +349,21 @@ fn each_kind_of_shape_is_refused_in_a_title_a_body_and_a_comment() {
         "cca5eab".to_string(),
         "at 14:32".to_string(),
         "at 3 pm".to_string(),
+        "at 14.30".to_string(),
         "20261224T063402Z".to_string(),
         "#4711".to_string(),
         "PR 4711".to_string(),
         "issue number 4711".to_string(),
         "run 18273645".to_string(),
+        "run 123".to_string(),
+        "build 812".to_string(),
+        "job 812".to_string(),
+        "pipeline 48213".to_string(),
+        "issue (12)".to_string(),
+        "the 482nd issue".to_string(),
+        "MR !482".to_string(),
+        "!482".to_string(),
+        "bug 1234".to_string(),
         "LEDG-4711".to_string(),
         "deadbeef".to_string(),
         "+1 202 555 0172".to_string(),
@@ -428,7 +467,14 @@ fn a_key_on_the_invented_list_is_still_refused() {
 fn every_source_of_names_is_looked_at() {
     let c = Checked::new();
     c.git(&["branch", "marigold/saffron-lantern"]);
-    fs::create_dir_all(c.w.at("orchard/src/thistledown")).unwrap();
+    for dir in [
+        "src/thistledown",
+        "node_modules/juniper-press",
+        "node_modules/@fernhollow/x",
+        ".venv/site-packages/moonquill",
+    ] {
+        fs::create_dir_all(c.w.at(&format!("orchard/{dir}"))).unwrap();
+    }
     let user = String::from_utf8(Command::new("id").arg("-un").output().unwrap().stdout).unwrap();
     let host = String::from_utf8(Command::new("uname").arg("-n").output().unwrap().stdout).unwrap();
     c.refuses_everywhere(
@@ -438,6 +484,9 @@ fn every_source_of_names_is_looked_at() {
             "quillfeather",
             "kestrelworks",
             "thistledown",
+            "juniper-press",
+            "fernhollow",
+            "moonquill",
             "marigold",
             "lantern",
             "saffron-lantern",
@@ -450,6 +499,17 @@ fn every_source_of_names_is_looked_at() {
         ],
         "names",
     );
+    // The names in the environment.
+    let text = report("A step stops juniperwick", "Then hollowfen came");
+    let mut command = c.command(&text);
+    let said = run(
+        command
+            .env("USER", "juniperwick")
+            .env("HOSTNAME", "hollowfen"),
+        "",
+    );
+    c.found(&said, &text, "names", "juniperwick");
+    c.found(&said, &text, "names", "hollowfen");
     // Whoever runs the tests may have an ordinary word for a name.
     let exempt =
         fs::read_to_string(plugin().join("scripts/fault-report/exempt-words.txt")).unwrap();
@@ -543,8 +603,11 @@ fn an_invented_name_the_machine_has_too_is_refused() {
 #[test]
 fn findings_come_by_rule_and_then_by_line() {
     let c = Checked::new();
-    let text = report("A step stops in orchard", "Then #4711 came &amp; went.")
-        .replace("- Skill: plan", "- Skill: planning");
+    let private = ["harvest ledger", "wants seven baskets"].join(" ");
+    c.w.write("orchard/a.txt", &private);
+    let extra = format!("Then #4711 came &amp; went.\n{private}\nThen orchard and #4712.");
+    let text =
+        report("A step stops in orchard", &extra).replace("- Skill: plan", "- Skill: planning");
     let said = c.check(&text);
     let rules: Vec<&str> = said
         .out
@@ -553,10 +616,34 @@ fn findings_come_by_rule_and_then_by_line() {
         .collect();
     assert_eq!(
         rules,
-        ["characters", "form", "shapes", "names"],
+        [
+            "characters",
+            "form",
+            "shapes",
+            "shapes",
+            "names",
+            "names",
+            "copies"
+        ],
         "{}",
         said.all()
     );
+    let line = |l: &str| -> usize {
+        let l = l.strip_prefix("line ").unwrap();
+        l.split(':').next().unwrap().parse().unwrap()
+    };
+    let lines: Vec<usize> = said.out.lines().map(line).collect();
+    assert!(lines[2] < lines[3] && lines[4] < lines[5], "{lines:?}");
+
+    // The lines are counted the same with the ends Windows writes.
+    let ends = c.check(&text.replace('\n', "\r\n"));
+    let of = |out: &str, rule: &str| -> Vec<String> {
+        let all = out.lines().filter(|l| l.contains(rule));
+        all.map(str::to_string).collect()
+    };
+    for rule in [": shapes: ", ": names: ", ": copies: "] {
+        assert_eq!(of(&ends.out, rule), of(&said.out, rule), "{}", ends.all());
+    }
 }
 
 #[test]
@@ -567,6 +654,55 @@ fn a_source_that_fails_is_no_pass() {
     let said = c.check(&clean);
     assert_eq!(said.code, 5, "{}", said.all());
     assert!(said.err.contains("the sessions"), "{}", said.all());
+
+    // A branch git leaves out, a folder that's closed, a session's file that
+    // is torn, a folder the session worked in that's gone.
+    let c = Checked::new();
+    c.w.write("orchard/.git/refs/heads/zephyrine", "torn\n");
+    c.refuses(&report("A step stops zephyrine", ""), "names", "zephyrine");
+    let c = Checked::new();
+    let shut = c.w.at("orchard/tools");
+    fs::set_permissions(&shut, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::read_dir(&shut).is_err() {
+        let said = c.check(&clean);
+        assert_eq!(said.code, 5, "{}", said.all());
+        assert!(said.err.contains("the folders"), "{}", said.all());
+    }
+    fs::set_permissions(&shut, fs::Permissions::from_mode(0o755)).unwrap();
+    c.w.write("account/.claude/sessions/1.json", "{\"name\":\"velv");
+    let said = c.check(&clean);
+    assert_eq!(said.code, 5, "{}", said.all());
+    assert!(said.err.contains("the sessions"), "{}", said.all());
+    // A pipe nobody writes to, where a session's file or the record would be.
+    let c = Checked::new();
+    let projects = c.w.at("account/.claude/projects");
+    let project = fs::read_dir(&projects).unwrap().next().unwrap().unwrap();
+    let record = fs::read_dir(project.path()).unwrap();
+    let record = record.map(|e| e.unwrap().path());
+    let record = record.filter(|p| p.extension().is_some_and(|e| e == "jsonl"));
+    let of_session = c.w.at("account/.claude/sessions/1.json");
+    fs::create_dir_all(of_session.parent().unwrap()).unwrap();
+    for file in record.chain([of_session]) {
+        let kept = fs::read(&file).ok();
+        let _ = fs::remove_file(&file);
+        let made = Command::new("mkfifo").arg(&file).status();
+        assert!(made.unwrap().success());
+        let start = Instant::now();
+        let said = c.check(&clean);
+        assert_eq!(said.code, 5, "{}", said.all());
+        assert!(said.err.contains("the sessions"), "{}", said.all());
+        // At once, not when the time for the names is over.
+        assert!(start.elapsed() < Duration::from_secs(19), "{file:?}");
+        fs::remove_file(&file).unwrap();
+        if let Some(kept) = kept {
+            fs::write(&file, kept).unwrap();
+        }
+    }
+    let c = Checked::new();
+    c.worked_in(&["gone"]);
+    let said = c.check(&clean);
+    assert_eq!(said.code, 5, "{}", said.all());
+    assert!(said.err.contains("a folder this session worked in"));
 
     // Halfway through, it still prints no word of the text.
     let c = Checked::new();
@@ -588,8 +724,65 @@ fn outside_a_repository_it_says_that_a_repositorys_names_are_left_out() {
 }
 
 #[test]
+fn the_names_and_files_of_every_repository_the_session_worked_in_count() {
+    let c = Checked::new();
+    let private = ["seven baskets", "of ledgers"].join(" ");
+    c.w.write("cinderpath/.git/HEAD", "ref: refs/heads/main\n");
+    for dir in ["cinderpath/.git/objects", "cinderpath/.git/refs"] {
+        fs::create_dir_all(c.w.at(dir)).unwrap();
+    }
+    c.w.write("cinderpath/src/a.txt", &private);
+    let by_name = report("A step stops cinderpath", "");
+    let by_line = report("A step stops", &format!("Then {private}"));
+    for text in [&by_name, &by_line] {
+        c.accepts(text);
+    }
+    c.worked_in(&["cinderpath/src"]);
+    c.refuses(&by_name, "names", "cinderpath");
+    c.refuses(&by_line, "copies", &private);
+    // One whose settings can't be read in time.
+    fs::remove_file(c.w.at("cinderpath/.git/config")).ok();
+    let made = Command::new("mkfifo")
+        .arg(c.w.at("cinderpath/.git/config"))
+        .status();
+    assert!(made.unwrap().success());
+    let folders = [c.w.at("orchard"), c.w.at("cinderpath")];
+    let of = |folders| Names::collect_in(folders, Duration::from_secs(3)).missing;
+    assert!(!of(&folders[..1]).contains(&"the repository"));
+    assert!(of(&folders).contains(&"the repository"));
+    fs::remove_file(c.w.at("cinderpath/.git/config")).unwrap();
+    // Also from a folder that's in none.
+    let mut command = c.command(&by_name);
+    let said = run(command.current_dir(c.w.at("draft")), "");
+    c.found(&said, &by_name, "names", "cinderpath");
+    assert!(!said.err.contains("no repository"), "{}", said.all());
+}
+
+#[test]
+fn a_bare_repository_is_one() {
+    let c = Checked::new();
+    let done = Command::new("git")
+        .args(["clone", "-q", "--bare", "orchard", "cinderpath.git"])
+        .current_dir(c.w.at(""))
+        .output()
+        .unwrap();
+    assert!(done.status.success());
+    let text = report("A step stops cinderpath", "");
+    let mut command = c.command(&text);
+    let said = run(command.current_dir(c.w.at("cinderpath.git")), "");
+    c.found(&said, &text, "names", "cinderpath");
+}
+
+#[test]
 fn a_file_that_cannot_be_checked_is_no_pass() {
     let c = Checked::new();
+    // A pipe nobody writes to doesn't hold the check.
+    let mut pipe = c.command("x");
+    fs::remove_file(c.w.at("draft/text.md")).unwrap();
+    let made = Command::new("mkfifo").arg(c.w.at("draft/text.md")).status();
+    assert!(made.unwrap().success());
+    assert_eq!(run(&mut pipe, "").code, 2);
+    fs::remove_file(c.w.at("draft/text.md")).unwrap();
     assert_eq!(c.check("").code, 2);
     let mut gone = c.command("x");
     fs::remove_file(c.w.at("draft/text.md")).unwrap();
@@ -605,7 +798,11 @@ fn a_file_that_cannot_be_checked_is_no_pass() {
 fn both_lists_hold_one_literal_text_a_line() {
     for list in ["invented-names.txt", "exempt-words.txt"] {
         let text = fs::read_to_string(plugin().join("scripts/fault-report").join(list)).unwrap();
-        assert_eq!(entries(&text).map(|_| ()), Ok(()), "{list}: the line named");
+        assert_eq!(
+            list_entries(&text).map(|_| ()),
+            Ok(()),
+            "{list}: the line named"
+        );
     }
     for bad in [
         "",
@@ -628,12 +825,12 @@ fn both_lists_hold_one_literal_text_a_line() {
         "\u{e9}t\u{e9}",
         "a\na",
     ] {
-        assert!(entries(bad).is_err(), "{bad:?}");
+        assert!(list_entries(bad).is_err(), "{bad:?}");
     }
 }
 
 /// A shape as this program's `regex` writes it.
-fn here(from: From) -> BTreeSet<String> {
+fn here(from: KeySource) -> BTreeSet<String> {
     KEYS.iter()
         .filter(|(f, _)| *f == from)
         .map(|(_, s)| s.to_string())
@@ -655,7 +852,7 @@ fn the_shapes_of_keys_are_those_of_the_two_scripts() {
         .and_then(|s| s.strip_suffix(')'))
         .expect("the group of shapes");
     let theirs: BTreeSet<String> = shapes.split('|').map(str::to_string).collect();
-    assert_eq!(theirs, here(From::Misbehavior));
+    assert_eq!(theirs, here(KeySource::Misbehavior));
 
     let sh = fs::read_to_string(plugin().join("scripts/handoff-brief.sh")).unwrap();
     let calls = sh
@@ -664,7 +861,7 @@ fn the_shapes_of_keys_are_those_of_the_two_scripts() {
     let theirs: BTreeSet<String> = calls
         .map(|l| l.split('\'').nth(3).expect("a shape").to_string())
         .collect();
-    assert_eq!(theirs, here(From::HandoffBrief));
+    assert_eq!(theirs, here(KeySource::HandoffBrief));
     // Its rule on a run of settings.
     assert!(sh.contains(&format!("if (k ~ /{SECRET_WORDS}/)")));
 }

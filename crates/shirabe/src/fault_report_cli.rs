@@ -24,8 +24,8 @@ use shirabe::fault_report::access::{
 };
 use shirabe::fault_report::asks::{self, Runs, Starters};
 use shirabe::fault_report::check::{check, Draft, Published};
-use shirabe::fault_report::copies::{copies, Places};
 use shirabe::fault_report::names::Names;
+use shirabe::fault_report::places::Places;
 use shirabe::fault_report::record::{
     id_ok, missing, root_from, Certainty, Held, Origin, Place, Private, Record, Store,
 };
@@ -825,12 +825,16 @@ fn not_private(plugin: Option<&Path>, id: &str) -> Result<(), Fault> {
 // ---------------------------------------------------------------------------
 // The mechanical check
 
+/// How long it may take to find the folders the session worked in. Its record
+/// can be large.
+const FOLDERS_LIMIT: Duration = Duration::from_secs(60);
+
 /// How long the names of this machine may take. Nobody's step waits for this
 /// command, so a large repository gets its time.
 const NAMES_LIMIT: Duration = Duration::from_secs(20);
 
-/// How long the search for copied lines may take. It reads the whole work tree
-/// and the session's record.
+/// How long the search for copied lines may take. It reads every work tree the
+/// session worked in and the session's record.
 const COPIES_LIMIT: Duration = Duration::from_secs(120);
 
 /// Check the text in `file` and print the rule and the line of each finding.
@@ -838,42 +842,40 @@ const COPIES_LIMIT: Duration = Duration::from_secs(120);
 fn check_file(plugin: Option<&Path>, file: &Path) -> Result<(), Fault> {
     let plugin =
         plugin.ok_or_else(|| Fault::usage("say with --plugin which folder shirabe is in"))?;
+    let unread = || Fault::usage("the file can't be read");
+    // To open a pipe can wait for ever.
+    if !file.metadata().is_ok_and(|m| m.is_file()) {
+        return Err(unread());
+    }
     let mut bytes = Vec::new();
     std::fs::File::open(file)
         .and_then(|f| f.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes))
-        .map_err(|_| Fault::usage("the file can't be read"))?;
+        .map_err(|_| unread())?;
     let draft = Draft::parse(&bytes)?;
     let published = Published::read(plugin, published_commands())?;
     let cwd = std::env::current_dir()
         .map_err(|_| Fault::broken("the current folder is gone, so its names can't be read"))?;
-    let repository = Repo::root_of(&cwd);
-    if repository.is_none() {
-        say("this folder is in no repository, so the names and files of one aren't looked at");
-    }
-    let names = Names::collect(Some(&cwd), NAMES_LIMIT);
-    let mut found = check(&draft, &published, &names);
     let places = Places {
-        repository,
-        home: account_home(),
-        session: harness_id(),
         file: Some(file.to_path_buf()),
-        ..Places::default()
+        ..Places::of_session(&cwd, account_home(), harness_id(), FOLDERS_LIMIT)
     };
-    let copies = copies(&draft, &published, &places, COPIES_LIMIT);
-    found.extend(copies.found);
-    let missing = [names.missing, copies.missing].concat();
+    if places.repositories().is_empty() {
+        say("this session worked in no repository, so the names and files of one aren't looked at");
+    }
+    let names = Names::collect_in(&places.folders, NAMES_LIMIT);
+    let checked = check(&draft, &published, &names, &places, COPIES_LIMIT);
     let mut out = String::new();
-    for f in &found {
+    for f in &checked.found {
         out.push_str(&format!("line {}: {}: {}\n", f.line, f.rule.name(), f.what));
     }
     print(&out)?;
-    if !missing.is_empty() {
+    if !checked.missing.is_empty() {
         return Err(Fault::broken(format!(
             "the check isn't complete: {} couldn't be read",
-            missing.join(", ")
+            checked.missing.join(", ")
         )));
     }
-    if found.is_empty() {
+    if checked.passed() {
         print("nothing found; this check can't see a detail in ordinary words\n")
     } else {
         Err(Fault::refused("the text breaks the rules above"))
