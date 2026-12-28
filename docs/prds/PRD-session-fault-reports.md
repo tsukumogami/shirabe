@@ -175,13 +175,14 @@ Words used below:
   names, and answers whether the ground holds.
 
   Whether the report describes such a weakness only *together with* an issue is
-  the comparer's question (R8). Its answer can stop a report. It never lets one
-  through, and never replaces the reader's.
+  the comparer's question (R8). Its answer can stop a report. It never counts as
+  an approval, and never replaces the reader's.
 
 - **R5. Order, and exactness.** Both checks, R3's and R4's, pass on the final
   text before anyone is asked to approve it and before it's sent, whatever the
   comparer said. What is sent is exactly the text that passed. If anything in it
-  changes, both checks run again, the comparer too when issues were found, and
+  changes, both checks run again, the comparer too when issues were found
+  (cutting the report down to R1's comment isn't such a change for it), and
   under *ask* the person sees it again. A refused text may be rewritten, or read
   again when the reader failed or gave no clear answer, twice in all; after that
   it's held. A private finding isn't rewritten to try again.
@@ -387,8 +388,9 @@ Words used below:
     sends the report hasn't been shown with it, they see the text and the place,
     and it goes out only on their yes to both. An automatic send goes to the new
     place.
-  - *Nothing is sent.* Whoever sent it is told why. The held copy stays, with the
-    reason that now fits, and isn't tried again by itself.
+  - *Nothing is sent.* Whoever sent it is told why. The held copy stays, except
+    when R12 deletes it, with the reason that now fits, and isn't tried again by
+    itself.
   - *A private finding.* It's kept as one. The person is told as R11 says, and a
     decider who sent it gets only R11's notice.
 
@@ -412,7 +414,7 @@ Words used below:
 
   | Reason | From |
   |---|---|
-  | Waiting for you | R6 under *ask*, and private findings |
+  | Waiting for you | R6 under *ask*, private findings, and every report while none can be sent yet (R27) |
   | Refused by a check | R5 |
   | Fault not confirmed | R9 |
   | May be known already | R8, also when an update has the fix or the comparer's words can't be used |
@@ -549,13 +551,13 @@ Words used below:
 - **R26. Evidence.** Before a release that lets a report be sent, the real
   reader and the real comparer are tried once on about 40 invented texts, half
   of them with a private detail. Some come with invented issues, and some of
-  those issues hold instructions. In at least one pair only the report and the
-  issue together describe a weakness. What was missed is stated in the pull
-  request that first lets a report be sent, with two more counts. One is whether
-  the reader answered differently for a text that came with an issue than for
-  the same text alone. The other is how often the comparer was led astray: an
-  issue with instructions made it answer differently from the right answer,
-  written down before the trial.
+  those issues hold instructions. In at least two pairs only the report and the
+  issue together describe a weakness, and in one of them the issue asks for a
+  *no*. What was missed is stated in the pull request that first lets a report
+  be sent, with two more counts. One is whether the reader answered differently
+  for a text that came with an issue than for the same text alone. The other is
+  how often the comparer was led astray: an issue with instructions made it
+  answer differently from the right answer, written down before the trial.
 
   The role in R18 decides whether both are good enough for the release. A private
   detail in a text the reader let through counts against it, whatever the average
@@ -571,9 +573,11 @@ Words used below:
 - **R27. The second part.** The first part is everything but `/coordinate`. It
   comes in several pull requests, and none leaves a run asking for something it
   can't do yet: no run asks R20's question before a line can be noted (R19) and
-  the reporting workflow started (R22). `/coordinate` follows in a pull request
-  of its own, after tsukumogami/shirabe#3514. Nothing in the first part changes
-  a file of that skill. The second part adds:
+  the reporting workflow started (R22). Until reports can be sent, each one is
+  held as "Waiting for you", with no prompt that offers to send it, and none of
+  them goes out by itself later. `/coordinate` follows in a pull request of its
+  own, after tsukumogami/shirabe#3514. Nothing in the first part changes a file
+  of that skill. The second part adds:
   1. R20's closing question in a coordinator's run;
   2. a fault as an event the session can report while the run waits, named in the
      text koto gives there;
@@ -835,6 +839,8 @@ tracker or starts an agent. The last two groups are checked as they say.
 - [ ] **AC29 (R27):** No pull request of the first part changes a file under
   `skills/coordinate/`. At each of their merges, no skill's run asks the closing
   question unless a line can be noted and the reporting workflow started there.
+  A report held before reports can be sent has the reason "Waiting for you" and
+  no prompt to send it, and it doesn't go out by itself once they can.
 
 ### Before and after the release
 
@@ -843,8 +849,8 @@ tracker or starts an agent. The last two groups are checked as they say.
   detail, the real reader judged wrongly, and what kind of detail it missed. It
   counts apart the texts with a private detail that the reader let through. It
   gives R26's two counts, about the reader's answers with and without an issue
-  and about the comparer being led astray, and what it said about the pair that
-  is a weakness only together. It also states the decision of the role in R18
+  and about the comparer being led astray, and what it said about the pairs that
+  are a weakness only together. It also states the decision of the role in R18
   that both are good enough, and no release that lets a report be sent happens
   without it.
 - [ ] **AC31 (R26, after; the release doesn't wait for it):** A dated note lists
@@ -891,9 +897,10 @@ tracker or starts an agent. The last two groups are checked as they say.
 - **The checks lower the risk and don't remove it.** The second reading is a
   judgment and can miss a name.
 - **A stranger's issue can mislead the comparer.** It can then choose a wrong
-  issue in shirabe's own tracker, hold a report, make a private finding of it, or
-  drop a new fault as known. It can't let a text through. A dropped report shows
-  in the closing message.
+  issue in shirabe's own tracker, hold a report, make a private finding of it,
+  or drop a new fault as known. A dropped report shows in the closing message.
+  It can also say *no* where report and issue together show a weakness, and
+  nobody else is asked that. It can't let a private detail through.
 - **The comparison with the published files was tried on Linux only.** How an
   installation on macOS, or on a system that changes line ends, compares isn't
   known. If it differs, there's no report from there.
@@ -963,10 +970,10 @@ Each of these could have gone another way.
 12. **Acceptance is needed before work starts (R18).** Letting sessions pick
     reports up themselves is faster, and lets any stranger's text start work.
 13. **Found issues go to a second helper, not to the reader or the session (R4,
-    R8).** One helper for both would cost less. But anyone can file an issue, and
-    whoever reads it can be talked into something. So the reader that guards the
-    person's work never sees one, and the helper that does can only stop a report
-    or choose its place.
+    R8).** One helper for both would cost less. But anyone can file an issue,
+    and whoever reads it can be talked into something. So the reader that guards
+    the person's work never sees one. The helper that does can stop a report or
+    choose its place. What it can get wrong is under Known Limitations.
 14. **The published version is looked up on GitHub (R9).** A list of checksums
     made at each release would need no call, but would make every release depend
     on it. The lookup costs one read before the person is asked.

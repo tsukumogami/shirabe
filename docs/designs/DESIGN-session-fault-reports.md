@@ -9,8 +9,8 @@ problem: |
   before it closes.
 decision: |
   A `shirabe fault-report` command family behind one plugin script holds every report in
-  a private folder under a random id. Approvals (mechanical check, reader, person) carry
-  a digest of what they covered and are compared at every use, so what is posted is what
+  a private folder under a random id. Approvals (reader, person) carry a digest of what they covered and are compared at every
+  use, and the mechanical check runs again on the bytes that go out, so what is posted is what
   passed. A small unlinked koto workflow leads the session through one report and sees
   only the id and fixed words. Issues found on the tracker are read by a helper that can
   only read and answer in fixed words, never by the reader or the session. Every run
@@ -133,9 +133,10 @@ Key assumptions:
 #### Chosen: One private folder per report, one record written whole, approvals that name what they covered
 
 Every report is a folder under `~/.local/state/shirabe/reports/`, named by a random id,
-with one record in it. Each approval in the record carries a digest of exactly what it
-covered: text, place, account, or the texts of the issues it was compared with. The
-digest is worked out again at every use, and an approval that doesn't match simply
+with one record in it. The mechanical check is run again on the very bytes that go out,
+so nothing is kept of it. Every other approval in the record carries a digest of exactly
+what it covered: text, place, account, or the texts of the issues it was compared with.
+The digest is worked out again at every use, and an approval that doesn't match simply
 doesn't count. Nobody has to remember to clear one, so a slip, a crash or a hand edit
 ends in a hold and not in a send.
 
@@ -272,12 +273,16 @@ when the question is due, it prints it, closes nothing, exits 8 and names the co
 repeat with `--faults none` or `--faults dealt_with`. It does so once: a second close
 without `--faults` goes through and is recorded as `unanswered`, so no caller that
 closes in two tries can get stuck. The question is due only when a harness session makes
-the call, which its id in the environment shows: without one there's nobody to answer,
-and the close goes through as today. That's also why the suites that call `close` stay
-as they are, since each of them drops that id before it starts koto. `close-children`
-never asks, since a child closed by its parent is covered by the parent's question.
-`end-unit-run.sh`, which ends runs from outside, passes `--faults outside`, which skips
-it. Nothing else in the two scripts changes, since `/coordinate` uses them too.
+the call: its id is in the environment and the harness's record for that id exists, the
+look-up `session-finished.sh` makes. Without both there's nobody to answer, or nothing
+that shows that there is, and the close goes through as today. That's also why the
+suites that call `close` stay as they are. They drop the id before they start koto, and
+the one that sets an id of its own again, `/coordinate`'s
+`dispatch-path_engine_test.sh`, has a scratch HOME without such a record.
+`close-children` never asks, since a child closed by its parent is covered by the
+parent's question. `end-unit-run.sh`, which ends runs from outside, passes `--faults
+outside`, which skips it. Nothing else in the two scripts changes, since `/coordinate`
+uses them too.
 
 A session in one of the five skills learns that it can report at the moment of a fault
 from the line its opener prints, and in a run koto starts itself from the first state's
@@ -346,18 +351,18 @@ session and of its helpers, up to the present moment. White space is folded, and
 numbers, quote marks and back quotes at a line's ends are taken off. A line is refused
 when it holds a compared line of 20 characters or more, or stands inside one with 20 or
 more of its own. From the record, only two things are left out: calls that do nothing
-but run `fault-report.sh` or write into the report's folder, with their results, and
-what the session and its helpers wrote themselves since the report's first `start`. That
-holds also where the harness repeats their words: in the result of the question tool, in
-a helper's brief and its returned answer, and in a summary made when the session is
-compacted. Output or a person's words that they quote still stand in the record at their
-first place and are compared there. So the output of a command run again after the start
-counts. For a held report that another session sends, the writing session's record and
-repository are compared too, as far as they still exist. A line that also stands in
-shirabe's published files, by the tag's list once it's there, is allowed, and so is one
-made only of exempt words, invented names and shirabe's own names. When the record can't
-be read, the report is held as a fault in reporting itself; the check doesn't pretend
-that it looked.
+but run `fault-report.sh`, or read or write a file inside this report's own folder, with
+their results, and what the session and its helpers wrote themselves since the report's
+first `start`. That holds also where the harness repeats their words: in the result of
+the question tool, in a helper's brief and its returned answer, and in a summary made
+when the session is compacted. Output or a person's words that they quote still stand in
+the record at their first place and are compared there. So the output of a command run
+again after the start counts. For a held report that another session sends, the writing
+session's record and repository are compared too, as far as they still exist. A line
+that also stands in shirabe's published files, by the tag's list once it's there, is
+allowed, and so is one made only of exempt words, invented names and shirabe's own
+names. When the record can't be read, the report is held as a fault in reporting itself;
+the check doesn't pretend that it looked.
 
 #### Alternatives Considered
 
@@ -427,8 +432,13 @@ program works out the same checksums with `git hash-object --no-filters`; for th
 folder that took a quarter of a second on Linux, so every file is compared. For a
 symbolic link git's checksum is over its target path, and so is the program's. A file
 that differs or is missing means that there's no report. One that's there in addition
-isn't a change; it's no published file either, so a report can't name it. A development
-version or a folder without a version gives no report, without a call.
+isn't a change; it's no published file either, so a report can't name it. Only a version
+of three plain numbers is ever asked about. Any other, a development version or a
+company's own, gives no report, without a call, so its name goes nowhere.
+
+The folder in use is compared at every pass, a held report's too, since the lists and
+sheets come from it. When the report was written with another version, its noted checksums
+are compared as well. A folder in use that isn't the published one holds the report.
 
 #### Alternatives Considered
 
@@ -468,10 +478,11 @@ Key assumptions:
 its CLAUDE.md, the way it sets shirabe's other choices. A written task's value is a
 required argument of the commands that start, note or send (`--task
 never|ask|always|none`), so a session can't forget the question. In both places *always*
-is a valid value that changes nothing, and any other word counts as *ask*. For a held
-report, a repository that's gone or whose CLAUDE.md can't be read is treated as one that
-says *never*: only the person can send it, after a line that says that the value can't
-be read. A CLAUDE.md without the header, and a repository without that file, restrict
+is a valid value that changes nothing, and any other word counts as *ask*. So does a
+value that can't be read when a report is written. For a held report that's to be sent,
+a repository that's gone or whose CLAUDE.md can't be read is treated as one that says
+*never*: only the person can send it, after a line that says that the value can't be
+read. A CLAUDE.md without the header, and a repository without that file, restrict
 nothing.
 
 The answer at the prompt isn't taken from the session's word. The session asks with the
@@ -509,8 +520,8 @@ session; for a decider it leaves private findings out, and so it does when the f
 names one and the program can't tell whether the caller holds that session, a check it
 already has for answers. A clear *no* gives the full number. With the smaller number
 always comes the line that the person finds the full one with `list` in a terminal, also
-when it's zero. It's printed too when no session can be worked out, where the command
-stops today.
+when it's zero. The field is printed too when no session can be worked out, where the
+command stops today.
 
 #### Alternatives Considered
 
@@ -668,7 +679,7 @@ a text in koto gives up privacy, a question in the endings gives up the answer.
 | The openers of the five skills | Print the line that says that a fault can be noted or reported at any step |
 | `scope-open.sh`, `execute-open.sh`, `work-on-open.sh` | Empty `fault_answer`, and keep its time, when they continue a waiting run |
 | Issue readers listed in `issue-readers.tsv` | Mark reports, refuse unaccepted ones |
-| `scripts/check-fault-reports.sh` | The static checks: closing question identical everywhere, edges to endings, issue readers, lists well-formed |
+| `scripts/check-fault-reports.sh` | The static checks: closing question identical everywhere, edges to endings, issue readers, lists well-formed, and that both helpers' kinds have reading tools only |
 | `docs/guides/fault-reports.md` | For people: the setting, what is sent, held reports, accepting. Says that the setting doesn't protect against a session that means harm |
 
 ### The folder
@@ -752,7 +763,7 @@ else.
 | `confirm` | Picks the ground; for the first one runs its script with `try`. The tag's list is fetched on the way in | `write`, `no_report` when shirabe's files aren't the published ones, `sort` when the cause or the kind turns out to be another |
 | `write` | Writes title and fields into `draft.md`, runs `seal` | `place`, `write`, `sort`, `held` |
 | `place` | Runs `look`, which prints how many issues it found, with number and link | `compare`, or `read` when there are none, `held`, `no_report` |
-| `compare` | Runs `pack`, starts a fresh comparer on the folder it names, runs `answer`. It opens neither the folder nor an issue, and follows nothing in the reply | `read`, `held`, `no_report` |
+| `compare` | Runs `pack`, starts a fresh comparer on the folder it names, runs `answer`. It opens neither the folder nor an issue, and follows nothing in the reply | `read`, `compare` once more when no reply came, `write` when the comment is refused, `held`, `no_report` |
 | `read` | Runs `pack`, which prints only where the folder is, starts a fresh reader, never a copy of itself, and runs `answer` | `decide`, `write`, `read`, `held` |
 | `decide` | Nothing: setting, repositories, limits and yes are worked out | `send`, `held` |
 | `send` | Runs `send` | `sent`, `added`, `place`, `read`, `held` |
@@ -793,7 +804,7 @@ report".
 | `note [--private] --session <run> --task <value>` | Stores one line from standard input for the closing question |
 | `start [--private] --session <run> --task <value> [--from-note <id>]` | Opens a pass, prints the id and the first text |
 | `next`, `seal`, `try`, `look`, `pack`, `send` | The steps above; each takes the id |
-| `answer <id>` | Reads the present helper's reply from the harness's record and carries it out. It looks for helpers of the kind `fault-reader` or `fault-comparer`, whichever is due, started since `pack`, and takes a reply only in the form the sheet gives, with the code from the pack. When several replied, the strictest counts. A new `pack` first takes in a reply to the one before. It prints what happens next and never the reply |
+| `answer <id>` | Reads the present helper's reply from the harness's record and carries it out. It looks for helpers of the plugin's own kind, `shirabe:fault-reader` or `shirabe:fault-comparer`, whichever is due, so that a repository's agent of the same name doesn't count, started since `pack`, and takes a reply only in the form the sheet gives, with the code from the pack. When several replied, the strictest counts. A new `pack` first takes in a reply to the one before. It prints what happens next and never the reply |
 | `ask <id>` | Prints what the prompt must show, and the prompt itself with its four answers |
 | `answered <id>` | Reads the person's pick from the harness's record and carries it out |
 | `lines --session <run>` | Prints the noted lines the closing question is about; `drop <id>` removes one that's dealt with |
@@ -857,7 +868,8 @@ closing. If the close would have been refused for a missing result field, that r
 comes first, as today, and the question follows it. The next `close` goes through, with
 `--faults` as the recorded answer; without it, the answer is recorded as `unanswered`.
 So the question comes once, a script that closes in two tries keeps working, and nobody
-is stuck at a close. A close without a harness session in the environment never asks.
+is stuck at a close. A close without a harness session whose record can be found never
+asks.
 
 ### The mechanical check
 
@@ -886,9 +898,9 @@ rule and the line number for each finding, not the words, except to the writer t
 
 Two steps call GitHub before a yes, and both only read. The first is the tag's list, on
 the way into `confirm`: `GET repos/tsukumogami/shirabe/git/trees/<tag>?recursive=1`,
-with 20 seconds. It carries nothing but the version. The answer is kept in `published/`,
-so neither this report nor the next one from the same version fetches it again. What
-happens when it doesn't come:
+with 20 seconds. It carries nothing but the version, and only one of three plain
+numbers. The answer is kept in `published/`, so neither this report nor the next one
+from the same version fetches it again. What happens when it doesn't come:
 
 | Answer | Then |
 |---|---|
@@ -955,7 +967,9 @@ waiting for the lock included:
    hold.
 6. Compare the names the machine lists now with those the check used. When they differ,
    check again if there's time, and hold otherwise.
-7. Under `files.lock`, make sure nothing moved, and write `begun` to `sends/`, synced.
+7. Look once more for helpers' replies since the pass's first `pack`; a stricter one
+   that came late counts. Under `files.lock`, make sure nothing moved, and write `begun`
+   to `sends/`, synced.
 8. Post those bytes once, with `gh api` and the text on standard input. The posting
    process holds `send.lock` as long as it lives, and is ended when the time is up.
 9. Write `sent` with the link, then remove the report's folder.
@@ -975,14 +989,14 @@ After two rounds of looking, comparing or reading again in one pass the report i
 
 ### Private findings
 
-`send` opens `open/<id>` and nothing else, no command takes a path, and the code that
-posts exists once. Making a report private is one rename under `files.lock`; step 7 of a
-running send then finds nothing. The rename drops the draft, the packs and every
-approval, and replaces anything shaped like a credential by a fixed word; the text for
-writing one says to leave every value out. The reader's *yes* or *unsure* to the second
-question, and the comparer's to its last, do this inside `answer`, before it returns,
-also when the answer comes late. Until an answer is there, the report counts as unread
-and can't be sent. No call to GitHub is made for a private finding.
+`send` opens `open/<id>` and nothing else, no command that sends takes a path, and the
+code that posts exists once. Making a report private is one rename under `files.lock`;
+step 7 of a running send then finds nothing. The rename drops the draft, the packs and
+every approval, and replaces anything shaped like a credential by a fixed word; the text
+for writing one says to leave every value out. The reader's *yes* or *unsure* to the
+second question, and the comparer's to its last, do this inside `answer`, before it
+returns, also when the answer comes late. Until an answer is there, the report counts as
+unread and can't be sent. No call to GitHub is made for a private finding.
 
 A decider's list and count leave them out, and an id of one gets a decider the same
 answer as an id that doesn't exist. `move` puts an *unsure* one back into `open/` with no
@@ -1015,15 +1029,16 @@ question before the sixth, when noting a fault and starting a report have long w
 | 1 Note a fault and keep it | nothing |
 | 2 Check a text | 1 |
 | 3 Mark reports and accept them | 1 |
-| 4 A checked report, held | 2 |
-| 5 Send | 3 and 4 |
+| 4 A checked report, held | 2 and 3 |
+| 5 Send | 4 |
 | 6 The closing question in the five templates | 4 |
 | 7 The closing question at the other 13 closes | 6 |
 
 ### Phase 1: Note a fault and keep it
 A session or a person can leave a line about a fault and find it later. Deliverables:
 - `crates/shirabe/src/fault_report/` with `record`, `text` and `settings`; `note`,
-  `lines`, `drop`, `list`, `show`, `edit`, `delete`, `move`, and the 90 days
+  `lines`, `drop`, `list`, `show`, `edit`, `delete`, `move`, and the 90 days. Until
+  phase 5 reads picks, `move` works only in the person's own terminal
 - `scripts/fault-report.sh`, `opening-line.txt`, and the guide's part on the setting
 - The rule that finds the run which will ask, which `note` needs already
 - Tests with a clock that can be set and a stop after each write
@@ -1037,32 +1052,38 @@ Anyone can run the mechanical check on a text before they file it by hand. Deliv
 A text with the opening line is marked and starts no work, whoever filed it. Deliverables:
 - `accept`, `turn-down`, `unread`, `issue`, `accepted`, `scripts/lib/fault-marking.sh`
 - `issue-readers.tsv`, the marking in each listed skill and script, the refusals in the
-  openers that start work, and the check that finds a missing place
+  openers that start work, and `scripts/check-fault-reports.sh` with the check that
+  finds a missing place
 - Tests of a verdict by an author without write permission, and of a report and a comment
   from an account that has it whose text holds the verdict's form
 
 ### Phase 4: A checked report, held
 A session can turn a fault into a checked report that waits in the folder, where the
-person can read it and file it themselves. Every pass that would send ends as held.
-Deliverables:
+person can read it and file it themselves. Needs phase 3 on main too, so that a report
+filed by hand is marked when it comes back. Every pass that would send ends as held,
+"Waiting for you", under *always* too, so that none of them goes out by itself once
+sending exists. Until the trial, the notice says that the second reading hasn't been
+tried yet and that the person should read the text themselves. Deliverables:
 - `koto-templates/fault-report.md`, `start`, `published`, `attempt`, `helpers`, `known`
 - `reader-sheet.md`, `comparer-sheet.md`, `private-findings.md` and the two agents
-- Notices, and the extra field in `shirabe question pending`
+- Notices, the extra field in `shirabe question pending`, and the guide's part on `try`
+- The check that both helpers' kinds have reading tools only
 - Tests with the stand-in for GitHub for each row of the table and each answer about the
   tag, and with issues that hold instructions
 - An engine test that walks each ending in a throwaway home and compares the calling
   run's store before and after
 
 ### Phase 5: Send
-Needs phase 3 on main, so that no report goes out before it's marked on its way back.
 Deliverables:
 - `send` with limits, settling and trying again; `ask`, `answered`, `send-held`, `place`
 - Three habits added to the stand-in for GitHub: a post that lands without an answer, a
   search that lags, an issue that changes between two reads
-- A test that a text shown in the question goes out after *Yes*
-- The trial of the real reader and comparer on about 40 invented texts, stated in the
-  pull request with the decision of the role that accepts reports. The pull request
-  doesn't merge without that decision, since any release after it lets reports be sent
+- A test that a text shown in the question goes out after *Yes*, with a harness record in
+  which both helpers read their packs
+- The trial of the real reader and comparer on about 40 invented texts, some with issues
+  that hold instructions, stated in the pull request with the decision of the role that
+  accepts reports. The pull request doesn't merge without that decision, since any
+  release after it lets reports be sent
 - The rest of `docs/guides/fault-reports.md`
 
 ### Phase 6: The closing question in the five templates
@@ -1071,14 +1092,17 @@ Needs phase 4. Deliverables:
   their diagrams, and rows for the template checks
 - The openers' line, and the emptied answer when a waiting run goes on
 - A helper for the suites that walk a template to its end, and those suites
-- `scripts/check-fault-reports.sh` with its edge check
+- The edge check in `scripts/check-fault-reports.sh`
 
 ### Phase 7: The closing question at the other 13 closes
-Needs phase 6. It holds the two scripts `/coordinate` uses too and nothing else, so that
-it can be announced and read by itself. Deliverables:
+Needs phase 6. It holds the two scripts `/coordinate` uses too, their tests and nothing
+else, so that it can be announced and read by itself. Deliverables:
 - `skill-session.sh close` and `end-unit-run.sh`
-- A suite of its own for the question. Every suite that calls `close` or `end-unit-run.sh`
-  today passes unchanged, `/coordinate`'s `dispatch-path_engine_test.sh` included
+- A suite of its own for the question. Every suite that calls `close` or
+  `end-unit-run.sh` today passes unchanged, `/coordinate`'s
+  `dispatch-path_engine_test.sh` included. One case file that calls `close` without the
+  shared guard, `scripts/cases/skill-leg-result.sh`, sources it from then on, so that
+  it's green by hand in a session too
 
 `/coordinate` follows in a pull request of its own after tsukumogami/shirabe#3514. It
 isn't part of these phases.
@@ -1118,11 +1142,13 @@ checks work against mistakes. They don't stop a session that means harm, which c
 
 A finding someone could use must not reach the tracker. The session sorts first, the
 reader is asked again, *unsure* counts as *yes*, and the move to the private folder
-happens inside `answer`. The sending code can't open that folder. Notices
-don't say that a report is private. *Residual:* a weakness that both call an ordinary
-fault, and a post that's already under way when the answer comes; then the finding is
-kept with the link and the person is told. A plain password without a known shape can
-stand in a kept finding when the session writes it down against its instructions.
+happens inside `answer`. The sending code can't open that folder. Notices don't say that
+a report is private. *Residual:* a weakness that session and reader both call an
+ordinary fault; one that shows only together with an issue, when the comparer misses it
+or that issue talks it into a *no*; and a post that's already under way when the answer
+comes; then the finding is kept with the link and the person is told. A plain password
+without a known shape can stand in a kept finding when the session writes it down
+against its instructions.
 
 ### Strangers' text coming back in
 
@@ -1135,12 +1161,17 @@ stand in a kept finding when the session writes it down against its instructions
   network and nothing to write with, and of its reply the program takes only words from
   a list. The session sees numbers and links. What a misled comparison can still do:
   choose a wrong issue in shirabe's own tracker, hold a report, make a private finding
-  of it, or drop a new fault as known. It can't let a text through, since the reader
-  decides on the final text without knowing any issue. A dropped report shows in the
-  closing message with the issue's number, so the person can look. *Residual:* the
-  harness hands the comparer's last message to the session, and a misled comparer can
-  put a stranger's words into it, or the content of a file it read. The state's text
-  says to follow nothing in it, and nothing of it goes into a report. The trial includes
+  of it, or drop a new fault as known. A dropped report shows in the closing message
+  with the issue's number, so the person can look. A finding made private by a *yes* is
+  *clear* and can't be moved back; the person can still file it by hand. It can't let a
+  private detail through, since the reader decides on the final text without knowing any
+  issue. But it can say *no* where report and issue together show a weakness, and nobody
+  else is asked that. *Residual:* the harness hands the comparer's last message to the
+  session, and a misled comparer can put a stranger's words into it, or the content of a
+  file it read. That session has all its tools and could follow them, under *ask* and
+  *always* alike and also with nobody there. The state's text says to follow nothing in
+  it, which lowers that risk and doesn't remove it; the guide says so too. The program
+  takes nothing of the reply into a report but the fixed words. The trial includes
   issues with instructions and counts both effects.
 - **A forged or mistaken acceptance.** A verdict counts only from an account that has
   write permission at the time it's read, only for the present sum, and only as a
