@@ -21,10 +21,12 @@
 #     last, then the one with the highest id. A run GitHub ties only to other
 #     pull requests doesn't count; one it ties to none does.
 #   - A run that skipped every job doesn't replace the earlier run of its
-#     workflow and event: below, the newest run is the newest one that didn't.
-#     When every run did, or every run since the ready event, the newest of them
-#     decides. So a failure stays until that run is repeated and passes, or until
-#     a new push, even when what it complained of is gone.
+#     workflow and event: below, the newest run is the newest one that didn't,
+#     or the newest of all when every run did. So a failure stays until that run
+#     is repeated and passes, or until a new push, even when what it complained
+#     of is gone. A run from before the ready event is replaced all the same when
+#     that event starts the workflow, or when that can't be told and the earlier
+#     run passed.
 #   - Beside checks whose links name runs, one whose link names none, as one a
 #     job writes through the API, is from its workflow's only run at the head, in
 #     its first attempt. When there is no such run, a pass or a skip doesn't
@@ -51,16 +53,19 @@
 #     when its workflow's file has an `if:` with `draft` anywhere in its value,
 #     or one that can't be read for certain, or it is a job of a called workflow
 #     in this repository whose file has one. A condition in another repository's
-#     workflow, or one carried by a job's output or an `env:` whose name doesn't
-#     say so, isn't seen. A skipped job of a called workflow is named on stderr
-#     when the skip counts and its workflow calls another repository's.
+#     workflow, or one passed on through an input, a job's output or an `env:`
+#     whose name doesn't say so, isn't seen. A skipped job of a called workflow is
+#     named on stderr when the skip counts and its workflow calls another
+#     repository's.
 #   - Such a check skipped by a run created in the first 60 seconds after the
-#     ready event may still have seen the draft. When another run from after the
-#     event didn't skip it, that run decides. When all of them did, it counts if
-#     the run the event started is known to be there: a run from before the
-#     event, a second one after it, or `types` with ready_for_review alone.
-#     Otherwise a second run is waited for, or the check doesn't count when the
-#     event doesn't start the workflow.
+#     ready event may still have seen the draft, and so may any check it skipped
+#     when the workflow files can't be read. When another run from after the
+#     event didn't skip it, that run decides, and one that ended in any other way
+#     than success, skipped or neutral without running it means the check hasn't
+#     passed. When all of them skipped it, it counts if the run the event started
+#     is known to be there: a run from before the event, a second one after it,
+#     or `types` with ready_for_review alone. Otherwise a second run is waited
+#     for, or the check doesn't count when the event doesn't start the workflow.
 #   - A commit status stands as it is: it belongs to no run.
 #   - Once the pull request is marked ready, a workflow whose `types` name
 #     ready_for_review is judged by a run created from that moment on. A run

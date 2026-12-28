@@ -619,11 +619,28 @@ two success completed success "lint (x)"
 expect_list "two runs right after ready, and the earlier one ran the matrix: that decides" "$GREEN and any(.[]; .name == \"lint (x)\" and .bucket == \"pass\")"
 two cancelled completed cancelled part
 expect_list "two runs right after ready, and the earlier one was cancelled before the job: not passed" 'any(.[]; .name == "lint" and .state == "MISSING")'
+two failure completed skipped; job_ 300 build completed failure
+expect_list "two runs right after ready, and the earlier one failed before it reached the job: not passed" 'any(.[]; .name == "lint" and .state == "MISSING")'
+expect_says "the earlier run failed before it reached the job: the message names both runs" "lint (lint): run 301, created right after the pull request was marked ready, skipped it, and $WF/lint.yml has a condition on drafts, and run 300 (attempt 1) ended as failure, so it hasn't passed; repeat that run, or push again, for a new result"
+expect_verdict "the earlier run failed before it reached the job: the merge verdict stops" "error:execute:ci"
+two failure completed failure other
+expect_list "two runs right after ready, and the earlier one failed in a job that has nothing to do with it: not passed" 'any(.[]; .name == "lint" and .state == "MISSING")'
 two null queued null part
 jq -c 'if .id == 300 then .status = "in_progress" else . end' "$FIX/runs.list" > "$FIX/edit" && mv "$FIX/edit" "$FIX/runs.list"
 expect_list "two runs right after ready, and the earlier one is going: pending" "$HELD"
 two skipped completed skipped
 expect_list "two runs right after ready, and ready's own skipped every job: it counts" "$GREEN"
+# The workflow files can't be read: a condition on drafts can't be ruled out.
+soon "$QUIET"; relevant lint.yml lint; echo "GraphQL: Resource not accessible by personal access token" > "$FIX/files.fail"
+expect_list "a job skipped right after ready, and GitHub refuses the workflow files: not passed" 'any(.[]; .name == "lint" and .state == "UNSETTLED")'
+expect_says "GitHub refuses the workflow files: the message says they couldn't be read" "lint (lint): run 300, created right after the pull request was marked ready, skipped it, and the workflow files could not be read"
+if grep -qF "lint has a condition on drafts" "$T/err" || grep -qF "lint.yml has a condition on drafts" "$T/err"; then fail "GitHub refuses the workflow files: no message claims a condition on drafts: $(cat "$T/err")"; else pass "GitHub refuses the workflow files: no message claims a condition on drafts"; fi
+expect_wait "a job skipped right after ready, and GitHub refuses the workflow files: /work-on stops" 4
+echo "HTTP 502: Bad Gateway" > "$FIX/files.fail"
+expect_wait "a job skipped right after ready, and the read of the workflow files may pass next time: /work-on reads again" 1
+rm "$FIX/files.fail"; soon "$QUIET"; run_ 301 lint.yml 100 completed success; echo '[]' > "$FIX/checks.json"; check lint lint.yml 301 skipping 101
+echo "GraphQL: Resource not accessible by personal access token" > "$FIX/files.fail"
+expect_list "GitHub refuses the workflow files, and a run from a minute after ready skipped the job: it counts" 'any(.[]; .name == "lint" and .bucket == "skipping")'
 calling "$DRAFTS" "call / lint"; : > "$FIX/runs.list"; run_ 300 lint.yml 3 completed success
 expect_list "a called workflow's job skipped right after ready: not passed" "$STUCK"
 
@@ -654,25 +671,25 @@ for c in action_required startup_failure; do
     skipped_after completed "$c"
     expect_list "a later run skipped every job, and the earlier one ended as $c: not passed" 'any(.[]; .state == "MISSING")'
 done
-# repeated <status> <conclusion> <bucket>: run 100 failed, run 101 skipped every
+# repeated_under <status> <conclusion> <bucket>: run 100 failed, run 101 skipped every
 # job, and then run 100 was repeated, which GitHub lists.
-repeated() {
+repeated_under() {
     skipped_after "$1" "$2"; echo '[]' > "$FIX/checks.json"; check one one.yml 100 "$3" 21
     jq -c --arg at "$(at 20)" 'if .id == 100 then .run_attempt = 2 | .run_started_at = $at else . end' "$FIX/runs.list" > "$FIX/edit" && mv "$FIX/edit" "$FIX/runs.list"
     job_ 100 one completed failure 1 -190; job_ 100 one "$1" "$2" 2 21
 }
-repeated in_progress null pending
+repeated_under in_progress null pending
 expect_list "a later run skipped every job, and the failed one is being repeated: pending" "$HELD"
 expect_wait "a later run skipped every job, and the failed one is being repeated: /work-on waits" 1
-repeated completed success pass
+repeated_under completed success pass
 expect_list "a later run skipped every job, and the failed one was repeated and passed: green" "$GREEN and .[0].bucket == \"pass\""
 expect_wait "a later run skipped every job, and the failed one was repeated and passed: /work-on goes on" 0
-repeated completed failure fail
+repeated_under completed failure fail
 expect_list "a later run skipped every job, and the failed one failed again: it fails" 'any(.[]; .name == "one" and .bucket == "fail")'
 # GitHub still lists the later run's skip.
-repeated in_progress null pending; echo '[]' > "$FIX/checks.json"; check one one.yml 101 skipping 3
+repeated_under in_progress null pending; echo '[]' > "$FIX/checks.json"; check one one.yml 101 skipping 3
 expect_list "the same, listed by its skip, and the repeat is going: pending" "$HELD"
-repeated completed success pass; echo '[]' > "$FIX/checks.json"; check one one.yml 101 skipping 3
+repeated_under completed success pass; echo '[]' > "$FIX/checks.json"; check one one.yml 101 skipping 3
 expect_list "the same, listed by its skip, and the repeat passed: green" "$GREEN and .[0].bucket == \"pass\""
 skipped_after completed skipped
 expect_list "both runs skipped every job: the newest is judged" "$GREEN"
@@ -686,6 +703,37 @@ job_ 100 "one (x)" completed success 1 -190
 expect_list "a later run skipped every job of a matrix: the earlier run's entries stand" "length == 1 and .[0].name == \"one (x)\" and .[0].bucket == \"pass\""
 before; run_ 101 gate.yml 3 completed skipped; echo '[]' > "$FIX/checks.json"; check gate gate.yml 101 skipping 4
 expect_list "a run from before ready never answers for one that skipped every job after it" "$GREEN and .[0].bucket == \"skipping\""
+# Workflows by whether ready starts them: run 100 is from before ready, and run
+# 101, from after it, skipped every job.
+# across <workflow's on:> <status> <conclusion> [job's conclusion]
+across() {
+    fixture; workflow one.yml "$1"; run_ 100 one.yml -200 "$2" "$3"; run_ 101 one.yml 100 completed skipped
+    check one one.yml 101 skipping 100; : > "$FIX/jobs-100.list"
+    [ -z "${4-}" ] || job_ 100 one completed "$4" 1 -190
+}
+UNTOLD='on: {pull_request: {types: [ready_for_review]}}'
+across "$QUIET" completed failure failure
+expect_list "ready doesn't start the workflow, a later run skipped every job, and the one from before ready failed: it fails" 'any(.[]; .name == "one" and .bucket == "fail")'
+expect_says "ready doesn't start the workflow: the message names both runs and the way on" "one (one): failure in run 100; the later run 101 skipped every job, so run 100 still decides; repeat that run, or push again, for a new result"
+expect_verdict "ready doesn't start the workflow, and the run from before it failed: the merge verdict stops" "error:execute:ci"
+across "$QUIET" in_progress null
+expect_list "ready doesn't start the workflow, and the run from before it is going: pending" "$HELD"
+across "$QUIET" completed success success
+expect_list "ready doesn't start the workflow, and the run from before it passed: green, from that one" "$GREEN and .[0].bucket == \"pass\""
+across "$QUIET
+$DRAFTS" completed success success; check lint one.yml 101 skipping 100; job_ 100 lint completed skipped 1 -190
+expect_list "ready doesn't start the workflow, and the run from before it skipped a job as a draft: not passed" "any(.[]; .name == \"lint\" and .state == \"UNSETTLED\") and any(.[]; .name == \"one\" and .bucket == \"pass\")"
+across "$LISTENS" completed failure failure
+expect_list "ready starts the workflow, and the run from before it failed: the later one decides" "$GREEN and .[0].bucket == \"skipping\""
+across "$UNTOLD" completed failure failure
+expect_list "triggers that can't be told, and the run from before ready failed: it fails" 'any(.[]; .name == "one" and .bucket == "fail")'
+expect_says "triggers that can't be told: the message names both runs and the way on" "one (one): failure in run 100; the later run 101 skipped every job, so run 100 still decides; repeat that run, or push again, for a new result"
+across "$UNTOLD" completed cancelled cancelled
+expect_list "triggers that can't be told, and the run from before ready was cancelled: not passed" 'any(.[]; .name == "one" and .bucket == "cancel")'
+across "$UNTOLD" in_progress null
+expect_list "triggers that can't be told, and the run from before ready is going: pending" "$HELD"
+across "$UNTOLD" completed success success
+expect_list "triggers that can't be told, and the run from before ready passed: the later one decides" "$GREEN and .[0].bucket == \"skipping\""
 
 before 20; run_ 101 gate.yml 0 completed success; echo '[]' > "$FIX/checks.json"; check gate gate.yml 101 skipping 1
 expect_list "a push's run in the same second as the event: pending in the first minute" "$HELD"

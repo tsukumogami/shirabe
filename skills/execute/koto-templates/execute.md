@@ -61,9 +61,9 @@ initial_state: write_set_record
 # SHIRABE_HELD_PR is the held pull request setting (scripts/held-setting.sh):
 # the owned-PR gates run held/held-own.sh, which reads it, and without the
 # name here every gate would read the setting as off.
-# SHIRABE_CHECKS_WAIT_LIMIT ends owned_ci_passing's wait for a check or a run
-# that isn't listed (skills/work-on/scripts/checks-newest.sh); without the name
-# here the gate would always wait the default.
+# SHIRABE_CHECKS_WAIT_LIMIT ends the wait for a check or a run that isn't listed
+# (skills/work-on/scripts/checks-newest.sh), in owned_ci_passing and in the merge
+# verdict; without the name here both would always wait the default.
 pass_env: [SHIRABE_BIN, SHIRABE_HELD_PR, SHIRABE_CHECKS_WAIT_LIMIT]
 
 variables:

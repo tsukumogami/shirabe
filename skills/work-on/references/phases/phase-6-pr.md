@@ -401,8 +401,8 @@ from `scripts/pr-checks.sh --json name,state` names the check and the run, or th
 When a read fails and may pass next time, a rate limit included, the state holds and the next tick reads again.
 When the list of relevant checks can't be read, every listed check is read instead.
 A job skipped before the pull request was marked ready counts as skipped when its
-condition on drafts is in another repository's workflow, or reaches it through a
-job output or an `env:`, since those aren't seen.
+condition on drafts is in another repository's workflow, or reaches it through an
+input, a job output or an `env:`, since those aren't seen.
 While `ci_passing` fails on a pull request that isn't DIRTY:
 
 - `ci_outcome: failing_fixed`
