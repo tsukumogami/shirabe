@@ -74,7 +74,7 @@ usage() {
 need_tools() {
     if ! command -v "$KOTO" >/dev/null 2>&1; then
         printf 'failed=koto_missing\n'
-        say "koto is not on PATH; /comp needs koto (install it with \`tsuku install koto\`)"
+        say "koto is not on PATH; /comp needs koto (install it with \`tsuku install tsukumogami/koto\`)"
         exit 127
     fi
     if ! command -v jq >/dev/null 2>&1; then

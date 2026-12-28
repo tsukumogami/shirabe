@@ -188,12 +188,16 @@ log_to() { # log_to <session> <from> <to> [timestamp]
 # old_entries <session> <n>: n record entries, 000001 up, that the log shows
 # were written on 2026-01-01, long before log_to's default time.
 old_entries() {
-    local i k
-    for ((i = 1; i <= $2; i++)); do
-        k=record/entries/$(printf '%06d' "$i")
-        printf '{"n":%d,"stamp":"2026-01-01T00:00:00Z","kind":"entry","text":"note %d"}' "$i" "$i" | koto context add "$1" "$k"
-        log_ev "$1" context_added "{\"key\":\"$k\"}" 2026-01-01T00:00:00.000Z
-    done
+    local i
+    for ((i = 1; i <= $2; i++)); do entry_at "$1" "$i" 2026-01-01T00:00:00; done
+}
+# entry_at <session> <n> <time>: the record entry numbered <n>, stamped and
+# logged as written at that time (to the second, with no Z).
+entry_at() {
+    local k
+    k=record/entries/$(printf '%06d' "$2")
+    printf '{"n":%d,"stamp":"%sZ","kind":"entry","text":"note %d"}' "$2" "$3" "$2" | koto context add "$1" "$k"
+    log_ev "$1" context_added "{\"key\":\"$k\"}" "$3.000Z"
 }
 # entry_reader <dir>: a koto in front of the stand-in that writes each entry
 # key it reads to <dir>/entry-reads. Put <dir> first on PATH, not in KOTO_BIN,

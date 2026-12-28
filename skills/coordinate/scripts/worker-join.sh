@@ -167,7 +167,8 @@
 #       none, its stored values kept. For the others it makes one
 #       `gh pr list --repo R --state open --limit 1000 --json
 #       <WJ_PR_FIELDS>` per repository they name that <repos-json> holds,
-#       and one `gh pr view N --repo R --json state,isDraft,headRefName`
+#       and one `gh pr view N --repo R --json
+#       state,isDraft,headRefName,mergedAt`
 #       per linked pull request those lists leave out, each through
 #       wj_gh_read under the per-read deadline and what is left of the
 #       step's budget; a read the budget no longer covers isn't made. A list
@@ -190,7 +191,11 @@
 #       CLOSED or "" for none, is_draft its draft flag or null, candidates
 #       {number, url, cell, head_branch, head_oid, draft}. The lists it read go
 #       in <out>.lists, {"<owner>/<repo>" in lower case: its records, or null
-#       for a list that isn't good}, for wj_open_prs. Returns 0, or 2
+#       for a list that isn't good}, for wj_open_prs, each record with its
+#       `created` time; the views go in <out>.views, {"<owner>/<repo>#<n>" in
+#       lower case: {state, is_draft, head_branch, merged_at}, or null}. Both
+#       times are null when GitHub gave none, and are for pick-facts.sh's
+#       drift_since, which bounds its read of the entries by them. Returns 0, or 2
 #       when an argument isn't the JSON asked for or jq fails. Nothing here
 #       writes the record: pick-facts.sh decides what a verdict writes.
 #
@@ -752,7 +757,8 @@ wj_orphans() {
 # The fields one open-pull-request list asks for. baseRefName is there because
 # unit-prs.sh's record shape (UP_REC_JQ), which every candidate is judged by,
 # requires it.
-WJ_PR_FIELDS=number,url,state,isDraft,baseRefName,headRefName,headRefOid,isCrossRepository,headRepositoryOwner
+# createdAt is for the caller alone (<out>.lists): no candidate is judged by it.
+WJ_PR_FIELDS=number,url,state,isDraft,baseRefName,headRefName,headRefOid,isCrossRepository,headRepositoryOwner,createdAt
 WJ_PR_LIMIT=1000
 
 # wj_gh <args...>: gh, reading nothing from stdin and saying nothing on stderr.
@@ -798,7 +804,7 @@ wj_open_list() {
             | [.[] | . as $o | up_rec($r)
                | select(($o.url | type) == "string"
                         and ($o.url | ascii_downcase) == ("https://github.com/\($r | ascii_downcase)/pull/\(.number)"))
-               | . + {url: $o.url,
+               | . + {url: $o.url, created: ($o.createdAt // null),
                       owner: ($o.headRepositoryOwner | if type == "object" then (.login // null) else null end)}]
             | if length != $n then error("a record outside the shape") else . end
             | {key: ($r | ascii_downcase), value: .}' "$2" 2> /dev/null; then
@@ -827,7 +833,8 @@ wj_pr_refresh() {
         wj_open_list "$r" "$d/list" >> "$d/lists" || { rm -rf "$d"; return 2; }
     done < "$d/repos"
     jq -s -c 'from_entries' "$d/lists" > "$d/lists.json" || { rm -rf "$d"; return 2; }
-    # For wj_open_prs only: a copy that fails changes nothing here.
+    # For wj_open_prs, and for pick-facts.sh's drift_since, which reads every
+    # entry of the record without it: a copy that fails changes nothing here.
     cp "$d/lists.json" "$out.lists" || rm -f "$out.lists"
     # One view per linked pull request the lists leave out, for a holding
     # whose own repository's list is good.
@@ -841,19 +848,21 @@ wj_pr_refresh() {
     while IFS=$'\t' read -r r n; do
         [[ $r =~ $re_repo ]] && [[ $n =~ ^[1-9][0-9]*$ ]] || continue
         i=$((i + 1))
-        wj_gh_read "$d/view.$i" pr view "$n" --repo "$r" --json state,isDraft,headRefName
+        wj_gh_read "$d/view.$i" pr view "$n" --repo "$r" --json state,isDraft,headRefName,mergedAt
         rc=$?
         v=null
         if [ "$rc" = 0 ]; then
             v=$(jq -c 'select(type == "object" and (.state | IN("OPEN", "MERGED", "CLOSED"))
                     and (.isDraft | type) == "boolean" and (.headRefName | type) == "string")
-                    | {state, is_draft: .isDraft, head_branch: .headRefName}' "$d/view.$i" 2> /dev/null)
+                    | {state, is_draft: .isDraft, head_branch: .headRefName, merged_at: (.mergedAt // null)}' "$d/view.$i" 2> /dev/null)
             [ -n "$v" ] || v=null
         fi
         jq -nc --arg k "$(printf '%s#%s' "$r" "$n" | tr '[:upper:]' '[:lower:]')" --argjson v "$v" '{key: $k, value: $v}' >> "$d/views" \
             || { rm -rf "$d"; return 2; }
     done < "$d/need"
     jq -s -c 'from_entries' "$d/views" > "$d/views.json" || { rm -rf "$d"; return 2; }
+    # As the lists' copy: for the caller, which does without one that failed.
+    cp "$d/views.json" "$out.views" || rm -f "$out.views"
     # The verdicts. A key missing from the lists or the views is a read not
     # made (no step, or no budget left): stale, as a failed one is.
     printf '%s' "$hs" | jq -c -L "$WJ_HERE" --slurpfile l "$d/lists.json" --slurpfile v "$d/views.json" \

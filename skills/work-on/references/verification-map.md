@@ -253,10 +253,12 @@ the tested commit's map alone gives it, which is what a hosted run of that commi
 Every key of the unit is compared except `reason`: no list of names is kept, and a key
 that is not in this table is carried through as written, so a field added to the table
 later, or a misspelt one, is compared from the day a map holds it. The reserved fields
-count too, so a change to `tree_only` or `sliced_by` is a changed definition. Two parts of
+count too, so a change to `tree_only` or `sliced_by` is a changed definition. Three parts of
 the comparison come from outside the unit: `env` is compared as the unit's effective
-environment, `local_ci.env` with the unit's own `env` over it, and `tool_pins` is the
-`version`, the `probe` and, where declared, the `sha256` of every tool the unit names. A
+environment, `local_ci.env` with the unit's own `env` over it; `tool_pins` is the
+`version`, the `probe` and, where declared, the `sha256` of every tool the unit names; and
+`suite list command` is the command of the suite-list entry the unit's `run` names, as each
+side's list has it, absent for a list or an entry that side doesn't have or can't read. A
 commit that changes a pin or `local_ci.env` therefore changes every unit that uses it,
 including a unit the commit adds. A unit may not set `changed`, `tested_paths` or
 `tool_pins` itself: the runner keeps those three names for what it works out about a unit,
@@ -509,8 +511,9 @@ written as a path from the root. The same command behind `bash` is not one: it i
 unit that no step runs, and rule 3 says how to write it. `run-suites.sh --only` runs the
 named entry and nothing else, whatever its events, its paths, its `ready-only` flag and any
 slice say, after checking the whole list; a name the list doesn't hold exits 2. So the local
-run starts the entry's line from the tested tree, and the drift check compares the line with
-nothing: an edit to it is tested like an edit to a script.
+run starts the entry's line from the tested tree. The drift check compares the line's command
+with nothing; the runner does, with the default branch's, and a commit that changes it changes
+the unit ([A unit the commit changes](#a-unit-the-commit-changes)).
 
 The drift check holds such a unit to the list instead of to a step of its own:
 
@@ -601,7 +604,8 @@ Each run of the suite at a head is an attempt with its own folder, from the firs
 A command's log is `<head>/attempts/<n>/<index>-<id>.log`, where n is the next free folder
 number at that head, index is the command's position and id is the command id with every
 character outside `[A-Za-z0-9._-]` replaced. Attempt folders are created 0700 and logs
-0600. `result.json` and `run.json` sit at `<head>/` until their attempt is archived.
+0600. `result.json` and `run.json` sit at `<head>/` until their attempt is archived; the
+folder holds a copy of its `run.json` from the start.
 
 ### Re-running an attempt
 
@@ -784,6 +788,19 @@ the round's result holds the same checks a full run's would. Each of them then:
 - runs as in a full run, without `SHIRABE_VERIFY_BASE`, when the parent failed it,
   timed out or never ran it.
 
+What already ran at this commit comes before the parent's pass. For a check the round
+would carry, or run with `SHIRABE_VERIFY_BASE`, the newest attempt at this head and
+merge-base that says anything of it decides: a pass is carried as above, and a failure,
+a timeout, a skipped sign-off or any other outcome makes it run again, without that
+variable unless the attempt had the same one. So does an attempt that was to run it and
+has no result (cut off, or its result moved aside), and one that can't be read or
+disagrees with the ledger. An attempt that only carried the check says nothing of it, and
+neither does one killed while it still waited to start, before it left a result; one that
+HUP, INT or TERM stopped there leaves a result with no commands, and the check runs again.
+The launcher names on stderr, with the reason,
+each check these attempts keep it from carrying (`not carried`) and each one they make it
+run without that variable (`not narrowed to the round's changes`).
+
 A round that touches shared code reruns the full selection. When the round's diff holds
 a path outside one skill's directory (anything not under `skills/<name>/`) or a path no
 map entry matches, nothing is carried: such a path selects no check for the skills whose
@@ -795,7 +812,8 @@ The carry is also off, and everything selected runs, when the session has no
 when the parent has no result at `base` or at a `done` head before it. The launcher says
 on stderr why. koto runs the launcher in a cleared environment, so the variable takes
 effect on a `--start` run by hand; to run again a check whose result is already at the
-head, move that result aside.
+head, move that `result.json` aside, and what that attempt was to run runs again. Leave
+the rest of the head's folder: without it nothing says that the attempt was made.
 
 ### Command records
 
@@ -812,9 +830,9 @@ before it.
   | `outcome` | When |
   |-----------|------|
   | `passed` | The command exited 0 inside its limit. |
-  | `carried` | It didn't run: the session is a fix round, the run it follows passed this check (same `check`, same `argv`) at the carry base, the round's own diff doesn't select it, and that diff touches no shared code. See **A fix round's carry**. |
+  | `carried` | It didn't run: the session is a fix round, the run it follows passed this check (same `check`, same `argv`) at the carry base, the round's own diff doesn't select it, that diff touches no shared code, and no attempt at this commit shows otherwise. See **A fix round's carry**. |
   | `skipped-no-signoff` | It didn't run: the row is `signoff_only`, its id is a coverage unit, and the local runner reported the unit not run here (exit 0, 1, 13 or 16, a readable record whose lines for the unit hold no failure and no pass). `exit_status` is `null`, `log` is the runner's log, and `local_ci.reason` holds the runner's reasons. |
-  | `definition-changed` | It didn't run: it is a coverage unit whose definition the commit changes, so the local runner started it under neither definition (exit 16, or 1 when another unit failed). `exit_status` is `null`, `log` is the runner's log, and `local_ci.reason` names the fields that changed. See [A unit the commit changes](#a-unit-the-commit-changes). |
+  | `definition-changed` | It didn't run: it is a coverage unit whose definition the commit changes, so the local runner started it under neither definition (exit 16, or 1 when another unit failed); or the runner gave no answer for it and its suite-list entry has another command at the head, or the list can't be read, and then `local_ci.record` is `null`. `exit_status` is `null`, `log` is the runner's log, and `local_ci.reason` names what changed. See [A unit the commit changes](#a-unit-the-commit-changes). |
   | `timed-out-limit` | The supervisor stopped it at its `timeout_secs` (or at the run's budget), and nothing shows a failure before the stop: its suite summary, if it wrote one, lists no failed suite, and its log has no failure line. `timed_out` is `true`. |
   | `timed-out-inside` | It exited nonzero inside its limit, its row declares `timeout_form`, its log reports at least one failure line, and every failure line matches the form. `timed_out` is `false`. |
   | `failed` | Anything else: a nonzero exit that isn't `timed-out-inside`, a stop at the limit whose summary lists a failed suite or whose log has a failure line, a runaway, or a command that never started. The `runaway` and `not_started` flags still say which of the last two it was, and neither is ever a timeout. |
@@ -880,7 +898,9 @@ open and 4 when it isn't. A record without `outcome` (a result written before ou
 existed) ranks by its flags, and the route stays closed for it.
 
 A coverage unit the local runner couldn't answer for falls back to the working tree, and its
-record holds the runner's reason in `local_ci.fallback`. That command runs without the
+record holds the runner's reason in `local_ci.fallback`. One whose suite-list entry has another
+command at the head, or whose list can't be read, doesn't: it is `definition-changed` (see
+[A unit the commit changes](#a-unit-the-commit-changes)). The command that falls back runs without the
 caller's GitHub sign-in: the variables `gh` takes a token from, `GH_HOST`, `BASH_ENV` and
 `ENV` are unset, and `GH_CONFIG_DIR` is an empty directory. A token in the system keyring
 is still there for a command that asks for it with `gh auth token` or
@@ -955,7 +975,11 @@ unit: one that passed is `passed`, one that failed is `failed`, and the changed 
 another unit failed. The changed unit isn't started in the working tree instead, since only
 the old definition could be run there. The exception is a run that exits 1 or 13 and leaves no
 readable record: nothing says then that a unit changed, and every unit of the call runs in the
-working tree, held to its old command.
+working tree, held to its old command. A unit whose suite-list entry has another command at
+the head than at the merge-base is held back even then: it is `definition-changed` with no
+record, which no hosted job can settle. The hosted job starts the new command, and a run here
+wouldn't show that. The entry is any that the unit's `run` names at the merge-base or at the
+head, also when its `commands` row starts the check itself. A unit whose list can't be read on one of the two sides is held back too.
 
 At exit 16 nothing passes without a line that says so. With a record that can't be read,
 every unit of the call is `failed`; a unit the record has no line for is `failed`; and a
@@ -964,18 +988,37 @@ of the call.
 
 A `definition-changed` check never passes the verdict. It exits 1 (`verification/definition-changed`),
 or 5 when its hosted job may settle it, which runs the commit's own definition. That is
-allowed for one change alone, a unit whose `paths` gained entries, since every other change
-could make the check easier to pass. `verification-changed.sh` asks for all of these, and says
-which wasn't met; anything it can't read counts as not met:
+allowed for two changes, and never for both in one pull request:
+
+- **Gained paths**: the unit's `paths` gained entries. That can't make the check easier to
+  pass.
+- **A changed command**: the command of the unit's suite-list entry changed, and nothing else
+  of the check but, if at all, its `reason`. A renamed script, a new argument and one more
+  suite at the end of a chain are all this change, and so is a command that always passes. No
+  rule tells them apart. **The green job ran the branch's own command, so the reviewer who
+  reads the old and the new command is the check.** A changed command that fails isn't found
+  on this machine either, since it isn't run here: exit 5 is no pass. Its hosted job runs the
+  same command, from the same suite list with the head's version of it, so the failure shows
+  there, and the route refuses a failed job. Only a job that starts the entry through that
+  list counts; one with a command of its own in the workflow doesn't.
+
+Any other change could make the check easier to pass with nobody shown it. `verification-changed.sh`
+asks for all of these, and says which wasn't met; anything it can't read counts as not met:
 
 - the runner's record was made at the head, its drift check ran and found the workflows and
-  the map agree, the two maps it names are the ones the commits hold, and `paths` is the one
-  field it lists as changed for the unit;
-- the map changed in nothing but the `paths` of units. In each of them the old entries are
-  all still there, in their order, and no new one starts with `!`;
-- the unit's `run` starts one entry of a suite list, and that list still has the same entries
-  in the same order, with the same events, flags and commands. Their paths may only have
-  gained globs, none starting with `!`, and an entry that ran on every change (`*`) still does;
+  the map agree, the two maps it names are the ones the commits hold, and `paths` alone, or
+  `suite list command` alone, is the field it lists as changed, the same one for every changed
+  unit;
+- for gained paths, the map changed in nothing but the `paths` of units. In each of them the
+  old entries are all still there, in their order, and no new one starts with `!`. For a
+  changed command, it changed in nothing but the `reason` of the units whose command changed;
+- the unit's `run` starts one entry of a suite list. The list is a file on both sides, not a
+  symbolic link: the runner opens what a link leads to, and this comparison doesn't. It still
+  has the same entries in the same order, with the same events, flags and commands. Their paths
+  may only have gained globs, none starting with `!`, and an entry that ran on every change
+  (`*`) still does.
+  For a changed command, the units' own entries have another command, and nothing else in the
+  list changed, paths included;
 - a job the pull request starts for this change runs that entry, and it has no matrix and no
   `name` that differs from its id, by which its result is found. The job's workflow is
   unchanged, and so are every workflow that calls it, everything else under `.github/` but the
@@ -995,7 +1038,28 @@ does closing and reopening the pull request, at the same head, when the workflow
 `types` has to name it. The
 route for a timed-out check doesn't ask this.
 
-It also takes that every other check passed, was carried, or was skipped with nothing held,
+A changed command also has to be shown in the pull request. `verification-route.sh` writes
+two lines for each such check, from the commits it compared, and two more when the `reason`
+changed as well:
+
+```text
+Changed definition of record: <check>, command on the default branch: `scripts/lint_test.sh`
+Changed definition of record: <check>, command in this pull request: `scripts/lint-all_test.sh`
+```
+
+They open the pull request's body, in the order `--lines` prints them for the draft, with a
+blank line after them. Text above a line can keep GitHub from showing it, as an HTML comment
+does; nothing below one can. `--settled`, `--ready` and `--mark-ready` refuse a body that
+opens any other way, or that holds another line starting with the same words, spaces and
+marks such as `>` or `-` before them aside, so a green job alone settles nothing. `--read`
+puts the lines at the top when they aren't there and takes out every other line that starts
+that way, prose included. A character outside printable ASCII is written as
+`\u{<hex>}`, so a reader sees it.
+
+All of this covers the units the verdict covers: those with a row under `commands` that the
+change selects. A unit without one is compared only by a `scripts/local-ci.sh` run.
+
+The route also takes that every other check passed, was carried, or was skipped with nothing held,
 and that the pull request is this run's own. A changed check beside a timed-out one or a held
 skip closes the route, and so does a branch shared with other work items (a child of
 `/execute`). What a branch can try, then:
@@ -1003,16 +1067,20 @@ skip closes the route, and so does a branch shared with other work items (a chil
 | The commit | What happens |
 |------------|--------------|
 | adds entries to the unit's `paths`, and to its suite-list entry | exit 5: its hosted job may settle it, at the same head |
-| removes an entry from `paths`, or reorders them | exit 1 |
+| changes the command of the unit's suite-list entry, with or without the unit's `reason` | exit 5: its hosted job may settle it, at the same head, once the pull request shows both commands |
+| changes that command and adds entries to `paths` | exit 1: two pull requests, one for each |
+| changes the command of one unit's entry, and beside it the `paths` of another unit or the command of an entry no changed unit names | exit 1: a pull request for each |
+| removes an entry from `paths`, or reorders them | exit 1. So a renamed script that the unit's `paths` name can be settled only while its old path stays in. Taking that path out is this exit in any pull request, with the ways out below the table |
 | changes the unit's `run`, `env`, tools or any other field | exit 1 |
-| empties the unit's `run`, or adds an exclusion (`!`) to its `paths` | the runner refuses the whole map (exit 2), so every unit of the call runs in the working tree, with the command the merge-base's map gives it. That command reads the suite list as the branch has it, so an edited list entry counts there |
+| empties the unit's `run`, or adds an exclusion (`!`) to its `paths` | the runner refuses the whole map (exit 2), so every unit of the call runs in the working tree, with the command the merge-base's map gives it. The hosted job starts the suite list's command as the branch has it, so a unit whose entry has another command there, or whose list can't be read, isn't run: it is `definition-changed`, and exits 1 |
 | removes the unit | exit 1 |
 | deletes, renames or switches off one of several jobs that run the unit's entry | exit 1 |
 | goes into a base other than the default branch, or its base changed after the job's run | the hosted read refuses it |
 
 With the route closed the ways out are a commit that answers the message, landing the
 definition's change on the default branch first, or `blocked`. A re-run at the same head would
-refuse the unit again, so none is offered unless a check timed out beside it.
+refuse the unit again, so none is offered unless a check timed out beside it. A unit held back
+because the runner gave no answer is compared once the runner answers, in a run at a new head.
 
 ## Verdicts
 
@@ -1120,8 +1188,10 @@ decides whether a hosted job may skip a signed-off unit (`scripts/signoff-decide
 Taking the route writes the koto key `hosted_of_record` (`--record`): the head, `taken_at`,
 the reason (stripped of control characters and backticks, capped in length, never put on a
 command line) and one part per recorded check with the jobs its row declares and no run ids
-yet. The pull request opens as a draft carrying one `Hosted of record:` line per recorded
-check, written by `--lines` from the record. `--read` then reads each job's latest attempt at
+yet, and for a changed suite-list command its old and new text. The pull request opens as a
+draft carrying one `Hosted of record:` line per recorded check, and at its top the lines about
+a changed command ([A unit the commit changes](#a-unit-the-commit-changes)), all written by
+`--lines` from the record. `--read` then reads each job's latest attempt at
 the record's head and fills the run ids when every one concluded success; the pull request is
 marked ready only after that read, and `--settled` re-reads every filled run before the run
 goes on. `run-verification.sh --start` removes a key from an earlier head, and a key at this
@@ -1400,7 +1470,19 @@ request's head and passed (`skills/work-on/scripts/twin-jobs.sh`), since a green
 request says nothing about a job that never started. The newest run of the job's workflow at
 the head decides, at its current attempt, so marking a draft ready asks again. A job named
 bare passes when every leg of its matrix does, and one named with its values when that leg
-does. A skipped or neutral job ran nothing, so it isn't a pass. The run then:
+does. A skipped or neutral job ran nothing, so it isn't a pass.
+
+Only the job's own checks decide. Another job of the workflow can have a name that starts
+the same, as `Test (macOS unit, 1)` does beside a matrix job named `Test`. The names a job
+can report are known when it has no matrix, or one written out in plain values with no
+`include` or `exclude`, and its name holds no expression but the matrix's own values; the
+header of `skills/work-on/scripts/ci-argv-jobs.sh` has the exact limits. A check that only
+another job can report is set aside, and as many checks have to be listed as a written-out
+matrix has legs, or a plain `include` list has entries. A row can name one leg too, as
+`Test (macOS unit, 1)`. When both jobs may report a name, for example because a matrix comes from
+`fromJSON`, the check has to have passed, and it doesn't show by itself that the job ran: at
+least one check has to be the job's own. A job that falls short of this counts as one that
+didn't report. The run then:
 
 - goes on when every such job passed;
 - holds while a run of the workflow at the head is queued or in progress, however long that

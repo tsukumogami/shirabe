@@ -21,7 +21,9 @@
 # archived and kept-stamps fields' grammar in state-schema.jq (sorted, no key
 # when empty, no identifier at Next decision or still held, a kept stamp of an
 # archived entry in a known kind with its sequence). The record is the run's
-# session's: the archive a session entry and the archived list in
+# session's (a restore taking the latest row when only an earlier archive
+# entry has its marker, and failing with the entry named when one can't be
+# read, shirabe#3587): the archive a session entry and the archived list in
 # record/decisions, nothing written on GitHub.
 #
 # Usage: bash skills/coordinate/scripts/decision-archive_test.sh
@@ -277,6 +279,26 @@ rd --open-from-report --text-file "$T/w.json"
 wrote "--open-from-report citing an archived entry writes"
 eq "  ... the cited entry is back with the citation as evidence" "coordinator-verdict|the format waits on the upgrade" \
     "$(f 12 state)|$(f 12 evidence | tail -1 | sed 's/.*\]: //')"
+# A marker says an entry is an archive, never that it is the latest one: an
+# older plugin archives a row again and writes no marker, and the restore takes
+# that later row (shirabe#3587).
+late() { rd --evidence --source dispatcher --text "late"; }
+moved "$T/old46.jsonl" "[$(E 50 proposed)]"
+eq "the archive's own entry has its marker" 1 "$(koto context list "$S" --prefix record/archive/ | jq length)"
+jq -c 'select(.decision == "7") | .question = "archived again by an older plugin"' "$T/old46.jsonl" > "$T/again.jsonl"
+table "$T/again.jsonl" > "$T/again.txt"
+jq -nc --rawfile t "$T/again.txt" '{n: 101, stamp: "2026-09-26T10:00Z", kind: "decisions", text: $t}' | koto context add "$S" record/entries/000101
+to decision_next; word > /dev/null
+arrive decision_evidence '{"event":"evidence","decision":"7"}'
+late; wrote "a row archived again with no marker beside it is restored"
+eq "  ... from the later entry" "archived again by an older plugin" "$(f 7 question)"
+moved "$T/old46.jsonl" "[$(E 50 proposed)]"
+N1=$(koto context list "$S" --prefix record/entries/ | jq -r '.[0]')
+to decision_next; word > /dev/null
+arrive decision_evidence '{"event":"evidence","decision":"7"}'
+printf 'not json' > "$KOTO_STORE/context/$S/$N1"
+late
+eq "an archive entry that can't be read fails the restore, named" "2 yes" "$RC $(grep -q "$N1" "$T/err" && echo yes || cat "$T/err")"
 # An archive entry gone from the session never restores an entry.
 moved "$T/old46.jsonl" "[$(E 50 proposed)]"
 to decision_next; word > /dev/null

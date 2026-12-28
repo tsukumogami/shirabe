@@ -526,7 +526,7 @@ if [ -n "$ISSUE_REPO" ] && ! [[ $ISSUE_REPO =~ $RE_REPO ]]; then
   exit 0
 fi
 if ! command -v "$KOTO" &>/dev/null; then
-  json_failed "koto not found" "koto not found on PATH; install it with 'tsuku install koto'. This script stores context in koto and writes no file"
+  json_failed "koto not found" "koto not found on PATH; install it with 'tsuku install tsukumogami/koto'. This script stores context in koto and writes no file"
   exit 0
 fi
 

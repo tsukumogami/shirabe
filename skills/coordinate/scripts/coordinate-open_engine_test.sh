@@ -123,6 +123,8 @@ PASS=0 FAIL=0
 pass() { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
 fail() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n     %s\n' "$1" "${2-}"; }
 eq() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1" "want [$2], got [$3]"; fi; }
+. "$HERE/testdata/engine-why.sh"
+why_on_fail fail
 ln -s "$REPO_ROOT" "$T/plugin"
 OPEN="$T/plugin/skills/coordinate/scripts/coordinate-open.sh"
 # gh is the testdata/gh stand-in over a DB with no issue and no pull request:
@@ -589,7 +591,7 @@ row() { jq -nc --arg k "$1" --arg v "$2" '{key: $k, value: $v, set_by: "the huma
 # found_run <run>: the run's first tick, its find sealing the record found
 # (and recording the session store), as a run a start resumes has done.
 found_run() {
-    koto next "$1" --no-cleanup > "$T/tick.out" 2>&1
+    why_next "$1" --no-cleanup > "$T/tick.out"
     bash "$T/plugin/skills/coordinate/scripts/coord-log.sh" run-facts --session "$1" > /dev/null 2>&1 \
         || fail "$1's find seals its record found" "$(head -c 600 "$T/tick.out")"
 }
@@ -850,7 +852,7 @@ lc_state() { koto status "$LC1" 2>/dev/null | jq -r '.current_state // .state //
 lc_passes() { jq -s '[.[] | select((.type == "transitioned" or .type == "directed_transition") and .payload.to == "reconcile_pass")] | length' \
     "$(koto session dir "$LC1")/koto-$LC1.state.jsonl"; }
 i=0
-while [ "$(lc_state)" != reconcile ] && [ $i -lt 10 ]; do koto next "$LC1" --no-cleanup > "$T/tick.out" 2>&1; i=$((i + 1)); done
+while [ "$(lc_state)" != reconcile ] && [ $i -lt 10 ]; do why_next "$LC1" --no-cleanup > "$T/tick.out"; i=$((i + 1)); done
 eq "the role-less carry reaches its first reconcile" reconcile "$(lc_state)"
 LC_PASSES=$(lc_passes)
 MD=$(bash "$SCR/reconcile-report-get.sh" --session "$LC1" --md 2>"$T/md.err"); rc=$?
