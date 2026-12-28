@@ -797,7 +797,8 @@ strand|retire)
                                 # An entry written since the unit's latest
                                 # check is its latest. One from before it, or
                                 # that a takeover carried, needs the whole
-                                # list, whose time isn't the GitHub reads'.
+                                # list. Its time isn't the GitHub reads', so
+                                # the start bl_left counts from moves by it.
                                 OFFPATH_SINCE=$(sh_offpath_checked)
                                 if [ -n "$OFFPATH_SINCE" ]; then
                                     bash "$HERE/state-entry.sh" "$@" --list --written-since "$OFFPATH_SINCE" > "$T/entries.json" 2> /dev/null \

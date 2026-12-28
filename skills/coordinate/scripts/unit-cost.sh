@@ -23,8 +23,8 @@
 #       in DIR (a symlink at that name is replaced, never written through),
 #       then, under the host's post lock (.post-lock in archive-common.sh's
 #       removals directory, which the sweep's captures take too), lists the
-#       record's entries written since the unit's dispatch (state-entry.sh
-#       --list --written-since, or all of them when the dispatch time isn't
+#       record's entries written since a day before the unit's dispatch
+#       (state-entry.sh --list --written-since, or all of them when the time isn't
 #       recoverable) and posts one entry of
 #       kind `cost` unless a `cost` entry's JSON already carries the same key
 #       or the same non-null "niwa.dispatch.id". A lock a live capture holds
@@ -1492,7 +1492,8 @@ B=$(uc_bound "$LIST_SECS")
 # The unit's cost entry is written after its dispatch, so the entries from a
 # day before that are enough; with no dispatch time every entry is read. An
 # earlier dispatch this archive doesn't show could hold the same id: that is
-# the harmless duplicate the header names.
+# the harmless duplicate the header names. The rule is lib_before's
+# (state-common.sh), which this script doesn't source: change both together.
 SINCE=$(uc_jq -r 'select(.state == "measured") | .value[0:19] + "Z" | fromdateiso8601
     | select(. <= now + 3600) | . - 86400 | todate' "$WD/dispatch.json" 2> /dev/null) || SINCE=""
 if [ "$B" -gt 0 ] && uc_run "$B" "$WD/entries.json" bash "$HERE/state-entry.sh" --session "$SESSION" --list ${SINCE:+--written-since "$SINCE"}; then

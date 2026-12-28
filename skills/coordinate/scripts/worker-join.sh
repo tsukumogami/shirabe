@@ -194,7 +194,8 @@
 #       for a list that isn't good}, for wj_open_prs, each record with its
 #       `created` time; the views go in <out>.views, {"<owner>/<repo>#<n>" in
 #       lower case: {state, is_draft, head_branch, merged_at}, or null}. Both
-#       times are null when GitHub gave none. Returns 0, or 2
+#       times are null when GitHub gave none, and are for pick-facts.sh's
+#       drift_since, which bounds its read of the entries by them. Returns 0, or 2
 #       when an argument isn't the JSON asked for or jq fails. Nothing here
 #       writes the record: pick-facts.sh decides what a verdict writes.
 #
@@ -832,7 +833,8 @@ wj_pr_refresh() {
         wj_open_list "$r" "$d/list" >> "$d/lists" || { rm -rf "$d"; return 2; }
     done < "$d/repos"
     jq -s -c 'from_entries' "$d/lists" > "$d/lists.json" || { rm -rf "$d"; return 2; }
-    # For wj_open_prs only: a copy that fails changes nothing here.
+    # For wj_open_prs, and for pick-facts.sh's drift_since, which reads every
+    # entry of the record without it: a copy that fails changes nothing here.
     cp "$d/lists.json" "$out.lists" || rm -f "$out.lists"
     # One view per linked pull request the lists leave out, for a holding
     # whose own repository's list is good.

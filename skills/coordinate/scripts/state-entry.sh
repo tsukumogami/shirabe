@@ -164,7 +164,8 @@
 # is judged by its own latest write, wherever it stands in the sequence, so
 # an older one between newer ones ends nothing. An entry whose write the log
 # doesn't show is read and listed. A session whose log can't be read fails
-# the list with exit 2: a caller that needs an answer then reads the full one.
+# the list with exit 2: a caller may read the full list then, or fail, but never
+# take it for a list with no entry.
 #
 # An append prints the entry's key, record/entries/<n>, or, for an outward
 # kind posted on an item, the comment's URL. A post that fails keeps the
