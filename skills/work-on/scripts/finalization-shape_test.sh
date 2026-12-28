@@ -210,7 +210,7 @@ to_finalization() {
     submit "$1" '{"plan_outcome":"plan_ready"}'
     # A raise to full, which the level check keeps: all three panels on the path.
     "$PLUGIN_ROOT/skills/work-on/scripts/review-level.sh" set "$1" full >/dev/null 2>&1
-    submit "$1" '{"implementation_status":"complete"}'
+    submit "$1" '{"implementation_status":"complete","local_suites":"left_to_verification"}'
     [ "$NEXT_STATE" = issue_type_routing ] && submit "$1" '{"issue_type":"code"}'
     pass_panel "$1" scrutiny completeness justification intent
     pass_panel "$1" review architect maintainer

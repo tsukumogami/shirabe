@@ -106,6 +106,9 @@ mkdir -p "$WORKDIR/bin" "$GH_ISSUES"
 # answers with an issue the login `me` already holds, so the walk takes it
 # with no write.
 . "$PLUGIN_ROOT/scripts/lib/gh-issue-testlib.sh"
+# red-first.sh starts nothing on a busy machine: a limit no load reaches, and
+# a lock of this suite's own.
+export SHIRABE_SUITE_LOAD_LIMIT=100000 XDG_STATE_HOME="$WORKDIR/state"
 _path=$PATH
 gh_issue_stand_in "$WORKDIR/claimgh"
 PATH=$_path
@@ -305,7 +308,7 @@ EOF
 echo "Hello, $1!"
 EOF
     git commit -q -am "fix: refuse an empty name"
-    tick "$S" '{"implementation_status":"complete"}'
+    tick "$S" '{"implementation_status":"complete","local_suites":"left_to_verification"}'
     expect_state "after implementation" issue_type_routing
     tick "$S" '{"issue_type":"task"}'
     settle_verification "$S"
@@ -336,7 +339,7 @@ if walk "$S" 2 --var VERIFICATION=hosted-ci --var "VERIFICATION_DEFERRAL_REASON=
     printf 'shout\n' > SHOUT.md
     git add SHOUT.md
     git commit -q -m "feat: shout"
-    tick "$S" '{"implementation_status":"complete"}'
+    tick "$S" '{"implementation_status":"complete","local_suites":"left_to_verification"}'
     tick "$S" '{"issue_type":"task"}'
     expect_state "a change through a deferral and pass_counting" finalization
     [ "$(visits "$S" pass_counting)" = 1 ] && pass "the change passed through pass_counting" || fail "pass_counting visits: $(visits "$S" pass_counting)"
@@ -418,7 +421,7 @@ EOF
     printf 'fixed\n' > FIXED.md
     git add FIXED.md
     git commit -q -m "fix: the empty name"
-    tick "$S" '{"implementation_status":"complete"}'
+    tick "$S" '{"implementation_status":"complete","local_suites":"left_to_verification"}'
     tick "$S" '{"issue_type":"task"}'
     expect_state "after the deferral" pass_counting
     printf '## Produced\nTyped it again.\n\n## Environment\nThe fixture.\n\n## Seen\nerror: name required\n' > "$WORKDIR/after.md"

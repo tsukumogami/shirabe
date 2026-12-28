@@ -262,7 +262,7 @@ to_implementation() {
 # issue_type_routing, the one state that asks for the type; code goes on to
 # scrutiny. Sets NEXT_STATE to scrutiny on success, like a single submit would.
 complete_as_code() {
-    submit "$1" '{"implementation_status":"complete"}'
+    submit "$1" '{"implementation_status":"complete","local_suites":"left_to_verification"}'
     if [ "$NEXT_STATE" = "issue_type_routing" ]; then
         submit "$1" '{"issue_type":"code"}'
     fi
