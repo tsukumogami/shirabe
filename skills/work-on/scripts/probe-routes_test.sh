@@ -380,7 +380,7 @@ preset() { mkdir -p "$SDIR/probe" && printf '%s\n' "$2" > "$SDIR/probe/value" &&
 # pr_precheck to pr_creation. D_RLC and D_PRC keep the two directives.
 to_choice() { tick; D_RLC=$(directive_of); }
 to_pr() {
-    submit '{"implementation_status":"complete"}'
+    submit '{"implementation_status":"complete","local_suites":"left_to_verification"}'
     D_PRC=$(directive_of)
 }
 # mark_fix: the unit is a fix, as fix_determination's resolve records it,

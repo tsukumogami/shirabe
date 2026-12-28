@@ -201,7 +201,7 @@ to_scrutiny() {
         koto decisions record "$s" --with-data "$2" >/dev/null 2>"$WORKDIR/dec.err" \
             || { fail "$s: koto decisions record failed: $(cat "$WORKDIR/dec.err")"; return 1; }
     fi
-    tick "$s" '{"implementation_status":"complete"}'
+    tick "$s" '{"implementation_status":"complete","local_suites":"left_to_verification"}'
     [ "$NEXT_STATE" = issue_type_routing ] && tick "$s" '{"issue_type":"code"}'
     [ "$NEXT_STATE" = scrutiny ] || { fail "$s: at [$NEXT_STATE], not scrutiny"; return 1; }
     return 0
@@ -258,7 +258,7 @@ if to_scrutiny "$S" "$DECISION"; then
     tick "$S"
     tick "$S" '{"review_outcome":"blocking_retry"}'
     expect_state "a review retry" implementation
-    tick "$S" '{"implementation_status":"complete"}'
+    tick "$S" '{"implementation_status":"complete","local_suites":"left_to_verification"}'
     [ "$NEXT_STATE" = issue_type_routing ] && tick "$S" '{"issue_type":"code"}'
     expect_state "back at scrutiny" scrutiny
     GOT=$(koto context get "$S" scrutiny_scope.json 2>/dev/null \
