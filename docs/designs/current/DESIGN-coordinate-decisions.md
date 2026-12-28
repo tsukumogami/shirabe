@@ -283,8 +283,8 @@ promotes onto that leg. A check the worker's question never passes through isn't
 
 After the dispatch path's `take_report` admits a report, `report_facts` reads the reporting
 holding and prints `holding`, `unknown` or `refused`. All three of its arms go to a new check
-state, `report_questions`, so no admitted report reaches `wait` without its questions being
-extracted; `report_questions` then routes on to where `report_facts`' arm went before
+state, `report_questions`, so no admitted report reaches `wait` without the questions in its
+text being extracted; `report_questions` then routes on to where `report_facts`' arm went before
 (`classify_report` for a holding, `wait` otherwise) once its questions are recorded. It runs
 `report-questions.sh` over the admitted report text (`worker_report`, which `take_report`
 itself gates and, on the leg path, checks against the result koto holds). It extracts the
@@ -314,7 +314,20 @@ produced, not a copy the coordinator edited.
 
 koto runs the script in the background with a limit of 300 seconds, because its own read of the
 open questions (`koto decisions open`) may take 120 and a foreground action is stopped at 30
-(shirabe#2270). So a report takes one tick to start the read and one after it ends. The
+(shirabe#2270). So a report takes one tick to start the read and one after it ends.
+
+A checkpoint message (the `progress` event) that asks nothing is answered `none` without that
+list (shirabe#3560): reading it costs more the more runs the host keeps, and the message has no
+use for it. The script calls a message plain only when the text has no question mark, no
+`Questions:` line, no decision phrasing, no question identity and no coordinator's fixed line,
+and `wait_target`'s `unentered` is empty; anything else, and any check that fails, reads the
+list. A question raised in koto beside a plain message stays open there. The next `leg` tick
+lists it in `unentered`, and from then on every progress message reads the list, so its raiser's
+next one opens the entry, as does a `progress` tick whose report names the identity. The check
+sits in the script rather than on an edge from `report_facts` to `wait`, so the template's
+structure is the one a run already under way was compiled from.
+
+The
 holding's row and the Decisions section are read only when the text holds something that needs
 them or koto lists a question waiting on this run. A run that fails, times out or is lost seals
 nothing and starts again on the next tick. After three in one visit the next run leaves koto's

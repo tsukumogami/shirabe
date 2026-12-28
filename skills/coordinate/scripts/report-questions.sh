@@ -63,7 +63,23 @@
 # The holding's row and the Decisions section serve only a question, a
 # citation or a coordinator's fixed lines, so they are read only when the
 # report's text has one of those or koto lists a question waiting on this
-# session. koto's list of open questions is read for every report.
+# session. koto's list of open questions is read for every report but one: a
+# plain checkpoint message, whose verdict is `none` at once (shirabe#3560). The
+# read's cost grows with every run the host keeps, and such a message asks
+# nothing. It is plain only when all of this holds, and a check that fails or
+# can't be made has the list read as ever:
+#   - it arrived as the wait state's `progress` event, as the session log has
+#     it (a report take_report demoted, which reads as progress too, isn't
+#     plain), and report_facts found its holding and refused no pull request;
+#   - its text holds no question mark, no line reading `Questions:`, no decision
+#     phrasing, no question identity and no coordinator's fixed line. That is
+#     wider than what is extracted below: a question the extraction passes over
+#     (inside a line, quoted or fenced) has the list read too;
+#   - wait_target lists no question here without an entry (`unentered`, which
+#     each `leg` tick writes, a ring's included).
+# A question raised in koto beside a plain message isn't lost: it stays open
+# there, the next `leg` tick lists it in `unentered`, and from then on any
+# progress message has the list read, so its raiser's opens the entry.
 #
 # The reads that failed. koto runs this in the background with a limit of 300
 # seconds, and starts it again on the tick after a run that ended badly. Such
@@ -193,6 +209,8 @@ fail() {
 # its own: not inside a longer path such as a link to a CI run
 # (.../actions/runs/<id>), whose last two parts have the same shape.
 RE_IDENT='(^|[^A-Za-z0-9._/-])[A-Za-z0-9][A-Za-z0-9._-]*/[0-9]{1,20}([^A-Za-z0-9/]|$)'
+# A line the plain-message check stops at (see the header).
+RE_ASKS='[?]|^[[:space:]]*Questions:'
 RE_IDENT_LINE='^[A-Za-z0-9][A-Za-z0-9._-]*/[0-9]{1,20}$'
 sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum | cut -d' ' -f1; else shasum -a 256 | cut -d' ' -f1; fi; }
 
@@ -315,6 +333,21 @@ RE_ESC_LINES="$PFX(Digest: [0-9a-f]{64}|Answer naming decision [1-9][0-9]* round
 RE_WDR_LINES="${PFX}Withdrawn: decision [1-9][0-9]* round [1-9][0-9]*\\."
 FIXED=0
 if [[ $FIRST =~ $RE_ESC ]] || [[ $FIRST =~ $RE_WDR ]] || grep -qaE "$RE_ESC_LINES|$RE_WDR_LINES" "$T/report"; then FIXED=1; fi
+# plain_progress: whether this is a plain checkpoint message (see the header).
+plain_progress() {
+    local ev t
+    [ "${REPORT%% *}" = progress ] && [ "$SPENT$FIXED" = 00 ] && [ ! -s "$T/all.raw" ] || return 1
+    grep -qaE "$RE_ASKS|$RE_IDENT" "$T/report"
+    [ $? -eq 1 ] || return 1
+    ev=$(bash "$HERE/coord-log.sh" evidence --session "$SESSION" --state wait --where 'event=report|progress' 2> /dev/null) || return 1
+    [ "$(printf '%s' "$ev" | jq -r '.fields.event // ""')" = progress ] || return 1
+    # Only koto's exit 1 says there is no wait_target: no `leg` tick yet.
+    "$KOTO" context exists "$SESSION" wait_target > /dev/null 2>&1
+    case $? in 0) ;; 1) return 0 ;; *) return 1 ;; esac
+    t=$("$KOTO" context get "$SESSION" wait_target 2> /dev/null) || return 1
+    printf '%s' "$t" | jq -e 'type == "object" and (.unentered // []) == []' > /dev/null 2>&1
+}
+! plain_progress || verdict none
 if [ "$SPENT" = 1 ]; then
     [ "$HOLDING$FIXED" != 11 ] || { echo "$PROG: the report carries a coordinator's fixed lines, which can't be checked without its holding" >&2; verdict unreadable; }
 elif [ "$HOLDING" = 1 ] && { [ -s "$T/all" ] || [ "$FIXED" = 1 ]; }; then

@@ -418,6 +418,73 @@ OPEN="$QA:w1"
 run "holding none w1" "Done." "$WORKER" \
     "[{\"decision\":\"2\",\"round\":\"0\",\"question\":\"Which store?\",\"options\":\"\",\"state\":\"proposed\",\"source\":\"question $QA [20260926T070000Z report 3.1]\",\"updated\":\"2026-09-26T09:00Z\"}]"
 eq "identity: one that already has an entry adds none" "0 none" "$RC $(word)"
+# --- a plain checkpoint message ------------------------------------------------------------
+# A `progress` message that asks nothing and names no question is answered
+# without koto's list of open questions (shirabe#3560). Everything else reads
+# the list, and so does a plain one while wait_target lists a question here
+# with no entry. koto lists QA throughout, so `none` shows the list unread and
+# `questions 1` shows it read.
+EVENT=progress TARGET=
+plain_pre() {
+    open_pre
+    [ -z "$EVENT" ] || log_evidence "$S" wait "{\"event\":\"$EVENT\",\"unit\":\"w1\"}"
+    [ -z "$TARGET" ] || { printf '%s' "$TARGET" > "$T/target"; koto context add "$S" wait_target --from-file "$T/target"; }
+    : > "$KOTO_STORE/calls"
+}
+lists() { grep -c -- "decisions open" "$KOTO_STORE/calls"; }
+# crossed: the exit, the verdict's first two words, and how often koto's list was read.
+crossed() { printf '%s %s, list read %s' "$RC" "$(printf '%s' "$OUT" | cut -d' ' -f1-2 | sed "s, sealed:.*,,")" "$(lists)"; }
+PLAIN='Checkpoint 1 reached: the loader is written. Next: its tests.'
+PRE=plain_pre OPEN="$QA:w1"
+VIA=progress run "progress none w1" "$PLAIN" "$WORKER"
+eq "plain progress: none, without koto's list" "0 none, list read 0" "$(crossed)"
+VIA=progress run "progress 12 w1" "$PLAIN" "$WORKER"
+eq "plain progress naming a pull request: none, without koto's list" "0 none, list read 0" "$(crossed)"
+TARGET='{"path":"none","passed_over":[],"waiting":[],"unentered":[]}'
+VIA=progress run "progress none w1" "$PLAIN" "$WORKER"
+eq "plain progress, no question listed as unentered: without koto's list" "0 none, list read 0" "$(crossed)"
+TARGET="{\"path\":\"none\",\"unentered\":[{\"identity\":\"$QA\",\"raiser\":\"w1\"}]}"
+VIA=progress run "progress none w1" "$PLAIN" "$WORKER"
+eq "plain progress while a question is listed as unentered: koto's list is read and the question is an item" "0 questions 1, list read 1" "$(crossed)"
+TARGET='not json'
+VIA=progress run "progress none w1" "$PLAIN" "$WORKER"
+eq "plain progress with a wait_target that can't be read: koto's list is read" "0 questions 1, list read 1" "$(crossed)"
+TARGET=
+# reads <label> <text>: a progress message with this text has koto's list read.
+reads() {
+    VIA=progress run "progress none w1" "$2" "$WORKER"
+    eq "progress with $1: koto's list is read" "1" "$(lists)"
+}
+reads "a Questions part" "$(printf 'Checkpoint 1.\nQuestions:\n1. Pin v2\n')"
+eq "  ... and both questions are items" "$QA Pin v2" "$(list | jq -r '[.[] | .identity // .text] | join(" ")')"
+reads "a Questions line and nothing under it" "$(printf 'Checkpoint 1.\nQuestions:\nnone so far\n')"
+reads "a line ending in a question mark" "$(printf 'Checkpoint 1.\nShould the loader pin v2?\n')"
+reads "a question inside a line" "Should the loader pin v2? I go on with v1 until I hear."
+reads "a question in a quoted line" "$(printf 'Checkpoint 1.\n> Should the loader pin v2?\n')"
+reads "a question in fenced code" "$(printf 'Checkpoint 1.\n```\nPin v2?\n```\n')"
+reads "a decision phrasing" "$(printf 'Checkpoint 1.\nPlease decide whether to ship.\n')"
+reads "the identity of a question" "Checkpoint 1. I raised $QA about the loader."
+reads "a coordinator's fixed line" "$(printf 'Checkpoint 1.\nWithdrawn: decision 4 round 1.\n')"
+VIA=progress run "progress none w1" "$(for i in 1 2 3 4 5 6 7 8 9 10 11; do echo "Question $i?"; done)" "$WORKER"
+eq "progress over the cap: overflow, as before" "0 overflow, list read 1" "$RC $(word), list read $(lists)"
+VIA=progress run "progress none w1" "" "$WORKER"
+eq "an empty progress message is unreadable, as before" "0 unreadable" "$RC $(word)"
+# Only the event decides: a report take_report demoted reads as progress too.
+EVENT=report
+VIA=progress run "progress none w1" "$PLAIN" "$WORKER"
+eq "a report demoted to progress: koto's list is read" "0 questions 1, list read 1" "$(crossed)"
+EVENT=
+VIA=progress run "progress none w1" "$PLAIN" "$WORKER"
+eq "a progress verdict with no event in the log: koto's list is read" "0 questions 1, list read 1" "$(crossed)"
+EVENT=progress
+VIA=progress run "refused w1 head" "$PLAIN" "$WORKER"
+eq "progress whose pull request was refused: koto's list is read" "1" "$(lists)"
+VIA=progress run "unknown w1" "$PLAIN" "$WORKER"
+eq "progress from a worker with no holding: koto's list is read" "1" "$(lists)"
+EVENT=report
+run "holding none w1" "$PLAIN" "$WORKER"
+eq "a report with the same text: koto's list is read" "0 questions 1, list read 1" "$(crossed)"
+PRE=open_pre OPEN="$QA:w1" VIA=
 # A question whose stored content koto refuses as incomplete is listed so, with
 # the command that withdraws it, and the readable one beside it is listed as
 # ever. Any other failed content read still stops the run.
