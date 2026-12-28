@@ -581,17 +581,13 @@ Code compares with its window within a few K.
 - the window in force, from `CLAUDE_CODE_AUTO_COMPACT_WINDOW` when it is set
   to an integer, and `invalid` when it is set to anything else;
 - the assistant turns so far, and what each of the latest five compactions
-  left: the input total of the first assistant turn that began after it, or
-  `noturn` when none did before the next compaction. For the newest one
-  `noturn` says that no new message has begun since, so what it left isn't
-  known yet.
+  left: the input total of the first assistant turn after it, or `noturn` when
+  another compaction followed before any turn. For the newest one `noturn` says
+  that no new message has begun since, so what it left isn't known yet. An
+  earlier entry can still hold the size from before its compaction, when the
+  next one came before a new message.
 
-A message began before a compaction when a main-chain record with its id, or the
-main-chain record its first one names as its parent, was written before it.
-Wherever its records stand, it is a turn before that compaction, and when it was
-the first to begin after an earlier one, its size is what that earlier one left.
-
-The reader reads only usage integers, record types and ids, and prints no
+It reads only usage integers, record types and message ids, and prints no
 transcript text. It works from any directory, including the workspace root,
 since it takes the transcript path. With an empty or missing transcript it
 exits non-zero naming it.
@@ -690,12 +686,11 @@ doesn't: under a 200,000 window the limit is 100,000, about where a replacement
 that loads a heavy skill starts, so a stop just above it gains nothing. The
 check keeps nothing between runs, so a session that ignores the advice keeps
 getting it and is never stopped while its compactions leave it at or below the
-limit. A message that began before a compaction and was first written after it
-can't be told from a new one when it names no main-chain parent from the
-transcript, or answers a record that was itself written late: its old size
-counts as what that compaction left for as long as the check judges that
-compaction, no later message corrects it, and it can help stop the session. And
-the size of a replacement rests on two measurements.
+limit. A message counts as begun at its first record with usage the reader
+counts, so one that began before a compaction, but whose first such record
+comes after it, counts as new: its old size stands as what that compaction left
+and can help stop the session for as long as the check counts that compaction.
+And the size of a replacement rests on two measurements.
 
 **Reports across releases.** The two lines come last and are read together or
 not at all. Without them, three within 30 turns gives the advice and never a

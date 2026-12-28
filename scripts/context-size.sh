@@ -32,24 +32,22 @@
 #                   the window is an integer.
 #   turns           the assistant turns so far.
 #   after_tokens    what each of the latest five boundaries at most left: the
-#                   input total of the first assistant turn that began after
-#                   it, in the order of boundary_turns. `none` with no
-#                   boundary. `noturn` has two meanings. Before the last entry:
-#                   no turn began before the next boundary. As the last entry:
-#                   no new message has begun since the newest one, so what
-#                   it left isn't known yet. A message that began before the
-#                   boundary carries the size from before it, which is not
-#                   printed there. turns equals the newest of boundary_turns
-#                   until the transcript shows a new message. An earlier entry
-#                   can still hold the size from before its boundary, when the
-#                   next one came before a new message.
+#                   input total of the first assistant turn after it, in the
+#                   order of boundary_turns. `none` with no boundary.
+#                   `noturn` has two meanings. Before the last entry: the
+#                   next boundary came before any turn. As the last entry: no
+#                   new message has begun since the newest boundary, so what
+#                   it left isn't known yet. A message already counted before
+#                   the boundary carries the size from before it, which is
+#                   never printed there. turns equals the newest of
+#                   boundary_turns until the transcript shows a new message.
+#                   An earlier entry can still hold the size from before its
+#                   boundary, when the next one came before a new message.
 #
-# A message began before a boundary when a main-chain record with its id, or the
-# main-chain record its first one names as its parent (parentUuid), was written
-# before that boundary. Wherever its records stand, it is a turn before that
-# boundary, and when it was the first to begin after an earlier one, its size is
-# what that earlier one left. One first written after the boundary counts as new
-# when it names no such parent.
+# A message counts as begun at its first record with usage the reader counts,
+# so one that began before a compaction, but whose first such record comes
+# after it, counts as new: its old size stands as what that compaction left and
+# can help stop the session for as long as the check counts that compaction.
 #
 # turns and after_tokens come last, so a report without them is one an older
 # context-size.sh printed. An older thrash-check.sh doesn't know them and
@@ -69,10 +67,10 @@
 # report never holds a figure thrash-check.sh would refuse.
 # Sidechain records are never boundaries either.
 #
-# It reads only record types, those flags, the message and record ids and the
-# usage integers. It prints no transcript text, not even an id, and its error
-# lines name only the path it was given. A line that isn't a JSON object, such
-# as a half-written last line, is skipped. It reads nothing from the working
+# It reads only record types, those flags and the usage integers. It prints
+# no transcript text, not even a message id, and its error lines name only
+# the path it was given. A line that isn't a JSON object, such as a
+# half-written last line, is skipped. It reads nothing from the working
 # directory, so it gives the same report from any directory, the workspace
 # root included.
 #
@@ -138,16 +136,10 @@ fi
 # boundary count, the turns, each boundary's turn, then what each of the latest
 # five boundaries left (or noturn). Five is LONG in thrash-check.sh, which
 # refuses a report with any other number of them.
-# `ids` and `uuids` hold, for each message and each record, how many boundaries
-# came before it began: fewer than there are now means before the latest one.
-# A record takes its parent's number only for the message it begins, never for
-# itself, so one late message can't make the new ones after it look old.
-# `counted` holds the messages that are turns; one that began before a boundary
-# moves the turn of that boundary and of each later one.
-# `firsts` holds, for each boundary, the first turn that began after it, whose
-# size is that boundary's entry in `after`. `stale` is the message from before
-# the latest boundary whose size stands there until such a turn comes. With none
-# at the end, the latest entry is noturn, whatever `stale` says.
+# `first` is the message the latest boundary's size comes from. `stale` says it
+# began before that boundary, so the first message that didn't takes its place.
+# With no turn since the latest boundary, its size is noturn, whatever a message
+# from before it says.
 # shellcheck disable=SC2016
 PROGRAM='
 def whole: type == "number" and . >= 0 and . == floor and . < 1e15;
@@ -159,48 +151,28 @@ def usage_total:
   | if $a == null or $b == null or $c == null then null
     else ($a + $b + $c) | (if . < 1e15 then . else null end) end;
 reduce (inputs | fromjson? | select(type == "object")) as $r
-  ({turns: 0, ids: {}, uuids: {}, counted: {}, bounds: [], last: null, after: [],
-    firsts: [], stale: null};
+  ({turns: 0, ids: {}, bounds: [], last: null, after: [], first: null, stale: false};
    if ($r.isSidechain == true) then .
-   else
-   (if $r.type == "system" and $r.subtype == "compact_boundary" then
-      .bounds += [.turns] | .last = null | .after += ["noturn"]
-      | .firsts += [null] | .stale = null
-    else . end)
-   | (.bounds | length) as $now
-   | (if ($r.uuid | type) == "string" and .uuids[$r.uuid] == null
-      then .uuids[$r.uuid] = $now else . end)
-   | if $r.type == "assistant"
+   elif $r.type == "system" and $r.subtype == "compact_boundary" then
+     .bounds += [.turns] | .last = null | .after += ["noturn"] | .first = null
+   elif $r.type == "assistant"
         and ($r.message | type) == "object"
-        and ($r.message.id | type) == "string" then
-     ($r.message.id) as $id
-     | (if .ids[$id] == null then
-          .ids[$id] = ((if ($r.parentUuid | type) == "string"
-                        then .uuids[$r.parentUuid] else null end) // $now)
-        else . end)
-     | .ids[$id] as $began
-     | if ($r.message.model | type) == "string"
+        and ($r.message.id | type) == "string"
+        and ($r.message.model | type) == "string"
         and $r.message.model != "<synthetic>"
         and ($r.message.usage | type) == "object"
         and ($r.message.usage | usage_total) != null then
-       (if .counted[$id] then .
-        else .counted[$id] = true | .turns += 1
-          | (if $began < $now
-             then .bounds |= .[:$began] + (.[$began:] | map(. + 1)) else . end)
-        end)
-       | .last = ($r.message.usage | usage_total)
-       | (if $began > 0 then
-            (if .firsts[$began - 1] == null then .firsts[$began - 1] = $id else . end)
-            | (if .firsts[$began - 1] == $id then .after[$began - 1] = .last else . end)
-          else . end)
-       | (if $began < $now and .firsts[-1] == null then
-            (if .stale == null then .stale = $id else . end)
-            | (if .stale == $id then .after[-1] = .last else . end)
-          else . end)
-     else . end
-   else . end
-   end)
-| (if (.bounds | length) > 0 and .firsts[-1] == null then .after[-1] = "noturn" else . end)
+     ($r.message.id) as $id
+     | (.ids[$id] == true) as $seen
+     | (if $seen then . else .turns += 1 | .ids[$id] = true end)
+     | .last = ($r.message.usage | usage_total)
+     | (if (.after | length) == 0 then .
+        elif .first == null then .first = $id | .stale = $seen | .after[-1] = .last
+        elif .first == $id then .after[-1] = .last
+        elif .stale and ($seen | not) then .first = $id | .stale = false | .after[-1] = .last
+        else . end)
+   else . end)
+| (if (.bounds | length) > 0 and .bounds[-1] == .turns then .after[-1] = "noturn" else . end)
 | [(if .last == null then "null" else (.last | tostring) end),
    (.bounds | length | tostring), (.turns | tostring)]
   + (.bounds | map(tostring)) + (.after[-5:] | map(tostring))
