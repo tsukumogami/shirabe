@@ -4,7 +4,8 @@
 # Part of the work-on skill
 #
 # Sourced, not run: by verification-route.sh for vc_check, and by
-# scripts/local-ci.sh and run-verification.sh for vc_list_json. The local
+# scripts/local-ci.sh and run-verification.sh for vc_list_blob and
+# vc_list_json. The local
 # runner takes a unit's definition from the default branch, so it never starts
 # a unit the commit changes: its record says `definition_changed`, and
 # run-verification.sh gives the unit the outcome definition-changed, which is
@@ -126,6 +127,21 @@ vc_blob() {
     e=$(git -C "$1" ls-tree "$2" -- "$3") || return 1
     case "$e" in
         "100644 blob "*|"100755 blob "*) e=${e#* blob }; printf '%s\n' "${e%%	*}" ;;
+    esac
+}
+
+# vc_list_blob <commit> <path> <git command...>: the id of the file the suite
+# runner opens at that path of the commit, symbolic links followed as it
+# follows them; empty when the commit has nothing there; 1 when a link leads
+# out of the commit or to nothing, or it is no file.
+vc_list_blob() {
+    local ref="$1:$2" e
+    shift 2
+    e=$(printf '%s\n' "$ref" | "$@" cat-file --batch-check='%(objectname) %(objecttype)' --follow-symlinks 2>/dev/null) || return 1
+    case "$e" in
+        "$ref missing") ;;
+        *" blob") printf '%s\n' "${e% blob}" ;;
+        *) return 1 ;;
     esac
 }
 

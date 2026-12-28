@@ -1589,15 +1589,15 @@ unit_note() {
     rm -f "$tmp" "$SUP_NOTE"
 }
 
-# entry_command <commit> <list> <entry>: the command of that entry in the
-# commit's suite list as JSON text, `null` when the commit has no such list or
-# entry, `unreadable` when the suite runner's own reader refuses the list.
+# entry_command <list blob> <entry>: the command of that entry in the suite
+# list as JSON text, `null` when there is no list (an empty <list blob>) or no
+# such entry, `unreadable` when the suite runner's own reader refuses the list.
 entry_command() {
     local file="$SUP_DIR/.entry.list" out
-    git -C "$ROOT" cat-file -e "$1:$2" 2>/dev/null || { echo null; return 0; }
+    [ -n "$1" ] || { echo null; return 0; }
     # shellcheck source=verification-changed.sh
-    out=$(git -C "$ROOT" show "$1:$2" > "$file" && . "$LIB_DIR/verification-changed.sh" \
-        && vc_list_json "$file" | jq -ce --arg e "$3" '[.[] | select(.name == $e) | .command] | first | tojson') || out='"unreadable"'
+    out=$(git -C "$ROOT" cat-file blob "$1" > "$file" && . "$LIB_DIR/verification-changed.sh" \
+        && vc_list_json "$file" | jq -ce --arg e "$2" '[.[] | select(.name == $e) | .command] | first | tojson') || out='"unreadable"'
     # An older jq -e exits 0 when it read nothing.
     [ -n "$out" ] || out='"unreadable"'
     rm -f "$file"
@@ -1610,7 +1610,7 @@ entry_command() {
 # is list_ref's in scripts/local-ci/units.sh, which is not here in a repository
 # without the local runner: a change to that form has to reach both.
 entry_edited() {
-    local ref list entry old new
+    local ref list entry blobs old new
     ref=$(jq -r --argjson i "$1" '.invocations[$i].argv
         | if length == 5 and (.[0] | ltrimstr("./")) == "scripts/run-suites.sh" and .[1] == "--list" and .[3] == "--only"
           then "\(.[2] | ltrimstr("./"))\n\(.[4])" else empty end' "$RUN") || return 0
@@ -1619,11 +1619,16 @@ entry_edited() {
 *}
     entry=${ref#*
 }
-    old=$(git -C "$ROOT" rev-parse --verify --quiet "$MB:$list") || old=""
-    new=$(git -C "$ROOT" rev-parse --verify --quiet "$HEAD_SHA:$list") || new=""
+    # shellcheck source=verification-changed.sh
+    blobs=$(. "$LIB_DIR/verification-changed.sh" \
+        && old=$(vc_list_blob "$MB" "$list" git -C "$ROOT") \
+        && new=$(vc_list_blob "$HEAD_SHA" "$list" git -C "$ROOT") \
+        && printf '%s %s\n' "$old" "$new") || return 0
+    old=${blobs%% *}
+    new=${blobs#* }
     [ "$old" != "$new" ] || return 1
-    old=$(entry_command "$MB" "$list" "$entry")
-    new=$(entry_command "$HEAD_SHA" "$list" "$entry")
+    old=$(entry_command "$old" "$entry")
+    new=$(entry_command "$new" "$entry")
     [ "$old" != "$new" ] || [ "$old" = unreadable ]
 }
 

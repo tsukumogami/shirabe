@@ -145,12 +145,18 @@ or removes the unit gets no such leave, and neither does one that changes the
 hosted job's workflow. The job has to have passed, and its log has to show
 that it ran the unit.
 
+A changed command isn't run on this machine at all, so one that fails shows
+only in that job. The job starts the entry through the same suite list, as the
+branch has it, so it runs the same changed command, and a failed job settles
+nothing.
+
 For a changed command, know what that green job says: it ran the branch's own
 command. A command that always passes is green there too, and nothing here
 tells such a command from a renamed script or one more suite in a chain. So
-the pull request has to open with the old and the new command, in lines a
-script writes from the two commits, and without them there the check isn't
-settled. The reviewer who reads both commands is the check.
+the pull request has to open with the old and the new command, in lines
+`skills/work-on/scripts/verification-route.sh` writes from the two commits,
+and without them there the check isn't settled. The reviewer who reads both
+commands is the check.
 
 An empty `run`, or a `!` in `paths`, is a map error, which exits 2, and
 `/work-on` then runs the unit in the working tree with the command the map has
@@ -180,8 +186,11 @@ That is more than the unit's own entry:
   command on the entry's line, read from each side's list. The unit's `run`
   only names the entry, so this is where a commit would change what the check
   does. The entry's events, paths and flags aren't compared here; the drift
-  check holds those to the unit. A list a side doesn't have, or that the suite
-  runner would refuse, gives none of its entries a command there.
+  check holds those to the unit. A list a side doesn't have gives none of its
+  entries a command there. A list that is a symbolic link is read where the
+  link leads. When either side's list is there but can't be read, because the
+  suite runner would refuse it or the link leads out of the commit, every unit
+  of it counts as changed.
 
 A unit the commit adds is compared too, since it would run here under the
 default branch's `local_ci.env` and pins; the command of its entry isn't,

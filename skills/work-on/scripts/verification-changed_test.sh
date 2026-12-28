@@ -473,6 +473,31 @@ echo 'a line the suite runner refuses' >> "$LIST"
 refused_map
 rc_is "a list that can't be read, with no answer from the runner" 1
 is "a list that can't be read: none of its units ran" 'all($r[]; .outcome == "definition-changed")'
+# The same behind a link, on both sides: git gives the link's target path for
+# its text, which is the same on both.
+git checkout -q main
+git mv "$LIST" scripts/ci/real.list
+ln -s real.list "$LIST"
+AS_IS=1 commit "a suite list behind a link"
+fresh linked-same
+refused_map
+rc_is "a list behind a link, with no answer from the runner" 0
+fresh linked-command
+list_edit 's/scripts\/alpha.sh$/true/'
+refused_map
+rc_is "a command changed behind a link, with no answer from the runner" 1
+is "a command changed behind a link: only that unit is held back" \
+    '$r.alpha.outcome == "definition-changed" and $r.beta.outcome == "passed" and $r.gamma.outcome == "passed"'
+git checkout -q main
+rm -f "$LIST"
+ln -s "$WORKDIR/outside.list" "$LIST"
+AS_IS=1 commit "a suite list behind a link out of the tree"
+fresh linked-outside
+refused_map
+rc_is "a list behind a link out of the tree, with no answer from the runner" 1
+is "a link out of the tree: none of its units ran" 'all($r[]; .outcome == "definition-changed")'
+git checkout -q main
+git reset -q --hard HEAD~2
 fresh removed
 map_edit 'del(.coverage[] | select(.id == "alpha"))'
 route_case "a removed check" 1 "the commit removes unit alpha" '["coverage entry"]'
@@ -530,6 +555,7 @@ CMD='["suite list command"]'
 fresh cmd
 list_edit 's/scripts\/alpha.sh$/true/'
 route_case "a command changed to one that always passes" 5 "verification_status: hosted_of_record" "$CMD"
+says "a command changed to one that always passes" "It was not run on this machine, in either version, so that is no pass"
 says "a command changed to one that always passes" "the commit changes the definition of alpha"
 fresh cmd-append
 list_edit 's/scripts\/alpha.sh$/scripts\/alpha.sh \&\& scripts\/beta.sh/'

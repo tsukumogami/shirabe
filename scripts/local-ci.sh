@@ -803,11 +803,13 @@ esac
 # list_commands <commit> <file>: {<list file>: {<entry>: <its command>}} for
 # every suite list a unit of the default branch's map starts an entry of, as
 # <commit> holds it: a unit whose `run` names another entry in the merged map
-# has a changed `run`. A list the commit doesn't have, or the suite runner's own reader
-# refuses, has no entries here, so every unit of it differs from a side that
-# reads it. <file> is scratch. Returns 1 when that can't be worked out.
+# has a changed `run`. A list the commit doesn't have has no entries here, so
+# every unit of it differs from a side that reads it. One that is there and
+# can't be read (the suite runner's own reader refuses it, or it is a link out
+# of the commit) is null: its units differ from any side, the other side's
+# null included. <file> is scratch. Returns 1 when that can't be worked out.
 list_commands() {
-    local lists list out="{}" one
+    local lists list out="{}" one blob
     # The map's fields are checked later, so a unit of the wrong shape names no
     # list here.
     lists=$(json_in "$DEFAULT_MAP" | jq -rn "$LCI_UNITS_DEFS_JQ"'
@@ -815,14 +817,17 @@ list_commands() {
          | select(all(plain)) | list_ref | select(. != null) | .file] | unique | .[]') || return 1
     while IFS= read -r list; do
         [ -n "$list" ] || continue
-        lci_tree_git "$PRISTINE" cat-file -e "$1:$list" 2>/dev/null || continue
-        lci_tree_git "$PRISTINE" show "$1:$list" > "$2" 2>/dev/null || return 1
-        if ! one=$(vc_list_json "$2" 2>/dev/null); then
-            echo "local-ci: the suite list $(printf '%s' "$list" | lci_tree_printable) of $1 can't be read, so no unit of it has a command there" >&2
-            continue
+        if blob=$(vc_list_blob "$1" "$list" lci_tree_git "$PRISTINE"); then
+            [ -n "$blob" ] || continue
+            lci_tree_git "$PRISTINE" cat-file blob "$blob" > "$2" 2>/dev/null || return 1
+            one=$(vc_list_json "$2" 2>/dev/null) || one=null
+        else
+            one=null
         fi
+        [ "$one" != null ] \
+            || echo "local-ci: the suite list $(printf '%s' "$list" | lci_tree_printable) of $1 can't be read, so no unit of it has a command there" >&2
         out=$(json_in "$out" "$one" | jq -cn --arg list "$list" \
-            '[inputs] as [$all, $one] | $all + {($list): ($one | map({key: .name, value: .command}) | from_entries)}') || return 1
+            '[inputs] as [$all, $one] | $all + {($list): ($one | if . == null then null else map({key: .name, value: .command}) | from_entries end)}') || return 1
     done <<EOF
 $lists
 EOF
@@ -931,7 +936,8 @@ UNITS_JQ="$LCI_UNITS_DEFS_JQ"'
       ($used.run | list_ref) as $l
       | if $l == null or $theirs == null or ($theirs.run | list_ref) != $l then []
         else ($dlists[$l.file][$l.entry]) as $a | ($mlists[$l.file][$l.entry]) as $b
-          | if $a == $b then [] else [{field: $command_field, default_branch: $a, tested_commit: $b}] end
+          | (any($dlists, $mlists; has($l.file) and .[$l.file] == null)) as $unread
+          | if $a == $b and ($unread | not) then [] else [{field: $command_field, default_branch: $a, tested_commit: $b}] end
         end;
     ([$du[] | . as $u
       | (first($mu[] | select(.id == $u.id)) // null) as $o

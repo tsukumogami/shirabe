@@ -974,7 +974,11 @@ allowed for two changes, and never for both in one pull request:
   of the check but, if at all, its `reason`. A renamed script, a new argument and one more
   suite at the end of a chain are all this change, and so is a command that always passes. No
   rule tells them apart. **The green job ran the branch's own command, so the reviewer who
-  reads the old and the new command is the check.**
+  reads the old and the new command is the check.** A changed command that fails isn't found
+  on this machine either, since it isn't run here: exit 5 is no pass. Its hosted job runs the
+  same command, from the same suite list with the head's version of it, so the failure shows
+  there, and the route refuses a failed job. Only a job that starts the entry through that
+  list counts; one with a command of its own in the workflow doesn't.
 
 Any other change could make the check easier to pass with nobody shown it. `verification-changed.sh`
 asks for all of these, and says which wasn't met; anything it can't read counts as not met:
@@ -1042,7 +1046,7 @@ skip closes the route, and so does a branch shared with other work items (a chil
 | changes the command of the unit's suite-list entry, with or without the unit's `reason` | exit 5: its hosted job may settle it, at the same head, once the pull request shows both commands |
 | changes that command and adds entries to `paths` | exit 1: two pull requests, one for each |
 | changes the command of one unit's entry, and beside it the `paths` of another unit or the command of an entry no changed unit names | exit 1: a pull request for each |
-| removes an entry from `paths`, or reorders them | exit 1 |
+| removes an entry from `paths`, or reorders them | exit 1. So a renamed script that the unit's `paths` name can be settled only while its old path stays in. Taking that path out is this exit in any pull request, with the ways out below the table |
 | changes the unit's `run`, `env`, tools or any other field | exit 1 |
 | empties the unit's `run`, or adds an exclusion (`!`) to its `paths` | the runner refuses the whole map (exit 2), so every unit of the call runs in the working tree, with the command the merge-base's map gives it. That command reads the suite list as the branch has it, so a unit whose entry has another command there isn't run: it is `definition-changed`, and exits 1 |
 | removes the unit | exit 1 |

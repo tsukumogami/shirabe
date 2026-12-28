@@ -676,6 +676,46 @@ if [ "$RC" -eq 0 ] && [ "$(entry_fields)" = null ] && ran one && ran two; then
     pass "a comment, and the command of an entry no unit starts, change no unit"
 else fail "an edit elsewhere in the list: rc $RC [$OUT]"; fi
 
+echo "--- a suite list that is a symbolic link"
+# git gives a link's target path where a file's text is expected, and the
+# suite runner opens the file the link leads to.
+new_fixture linked "$ENTRY_UNITS"
+mkdir -p "$WORK/scripts/ci" "$WORK/scripts/lib"
+cp "$SCRIPT_DIR/run-suites.sh" "$WORK/scripts/"
+cp "$SCRIPT_DIR"/lib/suite-*.sh "$WORK/scripts/lib/"
+printf '%s\n' 'alpha | pr,push | * | - | ci/one.sh' 'beta | pr,push | * | - | ci/two.sh' > "$WORK/scripts/ci/real.list"
+ln -s real.list "$WORK/$ENTRY_LIST"
+commit_all "$WORK" "a suite list behind a link"
+q "$WORK" push origin main
+
+entry_branch linked-same
+entry_run
+if [ "$RC" -eq 1 ] && has_line "$OUT" '^unit alpha +neutral +failed ' && [ "$(entry_fields)" = null ] && ran two; then
+    pass "units of a list behind a link run when the branch changes no command"
+else fail "a list behind a link, left alone: rc $RC [$(entry_fields)] [$OUT] [$ERR]"; fi
+
+entry_branch linked-true
+entry_edit 's#ci/one.sh$#true#'
+entry_run
+if [ "$RC" -eq 16 ] && [ "$(entry_fields)" = '[{"field":"suite list command","default_branch":"ci/one.sh","tested_commit":"true"}]' ] && ran two; then
+    pass "a command changed in the file behind the link is a changed command"
+else fail "a command changed behind a link: rc $RC [$(entry_fields)] [$OUT]"; fi
+
+# A link out of the tree: nothing in the two commits says what it starts, so
+# the two sides are never called the same.
+cp "$WORK/scripts/ci/real.list" "$WORKDIR/outside.list"
+q "$WORK" checkout main
+rm -f "$WORK/$ENTRY_LIST"
+ln -s "$WORKDIR/outside.list" "$WORK/$ENTRY_LIST"
+commit_all "$WORK" "a suite list behind a link out of the tree"
+q "$WORK" push origin main
+entry_branch linked-outside
+entry_run
+if [ "$RC" -eq 16 ] && [ "$(entry_fields)" = '[{"field":"suite list command","default_branch":null,"tested_commit":null}]' ] && ! ran one && ! ran two \
+    && has_line "$ERR" "^local-ci: the suite list $ENTRY_LIST of [0-9a-f]+ can't be read"; then
+    pass "a list no commit holds the text of has a changed command for each of its units"
+else fail "a link out of the tree: rc $RC [$(entry_fields)] [$OUT] [$ERR]"; fi
+
 echo "--- a commit that widens a unit's paths"
 # main runs `docs` for docs/** only. The topic commit adds src/** to its
 # paths and touches a file under src/: the hosted filter, read from the
