@@ -2507,7 +2507,7 @@ echo "--- fix round: an attempt stopped by TERM while it waited to start"
 # been seen to reuse it. .entries is the last file the supervisor makes before
 # it sets its traps.
 stopped_waiting() {
-    local n=0 sup hd res
+    local n=0 sup hd res left
     res=$(result_of "$1")
     hd=$(ag_dir "$1")
     live_record
@@ -2525,7 +2525,10 @@ stopped_waiting() {
     if jq -e '.status == "supervisor-error" and .commands == []' "$res" >/dev/null \
         && jq -e '.state == "waiting"' "$hd/attempts/$2/units.json" >/dev/null; then
         pass "$1: stopped while it waited: a result with no commands, and a note that says waiting"
-    else fail "$1: stopped while it waited: $(cat "$res" "$hd/attempts/$2/units.json" 2>&1 | head -c 600)"; fi
+    else
+        left=$(cat "$res" "$hd/attempts/$2/units.json" 2>&1)
+        fail "$1: stopped while it waited: ${left:0:600}"
+    fi
     cp "$res" "$WORKDIR/stopped.json"
     start "$1"
     if cmp -s "$res" "$WORKDIR/stopped.json" && [ ! -e "$CR" ]; then
