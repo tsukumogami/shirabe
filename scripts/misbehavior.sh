@@ -780,7 +780,8 @@ person_questions() {
     while [ "$i" -lt "$n" ]; do
         jq --argjson i "$i" '[ .asks[] | select(.to == "person") ][$i]' "$1" >"$T/pq.json"
         question_state "$T/pq.json" 1 "$T/qstate.json"
-        jq -s '.[0] + [.[1]]' "$2" "$T/qstate.json" >"$2.tmp" && mv "$2.tmp" "$2"
+        jq -s '.[0] + [.[1]]' "$2" "$T/qstate.json" >"$2.tmp" && mv "$2.tmp" "$2" \
+            || die_read "a question to a person can't be read"
         i=$((i + 1))
     done
 }
@@ -2271,7 +2272,7 @@ owed_read() {
                 person_questions "$T/oview.json" "$T/questions.json"
                 jq --slurpfile q "$T/questions.json" '.answered = any($q[0][]; .answered == true)
                     | .here = all($q[0][] | select(.state == "open"); .here == true)' "$T/person.json" >"$T/person.tmp" \
-                    && mv "$T/person.tmp" "$T/person.json"
+                    && mv "$T/person.tmp" "$T/person.json" || die_read "a question to a person can't be read"
             fi ;;
     esac
     mjq --slurpfile sg "$T/sgl.json" --slurpfile p "$T/person.json" --arg now "$(now_utc)" \
