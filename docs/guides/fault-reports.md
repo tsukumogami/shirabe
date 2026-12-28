@@ -1,0 +1,138 @@
+# Noting Faults in Shirabe
+
+When something in shirabe goes wrong during a run, a session or a person can
+leave a line about it without stopping, and come back to it later.
+`scripts/fault-report.sh` in the plugin's folder is the command for both.
+
+This version sends nothing, whatever the setting below says: these commands
+keep what you note in a folder on your machine. They can't reach other copies.
+What a session writes also stands in that session's transcript, and what you
+type in a command can stay in your shell's history. `delete` removes neither.
+So leave passwords, tokens and other secret values out of a line.
+
+## Noting a fault
+
+The line comes from standard input, never from an argument. In your terminal,
+start the command, type the line, and end with Enter and Ctrl-D:
+
+```bash
+scripts/fault-report.sh note --run <koto run> --task none
+```
+
+A session writes the line to a file of its own, hands that over with `< file`
+and deletes the file right after. The file belongs outside any repository and
+any folder kept for the job, since what lies there can be copied on. With `echo "..." |` in front, the text would be part of a command,
+which other programs on the machine can read while it runs.
+
+`--task` is what the task the session was given says about fault reports:
+`never`, `ask`, `always`, or `none` when it says nothing. It can't be left
+out. The command prints the entry's id, and the run stays at the step it was at.
+
+A line that belongs to a security problem, or that shouldn't be seen by the
+delegate described below, is noted with `--private`. It's kept apart, together
+with the checksums of the plugin's files, so that what the plugin looked like
+can be checked later. When the plugin is a checkout with large build output,
+the line is kept without them. `note --private` works under every setting.
+
+`lines --run <run>` prints what was noted for a run, and `drop <id>` removes a
+line that's dealt with.
+
+## Looking after what is kept
+
+| Command | What it does |
+|---|---|
+| `list` | Lists every entry with its id, date, run and why it's still there. It shows no text |
+| `show <id>` | Prints the text. This starts the 90 days, see below |
+| `edit <id>` | Replaces the text with the one on standard input |
+| `delete <id>` | Deletes the entry |
+| `not-private <id>` | Puts a private finding that nobody is sure about among the ordinary ones. It's refused in a session |
+
+In your own terminal these need nothing more. A session has to say for whom it
+acts: `--as person` when you asked for it there, or
+`--as delegate --session <koto session>`. `--as person` is refused in a session
+that runs with nobody there, and in your delegate's session unless it's clear
+that somebody is.
+
+"Your own terminal" means that no session's id is in the environment and
+nothing says that the command runs unattended. A scheduled job of yours looks
+the same, `not-private` included.
+
+An entry that can't be read any more is listed with the reason. In your own
+terminal `delete` removes a damaged one like any other. It refuses one that a
+newer version of shirabe wrote and one that belongs to another account.
+
+## The setting
+
+Your own setting is the file `$HOME/.config/shirabe/fault-reports`:
+
+```text
+reports = ask
+delegate = my-session
+```
+
+`reports` takes one of three words:
+
+- `never`: `note` keeps nothing, makes no folder and says so in one line.
+- `ask`: what's noted is kept, for you to decide about. This is also what
+  applies without the file, or when its value can't be read.
+- `always`: noted lines are kept as under `ask`. Nothing more happens in this
+  version.
+
+Nothing may follow the word, not even a comment. A value that can't be read
+counts as `ask`, and `note` says so when it keeps a line.
+
+`delegate` names the koto session that may list, read, edit and delete entries
+in your place. It doesn't see private ones, and it can't handle an entry it
+had a part in writing. Only your own file can name one. The name stands alone
+on its line, without a comment behind it. When the line can't be read that way
+or stands there twice, nobody is your delegate, and private lines are shown
+only to you and to the session that wrote them.
+
+A repository can be stricter than you, with a header in its `CLAUDE.md`:
+
+```markdown
+## Fault Reports: never
+```
+
+`never` and `ask` count there. `always` changes nothing, and any other word
+counts as `ask`. The same goes for the task's value, `--task`. The strictest of
+the three applies. No environment variable is a setting.
+
+The setting is for sessions that follow the rules. It's no protection against
+one that means harm: a session runs as you, and can read and change whatever
+you can.
+
+## The folder
+
+Everything is under `$HOME/.local/state/shirabe/reports/`, or under
+`$XDG_STATE_HOME/shirabe/reports/` when that variable holds an absolute path.
+Only your account can open the folder and its files. A folder inside a git
+repository is refused, so that no text ends up in a commit, and so is anything
+in it that is a link or belongs to another account.
+
+On macOS a folder above it can hand down an access list of its own, which the
+file modes don't show; `ls -le` prints it.
+
+## 90 days
+
+An entry is deleted 90 days after its text was first shown to you or your
+delegate. The next command that you or a session runs does it. Listing an
+entry, or reading your own line back with `lines`, doesn't start the days, and
+editing doesn't start them again. An entry whose text nobody was shown stays.
+
+The days go by the machine's clock. If it jumps far ahead, the next command
+deletes entries that were already shown. If it's behind for a while, the days
+of an entry can start too early.
+
+## When it doesn't work
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Done |
+| 1 | Refused by a rule; the message says which |
+| 2 | The arguments aren't right |
+| 3 | Another command holds the folder. Try again |
+| 5 | A fault in reporting itself, or the `shirabe` program is missing or too old |
+
+A message never repeats a noted text. No step of a run depends on these
+commands, so a session that gets an error carries on with its work.

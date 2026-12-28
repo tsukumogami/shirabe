@@ -474,13 +474,19 @@ impl Store {
                 "something else stands where reports are kept",
             ));
         }
+        // Which of the three it is would tell a delegate of private entries.
+        let what = if Place::ALL.iter().any(|p| p.dir() == name) {
+            "a folder".to_string()
+        } else {
+            format!("`{name}`")
+        };
         let owner = match self.foreign.as_deref() {
             Some(foreign) if foreign == name => self.owner.wrapping_add(1),
             _ => self.owner,
         };
         if stat.st_uid != owner {
             return Err(Fault::refused(format!(
-                "`{name}`, where reports are kept, belongs to another account"
+                "{what}, where reports are kept, belongs to another account"
             )));
         }
         let mode = Mode::from_raw_mode(stat.st_mode).bits() & 0o777;
@@ -496,7 +502,7 @@ impl Store {
                 _ => "it must be 0600",
             };
             return Err(Fault::refused(format!(
-                "`{name}`, where reports are kept, is open to other accounts; {must}"
+                "{what}, where reports are kept, is open to other accounts; {must}"
             )));
         }
         Ok(())
@@ -544,13 +550,22 @@ fn unusable(e: Errno) -> Fault {
 }
 
 fn sync(fd: impl AsFd) -> Result<(), Fault> {
-    // Not a plain fsync first: on macOS that leaves the bytes in the drive's
-    // cache. Some file systems there don't know the full one.
+    // Not a plain fsync: on macOS that leaves the bytes in the drive's cache.
     let own = fd.as_fd().try_clone_to_owned();
-    if own.and_then(|fd| File::from(fd).sync_all()).is_ok() {
+    let Err(e) = own.and_then(|fd| File::from(fd).sync_all()) else {
         return Ok(());
+    };
+    match Errno::from_io_error(&e) {
+        // A file system there that doesn't know the full one. Any other error
+        // stands: a second call may not report it again.
+        Some(Errno::NOTSUP | Errno::INVAL | Errno::NOTTY) => fs::fsync(fd).map_err(unusable),
+        Some(e) => Err(unusable(e)),
+        None => Err(Fault::broken("the reports couldn't be written to the disk")),
     }
-    fs::fsync(fd).map_err(unusable)
+}
+
+fn is_leftover(name: &str) -> bool {
+    [TEMPORARY, NEW, GONE].iter().any(|p| name.starts_with(p))
 }
 
 /// The names in a folder that are UTF-8. No name of this module's isn't.
@@ -620,7 +635,7 @@ impl Held {
                 continue;
             };
             for name in names(&dir)? {
-                if [TEMPORARY, NEW, GONE].iter().any(|p| name.starts_with(p)) {
+                if is_leftover(&name) {
                     let _ = self.delete(&dir, &name);
                     continue;
                 }
@@ -642,14 +657,15 @@ impl Held {
                 let Some(shown) = record.first_shown else {
                     continue;
                 };
-                if shown > now {
+                if now < EARLIEST {
+                    // The clock is far behind, as before a machine has the
+                    // network's time. It says nothing about any mark.
+                    continue;
+                }
+                if shown > now || shown < EARLIEST {
                     // The clock ran ahead then, and without this the 90 days
-                    // would start only when it gets there. Or it's far behind
-                    // now, as before a machine has the network's time: then
-                    // the mark is right and stays.
-                    if now < EARLIEST {
-                        continue;
-                    }
+                    // would start only when it gets there; or it was far
+                    // behind, and they would be over already.
                     record.first_shown = Some(now);
                     let _ = self.store_record(place, &dir, id, &record);
                 } else if now.saturating_sub(shown) > KEEP_SECONDS {
@@ -658,6 +674,19 @@ impl Held {
             }
         }
         Ok(())
+    }
+
+    /// How many leftovers of deleted or unfinished entries are still there
+    /// though this command tried to delete them.
+    pub fn leftovers(&self) -> Result<usize, Fault> {
+        let mut count = 0;
+        for place in Place::ALL {
+            let Some(dir) = self.place(place)? else {
+                continue;
+            };
+            count += names(&dir)?.iter().filter(|n| is_leftover(n)).count();
+        }
+        Ok(count)
     }
 
     /// Where `id` lies.

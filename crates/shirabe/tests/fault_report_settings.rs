@@ -10,7 +10,7 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use shirabe::fault_report::settings::{when_writing, Named, Person, Repo, Task, Value};
+use shirabe::fault_report::settings::{when_writing, Delegate, Named, Person, Repo, Task, Value};
 
 struct Scratch(PathBuf);
 
@@ -216,14 +216,29 @@ fn the_persons_file() {
     };
     let p = read("# mine\n\nreports=never\ndelegate = lead-example\n");
     assert_eq!(p.reports, Named::Set(Value::Never));
-    assert_eq!(p.delegate.as_deref(), Some("lead-example"));
+    assert_eq!(p.delegate, Delegate::Named("lead-example".into()));
     // Twice the same name: neither is taken on trust.
+    // An editor's byte-order mark and another case change nothing.
+    let p = read("\u{feff}Reports = Never\nDelegate = lead\n");
+    assert_eq!(p.reports, Named::Set(Value::Never));
+    assert_eq!(p.delegate, Delegate::Named("lead".into()));
+    let p = read("\u{feff}delegate = lead\nreports: never\n");
+    assert_eq!(p.delegate, Delegate::Named("lead".into()));
+    assert_eq!(p.reports, Named::Misspelled);
+
     let p = read("reports = always\nreports = never\ndelegate = a\ndelegate = b\n");
-    assert_eq!((p.value(), p.delegate), (Value::Ask, None));
-    // What isn't a session's name is no delegate.
+    assert_eq!((p.value(), p.delegate), (Value::Ask, Delegate::Unclear));
+    assert_eq!(read("reports = ask\n").delegate, Delegate::Nobody);
+    assert_eq!(read("# delegate = a\n").delegate, Delegate::Nobody);
+    assert_eq!(read("delegate: a\n").delegate, Delegate::Unclear);
+    // What isn't a session's name names nobody clearly.
     for bad in ["", "two words", "../x", "-x"] {
         let p = read(&format!("reports = always\ndelegate = {bad}\n"));
-        assert_eq!((p.value(), p.delegate), (Value::Always, None), "{bad:?}");
+        assert_eq!(
+            (p.value(), p.delegate),
+            (Value::Always, Delegate::Unclear),
+            "{bad:?}"
+        );
     }
     assert_eq!(read("# reports = always\n").reports, Named::Missing);
 }

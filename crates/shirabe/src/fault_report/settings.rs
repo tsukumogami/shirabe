@@ -69,9 +69,20 @@ fn read(path: &Path) -> Contents {
     let mut bytes = Vec::new();
     match file.take(MAX_BYTES + 1).read_to_end(&mut bytes) {
         Ok(n) if n as u64 <= MAX_BYTES => {
-            Contents::Text(String::from_utf8_lossy(&bytes).into_owned())
+            let text = String::from_utf8_lossy(&bytes);
+            // Some editors put a byte-order mark in front.
+            Contents::Text(text.trim_start_matches('\u{feff}').to_string())
         }
         _ => Contents::Unreadable,
+    }
+}
+
+/// The text of a regular file of at most a megabyte; of nothing else, so that
+/// neither a named pipe nor a device keeps a command waiting.
+pub(super) fn text_of(path: &Path) -> Option<String> {
+    match read(path) {
+        Contents::Text(text) => Some(text),
+        Contents::Missing | Contents::Unreadable => None,
     }
 }
 
@@ -87,12 +98,22 @@ pub enum Named {
     Unreadable,
 }
 
+/// Whom the person's file names to decide in their place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Delegate {
+    Nobody,
+    /// A koto session, by its name.
+    Named(String),
+    /// Somebody may be meant, and the file doesn't say clearly who: it can't
+    /// be read, or its line has another form or stands there twice.
+    Unclear,
+}
+
 /// The person's own settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Person {
     pub reports: Named,
-    /// The koto session that decides in the person's place.
-    pub delegate: Option<String>,
+    pub delegate: Delegate,
 }
 
 impl Person {
@@ -107,32 +128,33 @@ impl Person {
         let text = match read(&Person::path(home)) {
             Contents::Text(t) => t,
             other => {
-                let reports = match other {
-                    Contents::Missing => Named::Missing,
-                    _ => Named::Unreadable,
+                let (reports, delegate) = match other {
+                    Contents::Missing => (Named::Missing, Delegate::Nobody),
+                    _ => (Named::Unreadable, Delegate::Unclear),
                 };
-                return Person {
-                    reports,
-                    delegate: None,
-                };
+                return Person { reports, delegate };
             }
         };
-        let given = |name: &str| -> Vec<&str> {
+        // Any line that starts with the word is meant for it, `reports: x`
+        // too, which then has no value that can be read.
+        let given = |name: &str| -> Vec<Option<&str>> {
             text.lines()
-                .filter(|l| !l.trim_start().starts_with('#'))
-                .filter_map(|l| l.split_once('='))
-                .filter(|(n, _)| n.trim() == name)
-                .map(|(_, v)| v.trim())
+                .filter(|l| l.trim().to_ascii_lowercase().starts_with(name))
+                .map(|l| {
+                    let (n, v) = l.split_once('=')?;
+                    n.trim().eq_ignore_ascii_case(name).then_some(v.trim())
+                })
                 .collect()
         };
         let reports = match given("reports").as_slice() {
             [] => Named::Missing,
-            [one] => Value::parse(one).map_or(Named::Misspelled, Named::Set),
+            [Some(one)] => Value::parse(one).map_or(Named::Misspelled, Named::Set),
             _ => Named::Misspelled,
         };
         let delegate = match given("delegate").as_slice() {
-            [one] if session_name_ok(one) => Some(one.to_string()),
-            _ => None,
+            [] => Delegate::Nobody,
+            [Some(one)] if session_name_ok(one) => Delegate::Named(one.to_string()),
+            _ => Delegate::Unclear,
         };
         Person { reports, delegate }
     }

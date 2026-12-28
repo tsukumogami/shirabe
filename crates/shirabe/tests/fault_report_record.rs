@@ -215,7 +215,11 @@ fn another_owners_folder_or_file_is_refused() {
         let store = s.store().with_foreign(name);
         let got = store.open().and_then(|h| h.unwrap().get(&id).map(|_| ()));
         match got {
-            Err(Fault::Refused(m)) => assert!(m.contains(name), "{m}"),
+            // `open` isn't named, since `private` can't be.
+            Err(Fault::Refused(m)) => {
+                assert!(m.contains(name) != (name == "open"), "{m}");
+                assert!(m.contains("belongs to another account"), "{m}");
+            }
             _ => panic!("{name} was not refused"),
         }
         assert!(store.open_or_create().and_then(|h| h.remove(&id)).is_err());
@@ -682,6 +686,13 @@ fn a_clock_that_is_far_behind_for_a_while_deletes_nothing() {
     at(NOW).mark_shown(&id).ok().unwrap();
     assert!(at(0).get(&id).ok().unwrap().is_some());
     assert!(at(NOW).get(&id).ok().unwrap().is_some());
+    assert!(at(NOW + 91 * DAY).get(&id).ok().unwrap().is_none());
+
+    // First shown while the clock was behind: the days start when it's right.
+    let id = add(&s.store(), Place::Open, "report");
+    at(0).mark_shown(&id).ok().unwrap();
+    assert!(at(NOW).get(&id).ok().unwrap().is_some());
+    assert!(at(NOW + 90 * DAY).get(&id).ok().unwrap().is_some());
     assert!(at(NOW + 91 * DAY).get(&id).ok().unwrap().is_none());
 }
 
