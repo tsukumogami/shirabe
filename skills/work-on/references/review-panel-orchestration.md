@@ -108,7 +108,11 @@ answers it by id. A round with every edited test judged `corrects` records as be
 
 Each judgment `--record` accepts is also kept per panel, keyed by the test's content (its
 blob at the commit judged). An edited test is **due** for a panel once no judgment of
-that panel matches its content now: a later commit changed it. Outside a full round,
+that panel matches its content now: a later commit changed it. Lines a merge of the
+default branch brought into such a test change its content too. The counting states tell
+them from the branch's own, and ask one reader rather than the panel when the branch's
+own change is still the one judged (`red-first.md`, A late edit, judged once in place);
+a test only the default branch changed is never due. Outside a full round,
 `--plan` lists the panel's due tests on the re-verifier's decision as `due_items`, and
 plans the re-verifier for them alone (a reason starting `items-due`) when nothing else
 would run; when every path the fix diff touches is a due test, no fix-diff review is

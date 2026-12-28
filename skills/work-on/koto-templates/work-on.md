@@ -3923,7 +3923,9 @@ states:
     # status exits 1 and prints the commands while panel-scope.sh --late-open
     # says the edit may be judged so, whatever the retry budget, and
     # panel-scope.sh --due-items counts a recorded `corrects`. The conditions
-    # are in red-first.md (A late edit, judged once in place).
+    # are in red-first.md (A late edit, judged once in place). A test file a
+    # merge of the default branch changed goes the same way when the branch's
+    # own change to it is still what the panels judged.
     #
     # Otherwise a held run sends itself back with `declined`: implementation,
     # whose clear_on_entry drops the panels' stale results, then the panels again,
@@ -7759,7 +7761,8 @@ weakens: ...` and `held: observation not shown: ...` name an open blocking findi
 a seat raised.
 
 **A late edit, judged here.** When you edited a test after the panels had judged
-the change, one judgment can stand in for every panel the edit is due for, with no
+the change, or a merge of the default branch changed other lines of a test you had
+edited, one judgment can stand in for every panel the test is due for, with no
 lap back through them, and whether or not a panel retry is left. `status` decides
 that. While it's open, it prints the commands as `held: one judgment here can clear
 this (1)` to `(4)`; run them in that order:
@@ -7770,8 +7773,8 @@ this (1)` to `(4)`; run them in that order:
    "{{PLUGIN_ROOT}}/skills/work-on/scripts/panel-scope.sh" --late-plan "{{SESSION_NAME}}" "${TMPDIR:-/tmp}/{{SESSION_NAME}}-late-packet.md"
    ```
 
-2. Start a fresh helper that didn't write the edit, and give it the packet's path
-   and nothing about the answer you expect. Never judge the edit yourself, and don't
+2. Start a fresh helper that didn't write the edit, with `model: "opus"`, and give
+   it the packet's path and nothing about the answer you expect. Never judge the edit yourself, and don't
    hand it to a helper that worked on this change. Save its JSON answer, unedited,
    as `${TMPDIR:-/tmp}/{{SESSION_NAME}}-late-answer.json`.
 3. Record the answer, with the id of the helper that gave it, so the judgment can be
@@ -7787,7 +7790,11 @@ Commit nothing between the first step and the tick: the judgment is of HEAD. A
 `weakens` or `cant_tell` answer stands for that test for the rest of the run, with no
 second reader whatever is edited after it: the run goes back as below, or ends when
 no panel retry is left. When the edit can't be
-judged here, the line `held: can't be judged in place: ...` says why.
+judged here, the line `held: can't be judged in place: ...` says why. After a merge
+of the default branch it names the file and what differs: your own change to it is
+another one now, replaying the merge gives another text, the merge conflicted in
+it, or the two couldn't be compared. The lines the default branch brought in were
+reviewed where they came from, so don't rework or revert those.
 
 In that case, and for every other hold, submit `counting_status: declined`: the run
 returns to `implementation`, where a weakening edit is reworked or reverted, and goes
@@ -8546,15 +8553,16 @@ on the passing path you submit nothing.
 How you answer a hold depends on what the answer is:
 
 - **`status` prints `held: one judgment here can clear this`**: the CI fix
-  edited a test and nothing else, and you keep the edit as it is. Write the
+  edited a test and nothing else, and you keep the edit as it is, or a merge of
+  the default branch changed other lines of a test you had edited. Write the
   packet:
 
   ```bash
   "{{PLUGIN_ROOT}}/skills/work-on/scripts/panel-scope.sh" --late-plan "{{SESSION_NAME}}" "${TMPDIR:-/tmp}/{{SESSION_NAME}}-late-packet.md"
   ```
 
-  Have a fresh helper that didn't write the edit judge it from that packet, never
-  yourself, and save its JSON answer, unedited, as
+  Have a fresh helper that didn't write the edit, started with `model: "opus"`,
+  judge it from that packet, never yourself, and save its JSON answer, unedited, as
   `${TMPDIR:-/tmp}/{{SESSION_NAME}}-late-answer.json`. Record it with that
   helper's id and tick:
 
@@ -8564,7 +8572,7 @@ How you answer a hold depends on what the answer is:
 
   Commit nothing in between. The run goes on when the reader said `corrects` for
   every test. `weakens` or `cant_tell` stands for that test for the rest of the
-  run, and you answer in one of the two ways below.
+  run, and you answer in one of the ways below.
 - **The answer is a test change**: submit `counting_status: test_gap` with
   `detail` naming what the test change fixes. Use it when the held item is a
   test the CI fix edited and the test itself is what you keep, rework or
@@ -8577,6 +8585,18 @@ How you answer a hold depends on what the answer is:
   re-verifier that finds the test weakened sends the run back to
   `implementation` and spends one panel retry; once the budget is spent the
   run ends at `done_blocked`.
+- **A merge of the default branch changed the test and no judgment here can clear
+  it**: `held: can't be judged in place: ...` names the file and what differs, or
+  the reader said `weakens` or `cant_tell`. While the pull request is open, submit
+  `counting_status: test_gap` with that line in `detail`, so the panels judge the
+  test; when nothing in it needs changing, go through `implementation` with no
+  commit.
+- **The pull request has merged already**: a `corrects` from the reader ends the
+  run as usual. For anything else no commit can follow, so don't submit
+  `test_gap` or `declined`: submit `counting_status: blocked`, with `detail` naming
+  the test file and what the reader found or what the `held:` line says differs.
+  When `status` exits 3 the run ends blocked by itself. Either way give whoever
+  started the run that finding, for a follow-up issue.
 - **The answer isn't a test change**: submit `counting_status: declined`, back
   to `ci_monitor`, when you revert the test edit and fix CI some other way.
   `ci_monitor` plans no panel round, so a test edit pushed from there is held

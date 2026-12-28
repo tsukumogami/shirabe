@@ -375,6 +375,32 @@ if command -v jq >/dev/null 2>&1; then
     eq "with one: a lost line and a deletion are edits, a gained line isn't" \
         "added tests/grows_test.sh;edited tests/gone_test.sh;edited tests/own_test.sh;" "$(judged "$W/ledger.json")"
     eq "a recorded commit outside the history says nothing" "added tests/grows_test.sh;added tests/own_test.sh;" "$(judged "$W/ledger_outside.json")"
+    # The default branch drops one test the unit never touched and renames
+    # another; the unit deletes one it had added.
+    git checkout -q main
+    mkdir -p tests
+    printf 'one\ntwo\nthree\nfour\n' > tests/theirs_test.sh
+    printf 'five\nsix\nseven\neight\n' > tests/moves_test.sh
+    git add tests && git commit -q -m "main: two tests"
+    D_BASE=$(git rev-parse HEAD)
+    git checkout -q -b drops
+    printf 'one\n' > tests/unit_test.sh
+    git add tests && git commit -q -m "add one"
+    printf '{"seats":{"scrutiny/completeness":{"judged_at":"%s"}}}\n' "$(git rev-parse HEAD)" > "$W/ledger_drops.json"
+    git checkout -q main
+    git rm -q tests/theirs_test.sh
+    git mv tests/moves_test.sh tests/moved_test.sh
+    git commit -q -m "main: one gone, one renamed"
+    git checkout -q drops && git merge -q --no-edit main
+    dropped() { test_classify_unit "$D_BASE" HEAD "$RULES" "" "$W/ledger_drops.json" 2>/dev/null; }
+    eq "both came from main and went with it" "tests/moved_test.sh" \
+        "$(git diff --name-only --no-renames --diff-filter=A "$D_BASE" main)"
+    eq "a test main deleted is no row" "tests/unit_test.sh" "$(dropped | cut -f 2 | grep -v moves_test)"
+    eq "a test main renamed is no row" "tests/unit_test.sh" "$(dropped | cut -f 2 | grep -v theirs_test)"
+    git rm -q tests/unit_test.sh && git commit -q -m "drop the unit's own"
+    eq "the unit's own deleted test stays one" "edited	tests/unit_test.sh	deleted" "$(dropped)"
+    git checkout -q unit
+
     test_classify_unit "$J_BASE" "$J_HEAD" "$RULES" "" "$W/ledger_bad.json" >/dev/null 2>&1
     eq "a ledger that doesn't parse: exit 2" 2 $?
     failing_judged() {

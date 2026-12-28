@@ -233,6 +233,20 @@ at_pass_counting
 sent_back "moved_in_merge: the merge itself moved it" "one reader can't stand in for the panels: the branch's own"
 case_done
 
+# Replaying the merge gives the very text at HEAD here, but less of it is the
+# branch's than the panels judged: main made one of its two edits as well.
+case_of main_takes_an_edit
+awk 'NR == 3 || NR == 8 { $0 = $0 " # checked" } { print }' "$P" > "$W/t" && cat "$W/t" > "$P"
+git commit -q -am "test: two remarks"
+rejudged "$P"
+theirs
+awk 'NR == 3 { $0 = $0 " # checked" } { print } NR == 5 { print "# main says so" }' "$P" > "$W/t" && cat "$W/t" > "$P"
+ours "one of the two, and a line"
+merged
+at_pass_counting
+sent_back "main_takes_an_edit: main made one of the branch's edits too" "one reader can't stand in for the panels: the branch's own change to it is another one now"
+case_done
+
 case_of conflict_kept
 theirs
 line_after 3 "# main says so" "$T"
@@ -386,21 +400,31 @@ chmod +x "$W/failbin/git"
 open_failing() {
     : > "$GIT_CALLS"
     ORC=0
-    GIT_FAIL_AT="$1" PATH="$W/failbin:$PATH" "$PS" --late-open "$S" >"$W/out" 2>"$W/err" || ORC=$?
+    GIT_FAIL_AT="$1" PATH="$W/failbin:$PATH" "$PS" --late-open "$S" >"$GIT_CALLS.out" 2>"$GIT_CALLS.err" || ORC=$?
 }
 open_failing 0
 fixture_eq "with no failure the reader's way is closed" 1 "$ORC"
-fixture_has "for the branch's own change" "one reader can't stand in" "$(cat "$W/out")"
+fixture_has "for the branch's own change" "one reader can't stand in" "$(cat "$GIT_CALLS.out")"
 CALLS=$(wc -l < "$GIT_CALLS" | tr -d ' ')
 [ "$CALLS" -gt 5 ] || fixture_bad "the calls were logged" "$CALLS"
-OPENED="" K=0
-while [ "$K" -lt "$CALLS" ]; do
-    K=$((K + 1))
-    open_failing "$K"
-    [ "$ORC" != 0 ] || OPENED="$OPENED $K"
-done
+# Four parts at once, each with a call log of its own.
+part() {
+    local k=$1
+    GIT_CALLS="$W/gitcalls.$1"
+    : > "$W/opened.$1"
+    while [ "$k" -le "$CALLS" ]; do
+        open_failing "$k"
+        [ "$ORC" != 0 ] || echo "$k" >> "$W/opened.$1"
+        k=$((k + 4))
+    done
+    echo ended > "$W/ended.$1"
+}
+for k in 1 2 3 4; do part "$k" & done
+wait
+fixture_eq "every part ran to its end" 4 "$(cat "$W"/ended.[1-4] | grep -c ended)"
+OPENED=$(cat "$W"/opened.[1-4] | tr '\n' ' ')
 if [ "$FIXTURE_BAD" -eq 0 ]; then
-    if [ -z "$OPENED" ]; then ok "git_fails: none of its $CALLS git calls, failing, opens it"; else bad "git_fails: a failing git call opens it" "calls$OPENED"; fi
+    if [ -z "$OPENED" ]; then ok "git_fails: none of its $CALLS git calls, failing, opens it"; else bad "git_fails: a failing git call opens it" "calls $OPENED"; fi
 fi
 case_done
 

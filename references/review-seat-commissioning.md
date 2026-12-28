@@ -180,6 +180,13 @@ juries, which check named sections and fields against a format reference. A seat
 why on its commissioning line, and the same change adds that model to the
 allowed list in `scripts/review-packet_test.sh`, which otherwise rejects it.
 
+One reader is on `opus`: the helper that judges a test in place at /work-on's
+`pass_counting` and `ci_pass_counting` (`skills/work-on/references/red-first.md`, A
+late edit, judged once in place). Its single answer stands in for up to three
+panels, and no second reader checks it. It isn't a panel seat and has no
+commissioning line, so the two directives name its model, and
+`LATE_READER_MODELS` in the same test is its allowed list.
+
 ## Why a packet
 
 A seat given a role and nothing else explores: it reads skill references, the

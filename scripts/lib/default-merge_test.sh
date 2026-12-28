@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # default-merge_test.sh: tests for scripts/lib/default-merge.sh's
 # fold_default_merge, the base a diff measures a branch's own change from
-# when the branch merged the default branch after it.
+# when the branch merged the default branch after it, and own_difference, which
+# says whether that change to one file is the same at two commits.
 #
 # Usage: bash scripts/lib/default-merge_test.sh
 #
@@ -129,6 +130,331 @@ read -r fb fd <<<"$(fold "$BASE")"
 [ "$fb" = "$BASE" ] && [ -z "${fd:-}" ] && ok "no default branch: the base stands" || bad "no main: [$fb] [${fd:-}]"
 read -r fb fd <<<"$(fold "")"
 [ -z "${fb:-}" ] && [ -z "${fd:-}" ] && ok "an empty base stays empty" || bad "empty: [${fb:-}] [${fd:-}]"
+
+# ----------------------------------------------------------- own_difference ---
+#
+# The base every case starts from: main has t.txt with 20 lines, the branch
+# changed line 10, and that commit is the one that was judged (J). main then
+# changes the file away from it, unless the case says otherwise.
+
+export TMPDIR="$ROOT/tmp"
+mkdir -p "$TMPDIR"
+
+# branch <name>: the repository of a case, at J on `work`.
+branch() {
+    R="$ROOT/od-$1"
+    git init -q "$R"
+    (cd "$R" && seq 1 20 > t.txt && seq 1 5 > other.txt && git add . && git commit -q -m init \
+        && git checkout -q -b work && edit_line t.txt 10 "the branch's line" \
+        && git commit -q -am own) >/dev/null 2>&1 || bad "$1: setup"
+    BASE=$(git -C "$R" rev-parse main)
+    J=$(git -C "$R" rev-parse work)
+}
+
+# edit_line <file> <n> <text>: in the current directory.
+edit_line() {
+    awk -v n="$2" -v t="$3" 'NR == n { print t; next } { print }' "$1" > "$1.new" && mv "$1.new" "$1"
+}
+
+# on_main <command>...: runs it on main and commits what it did.
+on_main() {
+    (cd "$R" && git checkout -q main && "$@" && git add -A && git commit -q -m main && git checkout -q work) \
+        >/dev/null 2>&1 || bad "main could not commit: $*"
+}
+
+# on_work <command>...: the same on the branch.
+on_work() {
+    (cd "$R" && "$@" && git add -A && git commit -q -m work) >/dev/null 2>&1 || bad "the branch could not commit: $*"
+}
+
+merge_main() { (cd "$R" && git merge -q --no-ff --no-edit main) >/dev/null 2>&1 || bad "main does not merge"; }
+
+# beside <name>: the plain case: main changed line 1, merged cleanly.
+beside() {
+    branch "$1"
+    on_main edit_line t.txt 1 "main's line"
+    merge_main
+}
+
+compare() { own_difference "$R" "${J_AT:-$J}" "${L_AT:-$(git -C "$R" rev-parse HEAD)}" "${M_AT:-$(git -C "$R" rev-parse main)}" "${1:-t.txt}"; }
+
+# answers <label> <answer> <reason> <lines> [<main>]: what the last comparison
+# said, `*` for anything.
+answers() {
+    local got="$OWN_DIFF|$OWN_DIFF_REASON|$OWN_DIFF_LINES|$OWN_DIFF_MAIN" want="$2|$3|$4|${5:-touched}"
+    if [ "$got" = "$want" ] && { [ "$2" = same ] || [ -n "$OWN_DIFF_WHY" ]; }; then
+        ok "own_difference: $1"
+    else
+        bad "own_difference: $1: got [$got] ($OWN_DIFF_WHY), want [$want]"
+    fi
+}
+
+# The three answers.
+beside same
+compare
+answers "same: main changed another line of the file" same "" ""
+[ "$OWN_DIFF_THEN $OWN_DIFF_NOW" = "$BASE $(git -C "$R" rev-parse main)" ] && [ -z "$OWN_DIFF_WHY" ] \
+    && ok "own_difference: names both merge bases, and no reason for same" \
+    || bad "own_difference: merge bases [$OWN_DIFF_THEN $OWN_DIFF_NOW] why [$OWN_DIFF_WHY]"
+
+on_work edit_line t.txt 10 "another line"
+compare
+answers "changed: the branch edited its line after the merge" changed difference 2
+
+own_difference "$R" "$J" 1111111111111111111111111111111111111111 "$(git -C "$R" rev-parse main)" t.txt
+answers "can't tell: a commit that isn't there" unknown missing "" unknown
+
+# Where it works from.
+beside bare
+git clone -q --bare "$R" "$R.git" 2>/dev/null
+L_AT=$(git -C "$R" rev-parse work) M_AT=$(git -C "$R" rev-parse main)
+R="$R.git"
+git -C "$R" symbolic-ref HEAD refs/heads/none
+before=$(cd "$R" && find . -type f | sort)
+(cd / && compare && [ "$OWN_DIFF" = same ]) \
+    && ok "own_difference: a bare repository with no usable HEAD, from another directory" \
+    || bad "own_difference: bare repository"
+[ "$before" = "$(cd "$R" && find . -type f | sort)" ] \
+    && ok "own_difference: writes nothing into the repository" || bad "own_difference: the repository changed"
+own_difference "$R" work "$L_AT" "$M_AT" t.txt
+answers "a branch name is not an object id" unknown missing "" unknown
+unset L_AT M_AT
+own_difference "$ROOT/nowhere" "$J" "$J" "$J" t.txt
+answers "no repository" unknown git "" unknown
+
+# History.
+beside shallow
+git clone -q --depth 1 --no-single-branch "file://$R" "$R-shallow" 2>/dev/null
+(cd "$R-shallow" && git fetch -q --depth 1 origin "$J") >/dev/null 2>&1
+L_AT=$(git -C "$R" rev-parse work) M_AT=$(git -C "$R" rev-parse main)
+R="$R-shallow"
+compare
+answers "a shallow clone's missing history" unknown missing "" unknown
+unset L_AT M_AT
+
+branch rebased
+on_main edit_line t.txt 1 "main's line"
+(cd "$R" && git rebase -q main) >/dev/null 2>&1
+compare
+answers "a rebased branch" unknown history "" unknown
+
+branch onmain
+on_main edit_line t.txt 1 "main's line"
+merge_main
+(cd "$R" && git checkout -q main && git merge -q --no-ff --no-edit work && git checkout -q work) >/dev/null 2>&1
+compare
+answers "the branch merged into main by a merge commit" unknown on-main "" unknown
+(cd "$R" && git reset -q --hard "$J" && git checkout -q main && git reset -q --hard "$BASE" \
+    && git merge -q --ff-only work && git checkout -q work) >/dev/null 2>&1
+on_work edit_line t.txt 1 "a later line"
+(cd "$R" && git checkout -q main && git merge -q --ff-only work && git checkout -q work) >/dev/null 2>&1
+compare
+answers "main fast-forwarded to the branch" unknown on-main "" unknown
+
+branch orphan
+O=$(git -C "$R" commit-tree -m orphan "$J^{tree}")
+M_AT=$O; compare; unset M_AT
+answers "no history shared with main" unknown merge-base "" unknown
+
+branch crossed
+on_main edit_line t.txt 1 "main's line"
+W1=$(git -C "$R" rev-parse work) M1=$(git -C "$R" rev-parse main)
+(cd "$R" && git merge -q --no-ff --no-edit "$M1" && git checkout -q main && git merge -q --no-ff --no-edit "$W1" \
+    && git checkout -q work) >/dev/null 2>&1
+on_work edit_line other.txt 1 x
+on_main edit_line other.txt 5 y
+compare
+answers "two merge bases" unknown merge-base "" unknown
+
+# Files only one side has or changes.
+branch mainonly
+on_main edit_line other.txt 1 "main's line"
+merge_main
+compare other.txt
+answers "a file only main changed" same "" "" touched
+compare
+answers "a file main didn't change" same "" "" untouched
+on_work edit_line t.txt 3 "one more"
+compare
+answers "a file main didn't change and the branch edited again" changed difference 2 untouched
+
+branch added
+on_work cp other.txt new.txt
+J=$(git -C "$R" rev-parse work)
+on_main edit_line t.txt 1 "main's line"
+merge_main
+compare new.txt
+answers "a file the branch added" same "" "" untouched
+on_work rm new.txt
+compare new.txt
+answers "a file the branch added, then deleted" changed difference 5 untouched
+on_work touch empty.txt
+J_AT=$(git -C "$R" rev-parse work) compare empty.txt
+answers "an empty file the branch added" same "" "" untouched
+
+branch maingone
+on_main rm other.txt
+merge_main
+compare other.txt
+answers "a file only main deleted" same "" "" touched
+on_main rm t.txt
+(cd "$R" && git merge -q --no-edit main; git add -A; git commit -q --no-edit) >/dev/null 2>&1
+compare
+answers "a file main deleted and the branch edited" changed conflict 20
+
+# What the lines and the replay tell apart.
+branch conflict
+on_main edit_line t.txt 10 "main's line"
+(cd "$R" && git merge -q --no-edit main; edit_line t.txt 10 "both"; git checkout -q --ours t.txt; git add t.txt; git commit -q --no-edit) >/dev/null 2>&1
+compare
+answers "a conflict someone resolved" changed conflict 2
+
+branch replay
+on_main sh -c 'seq 1 20 | sed "s/^10\$/10/" > t.txt; { seq 1 20; echo; seq 1 20; } > t.txt'
+merge_main
+# The branch's line moves from the first copy to the second in the merge commit.
+(cd "$R" && { seq 1 20; echo; seq 1 20; } > t.txt && edit_line t.txt 31 "the branch's line" && git commit -q --amend -a --no-edit) >/dev/null 2>&1
+compare
+answers "the same lines, where the merge doesn't put them" changed replay 0
+
+branch moved
+on_work sh -c 'awk "{ print } NR == 3 { print \"own\" }" t.txt > n && mv n t.txt'
+J=$(git -C "$R" rev-parse work)
+on_main edit_line t.txt 20 "main's line"
+merge_main
+on_work sh -c 'grep -v "^own$" t.txt | awk "{ print } NR == 15 { print \"own\" }" > n && mv n t.txt'
+compare
+answers "a line that moved counts as none" changed moved 0
+case "$OWN_DIFF_WHY" in *moved*) ok "own_difference: the reason says the lines moved" ;; *) bad "moved: why [$OWN_DIFF_WHY]" ;; esac
+
+beside repeated
+on_work sh -c '{ cat t.txt; echo again; echo again; echo again; } > n && mv n t.txt'
+J_AT=$(git -C "$R" rev-parse work)
+on_work sh -c '{ grep -v again t.txt; echo again; } > n && mv n t.txt'
+compare; unset J_AT
+answers "a repeated line counts each time" changed difference 2 untouched
+
+beside signs
+on_work sh -c 'grep -v "^5$" t.txt > n && mv n t.txt'
+J_AT=$(git -C "$R" rev-parse work)
+on_work sh -c 'awk "{ print } /^4\$/ { print 5; print 5 }" t.txt > n && mv n t.txt'
+compare; unset J_AT
+answers "an added line isn't a removed one" changed difference 2 untouched
+
+beside newline
+on_work sh -c 'printf "%s" "$(cat t.txt)" > n && mv n t.txt'
+compare
+answers "a newline taken off the end" changed difference 2
+
+branch binary
+on_main sh -c 'printf "a\\000b" > b.bin'
+merge_main
+J=$(git -C "$R" rev-parse work)
+on_work sh -c 'printf "a\\000c" > b.bin'
+compare b.bin
+answers "a binary file" changed binary unknown untouched
+J_AT=$(git -C "$R" rev-parse work)
+on_main edit_line t.txt 1 "main's line"
+merge_main
+compare b.bin; unset J_AT
+answers "a binary file changed the same way at both commits" same "" "" untouched
+
+branch latenul
+on_work sh -c '{ seq 1 9000; printf "x\\000y\\n"; } > late.txt'
+J=$(git -C "$R" rev-parse work)
+on_work sh -c '{ seq 1 9000; printf "x\\000z\\n"; } > late.txt'
+compare late.txt
+answers "a NUL far into the file" changed binary unknown untouched
+
+beside mode
+on_work chmod +x t.txt
+compare
+answers "a changed mode" changed mode unknown
+
+branch kind
+on_main sh -c 'rm other.txt && mkdir other.txt && echo x > other.txt/x'
+merge_main
+compare other.txt
+answers "a directory where the file was" unknown kind "" unknown
+
+# Attributes and settings. Each case first shows that plain git is moved by it.
+plain() { (cd "$R" && env "$@" git diff-tree -p --unified=0 "$BASE" "$J" -- t.txt); }
+beside attributes
+CLEAN=$(plain A=1)
+on_work sh -c 'echo "* -diff merge=binary" > .gitattributes'
+[ "$(plain A=1)" != "$CLEAN" ] || bad "attributes: plain git ignores .gitattributes"
+compare
+answers "the branch's .gitattributes" same "" ""
+
+beside userattributes
+mkdir -p "$HOME/.config/git"
+echo '* -diff merge=binary' > "$HOME/.config/git/attributes"
+[ "$(plain A=1)" != "$CLEAN" ] || bad "attributes: plain git ignores the user's file"
+compare
+answers "the user's attributes file" same "" ""
+rm "$HOME/.config/git/attributes"
+echo '* -diff merge=binary' > "$R/.git/info/attributes"
+[ "$(plain A=1)" != "$CLEAN" ] || bad "attributes: plain git ignores info/attributes"
+compare
+answers "the repository's info/attributes" same "" ""
+rm "$R/.git/info/attributes"
+
+cp "$HOME/.gitconfig" "$ROOT/gitconfig"
+git config --global core.bigFileThreshold 1
+[ "$(plain A=1)" != "$CLEAN" ] || bad "settings: plain git ignores the user's config"
+compare
+answers "the user's configuration" same "" ""
+cp "$ROOT/gitconfig" "$HOME/.gitconfig"
+git -C "$R" config core.bigFileThreshold 1
+compare
+answers "the repository's configuration" same "" ""
+git -C "$R" config --unset core.bigFileThreshold
+
+LATER=$(git -C "$R" rev-parse HEAD) MAIN=$(git -C "$R" rev-parse main)
+[ "$(plain GIT_DIFF_OPTS=--unified=3)" != "$CLEAN" ] || bad "settings: plain git ignores GIT_DIFF_OPTS"
+(export GIT_DIFF_OPTS=--unified=3 GIT_EXTERNAL_DIFF=true GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.bigFileThreshold \
+    GIT_CONFIG_VALUE_0=1 GIT_CONFIG_PARAMETERS="'core.bigfilethreshold'='1'" GIT_DIR="$ROOT/od-binary/.git" \
+    GIT_OBJECT_DIRECTORY="$ROOT/od-binary/.git/objects" GIT_INDEX_FILE=/nowhere
+    own_difference "$R" "$J" "$LATER" "$MAIN" t.txt; [ "$OWN_DIFF" = same ]) 2>/dev/null \
+    && ok "own_difference: GIT_* variables of the caller" || bad "own_difference: GIT_* variables of the caller"
+
+git -C "$R" replace "$(git -C "$R" rev-parse HEAD:t.txt)" "$(git -C "$R" rev-parse HEAD:other.txt)" >/dev/null 2>&1
+compare
+answers "a replaced object" same "" ""
+
+# A git that can't do its part. The stand-in fails or lies for one subcommand.
+standin() { # <subcommand> <what it runs instead>
+    mkdir -p "$ROOT/standin"
+    cat > "$ROOT/standin/git" <<SH
+#!/usr/bin/env bash
+for a in "\$@"; do [ "\$a" != "$1" ] || { $2; }; done
+exec "$(command -v git)" "\$@"
+SH
+    chmod +x "$ROOT/standin/git"
+}
+with_standin() { local PATH="$ROOT/standin:$PATH"; compare; }
+beside standin
+REAL_LATER=$(git -C "$R" rev-parse HEAD)
+for how in "exit 129" "echo 'fatal: no' >&2; exit 128" "exit 1" "exit 0" "exit 127"; do
+    standin merge-tree "$how"
+    L_AT=$REAL_LATER M_AT=$(git -C "$R" rev-parse main) with_standin
+    answers "merge-tree that ends with [$how]" unknown merge-tree "" touched
+done
+standin diff-tree "exit 0"
+with_standin
+answers "a difference git shows nothing of" unknown silent "" touched
+standin diff-tree "echo warning >&2"
+with_standin
+answers "a git that writes to stderr" unknown git "" touched
+standin merge-base "exit 128"
+with_standin
+answers "a merge base git can't work out" unknown missing "" unknown
+standin init "exit 1"
+with_standin
+answers "no throwaway repository" unknown git "" unknown
+
+[ -z "$(ls -A "$TMPDIR")" ] \
+    && ok "own_difference: leaves no temporary directory behind" || bad "own_difference: left $(ls -A "$TMPDIR")"
 
 echo
 echo "Results: $PASS_COUNT passed, $FAIL_COUNT failed"
