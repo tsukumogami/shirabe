@@ -386,7 +386,8 @@ cmd_resolve() {
         fi
         jq -r '.labels[]?.name // empty' "$WORK/issue.json" > "$WORK/labels" 2>>"$ERRLOG" \
             || die 66 "gh returned something that isn't an issue for $issue"
-        jq -r '.body // ""' "$WORK/issue.json" > "$WORK/body" 2>>"$ERRLOG" || true
+        jq -r '.body // ""' "$WORK/issue.json" > "$WORK/body" 2>>"$ERRLOG" \
+            || die 66 "could not read the text of issue $issue"
         # A fault report changed since it was accepted is no report to fix.
         local rc=0
         fault_for_work "$WORK/body" "$repo#$issue" "$WORK/issue.json" || rc=$?

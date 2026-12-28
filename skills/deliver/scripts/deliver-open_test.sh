@@ -127,6 +127,8 @@ case "${1-} ${2-} ${4-}" in
         exit 1
         ;;
 esac
+# DELIVER_TEST_ISSUE_FAIL: whether the session holds an issue can't be read.
+if [ -n "${DELIVER_TEST_ISSUE_FAIL:-}" ] && [ "${1-} ${2-} ${4-}" = "context exists held_issue" ]; then exit 3; fi
 out=()
 prev=""
 for a in "$@"; do
@@ -795,6 +797,22 @@ held_open on '["t-his"]'
 eq "a live run whose issue is a fault report: exit 2" 2 "$RC"
 has "a live run whose issue is a fault report: the next= line" "next=o/r#5 is a fault report" "$STDOUT"
 eq "a live run whose issue is a fault report: it stays" "$LIVE o/r#5" "$(state_of t-his) $(ctx_get t-his held_issue)"
+# The same with a session listing that can't be read: the probe runs then too.
+export DELIVER_TEST_LIST=fail
+held_open on '["t-his"]'
+unset DELIVER_TEST_LIST
+eq "an unreadable listing, a live run on a fault report: exit 2" 2 "$RC"
+has "an unreadable listing, a live run on a fault report: the next= line" "next=o/r#5 is a fault report" "$STDOUT"
+eq "an unreadable listing, a live run on a fault report: it stays" "$LIVE o/r#5" "$(state_of t-his) $(ctx_get t-his held_issue)"
+# Whether the run holds an issue can't be read: that isn't "none".
+export DELIVER_TEST_ISSUE_FAIL=1
+held_open on '["t-his"]'
+eq "a live run whose held issue can't be read: exit 2" 2 "$RC"
+has "a live run whose held issue can't be read: the next= line says to run it again" "run /deliver again" "$(printf '%s\n' "$STDOUT" | grep '^next=')"
+hasnt_call() { if grep -q "$2" "$T/koto.argv"; then bad "$1" "$(cat "$T/koto.argv")"; else ok "$1"; fi; }
+hasnt_call "a live run whose held issue can't be read: no koto init" '^init '
+unset DELIVER_TEST_ISSUE_FAIL
+eq "a live run whose held issue can't be read: it stays" "$LIVE o/r#5" "$(state_of t-his) $(ctx_get t-his held_issue)"
 printf '#!/bin/sh\necho accepted\n' >"$LOGBIN/shirabe"
 held_open on '["t-his"]'
 eq "a live run whose issue was accepted since: exit 0" 0 "$RC"

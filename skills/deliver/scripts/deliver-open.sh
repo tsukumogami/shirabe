@@ -137,7 +137,8 @@
 #                       finished. A malformed or repeated one exits 2 with a
 #                       next= line before any session opens, and so does a
 #                       fault report nobody accepted, given or carried
-#                       (scripts/lib/fault-marking.sh).
+#                       (scripts/lib/fault-marking.sh), and an earlier run
+#                       whose issue can't be read.
 #   anything else       the positional residue; joined with single spaces it
 #                       is TOPIC, so a second word or an unknown flag fails the
 #                       topic pattern at koto
@@ -577,11 +578,30 @@ ACCEPTED=""
 # that replaces it stays in its fleet.
 PRIOR_FLEET=""
 [ "$LISTED" = yes ] && PRIOR_FLEET=$(bash "$FLEET_ID_SH" get "$SESSION" 2>/dev/null | sed -n 's/^fleet_id=//p')
+# The issue is read whenever the probe runs, so also when the listing can't be
+# read. held-issue.sh exits 3 for a session that holds none.
 PRIOR_ISSUE=""
-[ "$LISTED" = yes ] && PRIOR_ISSUE=$(bash "$HELD_ISSUE_SH" get "$SESSION" 2>/dev/null | sed -n 's/^issue=//p')
+PRIOR_ISSUE_RC=3
+if [ "$LISTED" != no ] && command -v "$KOTO" >/dev/null; then
+    PRIOR_ISSUE_RC=0
+    PRIOR_ISSUE=$(bash "$HELD_ISSUE_SH" get "$SESSION" 2>/dev/null) || PRIOR_ISSUE_RC=$?
+    case "$PRIOR_ISSUE" in issue=*) PRIOR_ISSUE=${PRIOR_ISSUE#issue=} ;; *) PRIOR_ISSUE="" ;; esac
+fi
 # Without --issue= the new run takes the earlier one's issue, finished or live,
-# so that is asked about before the probe replaces or removes anything.
-[ -z "$PRIOR_ISSUE" ] || [ -n "$HELD_ISSUE" ] || refuse_unaccepted "$PRIOR_ISSUE"
+# so that is asked about before the probe replaces or removes anything. One
+# that can't be read isn't one that holds none, so the open stops.
+if [ -z "$HELD_ISSUE" ]; then
+    case "$PRIOR_ISSUE_RC" in
+        0) refuse_unaccepted "$PRIOR_ISSUE" ;;
+        3) ;;
+        *)
+            AGAIN="could not read which issue $SESSION holds, so nothing was opened; run /deliver again, or name the issue with --issue=<owner/repo#N>"
+            printf 'next=%s\n' "$AGAIN"
+            printf '/deliver: %s\n' "$AGAIN" >&2
+            exit 2
+            ;;
+    esac
+fi
 if [ "$LISTED" != no ]; then
     PROBE_VARS=$(write_vars '[["TOPIC", .topic], ["PLUGIN_ROOT", $root]]') \
         || stop "error=usage" "could not write the probe's vars file" 64

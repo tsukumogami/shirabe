@@ -804,7 +804,7 @@ if [ "$CONTINUE" -eq 1 ]; then
     # has it.
     if [ "$HAVE_ISSUE" -eq 0 ]; then
         HEAD_DIR=$("$KOTO" session dir "$HEAD") \
-            && HEAD_VARS=$(jq -sc '[.[] | select(.type == "workflow_initialized")][0].payload.variables // {}' "$HEAD_DIR/koto-$HEAD.state.jsonl") \
+            && HEAD_VARS=$(jq -sc '[.[] | select(.type == "workflow_initialized")][0] // error("no workflow_initialized event") | .payload.variables // {}' "$HEAD_DIR/koto-$HEAD.state.jsonl") \
             || { printf 'failed=issue_unreadable\n'; echo "$PROG: could not read which issue $HEAD is on" >&2; finish_continue 2; }
         CLAIM_NUM=$(printf '%s' "$HEAD_VARS" | jq -r 'select(.ISSUE_SOURCE != "plan_outline") | .ISSUE_NUMBER // empty')
         while [ "${CLAIM_NUM#0}" != "$CLAIM_NUM" ]; do CLAIM_NUM=${CLAIM_NUM#0}; done

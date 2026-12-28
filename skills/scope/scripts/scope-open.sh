@@ -78,7 +78,8 @@
 #                       Without it a replaced run's held_issue is carried into
 #                       the new session, and an attached or continued session
 #                       keeps its own; that issue is asked about the same way,
-#                       before anything changes.
+#                       before anything changes. When it can't be read, the
+#                       open exits 2 with a next= line saying to run it again.
 #   anything else      the positional residue; joined with single spaces it
 #                       is TOPIC, so a second word or an unknown flag fails
 #                       the topic pattern at koto
@@ -583,9 +584,25 @@ write_prior_round() {
 CONTINUED=0
 # ask_prior_issue: without --issue= the run goes on with the issue the session
 # holds, whether it is replaced, continued or attached, so that one is asked
-# about while nothing has changed. A session that holds none asks nothing.
+# about while nothing has changed. A session that holds none (exit 3) asks
+# nothing; one that can't be read isn't one that holds none, so the open stops.
+# A missing koto and a name koto refuses are left to koto-open.sh to report.
+PRIOR_ISSUE=""
+PRIOR_ISSUE_RC=3
 ask_prior_issue() {
-    [ -z "$PRIOR_ISSUE" ] || [ -n "$HELD_ISSUE" ] || refuse_unaccepted "$PRIOR_ISSUE"
+    local again
+    [ -z "$HELD_ISSUE" ] || return 0
+    case "$PRIOR_ISSUE_RC" in
+        0) refuse_unaccepted "$PRIOR_ISSUE" ;;
+        3) ;;
+        *)
+            command -v "${KOTO_BIN:-koto}" >/dev/null && session_name_ok "$SESSION" || return 0
+            again="could not read which issue $SESSION holds, so nothing was opened; run /scope again, or name the issue with --issue=<owner/repo#N>"
+            printf 'next=%s\n' "$again"
+            printf '/scope: %s\n' "$again" >&2
+            exit 2
+            ;;
+    esac
 }
 continue_waiting() {
     local status rc=0 q h o
@@ -670,7 +687,9 @@ continue_waiting() {
 # The earlier run's held issue, carried across a replace as its fleet id is,
 # below; an attached session keeps it. A waiting run whose question is still
 # open says so first; a continued one was asked about before its rewind.
-PRIOR_ISSUE=$(bash "$HELD_ISSUE_SH" get "$SESSION" 2>/dev/null | sed -n 's/^issue=//p')
+PRIOR_ISSUE_RC=0
+PRIOR_ISSUE=$(bash "$HELD_ISSUE_SH" get "$SESSION" 2>/dev/null) || PRIOR_ISSUE_RC=$?
+case "$PRIOR_ISSUE" in issue=*) PRIOR_ISSUE=${PRIOR_ISSUE#issue=} ;; *) PRIOR_ISSUE="" ;; esac
 continue_waiting
 [ "$CONTINUED" -eq 1 ] || ask_prior_issue
 read_prior_round "$SESSION"

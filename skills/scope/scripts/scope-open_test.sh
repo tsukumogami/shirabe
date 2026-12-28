@@ -959,8 +959,10 @@ cat >"$STUB" <<'STUBEOF'
 printf '%s\n' "$*" >>"${KOTO_STUB_LOG:?}"
 case "${1-} ${2-}" in
 "context "*)
-    # The issue the waiting run holds, when a case gives it one.
+    # The issue the waiting run holds, when a case gives it one; `unreadable`
+    # answers neither yes nor no.
     if [ -n "${KOTO_STUB_ISSUE-}" ] && [ "${3-} ${4-}" = "scope-wait held_issue" ]; then
+        [ "$KOTO_STUB_ISSUE" != unreadable ] || exit 3
         [ "$2" != get ] || echo "$KOTO_STUB_ISSUE"
         exit 0
     fi ;;
@@ -1042,6 +1044,17 @@ hasnt "a waiting run on a fault report: no koto init" "init " "$(cat "$T/wait.lo
 gh_issue_report "$WAIT_GH" 9 0)
 wait_scope KOTO_STUB_ISSUE=acme/widgets#9 PATH="$WAIT_GH:$PATH"
 eq "a waiting run whose report was accepted: continued" "continued=waiting" "${STDOUT%%$'\n'*}"
+
+# Whether the session holds an issue can't be read: that isn't "none", so
+# nothing goes on, for a waiting run or any other.
+wait_scope KOTO_STUB_ISSUE=unreadable
+eq "a waiting run whose held issue can't be read: exit 2" "2" "$RC"
+has "a waiting run whose held issue can't be read: the next= line says to run it again" "run /scope again" "$(printf '%s\n' "$STDOUT" | grep '^next=')"
+eq "a waiting run whose held issue can't be read: no rewind" "0" "$(rewinds)"
+hasnt "a waiting run whose held issue can't be read: no koto init" "init " "$(cat "$T/wait.log")"
+wait_scope KOTO_STUB_ISSUE=unreadable KOTO_STUB_STATUS=missing
+eq "a held issue that can't be read, no run waiting: exit 2" "2" "$RC"
+hasnt "a held issue that can't be read, no run waiting: no koto init" "init " "$(cat "$T/wait.log")"
 
 wait_scope KOTO_STUB_REWIND_RC=1
 eq "a rewind koto refuses: exit 70" "70" "$RC"

@@ -166,19 +166,24 @@ scripts/fault-report.sh issue <owner/repo>#<n> [--comments] [--for-work]
 ```
 
 An ordinary issue comes out as it is, except that control characters and
-Unicode's two line separators are written as codes such as `<U+001B>`. A report
-comes out marked: two
+Unicode's two line separators are written as codes such as `<U+001B>`. A text
+with one of those also loses the blank lines at its end and its Windows line
+ends. A report comes out marked: two
 instructions come first, and each of its lines starts with `| `. With
 `--for-work`, for a session that builds what the issue asks for, a report nobody
 accepted isn't printed at all, only its reference or, for a comment, its link.
 shirabe's skills read issues this way.
 
-No work starts from a report before it's accepted. `/work-on`, `/execute`,
+A report starts no work before it's accepted. `/work-on`, `/execute`,
 `/scope`, `/deliver` and `/explore` refuse such an issue before they open a
 session or a pull request for it, and say to pass it to the role that accepts
 reports. They also refuse when they can't tell, for instance when GitHub can't be
 read or the `shirabe` program is missing; then try again first. An ordinary issue
-starts as before.
+starts as before, as long as its text can be read.
+
+`/coordinate` doesn't ask. It can assign such an issue and, with held pull
+requests on, open a draft pull request for it. A worker it then sends to
+`/work-on`, `/scope` or `/deliver` with the issue named is refused.
 
 When `/execute` runs a plan in several repositories, it asks about a node's
 issues before it cuts the node's branch, and again when a step's run is opened.

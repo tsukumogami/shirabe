@@ -973,6 +973,15 @@ reason=whether acme/widgets#7 may start work can't be told
 next=acme/widgets#7 starts no work now: it could not be told whether it is a fault report that nobody has accepted, because GitHub or the shirabe program gave no answer; try again, and only if that stays so and it is a fault report, a session's account of a fault in shirabe, pass it to the role that accepts fault reports"
     done
 done
+# Under --koto-leg it stops at the same place, before koto could bind the leg.
+gh_issue_report "$CLAIM_GH" 7 1
+: > "$WORK/stub.log"
+tokens '["7","--koto-leg=r1:work-on"]'
+OUT=$(cd "$FIXREPO" && KOTO_STUB_LOG="$WORK/stub.log" PATH="$STUB_BIN:$CLAIM_GH:$PATH" \
+    bash "$OPEN" --workflow issue_7 --var ISSUE_NUMBER=7 --var ARTIFACT_PREFIX=issue_7 "$TOKENS" 2>"$WORK/stderr")
+RC=$?
+eq "a fault report that isn't accepted, under --koto-leg: refused, no koto call" "2|refused=not-accepted|" \
+    "$RC|$(sed -n 1p <<<"$OUT")|$(cat "$WORK/stub.log")"
 gh_issue_report "$CLAIM_GH" 7 1 judged
 claim_open
 eq "a judged fault report without its opening line starts no work" "2|refused=not-accepted|" "$RC|$(sed -n 1p <<<"$OUT")|$KOTO_CALLS"
