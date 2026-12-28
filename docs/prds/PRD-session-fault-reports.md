@@ -357,7 +357,8 @@ Words used below:
   seconds. A report held because it failed is compared when it's sent later, by
   the checksums of shirabe's files noted when it was written, also when shirabe
   has been updated since. If they turn out to differ from the published ones, it
-  isn't sent, the held copy is deleted, and the person is told why.
+  isn't sent, the held copy is deleted, and the person is told why. When it's
+  the copy of shirabe used for sending that differs, the report stays held.
 
 - **R13. Trying again.** A report held only because of R12 or R16 is tried again
   the next time a report is sent from that machine, if *always* applies both
@@ -414,13 +415,13 @@ Words used below:
 
   | Reason | From |
   |---|---|
-  | Waiting for you | R6 under *ask*, private findings, and every report while none can be sent yet (R27) |
+  | Waiting for you | R6 under *ask*, private findings, and, while none can be sent yet (R27), a report that would be sent or have R12's reason |
   | Refused by a check | R5 |
   | Fault not confirmed | R9 |
   | May be known already | R8, also when an update has the fix or the comparer's words can't be used |
   | Couldn't be sent | R12, also when the published list can't be read (R9) |
   | Limit reached | R16 |
-  | Fault in reporting itself | R22 |
+  | Fault in reporting itself | R22, also when the shirabe used for sending isn't as published (R12) |
   | Noted, not looked into | R19 |
 
   The person may name, in their own settings file, a decider: whoever decides on
@@ -573,11 +574,12 @@ Words used below:
 - **R27. The second part.** The first part is everything but `/coordinate`. It
   comes in several pull requests, and none leaves a run asking for something it
   can't do yet: no run asks R20's question before a line can be noted (R19) and
-  the reporting workflow started (R22). Until reports can be sent, each one is
-  held as "Waiting for you", with no prompt that offers to send it, and none of
-  them goes out by itself later. `/coordinate` follows in a pull request of its
-  own, after tsukumogami/shirabe#3514. Nothing in the first part changes a file
-  of that skill. The second part adds:
+  the reporting workflow started (R22). Until reports can be sent, one that
+  would be sent, or have R12's reason, is held as "Waiting for you". No prompt
+  offers to send it, and none from that time goes out by itself later.
+  `/coordinate` follows in a pull request of its own, after
+  tsukumogami/shirabe#3514. Nothing in the first part changes a file of that
+  skill. The second part adds:
   1. R20's closing question in a coordinator's run;
   2. a fault as an event the session can report while the run waits, named in the
      text koto gives there;
@@ -705,7 +707,8 @@ tracker or starts an agent. The last two groups are checked as they say.
   sent" after at most 20 seconds a try, and a list that came is fetched only
   once for one report. When shirabe was updated before such a report is sent,
   the files of its own version count. When those had been edited, it isn't sent,
-  the held copy is gone and the person is told why.
+  the held copy is gone and the person is told why. When only the copy used for
+  sending has been edited, the report stays held as "Fault in reporting itself".
 - [ ] **AC14 (R10):** A planted exposed credential, a got-around permission, a
   write past an approval, a finding marked *unsure*, and a text the reader calls
   a weakness make no call to a public tracker under any setting, also after a
@@ -839,8 +842,9 @@ tracker or starts an agent. The last two groups are checked as they say.
 - [ ] **AC29 (R27):** No pull request of the first part changes a file under
   `skills/coordinate/`. At each of their merges, no skill's run asks the closing
   question unless a line can be noted and the reporting workflow started there.
-  A report held before reports can be sent has the reason "Waiting for you" and
-  no prompt to send it, and it doesn't go out by itself once they can.
+  Before reports can be sent, a clean, confirmed report under *always*, and one
+  met with GitHub unreachable, are held as "Waiting for you" with no prompt to
+  send them, and neither goes out by itself once reports can be sent.
 
 ### Before and after the release
 

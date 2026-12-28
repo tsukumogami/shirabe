@@ -2,22 +2,22 @@
 schema: design/v1
 status: Proposed
 problem: |
-  A session that meets a fault in shirabe has no path from its run to shirabe's
-  public tracker that keeps the person's work out of the text. Nothing in
-  shirabe checks a text for names and copied lines, stores one outside koto's
-  session store, reads a person's reporting setting, or asks a run about faults
-  before it closes.
+  A session that meets a fault in shirabe has no path from its run to shirabe's public
+  tracker that keeps the person's work out of the text. Nothing in shirabe checks a text
+  for names and copied lines, stores one outside koto's session store, reads a person's
+  reporting setting, or asks a run about faults before it closes.
 decision: |
   A `shirabe fault-report` command family behind one plugin script holds every report in
-  a private folder under a random id. Approvals (reader, person) carry a digest of what they covered and are compared at every
-  use, and the mechanical check runs again on the bytes that go out, so what is posted is what
-  passed. A small unlinked koto workflow leads the session through one report and sees
-  only the id and fixed words. Issues found on the tracker are read by a helper that can
-  only read and answer in fixed words, never by the reader or the session. Every run
-  asks one closing question at each ending, through two shared states in five templates and through the
-  script that closes the 13 other skills. Reports that come back are marked wherever a
-  session reads them, and no work starts before a comment by someone with write
-  permission accepts exactly that text.
+  a private folder under a random id. Approvals (reader, person) carry a digest of what
+  they covered and are compared at every use, and the mechanical check runs again on the
+  bytes that go out, so what is posted is what passed. A small unlinked koto workflow
+  leads the session through one report and sees only the id and fixed words. Issues
+  found on the tracker are read by a helper that can only read and answer in fixed
+  words, never by the reader or the session. Every run asks one closing question at each
+  ending, through two shared states in five templates and through the script that closes
+  the 13 other skills. Reports that come back are marked wherever a session reads them,
+  and no work starts before a comment by someone with write permission accepts exactly
+  that text.
 rationale: |
   Approvals that name what they covered need nobody to clear them, so an edit, a crash
   or a change on GitHub ends in a held report and never in a send. The program works out
@@ -351,18 +351,21 @@ session and of its helpers, up to the present moment. White space is folded, and
 numbers, quote marks and back quotes at a line's ends are taken off. A line is refused
 when it holds a compared line of 20 characters or more, or stands inside one with 20 or
 more of its own. From the record, only two things are left out: calls that do nothing
-but run `fault-report.sh`, or read or write a file inside this report's own folder, with
-their results, and what the session and its helpers wrote themselves since the report's
-first `start`. That holds also where the harness repeats their words: in the result of
-the question tool, in a helper's brief and its returned answer, and in a summary made
-when the session is compacted. Output or a person's words that they quote still stand in
-the record at their first place and are compared there. So the output of a command run
-again after the start counts. For a held report that another session sends, the writing
-session's record and repository are compared too, as far as they still exist. A line
-that also stands in shirabe's published files, by the tag's list once it's there, is
-allowed, and so is one made only of exempt words, invented names and shirabe's own
-names. When the record can't be read, the report is held as a fault in reporting itself;
-the check doesn't pretend that it looked.
+but run `fault-report.sh`, or read or write one of the files the workflow itself keeps
+in this report's folder (`draft.md`, `attempt.sh`, `report.json`, the two packs, by
+their resolved path), with their results, and what the session and its helpers wrote
+themselves since the report's first `start`. That holds also where the harness repeats
+their words: in the result of the question tool, in a helper's brief and its returned
+answer, and in a summary made when the session is compacted. Output or a person's words
+that they quote still stand in the record at their first place and are compared there.
+So the output of a command run again after the start counts. A command that sends its
+output into the report's folder isn't left out, and a file there that the workflow
+doesn't know is compared like one of the repository. For a held report that another
+session sends, the writing session's record and repository are compared too, as far as
+they still exist. A line that also stands in shirabe's published files, by the tag's
+list once it's there, is allowed, and so is one made only of exempt words, invented
+names and shirabe's own names. When the record can't be read, the report is held as a
+fault in reporting itself; the check doesn't pretend that it looked.
 
 #### Alternatives Considered
 
@@ -436,9 +439,12 @@ isn't a change; it's no published file either, so a report can't name it. Only a
 of three plain numbers is ever asked about. Any other, a development version or a
 company's own, gives no report, without a call, so its name goes nowhere.
 
-The folder in use is compared at every pass, a held report's too, since the lists and
-sheets come from it. When the report was written with another version, its noted checksums
-are compared as well. A folder in use that isn't the published one holds the report.
+The folder in use is compared at every pass, since the lists and sheets come from it. A
+held report's pass does it on the way into `check_again`. When the report was written
+with another version, its noted checksums are compared as well, and the report is
+deleted when they differ. When it's only the folder in use that isn't the published one,
+a held report stays held as "Fault in reporting itself", and the message says that
+shirabe's files differ from the published ones.
 
 #### Alternatives Considered
 
@@ -767,7 +773,7 @@ else.
 | `read` | Runs `pack`, which prints only where the folder is, starts a fresh reader, never a copy of itself, and runs `answer` | `decide`, `write`, `read`, `held` |
 | `decide` | Nothing: setting, repositories, limits and yes are worked out | `send`, `held` |
 | `send` | Runs `send` | `sent`, `added`, `place`, `read`, `held` |
-| `check_again` | Nothing: `next` itself checks the held text again, and the gate only reads the result; the text is never rewritten here | `place`, `read`, `held` |
+| `check_again` | Nothing: `next` itself checks the held text again, and the gate only reads the result; the text is never rewritten here. The folder in use, and the noted checksums, are compared on the way in | `place`, `read`, `held`, `no_report` |
 
 The endings are `sent`, `added`, `held` and `no_report`. A private finding ends as
 `held`, with the same exit code as any other held one, and no notice tells them apart.
@@ -967,9 +973,11 @@ waiting for the lock included:
    hold.
 6. Compare the names the machine lists now with those the check used. When they differ,
    check again if there's time, and hold otherwise.
-7. Look once more for helpers' replies since the pass's first `pack`; a stricter one
-   that came late counts. Under `files.lock`, make sure nothing moved, and write `begun`
-   to `sends/`, synced.
+7. Look once more for helpers' replies that weren't taken in yet. The codes of all the
+   pass's packs stay in the record, so each is known by its code. On private details
+   only a reply to the pack of the present text counts; on a weakness every reply of the
+   pass does. Under `files.lock`, make sure nothing moved, and write `begun` to
+   `sends/`, synced.
 8. Post those bytes once, with `gh api` and the text on standard input. The posting
    process holds `send.lock` as long as it lives, and is ended when the time is up.
 9. Write `sent` with the link, then remove the report's folder.
@@ -1060,16 +1068,21 @@ A text with the opening line is marked and starts no work, whoever filed it. Del
 ### Phase 4: A checked report, held
 A session can turn a fault into a checked report that waits in the folder, where the
 person can read it and file it themselves. Needs phase 3 on main too, so that a report
-filed by hand is marked when it comes back. Every pass that would send ends as held,
-"Waiting for you", under *always* too, so that none of them goes out by itself once
-sending exists. Until the trial, the notice says that the second reading hasn't been
-tried yet and that the person should read the text themselves. Deliverables:
+filed by hand is marked when it comes back. No pass sends. One that would send, and one
+that would give "Couldn't be sent", ends as held, "Waiting for you", under *always* too.
+The other reasons stay as they are, since a report held for one of them never goes out
+by itself. So none from this time does, once sending exists. Until the trial, the notice
+says that the second reading hasn't been tried yet and that the person should read the
+text themselves. The comparer isn't tried either, and strangers' issues reach it from
+this phase on; the guide's part that comes with it says what a misled one can do.
+Deliverables:
 - `koto-templates/fault-report.md`, `start`, `published`, `attempt`, `helpers`, `known`
 - `reader-sheet.md`, `comparer-sheet.md`, `private-findings.md` and the two agents
-- Notices, the extra field in `shirabe question pending`, and the guide's part on `try`
+- Notices, the extra field in `shirabe question pending`, and the guide's parts on `try`
+  and on what a helper's reply can hold
 - The check that both helpers' kinds have reading tools only
 - Tests with the stand-in for GitHub for each row of the table and each answer about the
-  tag, and with issues that hold instructions
+  tag, with GitHub out of reach, and with issues that hold instructions
 - An engine test that walks each ending in a throwaway home and compares the calling
   run's store before and after
 
@@ -1100,9 +1113,7 @@ else, so that it can be announced and read by itself. Deliverables:
 - `skill-session.sh close` and `end-unit-run.sh`
 - A suite of its own for the question. Every suite that calls `close` or
   `end-unit-run.sh` today passes unchanged, `/coordinate`'s
-  `dispatch-path_engine_test.sh` included. One case file that calls `close` without the
-  shared guard, `scripts/cases/skill-leg-result.sh`, sources it from then on, so that
-  it's green by hand in a session too
+  `dispatch-path_engine_test.sh` included
 
 `/coordinate` follows in a pull request of its own after tsukumogami/shirabe#3514. It
 isn't part of these phases.
