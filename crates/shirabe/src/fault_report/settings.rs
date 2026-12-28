@@ -1,0 +1,308 @@
+//! Whose setting applies.
+//!
+//! Three places say *never*, *ask* or *always*: the person's own file, a
+//! repository's CLAUDE.md and a written task. The strictest of them counts,
+//! so *always* from a repository or a task changes nothing. A value that
+//! can't be read or isn't one of the three words counts as *ask* when a report
+//! is written. For a held report that is to be sent, a repository's counts
+//! like *never*, and [`Repo::restriction_when_sending`] says which case it is.
+//!
+//! No environment variable is a setting. `HOME` alone says where the person's
+//! file is.
+
+use std::fs::File;
+use std::io::{ErrorKind, Read};
+use std::path::{Path, PathBuf};
+
+/// The setting, from strict to free.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Value {
+    Never,
+    Ask,
+    Always,
+}
+
+impl Value {
+    fn parse(word: &str) -> Option<Value> {
+        [Value::Never, Value::Ask, Value::Always]
+            .into_iter()
+            .find(|v| word.eq_ignore_ascii_case(v.as_str()))
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Value::Never => "never",
+            Value::Ask => "ask",
+            Value::Always => "always",
+        }
+    }
+}
+
+/// The most a settings file or a CLAUDE.md may hold.
+const MAX_BYTES: u64 = 1024 * 1024;
+
+enum Contents {
+    Text(String),
+    Missing,
+    Unreadable,
+}
+
+/// Read a file a person keeps, which may be a link they made. The open waits
+/// on nothing, and only a regular file is read.
+fn read(path: &Path) -> Contents {
+    use rustix::fs::{open, Mode, OFlags};
+    let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOCTTY | OFlags::CLOEXEC;
+    let file = match open(path, flags, Mode::empty()) {
+        Ok(fd) => File::from(fd),
+        // A link that leads nowhere is there and can't be read.
+        Err(rustix::io::Errno::NOENT) if path.symlink_metadata().is_err() => {
+            return Contents::Missing
+        }
+        Err(_) => return Contents::Unreadable,
+    };
+    if !file
+        .metadata()
+        .is_ok_and(|m| m.is_file() && m.len() <= MAX_BYTES)
+    {
+        return Contents::Unreadable;
+    }
+    let mut bytes = Vec::new();
+    match file.take(MAX_BYTES + 1).read_to_end(&mut bytes) {
+        Ok(n) if n as u64 <= MAX_BYTES => {
+            Contents::Text(String::from_utf8_lossy(&bytes).into_owned())
+        }
+        _ => Contents::Unreadable,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The person's file
+
+/// What the person's file says for `reports`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Named {
+    Set(Value),
+    Missing,
+    Misspelled,
+    Unreadable,
+}
+
+/// The person's own settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Person {
+    pub reports: Named,
+    /// The koto session that decides in the person's place.
+    pub delegate: Option<String>,
+}
+
+impl Person {
+    /// The person's file: `$HOME/.config/shirabe/fault-reports`.
+    pub fn path(home: &Path) -> PathBuf {
+        home.join(".config/shirabe/fault-reports")
+    }
+
+    /// Lines of `name = value`; an empty line and one starting with `#` say
+    /// nothing. A name given twice says nothing that can be relied on.
+    pub fn read(home: &Path) -> Person {
+        let text = match read(&Person::path(home)) {
+            Contents::Text(t) => t,
+            other => {
+                let reports = match other {
+                    Contents::Missing => Named::Missing,
+                    _ => Named::Unreadable,
+                };
+                return Person {
+                    reports,
+                    delegate: None,
+                };
+            }
+        };
+        let given = |name: &str| -> Vec<&str> {
+            text.lines()
+                .filter(|l| !l.trim_start().starts_with('#'))
+                .filter_map(|l| l.split_once('='))
+                .filter(|(n, _)| n.trim() == name)
+                .map(|(_, v)| v.trim())
+                .collect()
+        };
+        let reports = match given("reports").as_slice() {
+            [] => Named::Missing,
+            [one] => Value::parse(one).map_or(Named::Misspelled, Named::Set),
+            _ => Named::Misspelled,
+        };
+        let delegate = match given("delegate").as_slice() {
+            [one] if session_name_ok(one) => Some(one.to_string()),
+            _ => None,
+        };
+        Person { reports, delegate }
+    }
+
+    pub fn value(&self) -> Value {
+        match self.reports {
+            Named::Set(v) => v,
+            Named::Missing | Named::Misspelled | Named::Unreadable => Value::Ask,
+        }
+    }
+}
+
+/// Whether `s` has the shape of a koto session's name.
+pub fn session_name_ok(s: &str) -> bool {
+    s.len() <= 200
+        && s.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+// ---------------------------------------------------------------------------
+// A repository
+
+/// What a repository says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Repo {
+    Set(Value),
+    /// Its CLAUDE.md has no `## Fault Reports:` header.
+    NoHeader,
+    /// It has no CLAUDE.md, or the run isn't in a repository at all.
+    NoFile,
+    /// There is no repository at the path any more.
+    Gone,
+    /// Its CLAUDE.md is there and can't be read.
+    Unreadable,
+    /// The header holds another word, none, or stands there twice.
+    Misspelled,
+}
+
+impl Repo {
+    /// What the repository at `root` says, by the `## Fault Reports:` header
+    /// of the CLAUDE.md there.
+    pub fn read(root: &Path) -> Repo {
+        match root.join(".git").symlink_metadata() {
+            Ok(_) => {}
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+                return Repo::Gone
+            }
+            Err(_) => return Repo::Unreadable,
+        }
+        match read(&root.join("CLAUDE.md")) {
+            Contents::Missing => Repo::NoFile,
+            Contents::Unreadable => Repo::Unreadable,
+            Contents::Text(t) => match headers(&t, "fault reports").as_slice() {
+                [] => Repo::NoHeader,
+                [one] => Value::parse(one).map_or(Repo::Misspelled, Repo::Set),
+                _ => Repo::Misspelled,
+            },
+        }
+    }
+
+    /// The repository that holds `dir`: the nearest folder at or above it with
+    /// a `.git`.
+    pub fn root_of(dir: &Path) -> Option<PathBuf> {
+        dir.ancestors()
+            .find(|d| d.join(".git").symlink_metadata().is_ok())
+            .map(Path::to_path_buf)
+    }
+
+    /// Its value for a report that is being written, or `None` when it
+    /// restricts nothing.
+    pub fn when_writing(self) -> Option<Value> {
+        match self {
+            Repo::Set(v) => Some(v),
+            Repo::NoHeader | Repo::NoFile => None,
+            Repo::Gone | Repo::Unreadable | Repo::Misspelled => Some(Value::Ask),
+        }
+    }
+
+    /// Its value for a held report that is to be sent.
+    pub fn when_sending(self) -> Option<Value> {
+        match self {
+            Repo::Gone | Repo::Unreadable | Repo::Misspelled => Some(Value::Never),
+            other => other.when_writing(),
+        }
+    }
+
+    /// The line a person is shown before a held report is sent although this
+    /// repository says *never* or counts as if it did.
+    pub fn restriction_when_sending(self) -> Option<&'static str> {
+        match self {
+            Repo::Set(Value::Never) => Some("the repository says never"),
+            Repo::Gone => Some("the repository is gone, so its value can't be read"),
+            Repo::Unreadable => Some("the repository's CLAUDE.md can't be read"),
+            Repo::Misspelled => Some("the repository's value isn't one of never, ask and always"),
+            Repo::Set(_) | Repo::NoHeader | Repo::NoFile => None,
+        }
+    }
+}
+
+/// The values of every `## <name>: <value>` line of a CLAUDE.md outside its
+/// fenced blocks, by the rules of scripts/lib/claude-md-header.sh. `name` is
+/// in lower case.
+fn headers(text: &str, name: &str) -> Vec<String> {
+    const BLANK: [char; 2] = [' ', '\t'];
+    let mut out = Vec::new();
+    let mut fence: Option<&str> = None;
+    for line in text.split('\n') {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        let indent = line.bytes().take(3).take_while(|b| *b == b' ').count();
+        let line = &line[indent..];
+        if let Some(open) = fence {
+            if let Some(rest) = line.strip_prefix(open) {
+                let rest = rest.trim_start_matches(&open[..1]);
+                if rest.trim_matches(BLANK).is_empty() {
+                    fence = None;
+                }
+            }
+            continue;
+        }
+        if line.starts_with("```") || line.starts_with("~~~") {
+            let len = line.len() - line.trim_start_matches(&line[..1]).len();
+            fence = Some(&line[..len]);
+            continue;
+        }
+        let Some((n, value)) = line.strip_prefix("## ").and_then(|h| h.split_once(':')) else {
+            continue;
+        };
+        if n.trim_end_matches(BLANK).to_ascii_lowercase() == name {
+            out.push(value.trim_matches(BLANK).to_string());
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// A written task, and all three together
+
+/// What the task the session works on says, from `--task`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Task {
+    Set(Value),
+    /// There is no written task, or it names no value.
+    None,
+    /// Another word, or one that can't be read.
+    Misspelled,
+}
+
+impl Task {
+    pub fn parse(word: &std::ffi::OsStr) -> Task {
+        match word.to_str() {
+            Some("none") => Task::None,
+            Some(w) => Value::parse(w).map_or(Task::Misspelled, Task::Set),
+            None => Task::Misspelled,
+        }
+    }
+
+    pub fn value(self) -> Option<Value> {
+        match self {
+            Task::Set(v) => Some(v),
+            Task::None => None,
+            Task::Misspelled => Some(Value::Ask),
+        }
+    }
+}
+
+/// The value that applies to a report being written.
+pub fn when_writing(person: &Person, repo: Repo, task: Task) -> Value {
+    [repo.when_writing(), task.value()]
+        .into_iter()
+        .flatten()
+        .fold(person.value(), Ord::min)
+}
