@@ -25,6 +25,7 @@ rationale: |
   than a large one, a person deciding from a report because it depends on
   somebody remembering, and GitHub's comparison API because it shortens large
   differences and would need a second counting rule at land.
+upstream: docs/prds/PRD-lighter-work-on-runs.md
 ---
 
 # DESIGN: One reader after a full pass
