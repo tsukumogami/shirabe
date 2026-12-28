@@ -352,11 +352,11 @@ if from dispatch; then
 fi
 # A second run in the old worker's instance, which its leg doesn't name.
 in_instance() {
-    mkdir -p "$T/inst/w1/wd" && git -C "$T/inst/w1/wd" init -q -b main 2> /dev/null
-    jq -nc --arg n "$OLD_SESSION" --arg r "$T/inst" '{session_name: $n, workspace_root: $r, instance_name: "w1"}' > "$T/identity.json"
+    mkdir -p "$T/inst/cfg+$OLD_SESSION/wd" && git -C "$T/inst/cfg+$OLD_SESSION/wd" init -q -b main 2> /dev/null
+    jq -nc --arg n "$OLD_SESSION" --arg r "$T/inst" '{session_name: $n, workspace_root: $r, instance_name: ("cfg+" + $n)}' > "$T/identity.json"
     write_as_agent state-holding.sh --topic feat-1 --identity "$T/identity.json" || bad "a second run: keep the instance" "$(cat "$T/w.err")"
     koto status second-run > /dev/null 2>&1 \
-        || (cd "$T/inst/w1/wd" && koto init second-run --template "$T/tpl/work-on.md" --var ISSUE_NUMBER=101 > /dev/null 2> "$T/w.err") \
+        || (cd "$T/inst/cfg+$OLD_SESSION/wd" && koto init second-run --template "$T/tpl/work-on.md" --var ISSUE_NUMBER=101 > /dev/null 2> "$T/w.err") \
         || bad "a second run: open it" "$(cat "$T/w.err")"
 }
 second_log() { ls "$HOME"/.koto/sessions/second-run/koto-*.state.jsonl; }
@@ -375,7 +375,7 @@ if from dispatch; then
 fi
 if q_have && from dispatch; then
     in_instance
-    if q_session "$T/work" peer && q_raise "$T/inst/w1/wd" second-run session:peer "Which night should the jobs move?" "Move night" "Sunday" "Monday"; then
+    if q_session "$T/work" peer && q_raise "$T/inst/cfg+$OLD_SESSION/wd" second-run session:peer "Which night should the jobs move?" "Move night" "Sunday" "Monday"; then
         dispatch_new
         exits "a question of a second run in its instance: exit 0" 0
         eq "a question of a second run in its instance: it is open, and waits on this run" "true session:$S" \
