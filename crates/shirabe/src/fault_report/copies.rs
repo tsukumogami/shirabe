@@ -33,7 +33,9 @@ use std::time::{Duration, Instant};
 use regex::Regex;
 use serde_json::Value;
 
-use super::check::{alike, is_mark, latin, views_as_written, Draft, Finding, Published, Rule};
+use super::check::{
+    alike, is_mark, latin, views, views_as_written, Draft, Finding, Published, Rule,
+};
 use super::git::Unread;
 use super::hidden_character;
 use super::places::{below, in_time, Links, Places, Record, RESULTS};
@@ -254,8 +256,8 @@ fn inner(line: &str) -> &str {
 /// The parts of a folded line that are a copy wherever they stand: what's left
 /// without its signs. When that's too short, some of the signs have to count,
 /// and nothing says which: then it's each part of just the least length that
-/// has all of what's left, without those that need a blank at an end to be that
-/// long. A line of nothing but signs counts as a whole.
+/// has all of what's left. A blank at an end of one doesn't count, so it goes on
+/// to the next sign. A line of nothing but signs counts as a whole.
 fn parts(line: &str) -> Vec<&str> {
     let core = inner(line);
     if long(core) {
@@ -266,13 +268,27 @@ fn parts(line: &str) -> Vec<&str> {
     }
     let from = line.find(core).expect("a part of the line");
     let to = from + core.len();
+    let left = |at: usize| line[..at].trim_end().char_indices().last();
+    let right = |at: usize| {
+        let rest = &line[at..];
+        let blank = rest.len() - rest.trim_start().len();
+        at + blank + rest[blank..].chars().next().map_or(0, char::len_utf8)
+    };
     let ends: Vec<usize> = line.char_indices().map(|(i, _)| i).collect();
     let ends = [ends, vec![line.len()]].concat();
     ends.windows(LEAST + 1)
         .map(|w| (w[0], w[LEAST]))
         .filter(|(a, b)| *a <= from && to <= *b)
-        .map(|(a, b)| &line[a..b])
-        .filter(|part| part.trim().len() == part.len())
+        .map(|(a, b)| {
+            let blank = |part: &str| part.trim().len() < part.len();
+            let a = if blank(&line[a..to]) {
+                left(a).map_or(a, |(i, _)| i)
+            } else {
+                a
+            };
+            let b = if blank(&line[from..b]) { right(b) } else { b };
+            &line[a..b]
+        })
         .collect()
 }
 
@@ -411,11 +427,15 @@ impl Wanted {
     fn new(draft: &[(usize, &str)]) -> Option<Wanted> {
         let mut lines: Vec<Sought> = Vec::new();
         let mut paragraphs: Vec<Paragraph> = Vec::new();
-        // As it stands, and as GitHub shows it.
-        for view in 0..2 {
+        // As it stands, as GitHub shows it, and with one hyphen for a long dash.
+        for view in 0..3 {
             let mut before = None;
             for (no, text) in draft {
-                let mut views = views_as_written(text);
+                let mut views = match view {
+                    2 if !text.contains(['\u{2014}', '\u{2015}']) => continue,
+                    2 => views(text),
+                    _ => views_as_written(text),
+                };
                 if view == 1 && views.len() < 2 && !lines.iter().any(|l| l.no == *no) {
                     continue;
                 }
@@ -693,8 +713,7 @@ impl Search {
                 Ok(text) => self.look(text),
                 Err(_) => {
                     self.look(&String::from_utf8_lossy(&block));
-                    // An older way to write the letters of Western Europe.
-                    self.look(&block.iter().map(|b| char::from(*b)).collect::<String>());
+                    self.look(&block.iter().map(|b| western(*b)).collect::<String>());
                 }
             }
             // The last lines once more, for what goes on in the next block.
@@ -1057,6 +1076,22 @@ fn entries(
     Ok(())
 }
 
+/// What a byte is in Windows-1252, an older way to write the letters of Western
+/// Europe. Latin-1 is a part of it.
+fn western(byte: u8) -> char {
+    const SIGNS: [char; 32] = [
+        '\u{20ac}', '\u{81}', '\u{201a}', '\u{192}', '\u{201e}', '\u{2026}', '\u{2020}',
+        '\u{2021}', '\u{2c6}', '\u{2030}', '\u{160}', '\u{2039}', '\u{152}', '\u{8d}', '\u{17d}',
+        '\u{8f}', '\u{90}', '\u{2018}', '\u{2019}', '\u{201c}', '\u{201d}', '\u{2022}', '\u{2013}',
+        '\u{2014}', '\u{2dc}', '\u{2122}', '\u{161}', '\u{203a}', '\u{153}', '\u{9d}', '\u{17e}',
+        '\u{178}',
+    ];
+    match byte {
+        0x80..=0x9f => SIGNS[usize::from(byte - 0x80)],
+        _ => char::from(byte),
+    }
+}
+
 /// `text` with the escapes of JSON undone, also when it's only a part of one.
 fn loose(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -1068,14 +1103,22 @@ fn loose(text: &str) -> String {
             out.push('\\');
             break;
         };
-        let code = rest
-            .get(1..5)
-            .filter(|_| c == 'u')
-            .and_then(|hex| u32::from_str_radix(hex, 16).ok());
-        if let Some(code) = code {
-            // Half of a sign outside the basic plane: no letter of a word.
-            out.push(char::from_u32(code).unwrap_or('\u{fffd}'));
+        let code = |rest: &str| {
+            let hex = rest.strip_prefix('u')?.get(..4)?;
+            u16::from_str_radix(hex, 16).ok()
+        };
+        if let Some(first) = code(rest) {
             rest = &rest[5..];
+            // A sign outside the basic plane is written as two halves.
+            let second = rest.strip_prefix('\\').and_then(code);
+            let pair = second.and_then(|s| String::from_utf16(&[first, s]).ok());
+            match (char::from_u32(first.into()), pair) {
+                (None, Some(sign)) => {
+                    out.push_str(&sign);
+                    rest = &rest[6..];
+                }
+                (one, _) => out.push(one.unwrap_or('\u{fffd}')),
+            }
             continue;
         }
         match c {

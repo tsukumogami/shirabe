@@ -132,6 +132,8 @@ A copied line counts from 20 characters on, also when it stands inside a longer
 one. It can come from any text file of the repositories, those git ignores
 included, or from what the harness recorded of the session and its helpers.
 White space, capitals, accents, list marks and quote marks make no difference.
+Only when a line is too short without the signs at its ends do those count too,
+if they stand in the same place in both.
 Part of a line counts too, from 40 characters of whole words on, when it comes
 from a file, from what you typed or from what a command printed.
 

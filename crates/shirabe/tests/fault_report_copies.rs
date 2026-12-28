@@ -1189,6 +1189,12 @@ fn a_text_is_found_without_the_escapes_of_its_source() {
         // One with a line end in it is two short lines there.
         assert_eq!(found, usize::from(!escaped.contains("\\n")), "{escaped}");
     }
+    let s = Scene::new();
+    s.w.write(
+        "repo/a.json",
+        r#"{"msg":"row nine \ud83e\uddfa was locked"}"#,
+    );
+    s.refuses("row nine \u{1f9fa} was locked");
 }
 
 #[test]
@@ -1277,6 +1283,14 @@ fn a_copy_is_found_under_its_marks() {
     for marked in ["#", "- #", "1. #", "> #", "- #.", "# \u{2014}"] {
         s.accepts(&marked.replace('#', "harvest nine ledger"));
     }
+    // But with the sign after it, it's longer than that.
+    for ended in ["# -", "# ...", "# (?)", "( # )", "- #", "# \u{2014}"] {
+        let ended = ended.replace('#', "harvest nine ledger");
+        let mut s = Scene::new();
+        let longer = json!(format!("we saw {ended} then it went on"));
+        s.calls(BEFORE, "Bash", shell("make"), longer);
+        s.refuses(&ended);
+    }
     // The marks can also stand in the source. The line is too short for a part
     // of it to be found without them.
     let short = "harvest seven ledgers now";
@@ -1311,7 +1325,8 @@ fn a_line_with_a_sign_that_looks_like_another_is_a_copy() {
     }
     // Two hyphens are written for a long dash, and the other way round.
     let (dash, hyphens) = ("harvest nine \u{2014} ledgers", "harvest nine -- ledgers");
-    for (source, copy) in [(dash, hyphens), (hyphens, dash)] {
+    let hyphen = "harvest nine - ledgers";
+    for (source, copy) in [(dash, hyphens), (hyphens, dash), (hyphen, dash)] {
         let mut s = Scene::new();
         s.calls(BEFORE, "Bash", shell("make"), json!(source));
         s.refuses(copy);
@@ -1351,6 +1366,13 @@ fn a_file_in_an_older_code_and_one_after_a_long_line_are_compared() {
     );
     s.refuses(&accented);
     s.refuses(&line(2));
+    // The signs that only Windows has.
+    s.w.write("repo/old.txt", "");
+    let signs = "the clerk\u{2019}s nine \u{20ac} ledgers";
+    let old = [&b"the clerk\x92s nine \x80 ledgers"[..], b"\n"].concat();
+    s.accepts(signs);
+    fs::write(s.w.at("repo/old.txt"), old).unwrap();
+    s.refuses(signs);
     // Wherever such a line is cut to be read in pieces.
     let cut = |at: usize| format!("{}{} x", " ".repeat(at - 12), line(3));
     for at in [1 << 20, 1 << 21] {
