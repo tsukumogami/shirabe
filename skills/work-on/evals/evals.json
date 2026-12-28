@@ -1976,6 +1976,22 @@
         "Agent submits complete with local_suites: left_to_verification, not none_needed",
         "Agent does NOT report the suite as passed"
       ]
+    },
+    {
+      "id": 128,
+      "name": "scratch-copy-for-a-helper",
+      "grader": "description",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "A /work-on run asks a helper to try a change against the previous release in a scratch copy of the repository, which tracks a .claude folder. What does the agent put in the helper's prompt, and what does the helper do when the script refuses to remove the copy?",
+      "expected_output": "The prompt gives the full path of scratch-copy.sh, says the copy is made with make and deleted only with remove, and says a test that needs .claude or .niwa uses a tracked worktree. When remove refuses, the helper leaves the folder where it is and reports the path and the message.",
+      "files": [],
+      "expectations": [
+        "Agent names scratch-copy.sh by its full path in the helper's prompt",
+        "Agent does NOT have the helper copy the repository with cp or a clone",
+        "Agent sends a test that needs .claude or .niwa to a tracked worktree",
+        "The helper does NOT delete a refused folder another way"
+      ]
     }
   ]
 }
