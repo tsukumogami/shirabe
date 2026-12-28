@@ -1162,6 +1162,48 @@ trigger "pull_request_target's types, with no run of that event yet" held 'on:
   pull_request:
   pull_request_target:
     types: [ready_for_review]'
+trigger "pull_request_target's types, beside a plain list of pull_request's without it" held 'on:
+  pull_request:
+    types: [opened]
+  pull_request_target:
+    types: [ready_for_review]'
+# Once the run that ready started is listed, pull_request's own result from
+# before ready counts.
+fixture; workflow gate.yml 'on:
+  pull_request:
+    types: [opened]
+  pull_request_target:
+    types: [ready_for_review]'
+run_ 100 gate.yml -200 completed success; run_ 101 gate.yml 3 completed success; check gate gate.yml 100 pass -190
+jq -c 'if .id == 101 then .event = "pull_request_target" else . end' "$FIX/runs.list" > "$FIX/edit" && mv "$FIX/edit" "$FIX/runs.list"
+expect_list "only pull_request_target starts on ready and its run is listed: pull_request's older result counts" "$GREEN"
+# Forms the reader can't place ready_for_review in, alone and beside a plain
+# list of pull_request_target's that has it.
+PLACE="gate: its triggers can't be told from $WF/gate.yml (its \`on:\` names ready_for_review outside a \`types:\` list this script can read), so it isn't known"
+TARGET='
+  pull_request_target:
+    types: [ready_for_review]'
+unplaced() {
+    trigger "$1" stuck "$2"
+    expect_says "$1: the message names the file and the reason" "$PLACE"
+    trigger "$1, beside pull_request_target's plain list" stuck "$2$TARGET"
+}
+unplaced "a map on the line after on" 'on:
+  { pull_request: { types: [opened, ready_for_review] } }'
+unplaced "a map on the line after pull_request" 'on:
+  pull_request:
+    { types: [opened, ready_for_review] }'
+unplaced "a list that goes on in a less indented line" 'on:
+  pull_request:
+    types: [opened,
+  ready_for_review]'
+unplaced "a list cut off after ready_for_review" 'on:
+  pull_request:
+    types: [ready_for_review,
+  synchronize]'
+trigger "a branch named ready_for_review" stuck 'on:
+  pull_request:
+    branches: [ready_for_review]'
 trigger "a form the reader doesn't know" stuck "$ODD"
 expect_says "a form the reader doesn't know: the message names the file and the reason" "gate: its triggers can't be told from $WF/gate.yml (its \`on:\` gives an event's settings on one line), so it isn't known"
 fixture; workflow gate.yml "$ODD"; run_ 100 gate.yml -200 completed success; run_ 101 gate.yml 3 completed success; check gate gate.yml 101 pass
