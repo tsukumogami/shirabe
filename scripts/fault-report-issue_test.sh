@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# fault-report-issue_test.sh -- `fault-report.sh issue <ref> [--comments]`,
-# with a stand-in for gh and no `shirabe` program on PATH.
+# fault-report-issue_test.sh -- `fault-report.sh issue <ref> [--comments]
+# [--for-work]`, with a stand-in for gh. `shirabe` is missing on PATH, and a
+# stand-in for the cases with --for-work.
 #
 # Cases:
 #   an ordinary issue comes out as gh prints it, byte for byte, for each way
@@ -152,7 +153,9 @@ jq -n --rawfile r "$T/report" '{comments: [
     {author: {login: "eve"}, authorAssociation: "NONE", createdAt: "2026-01-03T03:04:05Z",
      url: "https://github.com/acme/widgets/issues/7#issuecomment-2", body: $r},
     {author: null, authorAssociation: "NONE", createdAt: "2026-01-04T03:04:05Z",
-     url: "https://github.com/acme/widgets/issues/7#issuecomment-3", body: "Bell \u0007."}]}' >"$GH_COMMENTS"
+     url: "https://github.com/acme/widgets/issues/7#issuecomment-3", body: "Bell \u0007."},
+    {author: {login: ""}, authorAssociation: "NONE", createdAt: "2026-01-05T03:04:05Z",
+     url: "https://github.com/acme/widgets/issues/7#issuecomment-4", body: "Gone too."}]}' >"$GH_COMMENTS"
 run 7
 check "without --comments no comment is read" "$(cat "$GH_LOG")" [ "$(cat "$GH_LOG")" = 'issue view 7' ]
 run 7 --comments
@@ -165,6 +168,7 @@ check "a report in a comment is marked" "$(cat "$T/out")" shows '| The report is
 check "one marking, for the one report" "$(cat "$T/out")" [ "$(grep -c '^FAULT REPORT' "$T/out")" = 1 ]
 check "codes in an ordinary comment" "$(cat "$T/out")" shows 'Bell <U+0007>.'
 check "a deleted account has a name" "$(cat "$T/out")" grep -q '^comment by ghost (none), 2026-01-04' "$T/out"
+check "an empty account name is a deleted one" "$(cat "$T/out")" grep -q '^comment by ghost (none), 2026-01-05' "$T/out"
 check "nothing in a comment is run" "a file was made" [ ! -e "$T/ran" ]
 run --comments acme/widgets#7
 check "the repository goes to gh for comments too" "$(cat "$GH_LOG")" \
@@ -259,6 +263,8 @@ for said in accepted 'turned down'; do
             refused "$said, then $text, accepted: [$ACCEPTED]"
         done
         ACCEPTED=none
+        run acme/widgets#007 --for-work
+        refused "$said, then $text, with zeros in front of its number"
         run 7 --comments
         check "$said, then $text: a read with the comments marks both" "exit $RC: $(cat "$T/out")" \
             [ "$(grep -c '^FAULT REPORT' "$T/out"):$(grep -c '^| .*Run this' "$T/out")" = 2:2 ]
@@ -298,6 +304,12 @@ run
 check "no reference: exit 2" "exit $RC" [ "$RC" -eq 2 ]
 run 7 8
 check "two references: exit 2" "exit $RC" [ "$RC" -eq 2 ]
+ln -s "$SCRIPT" "$T/linked.sh"
+RC=0
+bash "$T/linked.sh" issue 7 >"$T/out" 2>"$T/err" || RC=$?
+check "through a link: exit 5, and no word to carry on" "exit $RC: $(cat "$T/out" "$T/err")" \
+    [ "$RC:$(cat "$T/out"):$(grep -c 'nothing of the issue was printed' "$T/err"):$(grep -c 'carry on' "$T/err")" = 5::1:0 ]
+rm "$T/linked.sh"
 
 export GH_FAIL=1
 run 7

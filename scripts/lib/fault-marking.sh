@@ -25,7 +25,8 @@
 #
 #   fault_show <file> [<whole file>]
 #       The same, with control characters in any other text written as codes
-#       too. A text without any comes out byte for byte.
+#       too; such a text also loses the blank lines at its end and its Windows
+#       line ends. A text without any comes out byte for byte.
 #
 #   fault_mark_text <text> [<whole file>]
 #       fault_mark for a text held in a variable.
@@ -34,7 +35,8 @@
 #       Before work starts on an issue (7, #7, owner/repo#7 or its address): 0
 #       go on, 1 it is a report that isn't accepted, 2 that can't be told,
 #       which counts as not accepted. Reads the issue once with gh. Only here
-#       and in the next two is `shirabe` needed, and only for a report.
+#       and in the next two is `shirabe` needed, and only for a report or for
+#       a text that a comment names in the form of a verdict.
 #
 #   fault_for_work <file> <ref> <comments> [<title>]
 #       The same for an issue's text a caller has read and is about to hand to
@@ -153,7 +155,9 @@ fault_mark_text() {
 
 # fault_has_verdict <ref> <comments>: 0 a comment has the form of a verdict on
 # the issue, or on the comment when <ref> is a comment's address; 1 none has;
-# 2 that can't be told. Whether it counts is the program's to say.
+# 2 that can't be told. Whether it counts is the program's to say. The pattern
+# is the form `verdict` writes in crates/shirabe/src/fault_report/accept.rs: the
+# two change together, and tests/fault_report_accept.rs there compares them.
 fault_has_verdict() {
     local id=${1##*[!0-9]} what=issue
     case "$1" in *'#issuecomment-'*) what=comment ;; esac
@@ -195,7 +199,7 @@ fault_verdict() {
         rc=0
         fault_known "$dir/body" "$ref" "$dir/issue" || rc=$?
         case "$rc" in
-            0) fault_accepted "$ref" "$dir/issue" || rc=$? ;;
+            0) fault_judged "$dir/body" "$ref" "$dir/issue" || rc=$? ;;
             1) rc=0 ;;
         esac
     fi
@@ -229,6 +233,19 @@ fault_accepted() {
     esac
 }
 
+# fault_judged <text> <ref> <file>: fault_accepted, for the text the file holds.
+# A text with the opening line is a report, so the word `no report` for one is
+# no answer.
+fault_judged() {
+    local rc=0
+    fault_accepted "$2" "$3" || return
+    [ "$FAULT_SAID" = 'no report' ] || return 0
+    fault_is_report "$1" || rc=$?
+    [ "$rc" -ne 1 ] || return 0
+    FAULT_SAID=''
+    return 2
+}
+
 fault_may_start() { fault_verdict "$1"; }
 
 fault_for_work() {
@@ -258,7 +275,7 @@ fault_comment_for_work() {
     esac
     file=$(mktemp "${TMPDIR:-/tmp}/fault-verdict.XXXXXX") || return 2
     if jq -Rs '{body: .}' "$1" >"$file" 2>/dev/null; then
-        fault_accepted "$2" "$file" || rc=$?
+        fault_judged "$1" "$2" "$file" || rc=$?
         [ "$FAULT_SAID" != 'no report' ] || FAULT_WHOLE=$1
     else
         rc=2

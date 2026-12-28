@@ -299,6 +299,13 @@ holds 'A title' "$T/bare" "Fault report accepted: issue 7, SHA-256 $sum"
 for word in '' ok; do
     WORD=$word VERDICT=0 may 2 "a program that exits 0 and says [$word] accepts nothing" fault_for_work "$T/bare" 7 "$T/comments"
 done
+# A text with the opening line is a report, whatever the program says.
+holds 'A title' "$T/bad"
+VERDICT=0 WORD='no report' may 2 "a report the program calls none: that can't be told" fault_may_start 7
+VERDICT=0 WORD='no report' may 2 "a report the program calls none isn't handed on" fault_for_work "$T/bad" 7 "$T/comments" 'A title'
+VERDICT=0 WORD='no report' may 2 "nor is such a comment" \
+    fault_comment_for_work "$T/bad" 'https://github.com/acme/widgets/issues/7#issuecomment-1' "$T/comments"
+holds 'A title' "$T/bare" "Fault report accepted: issue 7, SHA-256 $sum"
 VERDICT=1 may 1 "a number with a zero in front names the same issue" fault_for_work "$T/bare" acme/widgets#007 "$T/comments"
 VERDICT=0
 holds 'A title' "$T/bad"

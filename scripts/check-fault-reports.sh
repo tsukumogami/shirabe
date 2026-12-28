@@ -61,7 +61,9 @@
 # and .claude/shirabe-extensions/. Tests, their fixtures and evals aren't
 # places a session reads from, and a *.local.md is one machine's own file,
 # which no commit holds. The crates aren't scanned: what they read of an
-# issue is its state. Comments in a script aren't commands.
+# issue is its state, `shirabe fault-report accept` and `turn-down` apart, which
+# show a text to whoever decides on it and mark it themselves. Comments in a
+# script aren't commands.
 #
 # What it can't see: a command put together from variables, one that only a
 # comment or a template's description in backquotes names, a file without one
@@ -119,8 +121,13 @@ GH = r'''(?:(?:(?<![\w/.-])|(?<=bin/))gh["']?|\b\w*gh_(?:read|get|call|json|try)
 # A word such as `failed` after the command makes it a message about it.
 NOT_SAID = r'(?!\s+(?:\(|\S+\s+(?:failed|exited)\b|(?:failed|exited|returned|did|reads?|on|call|calls|and|or)\b))'
 # Flags with their values, which gh takes before either word of a command.
-FLAGS = (r'''(?:-[\w-]+(?:=[^\s,|;&]+|''' + GAP + r'''(?!-|(?:issue|pr|search|view|list|ls|status|issues|prs)\b)'''
-         + r'''(?:"[^"\n]*"|'[^'\n]*'|[^\s,|;&]+))?''' + GAP + ')*')
+# A bare value ends with a quote only before a blank, and none starts with one
+# where a quoted value could stand: if a quote could be read in two ways, the
+# time would double with each flag on the line.
+BARE = r'''[^\s,|;&]*[^\s,|;&"'](?:["']+(?=\s))?'''
+FLAGS = (r'''(?:-[\w-]+(?:=(?:''' + BARE + r'''|""|'')|''' + GAP
+         + r'''(?!-|(?:issue|pr|search|view|list|ls|status|issues|prs)\b)'''
+         + r'''(?:"[^"\n]*"|'[^'\n]*'|(?!["'])''' + BARE + '))?' + GAP + ')*')
 CMD = re.compile(GH + GAP + FLAGS + r'(?:(issue)' + GAP + FLAGS + r'(view|list|ls|status)\b|(search)' + GAP + FLAGS
                  + r'(?:issues|prs)\b|(pr)' + GAP + FLAGS + r'(?:view|list|ls)\b)' + NOT_SAID)
 # An API read is found by its path, whatever the function that is given it; a
@@ -130,7 +137,8 @@ VERB = re.compile(r'''fault-report\.sh["']?\s+issue\b''')
 TEXT = re.compile(r'\b(?:title|body|bodyText|bodyHTML|titleHTML|comments|reviews|latestReviews)\b')
 MAY_START = re.compile(r'\bfault_may_start\b')
 FOR_WORK = re.compile(r'\bfault_(?:comment_)?for_work\b')
-MARKS = re.compile(r'\bfault_(?:mark|show|mark_text|is_report)\b')
+# Asking whether a text is a report marks nothing yet.
+MARKS = re.compile(r'\bfault_(?:mark|show|mark_text)\b|\$\{?FAULT_MARKING\b')
 
 
 def read(path):

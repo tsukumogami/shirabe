@@ -7,7 +7,7 @@
 //! count for nothing, whoever wrote it.
 //!
 //! A text that has such a verdict stays a report when an edit takes the
-//! opening line away or alters it: see [`Tracker::is_report`].
+//! opening line away or alters it: see [`Tracker::known`].
 //!
 //! What can't be read is never taken for a yes: see [`State::CantTell`].
 
@@ -26,7 +26,7 @@ const OPENING: &str = include_str!("../../../../scripts/fault-report/opening-lin
 const TRACKER: &str = "tsukumogami/shirabe";
 
 /// Whether a text starts with the opening line.
-pub fn is_report(body: &str) -> bool {
+fn is_report(body: &str) -> bool {
     body.starts_with(OPENING.trim_end())
 }
 
@@ -171,7 +171,9 @@ pub enum Word {
     TurnedDown,
 }
 
-/// The whole body of a verdict.
+/// The whole body of a verdict. [`is_verdict`] knows this form, and so does
+/// `fault_has_verdict` in scripts/lib/fault-marking.sh: all three change
+/// together, and a test in tests/fault_report_accept.rs compares them.
 fn verdict(word: Word, what: &str, sum: &str) -> String {
     let word = match word {
         Word::Accepted => "accepted",
@@ -271,12 +273,12 @@ impl Tracker {
     fn list(&self, path: &str) -> Result<Vec<Value>, Fault> {
         let pages = self
             .call(&["--method", "GET", "--paginate", path], None)
-            .map_err(|_| unread_from("a list of issues or comments"))?;
+            .map_err(|_| no_answer("a list of issues or comments"))?;
         let mut all = Vec::new();
         for page in pages {
             match page {
                 Value::Array(items) => all.extend(items),
-                _ => return Err(unread_from("a list of issues or comments")),
+                _ => return Err(no_answer("a list of issues or comments")),
             }
         }
         Ok(all)
@@ -295,7 +297,7 @@ impl Tracker {
             Some(id) => format!("{}/issues/comments/{id}", self.base),
             None => format!("{}/issues/{}", self.base, what.issue),
         };
-        let v = self.get(&path).map_err(|_| unread_from(&what.name()))?;
+        let v = self.get(&path).map_err(|_| no_answer(&what.name()))?;
         let under = |v: &Value| {
             let at = v["issue_url"].as_str().unwrap_or("");
             at.ends_with(&format!("/issues/{}", what.issue))
@@ -309,6 +311,23 @@ impl Tracker {
             word(&v["user"]["login"]),
             word(&v["html_url"]),
         ))
+    }
+
+    /// The comments of an issue, and every text there with its address: the
+    /// issue's own first, then each comment's with its number.
+    #[allow(clippy::type_complexity)]
+    fn texts(
+        &self,
+        what: &Reference,
+    ) -> Result<(Vec<Value>, Vec<(Option<u64>, Reading, String)>), Fault> {
+        let comments = self.comments(what.issue)?;
+        let (reading, _, link) = self.read(what)?;
+        let mut texts = vec![(None, reading, link)];
+        for c in &comments {
+            let link = c["html_url"].as_str().unwrap_or("-").to_string();
+            texts.push((c["id"].as_u64(), Reading::of(c, false)?, link));
+        }
+        Ok((comments, texts))
     }
 
     /// Whether an account may write to the repository now; `None` when GitHub
@@ -371,7 +390,7 @@ impl Tracker {
         let comments = self.comments(what.issue)?;
         let known = self
             .known(&comments, what, &reading.body)
-            .ok_or_else(|| unread_from("the permission of a verdict's author"))?;
+            .ok_or_else(|| no_answer("the permission of a verdict's author"))?;
         Ok(known.then(|| self.weigh(&comments, what, &reading.sum())))
     }
 
@@ -410,7 +429,7 @@ impl Tracker {
         reading: &Reading,
         word: Word,
     ) -> Result<String, Fault> {
-        let me = self.get("user").map_err(|_| unread_from("your account"))?;
+        let me = self.get("user").map_err(|_| no_answer("your account"))?;
         match self.may_write(me["login"].as_str().unwrap_or("")) {
             Some(true) => {}
             Some(false) => {
@@ -418,7 +437,7 @@ impl Tracker {
                     "the account gh is signed in with has no write permission in this repository",
                 ))
             }
-            None => return Err(unread_from("your account's permission")),
+            None => return Err(no_answer("your account's permission")),
         }
         let path = format!("{}/issues/{}/comments", self.base, what.issue);
         let body = json!({"body": verdict(word, &what.name(), &reading.sum())});
@@ -432,7 +451,7 @@ impl Tracker {
     }
 }
 
-fn unread_from(what: &str) -> Fault {
+fn no_answer(what: &str) -> Fault {
     Fault::unreachable(format!("GitHub couldn't be asked for {what}"))
 }
 
@@ -476,11 +495,11 @@ pub fn unread(since: &str) -> Result<Listed, Fault> {
                 ],
                 None,
             )
-            .map_err(|_| unread_from("its search"))?;
+            .map_err(|_| no_answer("its search"))?;
         for page in pages {
             let items = page["items"]
                 .as_array()
-                .ok_or_else(|| unread_from("its search"))?;
+                .ok_or_else(|| no_answer("its search"))?;
             issues.extend(items.iter().filter_map(|i| i["number"].as_u64()));
             // GitHub's search never gives more than a thousand.
             whole &= page["incomplete_results"] == json!(false)
@@ -507,13 +526,13 @@ pub fn unread(since: &str) -> Result<Listed, Fault> {
             issue,
             comment: None,
         };
-        let comments = tracker.comments(issue)?;
-        let (reading, _, link) = tracker.read(&what)?;
-        let mut texts = vec![(None, reading, link)];
-        for c in &comments {
-            let link = c["html_url"].as_str().unwrap_or("-").to_string();
-            texts.push((c["id"].as_u64(), Reading::of(c, false)?, link));
-        }
+        let Ok((comments, texts)) = tracker.texts(&what) else {
+            // One that can't be read, deleted or moved since perhaps, doesn't
+            // hide the others.
+            let link = format!("https://github.com/{TRACKER}/issues/{issue}");
+            links.push((link, State::CantTell));
+            continue;
+        };
         for (comment, reading, link) in texts {
             what.comment = comment;
             let state = match tracker.known(&comments, &what, &reading.body) {

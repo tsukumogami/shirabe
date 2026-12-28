@@ -59,8 +59,11 @@ A text is read from standard input. Nothing that is kept is sent anywhere.
   accept <ref>         show an issue or a comment that is a fault report, and its
                        sum. With --sum <sum> --not-ours --in-role: accept it
   turn-down <ref>      the same, to turn it down
-  is-accepted <ref>    exit 0 accepted or no fault report, 1 not accepted, 2 that
-                       can't be told
+  is-accepted <ref> [--text]
+                       exit 0 and print `accepted` or `no report`, 1 not
+                       accepted, 2 that can't be told. With --text the text to
+                       judge comes from standard input as JSON: body and, for
+                       an issue, title
   unread               list the links of the reports nobody has read
   contract             print the number the calling script checks
   help                 print this
@@ -949,7 +952,7 @@ fn unread() -> Result<(), Fault> {
     let mut out = String::new();
     for (link, state) in &listed.links {
         let note = match state {
-            State::CantTell => "  (has a verdict that can't be weighed)",
+            State::CantTell => "  (can't be told now)",
             _ => "",
         };
         out.push_str(&format!("{}{note}\n", field(link)));

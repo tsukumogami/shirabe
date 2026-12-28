@@ -185,15 +185,17 @@ EOF
 holds "a comment, a message, a write, a test, an eval, a local file and coordinate's files need no row"
 
 # A crafted line may not stall the check, which reads whatever a change adds.
-tree
-awk 'BEGIN { printf "gh "; for (i = 0; i < 400; i++) printf "--ab "; print "x" }' | put scripts/flags.sh
-"$CHECK" --root "$R" >/dev/null 2>&1 &
-pid=$!
-i=0
-while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
-if kill "$pid" 2>/dev/null; then bad "a line of many flags is read at once" "still running after ten seconds"
-else ok "a line of many flags is read at once"; fi
-wait "$pid" 2>/dev/null
+for flag in '--ab ' '-f "v" ' '", "-f", "v' '", "-f=v'; do
+    tree
+    awk -v flag="$flag" 'BEGIN { printf "gh "; for (i = 0; i < 400; i++) printf "%s", flag; print "x" }' | put scripts/flags.sh
+    "$CHECK" --root "$R" >/dev/null 2>&1 &
+    pid=$!
+    i=0
+    while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
+    if kill "$pid" 2>/dev/null; then bad "a line of many flags is read at once: $flag" "still running after ten seconds"
+    else ok "a line of many flags is read at once: $flag"; fi
+    wait "$pid" 2>/dev/null
+done
 
 # ---- marking ----------------------------------------------------------------
 
@@ -220,6 +222,25 @@ gh issue view 7 --json body --jq .body
 EOF
 row scripts/loads.sh issue-view 1 marks - "the body"
 fails "a listed script that loads the marking and doesn't use it" "scripts/loads.sh is listed as marking and doesn't"
+
+tree
+put scripts/asks.sh <<'EOF'
+. "$HERE/lib/fault-marking.sh"
+gh issue view 7 --json body --jq .body >body
+fault_is_report body && echo "a report"
+cat body
+EOF
+row scripts/asks.sh issue-view 1 marks - "the body"
+fails "a listed script that only asks whether it is a report" "scripts/asks.sh is listed as marking and doesn't"
+
+tree
+put scripts/field.sh <<'EOF'
+. "$HERE/lib/fault-marking.sh"
+gh issue view 7 --json title --jq .title >title
+fault_is_report title && jq -n --arg marking "$FAULT_MARKING" '{fault_report: $marking}'
+EOF
+row scripts/field.sh issue-view 1 marks - "the title"
+holds "a script that prints the marking in a field"
 
 tree
 put scripts/marks.sh <<'EOF'

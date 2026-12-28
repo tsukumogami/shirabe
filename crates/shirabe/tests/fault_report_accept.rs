@@ -669,10 +669,63 @@ fn unread_lists_links_of_all_that_nobody_has_read() {
     );
     assert!(!said.all().contains("zebra") && !said.all().contains("five"));
 
+    // The search still names an issue that was deleted since: it is listed as
+    // one that can't be told, and so is one whose comments don't come.
+    t.answer(
+        "search/issues-pr",
+        json!({"total_count": 1, "incomplete_results": false, "items": [item(12)]}),
+    );
+    t.fails(&format!("{issues}/12/comments"), 410);
+    t.fails(&format!("{issues}/1/comments"), 502);
+    let said = t.run(&["unread"]);
+    assert_eq!(said.code, 0, "{}", said.all());
+    for n in ["1", "12"] {
+        let line =
+            format!("https://github.com/tsukumogami/shirabe/issues/{n}  (can't be told now)\n");
+        assert!(said.out.contains(&line), "no {line:?} in {}", said.out);
+    }
+    for n in ["5", "6", "9", "10"] {
+        assert!(said.out.contains(&format!("{}\n", at(n))), "{}", said.out);
+    }
+
     // Half a list says so.
     let half = json!({"total_count": 1, "incomplete_results": true, "items": []});
     t.answer("search/issues-pr", half);
     assert_eq!(t.run(&["unread"]).code, 4);
+}
+
+/// The scripts look for a verdict's form without this program
+/// (fault_has_verdict), so what is posted and what they look for change
+/// together.
+#[test]
+fn the_scripts_know_the_form_of_a_verdict() {
+    let t = Tracker::new();
+    let sum = t.sum(ISSUE);
+    for (verb, word) in [("accept", "accepted"), ("turn-down", "turned down")] {
+        assert_eq!(
+            t.verdict(verb, ISSUE),
+            format!("Fault report {word}: issue 7, SHA-256 {sum}")
+        );
+    }
+    let script = include_str!("../../../scripts/lib/fault-marking.sh");
+    for part in [
+        r#"test("\\AFault report (accepted|turned down): " + $what"#,
+        r#"+ ", SHA-256 [0-9a-f]{64}\\z")"#,
+    ] {
+        assert!(script.contains(part), "no {part}");
+    }
+}
+
+/// GitHub gives a deleted account as no user at all.
+#[test]
+fn a_verdict_by_a_deleted_account_counts_for_nothing() {
+    let mut t = Tracker::new();
+    let yes = t.verdict("accept", ISSUE);
+    t.comment(80, "maya", "MEMBER", &yes);
+    assert_eq!(t.is_accepted(ISSUE), 0);
+    t.comments[0]["user"] = Value::Null;
+    t.say_all();
+    assert_eq!(t.is_accepted(ISSUE), 1);
 }
 
 /// The marking in the scripts has to work without this program, so it holds

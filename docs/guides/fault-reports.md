@@ -165,7 +165,9 @@ task. `issue` prints an issue for a session to read:
 scripts/fault-report.sh issue <owner/repo>#<n> [--comments] [--for-work]
 ```
 
-An ordinary issue comes out as it is. A report comes out marked: two
+An ordinary issue comes out as it is, except that control characters and
+Unicode's two line separators are written as codes such as `<U+001B>`. A report
+comes out marked: two
 instructions come first, and each of its lines starts with `| `. With
 `--for-work`, for a session that builds what the issue asks for, a report nobody
 accepted isn't printed at all, only its reference or, for a comment, its link.
@@ -177,6 +179,15 @@ session or a pull request for it, and say to pass it to the role that accepts
 reports. They also refuse when they can't tell, for instance when GitHub can't be
 read or the `shirabe` program is missing; then try again first. An ordinary issue
 starts as before.
+
+When `/execute` runs a plan in several repositories, it asks about a node's
+issues before it cuts the node's branch, and again when a step's run is opened.
+A refusal stops the whole run, other nodes included. Nothing is recorded as
+started, so running `/execute` again after the report is accepted goes on at
+that node.
+
+Skills that write details back into an issue's body leave a report's body as it
+is, since any edit would take the verdict back.
 
 ## Accepting a report
 
@@ -241,5 +252,18 @@ permission can delete it.
 | 4 | GitHub couldn't be reached or read |
 | 5 | A fault in reporting itself, or the `shirabe` program is missing or too old |
 
-A message never repeats a noted text or a report. No step of a run depends on these
-commands, so a session that gets an error carries on with its work.
+`issue` and `is-accepted` use some of these codes in their own way:
+
+| Command | Exit code | Meaning |
+|---|---|---|
+| `issue` | 1 | With `--for-work`: the report isn't accepted, or that can't be told |
+| `issue` | 5 | What GitHub gave can't be read or marked, or the script was called through a link |
+| `is-accepted` | 1 | The report isn't accepted |
+| `is-accepted` | 2 | That can't be told, for example because GitHub can't be read |
+
+A message never repeats a noted text or a report.
+
+No step of a run depends on the commands for noted lines, so a session that gets
+an error from one of them carries on with its work. `issue` is different: when it
+fails, it prints nothing of the issue, and there is nothing to work from. When
+`--for-work` refuses, the work stops there.

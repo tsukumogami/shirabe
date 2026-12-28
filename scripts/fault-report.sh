@@ -34,18 +34,22 @@
 # The rules are in the `shirabe` program (`shirabe fault-report`). This script
 # adds the folder of the plugin it lies in, which is the one the run uses, and
 # asks the program once whether it is new enough. `issue` marks the text
-# with scripts/lib/fault-marking.sh and needs only gh and jq; the program is
-# asked about a report for --for-work.
+# with scripts/lib/fault-marking.sh and needs only gh and jq. The program is
+# asked about a report for --for-work, and with --for-work or --comments about
+# a text that a comment names in the form of a verdict.
 #
 # Exit codes:
 #   0  done
 #   1  refused by a rule
-#   2  usage
+#   2  usage; for `is-accepted` also that it can't be told, whatever the reason,
+#      GitHub included
 #   3  another command holds the folder; try again
 #   4  GitHub couldn't be reached or read
 #   5  a fault in reporting itself, or no program that is new enough. One line
-#      on stderr says so. No step of a run depends on this script: carry on.
-# `issue` has 0, 2 and three of its own. Each prints no part of the issue:
+#      on stderr says so. No step of a run depends on the verbs that note a line
+#      or look after what is kept: carry on.
+# `issue` has 0, 2 and three of its own, and what a step needs from it is
+# missing then, so don't carry on without it. Each prints no part of the issue:
 #   1  with --for-work: a report that isn't accepted, or that can't be told
 #   4  gh couldn't read it; its reason is on stderr
 #   5  what came back can't be told or can't be marked. Hand none of it on
@@ -60,16 +64,19 @@ NEEDS=2
 
 HERE=$(CDPATH='' cd "$(dirname "$0")" && pwd -P) || exit 5
 PLUGIN=$(dirname "$HERE")
-if [ ! -f "$PLUGIN/.claude-plugin/plugin.json" ]; then
-    echo "fault-report.sh: this isn't in the plugin's folder; call it there, not through a link; nothing was done, carry on" >&2
-    exit 5
-fi
 
 # issue_failed <code> <why>: no text of the issue is printed.
 issue_failed() {
     printf 'fault-report.sh: %s; nothing of the issue was printed\n' "$2" >&2
     exit "$1"
 }
+
+if [ ! -f "$PLUGIN/.claude-plugin/plugin.json" ]; then
+    why="this isn't in the plugin's folder; call it there, not through a link"
+    [ "${1-}" != issue ] || issue_failed 5 "$why"
+    echo "fault-report.sh: $why; nothing was done, carry on" >&2
+    exit 5
+fi
 
 # issue_gh <out> <argument...>: one read. GH_FORCE_TTY would change gh's layout.
 issue_gh() {
@@ -151,7 +158,7 @@ print_issue() {
             fi
             {
                 printf -- '--\n'
-                jq -r --argjson i "$i" '.comments[$i] | "comment by \(.author.login // "ghost")"
+                jq -r --argjson i "$i" '.comments[$i] | "comment by \(.author.login // "" | if . == "" then "ghost" else . end)"
                     + " (\(.authorAssociation // "none" | ascii_downcase)), \(.createdAt), \(.url)\n"' "$WORK/comments" \
                     && fault_show "$WORK/body" "$FAULT_WHOLE" \
                     && printf '\n'
