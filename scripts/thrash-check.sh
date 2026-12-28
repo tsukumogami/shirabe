@@ -38,7 +38,8 @@
 # old, but that came back at or below the limit from any of them goes on: its
 # compaction works and it refills fast, so the advice line tells it how to read
 # less. Five within 240 with any at or below the limit, but not three within
-# 30, goes on with no advice.
+# 30, goes on with no advice. While what the newest left isn't known, three
+# within 30 get that advice too, and five within 240 go on without it.
 #
 # A report with no turns and after_tokens lines comes from an older
 # context-size.sh. Its newest compaction counts as recent, and three within 30

@@ -1100,7 +1100,8 @@ after_tokens: 61204 58990
   that one before any turn. As the last entry, no new message has begun since
   the newest compaction, so what it left isn't known yet: a message that began
   before the compaction carries the size from before it, and the reader doesn't
-  print that there. `turns` equals the newest of `boundary_turns` exactly then.
+  print that there. `turns` equals the newest of `boundary_turns` until a
+  new message begins.
   An earlier entry can still hold such a size, when the next compaction came
   before a new message.
 

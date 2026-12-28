@@ -40,8 +40,8 @@
 #                   it left isn't known yet. A message that began before the
 #                   boundary carries the size from before it, which is never
 #                   printed there. turns equals the newest of boundary_turns
-#                   exactly then. An earlier entry can still hold such a size,
-#                   when the next boundary came before a new message.
+#                   until a new message begins. An earlier entry can still hold
+#                   such a size, when the next boundary came before one.
 #
 # turns and after_tokens come last, so a report without them is one an older
 # context-size.sh printed. An older thrash-check.sh doesn't know them and
