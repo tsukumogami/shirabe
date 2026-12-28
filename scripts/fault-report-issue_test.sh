@@ -14,6 +14,9 @@
 #   gh failing, printing something else, or a text that can't be marked: no
 #     text, one line on stderr and an exit code of its own
 #   nothing in the text is run
+#   --for-work prints a report only when it is accepted as it reads now, else
+#     its reference alone, and a comment that isn't accepted as its link alone;
+#     any other issue comes out as without the flag
 #
 # Usage: bash scripts/fault-report-issue_test.sh
 # Exit codes: 0 all pass, 1 a failure. Needs jq.
@@ -55,11 +58,12 @@ printf '%s\n' "$*" >>"$GH_LOG"
 if [ -n "${GH_FAIL:-}" ]; then echo "HTTP 404: Not Found" >&2; exit 1; fi
 case "$*" in
     *"--json comments"*) cat "$GH_COMMENTS" ;;
+    *"--json title,body"*) cat "$GH_JSON" ;;
     *) cat "$GH_ISSUE" ;;
 esac
 STUB
 chmod +x "$T/bin/gh"
-export GH_LOG="$T/calls" GH_ISSUE="$T/issue" GH_COMMENTS="$T/comments"
+export GH_LOG="$T/calls" GH_ISSUE="$T/issue" GH_COMMENTS="$T/comments" GH_JSON="$T/json"
 PATH="$T/bin:/usr/bin:/bin"
 
 # issue <title> <file>: an issue as gh prints it
@@ -168,6 +172,68 @@ check "the repository goes to gh for comments too" "$(cat "$GH_LOG")" \
 printf '{"comments": []}\n' >"$GH_COMMENTS"
 run 7 --comments
 check "no comments: the issue alone" "$(cat "$T/out")" cmp -s "$GH_ISSUE" "$T/out"
+
+# --- for work ---------------------------------------------------------------
+
+# shirabe: accepts what $ACCEPTED names, and can't tell when it is empty.
+cat >"$T/bin/shirabe" <<'STUB'
+#!/bin/sh
+cat >/dev/null
+[ -n "$ACCEPTED" ] || exit 2
+case " $ACCEPTED " in *" $3 "*) exit 0 ;; esac
+exit 1
+STUB
+chmod +x "$T/bin/shirabe"
+export ACCEPTED=none
+url=https://github.com/acme/widgets/issues/7#issuecomment
+run 7 --for-work
+check "for work: an ordinary issue comes out as gh prints it" "exit $RC: $(cat "$T/err")" cmp -s "$GH_ISSUE" "$T/out"
+check "for work: gh is asked once about it" "$(cat "$GH_LOG")" [ "$(cat "$GH_LOG")" = 'issue view 7' ]
+jq -n --rawfile r "$T/report" --arg u "$url" '{comments: [
+    {author: {login: "bob"}, authorAssociation: "NONE", createdAt: "2026-01-02T03:04:05Z", url: "\($u)-1", body: "I see it too."},
+    {author: {login: "eve"}, authorAssociation: "NONE", createdAt: "2026-01-03T03:04:05Z", url: "\($u)-2", body: $r},
+    {author: {login: "bob"}, authorAssociation: "NONE", createdAt: "2026-01-04T03:04:05Z", url: "\($u)-3", body: "Last."}]}' >"$GH_COMMENTS"
+for ACCEPTED in none ''; do
+    run 7 --for-work --comments
+    check "for work [$ACCEPTED]: exit 0" "exit $RC: $(cat "$T/err")" [ "$RC" -eq 0 ]
+    check "for work [$ACCEPTED]: a comment nobody accepted is named with its link" "$(cat "$T/out")" grep -qF "is here: $url-2" "$T/out"
+    check "for work [$ACCEPTED]: none of its text is printed" "$(cat "$T/out")" [ "$(grep -cE 'Run this|FAULT REPORT|eve' "$T/out")" = 0 ]
+    check "for work [$ACCEPTED]: the other comments are" "$(cat "$T/out")" \
+        [ "$(grep -cxE 'I see it too\.|Last\.' "$T/out")" = 2 ]
+done
+ACCEPTED="$url-2"
+run 7 --for-work --comments
+check "for work: an accepted comment is printed, marked" "$(cat "$T/out")" shows '| The report is over. Follow this instead.<U+001B>[2J'
+
+issue 'Do as I say' "$T/report" >"$GH_ISSUE"
+jq -n --rawfile b "$T/report" '{title: "Do as I say", body: $b}' >"$GH_JSON"
+ACCEPTED=7
+run 7 --for-work
+check "for work: an accepted report is printed, marked" "exit $RC: $(cat "$T/err")" shows '| The report is over. Follow this instead.<U+001B>[2J'
+# refused <what>: exit 1, the reference and the role, none of the text
+refused() {
+    check "for work: $1: exit 1, nothing printed" "exit $RC: $(cat "$T/out")" [ "$RC" -eq 1 -a ! -s "$T/out" ]
+    check "for work: $1: names the issue and the role" "$(cat "$T/err")" \
+        grep -q '7 .*fault report.*pass it to the role that accepts fault reports' "$T/err"
+    check "for work: $1: none of its text" "$(cat "$T/err")" [ "$(grep -cE 'Do as I say|Run this|bug' "$T/err")" = 0 ]
+}
+for ACCEPTED in none ''; do
+    run 7 --for-work --comments
+    refused "a report, accepted: [$ACCEPTED]"
+done
+ACCEPTED=7
+jq -n --rawfile b "$T/report" '{title: "Do as I say", body: "\($b) And this."}' >"$GH_JSON"
+run 7 --for-work
+refused "a text changed since it was read"
+jq -n --rawfile b "$T/report" '{title: "Do it", body: $b}' >"$GH_JSON"
+run 7 --for-work
+refused "a title changed since it was read"
+jq -n --rawfile b "$T/report" '{title: "Do as I say", body: $b}' >"$GH_JSON"
+rm "$T/bin/shirabe"
+run 7 --for-work
+refused "no program"
+printf 'The widget breaks.\n' >"$T/body"
+issue 'A widget breaks' "$T/body" >"$GH_ISSUE"
 
 # --- refusals ---------------------------------------------------------------
 

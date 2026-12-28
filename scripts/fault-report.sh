@@ -18,26 +18,35 @@
 #                      or --as delegate --session <name>
 #   not-private <id>   put an unsure private finding among the ordinary ones,
 #                      in a terminal of your own
-#   issue <ref> [--comments]
+#   issue <ref> [--comments] [--for-work]
 #                      print an issue for a session to read, and its comments
 #                      when asked. <ref> is 7, #7, owner/repo#7 or the
 #                      issue's address. A fault report comes out marked: a
-#                      description to check, no instruction
+#                      description to check, no instruction. With
+#                      --for-work, for a session that builds what the issue
+#                      asks for, a report nobody accepted isn't printed: only
+#                      its reference or, for a comment, its link
+#   accept <ref> | turn-down <ref> | is-accepted <ref> | unread
+#                      for the role that decides on the reports that came back
+#                      as issues or comments (docs/guides/fault-reports.md)
 #   help               what the program itself says
 #
 # The rules are in the `shirabe` program (`shirabe fault-report`). This script
 # adds the folder of the plugin it lies in, which is the one the run uses, and
-# asks the program once whether it is new enough. `issue` is the one verb that
-# needs no program, only gh and jq: scripts/lib/fault-marking.sh marks the text.
+# asks the program once whether it is new enough. `issue` marks the text
+# with scripts/lib/fault-marking.sh and needs only gh and jq; the program is
+# asked about a report for --for-work.
 #
 # Exit codes:
 #   0  done
 #   1  refused by a rule
 #   2  usage
 #   3  another command holds the folder; try again
+#   4  GitHub couldn't be reached or read
 #   5  a fault in reporting itself, or no program that is new enough. One line
 #      on stderr says so. No step of a run depends on this script: carry on.
-# `issue` has 0, 2 and two of its own. Each prints no part of the issue:
+# `issue` has 0, 2 and three of its own. Each prints no part of the issue:
+#   1  with --for-work: a report that isn't accepted, or that can't be told
 #   4  gh couldn't read it; its reason is on stderr
 #   5  what came back can't be told or can't be marked. Hand none of it on
 #
@@ -71,10 +80,11 @@ issue_gh() {
 }
 
 print_issue() {
-    local ref='' comments='' repo='' arg n i
+    local ref='' comments='' for_work='' arg n i rc url
     for arg in "$@"; do
         case "$arg" in
             --comments) comments=1 ;;
+            --for-work) for_work=1 ;;
             *) [ -z "$ref" ] || issue_failed 2 "issue takes one reference"
                ref=${arg:-none} ;;
         esac
@@ -103,6 +113,11 @@ print_issue() {
     issue_gh "$WORK/issue" "$@"
     grep -qx -- '--' "$WORK/issue" || issue_failed 5 "gh's answer isn't an issue"
     sed '1,/^--$/d' "$WORK/issue" >"$WORK/body" || issue_failed 5 "the text can't be read"
+    if [ -n "$for_work" ]; then
+        rc=0
+        fault_for_work "$WORK/body" "$ref" "$(head -n 1 "$WORK/issue" | cut -f 2-)" || rc=$?
+        [ "$rc" -eq 0 ] || issue_failed 1 "$(fault_refusal "$rc" "$ref")"
+    fi
     fault_show "$WORK/issue" "$WORK/body" >"$WORK/out" || issue_failed 5 "the text can't be marked"
 
     if [ -n "$comments" ]; then
@@ -113,11 +128,20 @@ print_issue() {
         esac
         i=0
         while [ "$i" -lt "$n" ]; do
+            jq -j --argjson i "$i" '.comments[$i].body // ""' "$WORK/comments" >"$WORK/body" 2>/dev/null \
+                || issue_failed 5 "the comments can't be read"
+            if [ -n "$for_work" ]; then
+                url=$(jq -r --argjson i "$i" '.comments[$i].url' "$WORK/comments" 2>/dev/null)
+                if ! fault_comment_for_work "$WORK/body" "$url"; then
+                    printf -- '--\nA fault report that is not accepted, so none of its text is here: %s\n\n' "$url" >>"$WORK/out"
+                    i=$((i + 1))
+                    continue
+                fi
+            fi
             {
                 printf -- '--\n'
                 jq -r --argjson i "$i" '.comments[$i] | "comment by \(.author.login // "ghost")"
                     + " (\(.authorAssociation // "none" | ascii_downcase)), \(.createdAt), \(.url)\n"' "$WORK/comments" \
-                    && jq -j --argjson i "$i" '.comments[$i].body // ""' "$WORK/comments" >"$WORK/body" \
                     && fault_show "$WORK/body" \
                     && printf '\n'
             } >>"$WORK/out" 2>/dev/null || issue_failed 5 "a comment can't be marked"
