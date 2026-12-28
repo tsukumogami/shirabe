@@ -56,7 +56,12 @@
 #                                 in from the record (shirabe#610)
 #   decisions           optional  [{decision, by}]
 #   read_first          optional  pointers: a repository-relative path, #n,
-#                                 owner/repo#n, or an https:// URL
+#                                 owner/repo#n, or an https:// URL; or the one
+#                                 command that prints the handoff brief of a
+#                                 worker that stopped, exactly
+#                                 "${CLAUDE_PLUGIN_ROOT}/scripts/handoff-brief.sh" read --session <koto session>
+#                                 with its quotes (handoff-brief.sh prints it).
+#                                 No other shell text is taken
 #   out_of_scope        optional  strings, beyond the standing exclusions
 #   surfaces            optional  [{surface, coordinator}], one line each
 #   standing_rules      optional  the workspace's own rules for workers,
@@ -411,8 +416,9 @@ def uuid: test("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9
 ( if (.read_first | type) == "array" then
     ( .read_first[] | select(type == "string")
       | select( (test("^#[0-9]+$") or test("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$") or test("^https://[^\\s]+$")
-                 or (test("^[A-Za-z0-9._][A-Za-z0-9._/-]*$") and (test("(^|/)\\.\\.(/|$)") | not))) | not )
-      | "read_first: not a repository path, issue or pull request reference, or https URL: \(.)" )
+                 or (test("^[A-Za-z0-9._][A-Za-z0-9._/-]*$") and (test("(^|/)\\.\\.(/|$)") | not))
+                 or test("^\"\\$\\{CLAUDE_PLUGIN_ROOT\\}/scripts/handoff-brief\\.sh\" read --session [A-Za-z0-9_][A-Za-z0-9._-]{0,254}$")) | not )
+      | "read_first: not a repository path, issue or pull request reference, https URL, or the handoff-brief.sh read command of one session: \(.)" )
   else empty end ),
 ( if has("review_level") then
     ( .review_level as $r | ["light","standard","full"] as $lv

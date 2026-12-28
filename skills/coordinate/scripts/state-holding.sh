@@ -119,9 +119,13 @@
 #
 # --strand marks a holding `stranded`: the coordinator's choice to dispatch its
 # unit again when the worker reports by message and the quiet checks reached
-# the failure branch (PRD R15; shirabe#732). Only a `dispatched` holding whose
-# Return path is `message` may be stranded; any other is refused (65), since a
-# leg-bound worker's end still arrives on its leg. dispatch-worker.sh treats a
+# the failure branch (PRD R15; shirabe#732). Only a `dispatched` holding may be
+# stranded, one whose Return path is `message` or one whose leg has ended with
+# no success; any other is refused (65), since a leg-bound worker's end still
+# arrives on its leg. koto says whether the leg ended: its request is closed,
+# or the leg is resolved, and its result isn't a success. A request koto
+# can't show refuses too. dispatch-worker.sh ends the leg and strands the row
+# when it hands a stopped worker's unit on (shirabe#3259), and it treats a
 # stranded topic as it treats a failed one: the unit goes out again under a
 # new topic whose brief input names this topic in `continues`; its brief names
 # this row's branch and last pushed head, and --retire removes this row once
@@ -132,8 +136,8 @@
 # --retire also removes a merged holding (lib_row_merged) at destroy, once
 # `teardown-pass.sh check --session S --topic T` confirms the run's done
 # teardown pass for T: one the pass tore down itself (shirabe#1148) or one torn
-# down outside it, `removed yes` (shirabe#1593). A leg-bound holding can never
-# be stranded, so without it the row would stay. The check is read-only;
+# down outside it, `removed yes` (shirabe#1593). A leg-bound holding whose
+# worker reported is never stranded, so without it the row would stay. The check is read-only;
 # STATE_HOLDING_TEARDOWN_PASS names a stand-in for it (tests).
 #
 # A unit torn down outside the run's land path keeps a row that may never read
@@ -469,6 +473,16 @@ trap 'rm -rf "$T"' EXIT
 # A retirement's trace, one context key per topic: written before the row goes,
 # with what is still owed after it, and marked paid once nothing is.
 RETIRE_S=${RS_SESSION:-$SESSION} RETIRE_KEY="coord/retired/$TOPIC.json" RETIRE_RESUMED=0 RETIRE_ROW_GONE=0
+# strand_leg_ended <return path>: 0 when koto shows the leg `leg <request>:<leg>`
+# ended with no success, so nothing can arrive on it any more.
+strand_leg_ended() {
+    local rp=${1#leg } view
+    case "$rp" in "$1" | -* | *[!a-z0-9_:-]*) return 1 ;; ?*:?*) ;; *) return 1 ;; esac
+    view=$("$KOTO" request get "${rp%%:*}" < /dev/null 2> /dev/null) || return 1
+    jq -e --arg l "${rp#*:}" '(.request // .) as $r | $r.legs[$l] as $g
+        | $g != null and ($g.result.status // "") != "success"
+          and (($r.request_state // "open") != "open" or $g.disposition == "resolved")' <<< "$view" > /dev/null 2>&1
+}
 retire_keep() { "$KOTO" context add "$RETIRE_S" "$RETIRE_KEY" --from-file "$T/retired.json" < /dev/null > /dev/null; }
 # retire_done: nothing is owed. A trace that can't be marked is said and
 # changes nothing else: the next run finds each step done and marks it. A
@@ -638,8 +652,9 @@ strand|retire)
         :
     elif [ "$MODE" = strand ]; then
         [ "$ST" = dispatched ] || { echo "$PROG: refused: only a dispatched holding is stranded; $TOPIC is $ST" >&2; exit 65; }
-        [ "$(jq -r '.return_path' <<< "$ROW")" = message ] \
-            || { echo "$PROG: refused: only a holding on the message path is stranded; $TOPIC reports on $(jq -r '.return_path' <<< "$ROW")" >&2; exit 65; }
+        STRAND_RP=$(jq -r '.return_path' <<< "$ROW")
+        [ "$STRAND_RP" = message ] || strand_leg_ended "$STRAND_RP" \
+            || { echo "$PROG: refused: only a holding on the message path is stranded, or one whose leg has ended with no success; $TOPIC reports on $STRAND_RP" >&2; exit 65; }
         jq --arg t "$TOPIC" '.holdings |= map(if .worker == $t then .dispatch_status = "stranded" else . end)' \
             "$T/parsed.json" > "$T/next.json" || lib_die2 "jq failed"
     else

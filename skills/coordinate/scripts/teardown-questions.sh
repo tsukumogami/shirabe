@@ -4,7 +4,15 @@
 # down. A question that waits on a person stays with that person.
 #
 # Usage:
-#   teardown-questions.sh --to <dispatcher> --reason <text> <session>...
+#   teardown-questions.sh [--check] [--no-person] --to <dispatcher> --reason <text> <session>...
+#
+# --check does every read and refusal below and stops before the first write:
+# a question that would be carried prints `open <identity> waiting on
+# <kind>:<name>`, and the last line is `teardown-questions: check <n> to
+# carry`. --no-person refuses, naming each, while a question the unit's
+# sessions raised waits on a person. dispatch-worker.sh passes both when it
+# hands a stopped worker's unit to a new worker (shirabe#3259): the new worker
+# couldn't act on an answer that comes back to the old one's session.
 #
 # <dispatcher> is the session outside the unit that dispatched it: for the
 # coordinator's teardown pass, the coordinator's own session. Each <session>
@@ -133,14 +141,14 @@
 # <identity> by person:<handle>: no run has used the answer` per question a
 # person answered and nobody used, then the last line
 # `teardown-questions: done <n> carried` or `teardown-questions: refused:
-# <why>`. A read that fails refuses, naming the session, the person or the
+# <why>` (--check has its own lines, above). A read that fails refuses, naming the session, the person or the
 # question it was for, since what wasn't read may hold a question.
 # teardown-pass.sh (person_entries) cuts the person out of two of these lines:
 # `left <identity> waiting on person:<handle>: it stays there, for that person
 # to answer, so it isn't carried` and the `answered` line. A change to their
 # wording goes there too.
 #
-# Exit codes: 0 every open question of the unit carried, already waiting on
+# Exit codes: 0 with --check, nothing below refuses; else 0 every open question of the unit carried, already waiting on
 # the dispatcher or left with the person it waits on (or none open); 1
 # refused: a read failed, a question isn't the unit's, its addressee can't be
 # told, koto can't read an entry of its history or a decision of a session
@@ -166,17 +174,21 @@ KOTO="${KOTO:-koto}"
 LIST_SECS="${TEARDOWN_LIST_SECS:-60}"
 TAB=$(printf '\t')
 
-usage() { echo "usage: $PROG --to <dispatcher> --reason <text> <session>..." >&2; exit 64; }
+usage() { echo "usage: $PROG [--check] [--no-person] --to <dispatcher> --reason <text> <session>..." >&2; exit 64; }
 say() { printf '%s\n' "$*"; }
 refused() { say "$PROG: refused: $*"; exit 1; }
 not_name() { case "$1" in ''|-*|*/*|*[[:space:]]*) return 0 ;; esac; return 1; }
 
 REASON=""
 TO=""
+CHECK=0
+NO_PERSON=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --reason) [ $# -ge 2 ] || usage; REASON=$2; shift 2 ;;
         --to) [ $# -ge 2 ] || usage; TO=$2; shift 2 ;;
+        --check) CHECK=1; shift ;;
+        --no-person) NO_PERSON=1; shift ;;
         --) shift; break ;;
         -*) usage ;;
         *) break ;;
@@ -429,6 +441,11 @@ while IFS= read -r q; do
             UNCLEAR="$UNCLEAR $id"
             continue ;;
     esac
+    if [ "$NO_PERSON" = 1 ] && [ "$kind" = person ] && grep -qxF -- "$raiser" "$T/sessions"; then
+        say "left $id waiting on $addr: only they can answer it, and the answer would go to $raiser, which has stopped"
+        UNCLEAR="$UNCLEAR $id"
+        continue
+    fi
     if [ "$kind" = person ] && grep -qxF -- "$raiser" "$T/sessions" && ! stays_listed "$to" "$id"; then
         say "left $id waiting on $addr: $WHY"
         UNCLEAR="$UNCLEAR $id"
@@ -485,6 +502,15 @@ sort -u "$T/involved" >"$T/involved.once" || refused "cannot read $T/involved"
 while IFS= read -r s; do
     listed_whole "$s"
 done <"$T/involved.once"
+
+if [ "$CHECK" = 1 ]; then
+    while read -r id who; do
+        say "answered $id by $who: no run has used the answer"
+    done <"$T/answered"
+    jq -r '"open \(.identity) waiting on \(.addressee)"' "$T/todo" || refused "cannot read $T/todo"
+    say "$PROG: check $(jq -s --arg d "$DEST" '[.[] | select(.kind != "person" and .addressee != $d)] | length' "$T/todo") to carry"
+    exit 0
+fi
 
 # The links, before any carry, since one that fails refuses.
 cut -d ' ' -f 1 "$T/links" | sort -u >"$T/runs"

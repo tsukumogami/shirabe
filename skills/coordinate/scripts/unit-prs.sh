@@ -279,7 +279,7 @@ up_decision() {
     UP_WHY= UP_DEC_SLUG=
     p=${OFF_PATH_PROVENANCE:-$HERE/standing-provenance.sh}
     d=$(mktemp -d "${TMPDIR:-/tmp}/unit-prs.XXXXXX") || { UP_WHY="cannot make a temporary directory"; return 2; }
-    floor=$(bash "$HERE/coord-log.sh" evidence --session "$mgr" --state dispatch --where "topic=$unit" 2>/dev/null)
+    floor=$(bash "$HERE/coord-log.sh" evidence --session "$mgr" --state dispatch --where "topic=$unit" --where "dispatched=sent" 2>/dev/null)
     case $? in
         0) floor=$(printf '%s' "$floor" | jq -r '.timestamp // ""') ;;
         1) floor=$(bash "$HERE/coord-log.sh" run-start --session "$mgr" 2>/dev/null) || floor= ;;
