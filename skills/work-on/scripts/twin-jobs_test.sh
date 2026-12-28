@@ -196,6 +196,14 @@ is "one of two is listed: absent" legs "$LEGS" absent
 eq "and how many is said" "1 of its 2 checks are listed: legs (a) success" "$(jq -r '.twins[0].why' <<<"$OUT")"
 twin_gh_job 1 "legs (b)"
 is "both are listed: passed" legs "$LEGS" passed
+fresh; twin_gh_run 1 $CI; twin_gh_job 1 "legs (a)"; twin_gh_job 1 "legs (c)"
+is "one of two is listed, and a name not in its list passed: absent" legs "$LEGS" absent
+eq "only the one in its list is counted" "1 of its 2 checks are listed: legs (a) success, legs (c) success" "$(jq -r '.twins[0].why' <<<"$OUT")"
+for c in success failure; do
+    fresh; twin_gh_run 1 $CI; twin_gh_job 1 "legs (a)"; twin_gh_job 1 "legs (b)"; twin_gh_job 1 "legs (c)" completed $c
+    [ $c = success ] && want=passed || want=absent
+    is "both passed beside a name not in its list, $c: $want" legs "$LEGS" $want
+done
 fresh; twin_gh_run 1 $CI; twin_gh_job 1 "legs (a)"; twin_gh_run 2 $CI completed success "" push; twin_gh_job 2 "legs (b)"
 state legs "$LEGS" --any-event
 eq "one is listed in each of two runs: absent" absent "$GOT"

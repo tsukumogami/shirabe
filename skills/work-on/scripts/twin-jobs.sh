@@ -33,7 +33,8 @@
 #
 #   passed    the job reported and every leg of it the twin names succeeded: at
 #             least one check is its own, at least `legs` are listed in one
-#             run, and all that aren't set aside succeeded.
+#             run, and all that aren't set aside succeeded. When `names`
+#             is known, only a check whose name it holds counts as a leg.
 #   waiting   nothing says so yet and a run of the workflow at the head is not
 #             completed. GitHub lists a job only once the jobs it needs are
 #             done, so a job that isn't listed may still be on its way.
@@ -178,12 +179,12 @@ jq -c --arg head "$HEAD" --slurpfile runs "$TMP/runs.json" --slurpfile newest "$
            | (($t.others // null) != null and ($n | test($t.others))) as $other
            | (($t.names // null) == null or ($t.names | index([$n])) != null) as $mine
            | select($mine or ($other | not))
-           | . + {own: ($mine and ($other | not))}] as $legs
+           | . + {mine: $mine, own: ($mine and ($other | not))}] as $legs
         | ($t.legs // 1) as $want
         | ($t.checks != null and $t.many != false) as $many
         | [$legs[] | select(.status == "completed" and (ok | not))] as $bad
         | [$bad[] | select(.own and .conclusion != "skipped" and .conclusion != "neutral")] as $broke
-        | ([$read[] as $run | [$legs[] | select(.run == $run.id)] | select(any(.[]; .own)) | length] | max // 0) as $most
+        | ([$read[] as $run | [$legs[] | select(.mine and .run == $run.id)] | select(any(.[]; .own)) | length] | max // 0) as $most
         | $t + {ended: [$read[] | select(.status == "completed") | .conclusion]} + (
             if $moved then {state: "waiting", why: "its workflow is being run again"}
             elif ($broke | length) > 0 then {state: "failed", why: ($broke | words)}

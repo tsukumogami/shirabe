@@ -356,14 +356,23 @@ all_run success failure success
 is "one of its own checks failed: hold" unit 2
 twin_gh_reset; twin_gh_run 1 $ALL; twin_gh_job 1 "Test (ubuntu-latest)"
 twin_gh_job 1 "Test (macOS unit, internal/cli 1 of 4)"
-is "one of its two checks is missing: hold" unit 2
-has "stderr says how many of its checks are listed" "1 of its 2 checks" "$ERR"
+twins unit
+case "$ERR" in *"1 of its 2 checks are listed"*) COUNT="1 of 2" ;; *) COUNT="no count" ;; esac
+eq "one of its two checks is missing: hold, and stderr counts them" "2, 1 of 2" "$RC, $COUNT"
 plan functional functional/a
 eq "the check is left to the other of them" 0 "$RC"
 all_run failure failure success
 is "all four of its checks passed and the two other jobs failed: open" functional 0
 all_run success success failure
 is "one of its four checks failed: hold" functional 2
+all_run success success success; twin_gh_job 1 "Test (macOS functional, 5 of 4)"
+is "all four passed, and so did a name the matrix doesn't give: open" functional 0
+all_run success success success; twin_gh_job 1 "Test (macOS functional, 5 of 4)" completed failure
+is "all four passed, and a name the matrix doesn't give failed: hold" functional 2
+twin_gh_reset; twin_gh_run 1 $ALL; twin_gh_job 1 "Test (macOS functional, 1 of 4)"
+twin_gh_job 1 "Test (macOS functional, 2 of 4)"; twin_gh_job 1 "Test (macOS functional, 3 of 4)"
+twin_gh_job 1 "Test (macOS functional, 5 of 4)"
+is "one of the four is missing, and a name the matrix doesn't give passed: hold" functional 2
 plan shard shard/a
 eq "the check is left to one leg of a job whose name starts with another's" 0 "$RC"
 all_run failure failure failure
