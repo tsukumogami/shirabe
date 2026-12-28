@@ -38,6 +38,12 @@
 #                 earlier attempt at the same head and merge-base ran without
 #                 passing, below. Sets VE_HELD and returns 0, or sets VE_WHY
 #                 and returns 1 when the history can't be read
+#   verification_carry_history <head-dir> <ledger-file> <head> <merge-base> <open>
+#                 which checks a fix round may not carry, below. <open> is a
+#                 JSON array of {check, id, base}: each check the round would
+#                 carry, or run on a narrower base (`base`, else null). Sets
+#                 VE_RERUN to a JSON array of {check, keep_base, why} and
+#                 returns 0, or 1 when it couldn't be built
 #   unit_stood, drift_found
 #                 how one unit, and the drift check, ended in a local runner's
 #                 log; each function's own comment has its arguments
@@ -62,6 +68,17 @@
 # attempt with no result has no such note, and when the deciding attempt has no record of the check or an unknown outcome
 # for it. None of those is ever a clean history. A result that skipped nothing
 # reads no history and holds nothing.
+#
+# verification_carry_history goes through every attempt at the pair, newest
+# first by folder number, the result still in the head directory included, and
+# the first that says anything of a check decides it: passed leaves it alone,
+# anything else puts it in VE_RERUN. An attempt that carried the check, or by
+# its run.json never had it, says nothing of it; one with no result is judged by
+# its run.json and note. Unlike the held skips, a history that can't be read is
+# an answer here: the checks still undecided go in VE_RERUN, so doubt runs a
+# check and never stops the start. run-verification.sh's header (A fix round's
+# carry) lists each case. keep_base is true only when the deciding attempt ran
+# the check on the same base.
 #
 # A command record is one of five kinds, read the way check-verification.sh
 # ranks it. A record with `outcome` timed out when the outcome is
@@ -482,4 +499,155 @@ verification_held_skips() {
         *) VE_WHY=$(jq -r 'if type == "string" then . else "the earlier attempts could not be compared" end' <<<"$out")
            return 1 ;;
     esac
+}
+
+# One attempt against the checks still open, for verification_carry_history:
+# $open is [{check, id, base}]. $res, $run and $note are the texts of the
+# attempt's result.json, run.json and units.json, null for a file that is not
+# there. $line is its ledger line at the pair, or null, and $cur is true for the
+# result still in the head directory, which has no line yet. Gives
+# {done: [the checks it settles], again: [{check, keep_base, why}]}.
+# shellcheck disable=SC2016 # a jq program
+VE_CARRY_JQ='
+def obj: if . == null then null else (try fromjson catch null) | if type == "object" then . else null end end;
+def paired: (.head | type) == "string" and (.merge_base | type) == "string";
+def here: .head == $head and .merge_base == $mb;
+def list($k): (.[$k] | type) == "array" and all(.[$k][]; type == "object");
+def facts: [.commands[] | {id: (.id | if type == "string" then clean else null end), exit_status, timed_out}];
+def of($c): map(select((.check // .id) == $c.check or (.check == null and .id == $c.id)));
+def all_again($why): {done: [$open[].check], again: [$open[] | {check, keep_base: false, why: $why}]};
+def nothing: {done: [], again: []};
+(if $n == 999999999 then "the newest attempt at this commit" else "attempt \($n) at this commit" end) as $a
+| ($res | obj) as $r
+| ($note | obj | if . != null and paired then . else null end) as $u
+| ($run | obj | if . != null and paired and list("invocations") and (.attempt == null or .attempt == $n)
+                then . else null end) as $ran
+# What the attempt was to run for the check, without what it only carried.
+| def invs($c): if $ran == null then null else [$ran.invocations | of($c)[] | select(.carried == null)] end;
+  def same_base($c): invs($c) as $i
+      | $c.base != null and $i != null and ($i | length) > 0 and all($i[]; .verify_base == $c.base);
+  # f gives nothing when the attempt says nothing of the check, {why: null}
+  # when it passed there, and the reason to run it otherwise.
+  def each_open(f): [$open[] | . as $c | f | . + {check: $c.check, keep_base: same_base($c)}]
+      | {done: map(.check), again: map(select(.why != null))};
+  if $res != null then
+      if $r == null or ($r | paired and list("commands") | not) then all_again("the result of \($a) can not be read")
+      elif ($r | here | not) then
+          (if $line == null then nothing else all_again("the ledger and the result of \($a) disagree") end)
+      elif ($cur | not) and ($line == null or ($r | facts) != ($line | facts)) then
+          all_again("the ledger and the result of \($a) disagree")
+      else each_open(. as $c
+          | [$r.commands | of($c)[]
+             | if .outcome == "skipped-no-signoff" and kind == "none" then "skipped" else kind end] as $k
+          | if ($k | length) == 0 then
+                (if invs($c) == [] then empty else {why: "\($a) has no record of it"} end)
+            elif $k | index(["failed"]) then {why: "it failed in \($a)"}
+            elif $k | index(["timed out"]) then {why: "it timed out in \($a)"}
+            elif $k | index(["unknown"]) then {why: "\($a) gives it an outcome this script does not know"}
+            elif $k | index(["skipped"]) then {why: "\($a) skipped it for want of a sign-off"}
+            elif $k | index(["passed"]) then {why: null}
+            else empty end)
+      end
+  elif $line == null and (($u != null and ($u | here | not)) or ($u == null and $ran != null and ($ran | here | not)))
+  then nothing
+  elif $line == null and $u != null and $u.state == "waiting" then nothing
+  elif $ran == null then all_again("\($a) has no result, and nothing left of it says which checks it ran")
+  else each_open(. as $c
+      | if invs($c) == [] then empty
+        else {why: "\($a) was to run it and has no result: it was stopped, or its result was moved"} end)
+  end
+'
+
+# shellcheck disable=SC2034 # read by run-verification.sh
+VE_RERUN="[]"
+
+# carry_text <file>: the file as one JSON string, or null when there is none.
+# One that can't be read is an empty string, which parses as nothing.
+carry_text() {
+    if [ -e "$1" ] || [ -L "$1" ]; then jq -Rs . "$1" || echo '""'; else echo null; fi
+}
+
+# carry_attempts <head-dir> <ledger lines> <current attempt or empty>: every
+# attempt a folder, a ledger line or run.json names, newest first, as
+# `<number> <folder name>`. A number can come twice.
+carry_attempts() {
+    local d name
+    {
+        for d in "$1"/attempts/*; do
+            [ -d "$d" ] || continue
+            name=${d##*/}
+            case "$name" in ''|*[!0-9]*) continue ;; esac
+            [ "${#name}" -le 9 ] || continue
+            # 10# so a leading zero never reads as octal.
+            echo "$((10#$name)) $name"
+        done
+        jq -r '.[].folder | floor | "\(.) \(.)"' <<<"$2"
+        [ -z "$3" ] || echo "$3 $3"
+    } | LC_ALL=C sort -rn
+}
+
+# shellcheck disable=SC2034 # as above
+verification_carry_history() {
+    local hd=${1-} ledger=${2-} head=${3-} mb=${4-} open=${5-}
+    local lines cur="" curres=0 iscur list n name out d run res seen=" "
+    VE_RERUN="[]"
+    [ "$open" != "[]" ] || return 0
+    if ! verification_attempts_at "$ledger" "$head" "$mb" >/dev/null \
+        || ! lines=$(jq -cnR --arg head "$head" --arg mb "$mb" '
+            [inputs | select(length > 0) | fromjson | select(.head == $head and .merge_base == $mb)]
+            | if all(.[]; (.folder | type) == "number" and .folder == (.folder | floor)
+                          and .folder >= 1 and .folder <= 999999999
+                          and (.commands | type) == "array" and all(.commands[]; type == "object"))
+                 and (map(.folder) | unique | length) == length
+              then . else error("not the lines --archive writes") end' "$ledger"); then
+        VE_RERUN=$(jq -c 'map({check, keep_base: false, why: "the ledger of the attempts at this commit can not be read"})' <<<"$open")
+        return
+    fi
+
+    # The attempt run.json in the head directory is of. Its result is beside it
+    # until it is archived or moved aside. A run.json from before attempt
+    # folders, or a damaged one, counts as the newest attempt.
+    if [ -e "$hd/run.json" ]; then
+        cur=$(jq -r 'if (.attempt | type) == "number" and .attempt == (.attempt | floor)
+                        and .attempt >= 1 and .attempt <= 999999999
+                     then (.attempt | floor) else empty end' "$hd/run.json") || cur=""
+        [ -n "$cur" ] || cur=999999999
+    fi
+    # Nothing was run for a dirty-tree result, so it is of no attempt.
+    if [ -e "$hd/result.json" ] && ! jq -e '.status == "dirty-tree"' "$hd/result.json" >/dev/null 2>&1; then
+        curres=1
+        [ -n "$cur" ] || cur=999999999
+    fi
+    list=$(carry_attempts "$hd" "$lines" "$cur")
+    while read -r n name; do
+        [ -n "$n" ] || continue
+        case "$seen" in *" $n "*) continue ;; esac
+        seen="$seen$n "
+        d="$hd/attempts/$name"
+        res="$d/result.json"
+        run="$d/run.json"
+        iscur=false
+        if [ "$n" = "$cur" ]; then
+            [ -e "$run" ] || run="$hd/run.json"
+            if [ "$curres" -eq 1 ]; then
+                res="$hd/result.json"
+                iscur=true
+            fi
+        fi
+        # On stdin, not as arguments: Linux allows one argument 128 KiB.
+        out=$({ carry_text "$res"; carry_text "$run"; carry_text "$d/units.json"; printf '%s\n%s\n' "$lines" "$open"; } \
+            | jq -cn --arg head "$head" --arg mb "$mb" --argjson n "$n" --argjson cur "$iscur" \
+                "$VE_CLEAN_JQ$VE_RECORD_JQ$VE_KIND_JQ"'
+                input as $res | input as $run | input as $note | input as $lines | input as $open
+                | ([$lines[] | select(.folder == $n)][0]) as $line
+                | ('"$VE_CARRY_JQ"') as $said
+                | {again: $said.again,
+                   open: [$open[] | select(.check as $c | $said.done | index([$c]) | not)]}') \
+            || out=$(jq -c --arg n "$n" \
+                '{open: [], again: map({check, keep_base: false, why: "attempt \($n) at this commit can not be read"})}' <<<"$open")
+        VE_RERUN=$(printf '%s\n%s\n' "$VE_RERUN" "$out" | jq -cn 'input as $was | input as $now | $was + $now.again') \
+            && open=$(jq -c .open <<<"$out") && [ -n "$open" ] || return 1
+        [ "$open" != "[]" ] || break
+    done <<<"$list"
+    return 0
 }

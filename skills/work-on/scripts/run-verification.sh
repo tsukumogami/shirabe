@@ -68,7 +68,8 @@
 #          Nothing selected: the entry point as in step 4, or `no-map`
 #          without one. A selected `unattended: false` command: `attended`,
 #          and nothing is started.
-#       5b. In a fix round, carry what the run it follows passed (below).
+#       5b. In a fix round, carry what the run it follows passed, unless an
+#          attempt at this head and merge-base shows otherwise (below).
 #       5c. Under this head's hosted-ci plan with placements, start only the
 #          commands placed local_only; the hosted ones run on their twins
 #          (start_placed).
@@ -484,6 +485,26 @@
 #     --changed diffs against it, not the merge-base;
 #   - otherwise (the parent failed it, timed out, never ran it) it runs as in
 #     a full run, with no SHIRABE_VERIFY_BASE.
+# The attempts already made at this head and merge-base come before the
+# parent's pass (carry_history, by verification-eligibility.sh's
+# verification_carry_history). For each check the carry would carry or give a
+# base, the newest attempt that says anything of it decides:
+#   - it passed there: carried, or run on its base, as above;
+#   - it failed, timed out, was skipped for want of a sign-off, wasn't run
+#     because its definition changed, or has an outcome this script doesn't
+#     know: it runs, and a skipped one asks the local runner again;
+#   - the attempt has no result (it was cut off, or the result was moved
+#     aside): the checks its run.json says it was to run run again. The ones it
+#     only carried, and an attempt stopped before its first command, say
+#     nothing, so an older attempt decides;
+#   - a result or ledger that can't be read, a result the ledger doesn't name
+#     or gives other facts, or an attempt with neither a result nor a run.json
+#     (one made before each kept its own copy): every check still undecided
+#     runs. It never stops the start;
+#   - no attempt says anything of it: carried as above.
+# A check that runs for one of these runs in full, with no
+# SHIRABE_VERIFY_BASE, unless the attempt that decided had run it on that same
+# base. --start says on stderr which checks it doesn't carry, and why.
 # A round that touches shared code reruns the full selection: when the
 # round's diff holds a path outside one skill's directory (not under
 # skills/<name>/) or a path no map entry matches, nothing is carried, since
@@ -533,10 +554,10 @@
 # <session>/<head>/, every directory created with mode 0700, outside every
 # repository, and only the ten most recent heads per session kept. The head
 # directory holds the supervisor's log, run.json, the lock and result.json, and
-# one folder per attempt, attempts/<n>/, numbered from 1, holding that
-# attempt's command logs (<index>-<id>.log, mode 0600, the id with every
+# one folder per attempt, attempts/<n>/, numbered from 1, holding a copy of that
+# attempt's run.json, its command logs (<index>-<id>.log, mode 0600, the id with every
 # character outside [A-Za-z0-9._-] replaced) and, once archived, its
-# result.json and run.json, and units.json, the note of what the local runner
+# result.json, and units.json, the note of what the local runner
 # answered (below). A run.json from before attempt folders, with no
 # "attempt", keeps its command logs in the head directory itself. result.json
 # is written atomically:
@@ -659,8 +680,9 @@
 # Each command's `outcome` says how it ended, as one of seven values:
 #   passed            exit 0 inside its limit;
 #   carried           not run: a fix round's parent passed it at the carry
-#                     base and the round's diff doesn't select it (above);
-#                     the verdict counts it as passed;
+#                     base, the round's diff doesn't select it, and no
+#                     attempt at this head shows otherwise (above); the
+#                     verdict counts it as passed;
 #   skipped-no-signoff
 #                     not run: a sign-off-only coverage unit the local runner
 #                     could not run on this host (above); the verdict counts
@@ -2212,6 +2234,37 @@ note() {
     echo "run-verification: fix round: $*" >&2
 }
 
+# carry_history: take the carry, and the round's base, back from each check the
+# attempts at this head and merge-base don't show passed since it last ran here
+# (verification_carry_history), and say why on stderr. Such a check gets
+# `rerun`, the reason, which start_placed reads. Never stops the start: a
+# history that can't be read makes the checks run.
+carry_history() {
+    local open ledger why
+    open=$(jq -c '[.[] | select(.carried != null or .verify_base != null) | {check, id, base: .verify_base}]' \
+        <<<"$INVOCATIONS") || die "could not read what the round carries"
+    [ "$open" != "[]" ] || return 0
+    ledger=$(mktemp "${TMPDIR:-/tmp}/run-verification-ledger.XXXXXX") || ledger=""
+    # Without the ledger's file every check in the list runs.
+    if [ -n "$ledger" ] && ! ledger_fetch "$ledger"; then
+        rm -f "$ledger"
+        ledger=""
+    fi
+    verification_carry_history "$HEAD_DIR" "$ledger" "$HEAD_SHA" "$MB" "$open" \
+        || VE_RERUN=$(jq -c 'map({check, keep_base: false, why: "the attempts at this commit could not be compared"})' <<<"$open")
+    [ -z "$ledger" ] || rm -f "$ledger"
+    [ "$VE_RERUN" != "[]" ] || return 0
+    INVOCATIONS=$(printf '%s\n%s\n' "$INVOCATIONS" "$VE_RERUN" | jq -cn 'input as $inv | input as $again
+        | [$inv[] | .check as $c | ([$again[] | select(.check == $c)][0]) as $r
+           | if $r == null or $r.keep_base then . else del(.carried, .verify_base) + {rerun: $r.why} end]') \
+        || die "could not apply what the attempts at this commit show"
+    why=$(jq -r 'map(select(.rerun != null)) | group_by(.rerun)[]
+        | "not carried: \(map(.check) | join(", ")) (\(.[0].rerun)); running in full"' <<<"$INVOCATIONS")
+    while IFS= read -r open; do
+        [ -z "$open" ] || note "$open"
+    done <<<"$why"
+}
+
 carry() {
     local rc fr from round fresh base prev rounds sdir cbase d h parent_result round_changed round_sel round_checks shared out
     if ! command -v koto >/dev/null 2>&1; then
@@ -2341,6 +2394,7 @@ carry() {
         --argjson round "$round_checks" --arg from "$prev" --arg base "$cbase" \
         '$parent[0] as $parent | '"$CARRY_JQ") \
         || die "could not apply the carry from $parent_result"
+    carry_history
     note "$(printf '%s' "$INVOCATIONS" | jq -r --arg p "$prev" --arg b "$cbase" '
         "carried \([.[] | select(.carried)] | length) check(s) \($p) passed at \($b); running \([.[] | select(.carried | not)] | length): \([.[] | select(.carried | not) | .check] | join(", "))"')"
 }
@@ -3943,21 +3997,24 @@ prune
 consume_request
 
 # placed_here: set PLACED_HERE to the checks a hosted plan made for this head
-# and merge-base leaves to this host, [] when there is no such plan, and
-# PLACED_PLAN to 1 when there is a hosted plan, whatever its commit. Step 1 and
-# step 5d both decide by it.
+# and merge-base leaves to this host and PLACED_ALL to every check it places,
+# both [] when there is no such plan, and PLACED_PLAN to 1 when there is a
+# hosted plan, whatever its commit. Step 1 and step 5d both decide by it.
 placed_here() {
     local here
     PLACED_HERE="[]"
+    PLACED_ALL="[]"
     PLACED_PLAN=0
     command -v koto >/dev/null 2>&1 || return 0
     plan_hosted || return 0
     PLACED_PLAN=1
     here=$(printf '%s' "$CTX_VALUE" | jq -c --arg head "$HEAD_SHA" --arg mb "$MB" '
         if .head == $head and .merge_base == $mb and (.placements | type) == "array"
-        then [.placements[] | select(.place == "local_only") | .check] else [] end' 2>/dev/null) \
+        then {here: [.placements[] | select(.place == "local_only") | .check], all: [.placements[].check]}
+        else {here: [], all: []} end' 2>/dev/null) \
         || return 0
-    PLACED_HERE=$here
+    PLACED_HERE=$(jq -c .here <<<"$here")
+    PLACED_ALL=$(jq -c .all <<<"$here")
 }
 
 # 1. A result for this head and merge-base stands, except a dirty-tree one,
@@ -4088,11 +4145,14 @@ start_placed() {
         fi
         return 0
     fi
-    kept=$(jq -c --argjson local "$local_checks" \
-        '[.[] | select(.carried != null or (.check as $c | $local | index([$c]) != null))]' <<<"$INVOCATIONS") \
+    # A check that runs again though the plan took it for carried has no
+    # placement: no hosted job was asked for it, so it runs here.
+    kept=$(jq -c --argjson local "$local_checks" --argjson all "$PLACED_ALL" \
+        '[.[] | .check as $c | select(.carried != null or ($local | index([$c]) != null)
+            or (.rerun != null and ($all | index([$c]) == null)))]' <<<"$INVOCATIONS") \
         || die "could not apply the plan's placements"
     [ "$(jq '[.[] | select(.carried == null)] | length' <<<"$kept")" -gt 0 ] || return 0
-    echo "run-verification: hosted jobs run the rest of the selection; starting only the local-only commands: $(jq -r 'join(", ")' <<<"$local_checks")" >&2
+    echo "run-verification: hosted jobs run the rest of the selection; starting only the local-only commands: $(jq -r '[.[] | select(.carried == null) | .check] | join(", ")' <<<"$kept")" >&2
     INVOCATIONS=$kept
     PLACED_ONLY=true
 }
@@ -4187,6 +4247,12 @@ jq -cn --arg root "$ROOT" --arg head "$HEAD_SHA" --arg mb "$MB" --argjson inv "$
      + (if $placed then {placed_only: true} else {} end)' \
     > "$HEAD_DIR/run.json" \
     || { held_abort; die "could not write run.json"; }
+
+# The attempt's own copy, which the next start's run.json doesn't replace: it
+# says which checks the attempt only carried once its result is gone. Without
+# it a fix round runs those again (carry_history), so a failed copy stops nothing.
+(umask 077 && cp "$HEAD_DIR/run.json" "$HEAD_DIR/attempts/$ATTEMPT/run.json") \
+    || echo "run-verification: could not copy run.json into $HEAD_DIR/attempts/$ATTEMPT" >&2
 
 test_pause held
 printf 'go\n' >&3 || { held_abort; die "could not release the supervisor"; }
