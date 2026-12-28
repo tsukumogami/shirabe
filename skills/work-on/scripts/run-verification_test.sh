@@ -2388,6 +2388,7 @@ expect_rc "failed at this commit, still failing" 1
 expect_rule "failed at this commit, still failing" verification/command-failed
 ran "failed at this commit" "$RAN_CARRY"
 says "failed at this commit" "not carried: flaky (it failed in attempt 1 at this commit)"
+says "failed at this commit" "(it failed in attempt 1 at this commit); to be run in full"
 expect_check "failed at this commit" s-ag-fail flaky '.outcome == "failed"'
 expect_check "a check that passed in the failed attempt" s-ag-fail plain '.outcome == "carried"'
 rerun_asked s-ag-fail
@@ -2498,6 +2499,59 @@ again_start s-ag-stop fail
 expect_rc "failed, then cut off before anything ran" 1
 ran "failed, then cut off before anything ran" "$RAN_CARRY"
 says "failed, then cut off before anything ran" "it failed in attempt 1 at this commit"
+
+echo "--- fix round: an attempt stopped by TERM while it waited to start"
+# stopped_waiting <session>: the next start, whose supervisor waits on a live
+# removal and is stopped there by TERM. What it leaves counts only while its
+# result is in place, so the result is moved aside after the next --start has
+# been seen to reuse it. .entries is the last file the supervisor makes before
+# it sets its traps.
+stopped_waiting() {
+    local n=0 sup hd res left
+    res=$(result_of "$1")
+    hd=$(ag_dir "$1")
+    live_record
+    rm -f "$CR"
+    start "$1"
+    sup=$(readlink "$hd/lock")
+    while [ ! -e "$hd/.entries" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+    sleep 1
+    if [ -z "$sup" ] || ! kill -TERM "$sup"; then
+        fail "$1: no supervisor to stop (lock [$sup])"
+    fi
+    n=0
+    while kill -0 "$sup" 2>/dev/null && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
+    release_record
+    if jq -e '.status == "supervisor-error" and .commands == []' "$res" >/dev/null \
+        && jq -e '.state == "waiting"' "$hd/attempts/$2/units.json" >/dev/null; then
+        pass "$1: stopped while it waited: a result with no commands, and a note that says waiting"
+    else
+        left=$(cat "$res" "$hd/attempts/$2/units.json" 2>&1)
+        fail "$1: stopped while it waited: ${left:0:600}"
+    fi
+    cp "$res" "$WORKDIR/stopped.json"
+    start "$1"
+    if cmp -s "$res" "$WORKDIR/stopped.json" && [ ! -e "$CR" ]; then
+        pass "$1: the next --start reuses that result and runs nothing"
+    else fail "$1: the next --start didn't reuse the result: $(head -c 300 "$res")"; fi
+    if "$START" --archive --session "$1" --reason "a flake" >"$WORKDIR/archive.out" 2>&1; then
+        fail "$1: a result with no commands was archived"
+    else pass "$1: that result can't be archived for a re-run"; fi
+    rm -f "$res"
+}
+echo pass > "$FLAKY"
+fix_round s-ag-wait s-again 1 "$AGAIN_BASE"
+stopped_waiting s-ag-wait 1
+again_start s-ag-wait fail
+expect_rc "stopped while it waited, no older attempt" 0
+ran "stopped while it waited, no older attempt: flaky is carried" "chk a base=$AGAIN_BASE "
+expect_check "stopped while it waited, no older attempt" s-ag-wait flaky '.outcome == "carried"'
+archived_by_hand s-ag-waitold
+stopped_waiting s-ag-waitold 2
+again_start s-ag-waitold fail
+expect_rc "stopped while it waited, after a failure" 1
+ran "stopped while it waited, after a failure" "$RAN_CARRY"
+says "stopped while it waited, after a failure" "it failed in attempt 1 at this commit"
 
 echo "--- fix round: a plan that took the check for carried"
 # The plan was made before the full run by hand, so it places chk:a alone. No
