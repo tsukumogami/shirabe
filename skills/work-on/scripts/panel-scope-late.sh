@@ -2,7 +2,8 @@
 # a late test edit at the counting gates, in place of the panels it is due for.
 # references/red-first.md (A late edit, judged once in place) is the rule. A test
 # a merge of the default branch changed goes the same way when the branch's own
-# change to it is still the one the panels judged (late_merged).
+# change to it is still the one that was judged, by the panels or since then by a
+# reader in their place (late_merges).
 #
 # Serves three modes of panel-scope.sh:
 #
@@ -619,11 +620,13 @@ late_merged() {
 
 # late_read_at <item>: sets LATE_READ_AT to the newest commit in HEAD's history
 # at which a reader judged the test as corrects in the panel's place, whose rows
-# are in $WORK/late.reads; empty when there is none.
+# are in $WORK/late.reads; empty when there is none. Only a commit after LATE_AT
+# counts: what the panel has judged since a reader did replaces that judgment.
 late_read_at() {
     local item content at
     while IFS=$'\t' read -r item content at; do
         [ "$item" = "$1" ] && is_commit "$at" && git merge-base --is-ancestor "$at" HEAD || continue
+        [ "$at" != "$LATE_AT" ] && git merge-base --is-ancestor "$LATE_AT" "$at" || continue
         printf '%s\n' "$at"
     done < "$WORK/late.reads" > "$WORK/late.read_at"
     LATE_READ_AT=$(pick_commit newest < "$WORK/late.read_at")
@@ -631,7 +634,8 @@ late_read_at() {
 
 # late_merges <panel>...: writes a `<panel>\t<item>\t<answer>\t<bases>\t<why>`
 # row for each test due for a panel to $WORK/late.merged, the tests that are a
-# merge read for every panel to $WORK/late.merge_reads, and sets LATE_ONLY_MERGED
+# merge read for every panel, from that panel's own judgment, to
+# $WORK/late.merge_reads, and sets LATE_ONLY_MERGED
 # to 1 when every due test is one. A late edit a reader has judged in the panel's
 # place since is judged too, so a `no` is asked again from that reader's commit,
 # and only a merge read is taken from it: its <bases> then hold that commit as a
@@ -661,7 +665,7 @@ late_merges() {
         done < "$WORK/late.due.$p"
     done
     LC_ALL=C awk -F '\t' '{ due[$2] } $3 != "read" { other[$2] } END { for (i in due) if (!(i in other)) print i }' \
-        "$WORK/late.merged" > "$WORK/late.merge_reads" || { late_doubt "the tests a merge changed could not be listed"; return; }
+        <(awk -F '\t' -v OFS='\t' '$4 ~ / .* / { $3 = "reader" } { print }' "$WORK/late.merged") > "$WORK/late.merge_reads" || { late_doubt "the tests a merge changed could not be listed"; return; }
     LATE_ONLY_MERGED=0
     if [ "$(wc -l < "$WORK/late.merged")" -eq "$(wc -l < "$WORK/late.all")" ] \
         && LC_ALL=C awk -F '\t' '$3 != "read" { exit 1 }' "$WORK/late.merged"; then
@@ -822,6 +826,7 @@ late_question() {
     # so it counts until it is closed. One on another file says nothing here.
     # After a merge that left the branch's own change as the panels judged it, a
     # closed finding is settled about what is still there, so only an open one counts.
+    # A reader's judgment settles none: a finding stops one, so it came later.
     item=$(jq -r --rawfile rows "$WORK/late.distinct" --rawfile merged "$WORK/late.merge_reads" "$JQ_DEFS"'
         def places: [.location.path?, .path?, ((.records // [])[] | .location.path?, .path?)]
             | map(strings | split("/") | map(select(. != "" and . != ".")) | join("/") | select(. != ""));

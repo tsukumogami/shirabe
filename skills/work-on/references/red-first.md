@@ -306,14 +306,16 @@ replays the merge from the judged commit. `own_difference` in
 - **It did, and both match.** One reader looks at that file, as above. When every
   due test is such a one, it doesn't matter what else changed since: a new shipping
   file, a long merge or a conflict in another file doesn't close the way. With an
-  ordinary late edit due beside it, the conditions above hold for both. The packet shows the lines that came in and the
+  ordinary late edit due beside it, the conditions on the whole change (tests alone,
+  its size, no skip, every changed test covered) hold again. The packet shows the lines that came in and the
   branch's own, and asks whether the first rename, take away, skip or empty the case
   around the second. Nothing in the run works that out by itself. A closed finding
   on the test doesn't close the way either, since what it was about is still as it
   was judged; an open one does.
 - **They don't match, or it can't be told.** When a reader has judged a late edit
-  of the test as `corrects` in the panel's place since, the same question is asked
-  from the commit it read, and a match there is one reader's too. Otherwise the
+  of the test as `corrects` in the panel's place, after the panel's newest judgment,
+  the same question is asked from the commit it read, and a match there is one
+  reader's too, unless a blocking finding, open or closed, is on the test. Otherwise the
   panels judge the test. The
   `can't be judged in place` line names the file and the reason: the branch's own
   change is another one now, the replayed merge gives another text, the merge

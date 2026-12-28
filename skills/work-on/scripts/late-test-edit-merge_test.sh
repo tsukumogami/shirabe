@@ -122,6 +122,40 @@ at_pass_counting
 sent_back "merge_after_late_edit: an edit nobody judged is the panels'" "one reader can't stand in for the panels: the branch's own change to it is another one now"
 case_done
 
+# A finding on the test is later than the reader, whom it would have stopped.
+case_of finding_after_reader
+late_edit
+at_pass_counting
+judged_as corrects
+main_line "# main says so"
+at_pass_counting
+is_open "finding_after_reader: without a finding, one read"
+finding_on "$T" closed
+sent_back "finding_after_reader: a finding raised since, though closed" "$T has a blocking finding, open or closed"
+case_done
+
+# What the panels judged after a reader replaces its judgment, so the text it
+# read doesn't come back on its word.
+case_of panels_after_reader
+late_edit
+at_pass_counting
+judged_as corrects
+cp "$T" "$W/read"
+git checkout -q "$JUDGED" -- "$T"
+printf '[ "$(./greet.sh Eve)" = "Hello, Eve" ] || exit 1\n' >> "$T"
+git commit -q -am "test: another name instead"
+rejudged "$T"
+status "$S"
+fixture_eq "the panels' newer judgment counts" 0 "$RC"
+cat "$W/read" > "$T"
+git commit -q -am "test: back to the text the reader saw"
+main_line "# main says so"
+at_pass_counting
+sent_back "panels_after_reader: the text only the reader saw" "one reader can't stand in for the panels: the branch's own change to it is another one now"
+at_ci
+sent_back "panels_after_reader: the same at ci_pass_counting" "one reader can't stand in for the panels: the branch's own change to it is another one now"
+case_done
+
 # An attribute that calls the tests binary hides no line from the reader.
 case_of shown_whole
 echo 'tests/*.sh -diff' > .gitattributes

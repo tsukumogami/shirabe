@@ -179,7 +179,7 @@ beside() {
 compare() { own_difference "$R" "${J_AT:-$J}" "${L_AT:-$(git -C "$R" rev-parse HEAD)}" "${M_AT:-$(git -C "$R" rev-parse main)}" "${1:-t.txt}"; }
 
 # answers <label> <answer> <reason> <lines> [<main>]: what the last comparison
-# said, `*` for anything.
+# said.
 answers() {
     local got="$OWN_DIFF|$OWN_DIFF_REASON|$OWN_DIFF_LINES|$OWN_DIFF_MAIN" want="$2|$3|$4|${5:-touched}"
     if [ "$got" = "$want" ] && { [ "$2" = same ] || [ -n "$OWN_DIFF_WHY" ]; }; then
@@ -216,6 +216,12 @@ before=$(cd "$R" && find . -type f | sort)
     || bad "own_difference: bare repository"
 [ "$before" = "$(cd "$R" && find . -type f | sort)" ] \
     && ok "own_difference: writes nothing into the repository" || bad "own_difference: the repository changed"
+T_NOW=$(printf '%s\n' "$(git -C "$R" show "$L_AT:t.txt")" "one more" | git -C "$R" hash-object -w --stdin)
+T_NOW=$(printf '100644 blob %s\tt.txt\n' "$T_NOW" | git -C "$R" mktree)
+own_difference "$R" "$J" "$(git -C "$R" commit-tree -m more -p "$L_AT" "$T_NOW")" "$M_AT" t.txt
+answers "a bare repository: changed" changed difference 1
+own_difference "$R" "$J" 1111111111111111111111111111111111111111 "$M_AT" t.txt
+answers "a bare repository: can't tell" unknown missing "" unknown
 own_difference "$R" work "$L_AT" "$M_AT" t.txt
 answers "a branch name is not an object id" unknown missing "" unknown
 unset L_AT M_AT
@@ -285,6 +291,9 @@ on_main edit_line t.txt 1 "main's line"
 merge_main
 compare new.txt
 answers "a file the branch added" same "" "" untouched
+on_work chmod +x new.txt
+compare new.txt
+answers "a changed mode on a file the branch added" changed mode unknown untouched
 on_work rm new.txt
 compare new.txt
 answers "a file the branch added, then deleted" changed difference 5 untouched

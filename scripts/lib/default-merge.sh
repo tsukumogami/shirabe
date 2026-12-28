@@ -352,6 +352,12 @@ _own_difference() {
         printf 'binary %s\n' "$v" >>"$_od_dir/after"
     fi
     replay=$(_od_replay)
+    # A file the branch added has no mode to change from, so its mode is compared
+    # at the two commits.
+    if [ "${_od_mode[1]}${_od_mode[3]}" = nonenone ] && [ "${_od_mode[2]}" != "${_od_mode[4]}" ] \
+        && [ "${_od_mode[2]}" != none ] && [ "${_od_mode[4]}" != none ]; then
+        _od_chmod=1
+    fi
 
     [ "$(head -n 1 "$_od_dir/before")" = "$(head -n 1 "$_od_dir/after")" ] || modes=differ
     if [ -n "$_od_binary$_od_chmod" ]; then
