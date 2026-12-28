@@ -25,10 +25,12 @@ def bucket: if . == "SUCCESS" then "pass"
 # ---- the triggers ----------------------------------------------------------
 # listens($event), on a workflow file's text: {on: yes|no|unknown, sync, why},
 # sync saying whether a push starts it too. It reads `on:` as a string, a list
-# or a map, quoted or not, and calls any other form unknown, with why.
+# or a map, quoted or not, and calls any other form unknown, with why. Every
+# mention of ready_for_review in `on:` has to be in an event's `types:` list that
+# was read in full; when one isn't, both events are unknown.
 def indent: capture("^(?<i> *)").i | length;
 def dark($why): {on: "unknown", sync: false, why: $why};
-def listens($event):
+def reads($event):
     [ gsub("\r"; "") | split("\n")[] | select(test("^\\s*(#|$)") | not) | sub("\\s+#.*$"; "") ] as $l
     | {on: "no", sync: false} as $no
     | if any($l[]; contains("ready_for_review")) | not then $no
@@ -39,7 +41,10 @@ def listens($event):
             | ([$l[$at[0]]] + $rest[:$end]) as $b
             | if any($b[]; test("\t|<<\\s*:|[:\\-\\[,]\\s*[*&][A-Za-z_]")) then dark("its `on:` has a tab, an anchor, an alias or a merge key")
               elif any($b[]; contains("ready_for_review")) | not then $no
-              else [ range(1; $b | length) | select($b[.] | test("^ +[\"']?" + $event + "[\"']?\\s*:")) ] as $e
+              else ([ $b[1:][] | indent ] | first // 0) as $first
+                | $no + {seen: ([ $b[] | scan("ready_for_review") ] | length),
+                         events: ([ $b[1:][] | select(indent == $first) | capture("^ *[\"']?(?<k>[A-Za-z_]+)[\"']?\\s*:").k ] | unique)} as $no
+                | [ range(1; $b | length) | select($b[.] | test("^ +[\"']?" + $event + "[\"']?\\s*:")) ] as $e
                 | if any($b[]; test("^\\S+\\s*:\\s*\\{|^ +[\"']?pull_request(_target)?[\"']?\\s*:\\s*\\S")) then dark("its `on:` gives an event's settings on one line")
                   elif ($e | length) == 0 then $no
                   elif ($e | length) > 1 then dark("its `on:` has \($event) more than once")
@@ -56,13 +61,18 @@ def listens($event):
                                   | first // ($m | length))] | join(" ")) as $v
                         | if ($v | test("^[\\[\\]A-Za-z_,\"' \\-]*$") | not) or ($v | test("[A-Za-z_]") | not) then dark("the `types:` of its \($event) isn't a plain list of names")
                           else [$v | scan("[A-Za-z_]+")] as $types
-                            | {on: (if $types | index("ready_for_review") != null then "yes" else "no" end),
+                            | $no + {named: (if ($v | contains("[")) == ($v | contains("]")) then [ $types[] | select(. == "ready_for_review") ] | length else 0 end),
+                               on: (if $types | index("ready_for_review") != null then "yes" else "no" end),
                                sync: ($types | index("synchronize") != null), only: ($types | unique == ["ready_for_review"])} end
                       end
                   end
               end
           end
       end;
+def listens($event):
+    reads($event) as $r
+    | ([ $r.events[]? as $e | reads($e).named // 0 ] | add // 0) as $named
+    | if ($r.seen // 0) > $named then dark("its `on:` names ready_for_review outside a `types:` list this script can read") else $r end;
 
 # ---- the conditions on drafts ----------------------------------------------
 # on_drafts, on a workflow file's text: what an `if:` in it says about drafts, or
