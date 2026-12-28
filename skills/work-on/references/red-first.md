@@ -323,8 +323,8 @@ replays the merge from the judged commit. `own_difference` in
   conflicted in the file, or what couldn't be read. A merge of some other branch,
   or of a default branch this clone has only an older copy of, ends here too when it
   changed the file, unless one reader can settle it as said below. A conflict settled
-  so that the file only adds lines to the default branch's text isn't asked about: it
-  counts as an added test.
+  so that the file keeps every line the panels judged and only adds lines to the
+  default branch's text isn't asked about: it counts as an added test.
 
 A merge can also leave the test's text just as it was judged and drop what the
 default branch changed there: a conflict settled with `--ours`, or `git merge -s ours`.
