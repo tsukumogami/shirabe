@@ -6,7 +6,7 @@ Create feature branch and establish a clean baseline.
 
 ### Review Issue
 
-Review the issue with `"${CLAUDE_PLUGIN_ROOT}/scripts/fault-report.sh" issue <issue-number>`:
+Review the issue with `"${CLAUDE_PLUGIN_ROOT}/scripts/fault-report.sh" issue <issue-number> --for-work`:
 - Understand requirements and acceptance criteria
 - Note related issues or dependencies
 - Identify the appropriate branch prefix: `feature/`, `fix/`, or `chore/`

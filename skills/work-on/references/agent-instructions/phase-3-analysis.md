@@ -16,7 +16,7 @@ whichever entity is running these instructions.
 
 The plan needs:
 
-- Issue details (from `"${CLAUDE_PLUGIN_ROOT}/scripts/fault-report.sh" issue <N>`)
+- Issue details (from `"${CLAUDE_PLUGIN_ROOT}/scripts/fault-report.sh" issue <N> --for-work`)
 - Baseline content (read via `koto context get <WF> baseline.md`)
 - Issue type classification: `full-plan` or `simplified-plan`
 - Design context (read via `koto context get <WF> context.md` if it

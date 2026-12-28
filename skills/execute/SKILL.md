@@ -400,7 +400,8 @@ the session's own login and leaves out one that reads held, contested, done or
 unreadable, with the tasks that wait on a left-out one that isn't done. A free
 issue in a repository where the login can't assign issues reads
 `needs-assignment` and is left out too: a person gets it assigned to the
-login the repository's way, and the next run spawns it. The
+login the repository's way, and the next run spawns it. A fault report nobody
+accepted reads `not-accepted` and is left out the same way. The
 run's report names each left-out issue, its holder and its `next=` line. The
 run assigns nothing: a spawned issue's own `/work-on` child takes it. A plan
 whose tasks name no GitHub issue reads nothing and spawns as before.

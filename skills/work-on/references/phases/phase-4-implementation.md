@@ -120,7 +120,7 @@ original wording.
 
 Do this:
 
-1. `"${CLAUDE_PLUGIN_ROOT}/scripts/fault-report.sh" issue <N>` (or re-read the plan outline in plan-backed mode)
+1. `"${CLAUDE_PLUGIN_ROOT}/scripts/fault-report.sh" issue <N> --for-work` (or re-read the plan outline in plan-backed mode)
    — don't rely on what's still in your conversation context; issues and
    outlines change.
 2. Walk each acceptance criterion in order. For each, point at the

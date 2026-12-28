@@ -34,7 +34,7 @@ repository's design docs, whose `#<N>` names a different issue.
   gives it: run that command again. Otherwise submit `status: blocked` with
   the reason as `detail`, which ends the run at `done_blocked`. If the context comes another way instead (you
   gather it from the issue and store it under `context.md` yourself, say, with
-  `"${CLAUDE_PLUGIN_ROOT}/scripts/fault-report.sh" issue <ref>`, whose output goes in
+  `"${CLAUDE_PLUGIN_ROOT}/scripts/fault-report.sh" issue <ref> --for-work`, whose output goes in
   unchanged, any marking and `| ` prefixes included),
   submit `status: override` with `detail` naming where it came from.
 

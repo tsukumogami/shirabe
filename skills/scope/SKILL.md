@@ -230,7 +230,9 @@ another fleet, which stops at `execute:pr-adopt` instead of going on in it.
 coordinator or `/deliver` hands this run one. `scope-open.sh` takes it out the
 same way, checks it against GitHub's owner, repository and number grammar, and
 records it as the session's `held_issue`; a malformed or repeated value exits
-2 with a `next=` line naming the expected form and opens nothing. A replaced
+2 with a `next=` line naming the expected form and opens nothing. An issue
+that is a fault report nobody accepted exits 2 too, its `next=` line saying who
+to pass it to. A replaced
 run's `held_issue` is carried into the new session. With held pull requests
 on, the `setup` state takes the unit by it
 (`skills/execute/scripts/held/held-take.sh`): a free unit's draft pull request
