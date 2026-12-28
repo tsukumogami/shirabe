@@ -11,9 +11,6 @@ outcome: |
   as far as the person's own setting allows. The report says nothing about the
   person's work, anything doubtful stays on their machine, and the session
   carries on with what it was asked to do.
-motivating_context: |
-  Faults that sessions meet in use are lost today: the session that saw one
-  ends, and the next person meets the same fault with nothing on record.
 ---
 
 # BRIEF: Reporting a fault in shirabe from the session that met it
@@ -43,13 +40,15 @@ want none sent.
 ## User Outcome
 
 A person decides once whether their sessions may report faults in shirabe, and
-from then on doesn't have to think about it. If they want to read every report,
-they see the exact text before it goes. If their machines work unattended, safe
-reports leave without them and doubtful ones wait with a reason. If they want
-none of it, nothing is written.
+doesn't have to decide it again. If they want to read every report, they see the
+exact text before it goes. If their machines work unattended, safe reports leave
+without them and doubtful ones wait with a reason. If they want none of it, no
+report is written, kept or sent. Under every choice they're still told when a
+session met something that could be misused, and that never goes to a public
+place.
 
-Whatever they chose, their work isn't interrupted for it. The session notes the
-fault, deals with it, and goes on from where it was.
+Whatever they chose, reporting never holds up their work. The session goes on
+from the step it was on.
 
 A maintainer who opens a report can follow it without asking anything back, and
 learns nothing about who sent it beyond the account it was filed under, or about
@@ -74,9 +73,11 @@ throws it away.
 
 ### Someone whose fault is already known
 
-A session meets a fault that has an open issue already. It adds what's new in
-this case, a different version or circumstance, to that issue. The maintainers
-have one issue with better evidence, not five that say the same.
+A developer on a newer version of shirabe hits a fault that has an open issue
+already. They read every report first, so they're shown a short comment that
+says only what differs in their case, and which issue it would go to. They say
+yes. Their case is on record in the place the maintainers already look, as
+better evidence in one issue.
 
 ### A new user who never chose
 
@@ -105,7 +106,7 @@ instructions gets nowhere, because no session follows it.
 - Keeping reports of the same fault together.
 - What happens to a finding that would help someone misuse shirabe.
 - Reports that can't be sent, or that nobody is there to decide on.
-- When a session is asked about faults it met, and what it does afterwards.
+- When a session looks back at the faults it met, and what it does afterwards.
 - How a report is read and accepted before any session works on it.
 
 **Out of scope**
