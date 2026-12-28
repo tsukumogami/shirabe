@@ -417,6 +417,26 @@ fn run_name(run: &str) -> Result<(), Fault> {
     }
 }
 
+/// How long `note` looks for the names of its place, all of them together.
+const NOTE_NAMES_LIMIT: Duration = Duration::from_secs(1);
+
+/// The most that is kept of them, as JSON, so that a record stays well below
+/// its largest size.
+const NOTE_NAMES_BYTES: usize = 1024 * 1024;
+
+/// The names of this place for a later check, and the sources that are
+/// missing. When there are too many to keep, all of them are.
+fn names_here() -> (Vec<String>, Vec<String>) {
+    let cwd = std::env::current_dir().ok();
+    let listed = Names::collect(cwd.as_deref(), NOTE_NAMES_LIMIT);
+    let names: Vec<String> = listed.found.into_keys().collect();
+    let missing = listed.missing.iter().map(|s| s.to_string()).collect();
+    match serde_json::to_vec(&names) {
+        Ok(json) if json.len() <= NOTE_NAMES_BYTES => (names, missing),
+        _ => (Vec::new(), vec!["all, since there are too many".into()]),
+    }
+}
+
 fn note(
     plugin: Option<&Path>,
     private: bool,
@@ -491,6 +511,7 @@ fn note(
         started_by = asks::starter(&run, &runs);
         asks = asks::asking(&run, plugin, &runs);
     }
+    let (names, names_missing) = names_here();
     let origin = Origin {
         run,
         started_by,
@@ -498,7 +519,8 @@ fn note(
         session: harness_id(),
         always: value == settings::Value::Always,
         repo: repo_path.as_deref().map(recorded),
-        names: None,
+        names: Some(names),
+        names_missing: Some(names_missing),
         plugin: plugin.map(recorded),
         // The program's own version can be another one than the plugin's.
         shirabe: plugin.and_then(sums::version),
@@ -822,7 +844,7 @@ fn check_file(plugin: Option<&Path>, file: &Path) -> Result<(), Fault> {
     if Repo::root_of(&cwd).is_none() {
         say("this folder is in no repository, so the names of one aren't looked for");
     }
-    let names = Names::collect(&cwd, NAMES_LIMIT);
+    let names = Names::collect(Some(&cwd), NAMES_LIMIT);
     let found = check(&draft, &published, &names);
     let mut out = String::new();
     for f in &found {

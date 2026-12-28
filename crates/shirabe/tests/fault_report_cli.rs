@@ -7,7 +7,7 @@ use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use shirabe::fault_report::record::{Certainty, Origin, Place, Private};
+use shirabe::fault_report::record::{Certainty, Origin, Place, Private, FORMAT};
 
 mod fault_report_support;
 use fault_report_support::{id_in, run, Said, Who, World, MARKER};
@@ -1258,7 +1258,13 @@ fn no_failure_says_what_a_text_says() {
         assert!(!w.run(t, &["list"]).all().contains(MARKER));
     }
     // One of a newer format isn't even deleted.
-    w.write(&path, &good.replace("\"format\":1", "\"format\":2"));
+    w.write(
+        &path,
+        &good.replace(
+            &format!("\"format\":{FORMAT}"),
+            &format!("\"format\":{}", FORMAT + 1),
+        ),
+    );
     quiet(w.run(t, &["delete", &ordinary]), "delete");
 
     // A folder that others may read stops all of them.
@@ -1306,4 +1312,173 @@ fn a_command_in_a_folder_without_reports_makes_none() {
         assert_eq!(w.run(Who::Terminal, &[verb, id]).code, 1, "{verb}");
     }
     assert!(!Path::new(&w.at("state")).exists());
+}
+
+// ---------------------------------------------------------------------------
+// The names of the place a line is noted in
+
+/// A name that stands for one of the place.
+const PLACE: &str = "walnut-terrace-5519";
+
+/// Make `repo` a repository of git with a branch and a folder called after
+/// [`PLACE`], and give the harness and koto a home without anything in it.
+fn named_place(w: &World) {
+    fs::remove_dir_all(w.at("repo")).unwrap();
+    fs::create_dir_all(w.at(&format!("repo/{PLACE}-folder"))).unwrap();
+    fs::create_dir_all(w.at("koto-home/sessions")).unwrap();
+    w.write("account/.claude/projects/p/one.jsonl", "{}\n");
+    let git = |args: &[&str]| {
+        let done = Command::new("git")
+            .args(["-c", "user.name=n", "-c", "user.email=e@example.com"])
+            .args(args)
+            .current_dir(w.at("repo"))
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "git {args:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "first"]);
+    git(&["branch", &format!("{PLACE}-branch")]);
+    w.write(
+        "home/.gitconfig",
+        &format!("[user]\n\tname = {PLACE}-user\n"),
+    );
+}
+
+/// A command there, as the session `one`.
+fn there(w: &World, args: &[&str]) -> Command {
+    let mut c = w.command(Who::Alone("one"), args);
+    c.env("KOTO_TEST_ACCOUNT_HOME", w.at("account"))
+        .env("KOTO_HOME", w.at("koto-home"));
+    c
+}
+
+/// Note a line with `c` and read what its record says of its origin.
+fn noted_origin(w: &World, c: &mut Command) -> (String, serde_json::Value) {
+    let said = run(c, &format!("{MARKER}\n"));
+    assert_eq!(said.code, 0, "{}", said.all());
+    assert!(!said.all().contains(PLACE), "{}", said.all());
+    let id = id_in(&said.out);
+    let path = w.at(&format!("state/shirabe/reports/noted/{id}.json"));
+    let record: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    (id, record["origin"].clone())
+}
+
+fn strings(v: &serde_json::Value) -> Vec<&str> {
+    v.as_array()
+        .expect("a list")
+        .iter()
+        .map(|s| s.as_str().unwrap())
+        .collect()
+}
+
+#[test]
+fn a_noted_line_keeps_the_names_of_its_place_and_no_command_shows_them() {
+    let w = World::new();
+    named_place(&w);
+    let (id, origin) = noted_origin(&w, &mut there(&w, &NOTE));
+    let names = strings(&origin["names"]);
+    for end in ["branch", "folder", "user"] {
+        let name = format!("{PLACE}-{end}");
+        assert!(names.contains(&name.as_str()), "{end}: {names:?}");
+    }
+    assert!(names.contains(&"one"), "the session: {names:?}");
+    assert_eq!(strings(&origin["names_missing"]), [""; 0]);
+
+    for args in [
+        &["lines", "--run", "scope-x"][..],
+        &["list", "--as", "person"],
+        &["show", &id, "--as", "person"],
+        &["edit", &id, "--as", "person"],
+        &["not-private", &id],
+        &["delete", &id, "--as", "person"],
+        &["drop", &id],
+        &["drop", &id],
+    ] {
+        for who in [Who::Terminal, Who::Attended("one")] {
+            let said = run(&mut w.command(who, args), "new\n");
+            assert!(!said.all().contains(PLACE), "{args:?} {}", said.all());
+        }
+    }
+}
+
+#[test]
+fn a_line_is_noted_outside_a_repository_with_the_names_there_are() {
+    let w = World::new();
+    named_place(&w);
+    fs::create_dir_all(w.at("nowhere")).unwrap();
+    let mut c = there(&w, &NOTE);
+    let (_, origin) = noted_origin(&w, c.current_dir(w.at("nowhere")));
+    let names = strings(&origin["names"]);
+    assert!(names.contains(&format!("{PLACE}-user").as_str()));
+    assert!(!names.contains(&format!("{PLACE}-branch").as_str()));
+    assert_eq!(strings(&origin["names_missing"]), [""; 0]);
+}
+
+#[test]
+fn a_line_is_noted_when_a_source_of_names_fails_or_hangs() {
+    for (git, most) in [("exit 3", 10), ("exec sleep 60", 10)] {
+        let w = World::new();
+        named_place(&w);
+        w.write("bin/git", &format!("#!/bin/sh\n{git}\n"));
+        let runnable = fs::Permissions::from_mode(0o755);
+        fs::set_permissions(w.at("bin/git"), runnable).unwrap();
+        let start = std::time::Instant::now();
+        let (_, origin) = noted_origin(&w, &mut there(&w, &NOTE));
+        // One second is what the names get. The rest is for a slow machine.
+        assert!(start.elapsed().as_secs() < most, "{git}");
+        assert_eq!(
+            strings(&origin["names_missing"]),
+            ["the repository", "the branches", "the git user"],
+            "{git}"
+        );
+        let names = strings(&origin["names"]);
+        assert!(names.contains(&format!("{PLACE}-folder").as_str()), "{git}");
+    }
+}
+
+#[test]
+fn a_line_noted_in_a_folder_that_is_gone_has_names_missing() {
+    let w = World::new();
+    named_place(&w);
+    let shirabe = there(&w, &NOTE);
+    let mut c = Command::new("sh");
+    // The folder goes away under the running command.
+    c.arg("-c")
+        .arg("rm -r ../gone && exec \"$0\" \"$@\"")
+        .arg(shirabe.get_program())
+        .args(shirabe.get_args())
+        .env_clear()
+        .envs(shirabe.get_envs().filter_map(|(k, v)| Some((k, v?))));
+    fs::create_dir_all(w.at("gone")).unwrap();
+    let (_, origin) = noted_origin(&w, c.current_dir(w.at("gone")));
+    assert_eq!(
+        strings(&origin["names_missing"]),
+        [
+            "the repository",
+            "the folders",
+            "the branches",
+            "the git user"
+        ]
+    );
+}
+
+#[test]
+fn a_record_that_does_not_say_which_names_are_missing_counts_as_one_with_some() {
+    assert!(!Origin::default().names_complete());
+    let said = |names: Option<&[&str]>, missing: Option<&[&str]>| {
+        let owned = |l: &[&str]| l.iter().map(|s| s.to_string()).collect();
+        Origin {
+            names: names.map(owned),
+            names_missing: missing.map(owned),
+            ..Origin::default()
+        }
+        .names_complete()
+    };
+    assert!(said(Some(&["a"]), Some(&[])));
+    assert!(!said(Some(&["a"]), None));
+    assert!(!said(None, Some(&[])));
+    assert!(!said(Some(&["a"]), Some(&["the host"])));
 }

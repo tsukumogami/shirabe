@@ -46,8 +46,16 @@ under a heading of their own. Those another run left there are to be left alone.
 ordinary line of another session too. A private line is shown to, and can be
 dropped by, only you in your own terminal and the session that wrote it.
 
-When koto doesn't answer, `note` can take about ten seconds. It keeps the line
-all the same.
+With the line, `note` keeps the names of the place you're in: the repository
+with its owner, folders and branches, the git and system user, the machine and
+your sessions. A later check looks for them in a report made from the line, also
+when the branch or the folder is gone by then. They stay in the entry's file in
+the folder described below. No command prints them, apart from the folder that
+`lines` shows. Finding them takes up to a second. What can't be found by then is
+noted as missing, and the line is kept all the same.
+
+When koto doesn't answer, `note` can take about ten seconds more. It keeps the
+line then too.
 
 ## Checking a text for private details
 

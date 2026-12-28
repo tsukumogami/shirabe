@@ -56,17 +56,26 @@ type Source = Box<dyn FnOnce(Instant) -> Result<List, Unread> + Send>;
 
 impl Names {
     /// The names as they are now for a process in `cwd`, collected within
-    /// `limit`.
-    pub fn collect(cwd: &Path, limit: Duration) -> Names {
+    /// `limit`. Without a `cwd`, the folder being gone, whatever hangs on it is
+    /// missing: it isn't a place outside a repository.
+    pub fn collect(cwd: Option<&Path>, limit: Duration) -> Names {
+        let mut names = Names::default();
         let mut sources: Vec<(&'static str, Source)> = Vec::new();
-        if let Some(root) = Repo::root_of(cwd) {
+        if let Some(root) = cwd.and_then(Repo::root_of) {
             let (a, b, c) = (root.clone(), root.clone(), root);
             sources.push(("the repository", Box::new(move |by| repository(&a, by))));
             sources.push(("the folders", Box::new(move |by| folders(&b, by))));
             sources.push(("the branches", Box::new(move |by| branches(&c, by))));
         }
-        let at = cwd.to_path_buf();
-        sources.push(("the git user", Box::new(move |by| git_user(&at, by))));
+        match cwd.map(Path::to_path_buf) {
+            Some(at) => sources.push(("the git user", Box::new(move |by| git_user(&at, by)))),
+            None => names.missing.extend([
+                "the repository",
+                "the folders",
+                "the branches",
+                "the git user",
+            ]),
+        }
         sources.push(("the system user", Box::new(|_| system_user())));
         sources.push(("the host", Box::new(|_| host())));
         sources.push(("the sessions", Box::new(|_| sessions())));
@@ -82,7 +91,6 @@ impl Names {
                 (label, rx)
             })
             .collect();
-        let mut names = Names::default();
         for (label, rx) in waiting {
             // A little longer than the source itself has, so that one that
             // stops in time still says so.
