@@ -972,7 +972,7 @@ the bound, and appends it already covered don't wake it again. Hold the
 cursor in your turn, never in the record or a file. With no cursor in hand
 (a fresh start, or after a compaction lost it), arm without `--since`: the
 first slice reads from now, and the check on the next visit is the backstop
-for anything that arrived in between.
+for anything that arrived in between. For a question it isn't: tick `leg` once.
 
 **The ticks.** Each cause's tick carries `wake` with the cause, since the
 run's log is the wake record (`coord-log.sh wake-record`). `cause=ring`

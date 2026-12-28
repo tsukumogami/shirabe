@@ -4896,9 +4896,9 @@ again, a person saying so, or a worker's next message), message each live
 worker to continue from its last checkpoint and re-run whatever executed
 nothing.
 
-From `report_questions` with a `progress` whose questions
-weren't all taken (`overflow`, `unplaced`), have its worker raise them as
-the brief says.
+From `report_questions`, when a `progress` asks something that
+got no entry (`overflow`, `unplaced`), have its worker raise it as the
+brief says.
 
 Arriving here from `surface` with a blocker means `surface_check`
 accepted the need in `coord/need.json`. When it carries `dropped`, nothing was

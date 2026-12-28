@@ -321,7 +321,7 @@ if snap_load noworker && new_leg && empty_run plain "leg $LEGR:deliver"; then
     step "$PROGRESS"
     eq "4 message first: a plain progress goes back to wait, the question not read" "wait, read 0" "$(state), read $(lists_read)"
     rm -f "$T/open-fail"
-    settle --with-data '{"event":"leg","wake":"ring"}'
+    settle --with-data "$RING"
     eq "4 message first: the ring's tick comes back to wait and lists the question" "wait $QI" "$(state) $(unentered)"
     snap_save listed
     step "$PROGRESS"

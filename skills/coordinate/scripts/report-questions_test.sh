@@ -457,6 +457,8 @@ VIA=progress run "progress none w1" "$PLAIN" "$(holding w1 '{"entry_point":"/shi
 eq "plain progress from a worker whose leg its request doesn't have: koto's list is read" "0 questions 1, list read 1" "$(crossed)"
 VIA=progress run "progress none w1" "$PLAIN" "$(holding w1 '{"entry_point":"/shirabe:coordinate","return_path":"leg req-1:work-on"}')"
 eq "plain progress from a nested coordinator, whose own worker may be on another machine: koto's list is read" "1" "$(lists)"
+VIA=progress run "progress none w1" "$PLAIN" "$(holding w1 '{"entry_point":"coordinate","return_path":"leg req-1:work-on"}')"
+eq "the entry point without its prefix: plain progress from a nested coordinator, whose own worker may be on another machine: koto's list is read" "1" "$(lists)"
 TARGET=
 VIA=progress run "progress none w1" "$PLAIN" "$WORKER"
 eq "plain progress before any wait_target: koto's list is read" "0 questions 1, list read 1" "$(crossed)"
@@ -521,7 +523,8 @@ for text in 'I have two questions for you before I go on: pin v2 or v1' 'Questio
     'No open questions but one question is left on the pin' 'Q1: pin v2 or v1' '(Q1) pin v2 or v1' 'Q: pin v2 or v1' \
     '[Q1] pin v2 or v1' 'a) Q1: pin v2 or v1' '<b>Q1</b>: pin v2 or v1' 'No open questions:' \
     '**Q**: pin v2 or v1' '`Q`: pin v2 or v1' '<b>Q</b>: pin v2 or v1' '- [x] Q1: pin v2 or v1' '[1] Q1: pin v2 or v1' \
-    '1\. Q1: pin v2 or v1' '| 1 | Q1: pin v2 or v1 |' 'Pin v2？ I go on with v1.' \
+    '1\. Q1: pin v2 or v1' '| 1 | Q1: pin v2 or v1 |' '<a href="x">Q1</a>: pin v2 or v1' '<br/>Q1: pin v2 or v1' 'Q：pin v2 or v1' \
+    'Pin v2？ I go on with v1.' \
     'Checkpoint 1: loader written. Questions: none.' 'Loader written, no open questions.' \
     'Questions: no. 1 is pin v2 or v1' 'Questions: no. 1: pin v2 or v1, no. 2: keep v1' 'Questions: 0) pin v2 or v1' \
     'Questions: none. Pin v2 or v1' 'No open questions. Pin v2 or v1' 'blocked>question: pin v2 or v1' '| Case | Question | Owner |' \
@@ -561,7 +564,7 @@ beside "a quoted question above one on a line of its own" "$(printf '> Drop v1?\
 beside "a question inside a line above one on a line of its own" "$(printf 'Pin v2? I go on with v1.\nWhich store?\n')" "Which store?" 1
 # Words that say there are none are plain.
 OPEN="$QA:w1"
-for text in 'Questions: none' 'Questions: none.' 'open_questions: none' 'Question(s): none' '**Questions:** none so far.' 'No questions.' \
+for text in 'Questions: none' 'Questions: none.' '**Questions**: none' '**No open questions**.' '`Questions`: none.' 'open_questions: none' 'Question(s): none' '**Questions:** none so far.' 'No questions.' \
     'No open questions' '## No open questions' '**No open questions.**' '- No open questions.' 'No further questions for you.' \
     'There are no questions for you right now.' 'No questions from my side.' "$(printf '## Questions\n\nNone.\n\nNext: tests.')" \
     "$(printf '**Open questions:**\nNone.\n\nNext: tests.')" "$(printf '## Questions\nNo open questions.')" \

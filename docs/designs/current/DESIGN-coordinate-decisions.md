@@ -364,7 +364,8 @@ The check sits in the script rather than on an edge from `report_facts` to `wait
 template's structure is the one a run already under way was compiled from.
 
 The holding's row and the Decisions section are read only when the text holds something that needs
-them or koto lists a question waiting on this run. A run that fails, times out or is lost seals
+them or koto lists a question waiting on this run; the check for a plain message reads the row too,
+for the worker's return path. A run that fails, times out or is lost seals
 nothing and starts again on the next tick. After three in one visit the next run leaves koto's
 questions unread and adds one item marked `unread`, which opens as a `proposed` entry, Source
 `self`, naming the worker, the report, the part that wasn't read and the command that reads it.
