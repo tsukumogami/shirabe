@@ -289,7 +289,8 @@ verification_gate_exit() {
     esac
 }
 
-# What an earlier record says about its command, for verification_held_skips:
+# What an earlier record says about its command, for verification_held_skips
+# and verification_carry_history:
 # `none` when nothing ran it there (skipped, or carried from an earlier head).
 # A changed unit didn't run either, but the runner refused it for what the
 # commit does, so a later skip is no answer to it: it counts as `failed`.
@@ -537,11 +538,16 @@ def nothing: {done: [], again: []};
       elif ($cur | not) and ($line == null or ($r | facts) != ($line | facts)) then
           all_again("the ledger and the result of \($a) disagree")
       else each_open(. as $c
-          | [$r.commands | of($c)[]
-             | if .outcome == "skipped-no-signoff" and kind == "none" then "skipped" else kind end] as $k
+          | [$r.commands | of($c)[]] as $rec
+          | [$rec[] | if .outcome == "skipped-no-signoff" and kind == "none" then "skipped" else kind end] as $k
           | if ($k | length) == 0 then
                 (if invs($c) == [] then empty else {why: "\($a) has no record of it"} end)
-            elif $k | index(["failed"]) then {why: "it failed in \($a)"}
+            elif $k | index(["failed"]) then
+                {why: (if any($rec[]; kind == "failed" and .not_started != true and .outcome != "definition-changed")
+                       then "it failed in \($a)"
+                       elif any($rec[]; .outcome == "definition-changed")
+                       then "\($a) did not run it, since the commit changes its definition"
+                       else "it could not start in \($a)" end)}
             elif $k | index(["timed out"]) then {why: "it timed out in \($a)"}
             elif $k | index(["unknown"]) then {why: "\($a) gives it an outcome this script does not know"}
             elif $k | index(["skipped"]) then {why: "\($a) skipped it for want of a sign-off"}
@@ -562,9 +568,16 @@ def nothing: {done: [], again: []};
 VE_RERUN="[]"
 
 # carry_text <file>: the file as one JSON string, or null when there is none.
-# One that can't be read is an empty string, which parses as nothing.
+# One that can't be read is an empty string, which parses as nothing. It is
+# always one value: jq prints one of its own before it fails on such a file.
 carry_text() {
-    if [ -e "$1" ] || [ -L "$1" ]; then jq -Rs . "$1" || echo '""'; else echo null; fi
+    local text
+    if [ -e "$1" ] || [ -L "$1" ]; then
+        text=$(jq -Rs . "$1" 2>/dev/null) || text='""'
+        printf '%s\n' "$text"
+    else
+        echo null
+    fi
 }
 
 # carry_attempts <head-dir> <ledger lines> <current attempt or empty>: every

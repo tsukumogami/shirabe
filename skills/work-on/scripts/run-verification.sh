@@ -71,7 +71,8 @@
 #       5b. In a fix round, carry what the run it follows passed, unless an
 #          attempt at this head and merge-base shows otherwise (below).
 #       5c. Under this head's hosted-ci plan with placements, start only the
-#          commands placed local_only; the hosted ones run on their twins
+#          commands placed local_only, and those step 5b no longer carries
+#          that the plan placed nowhere; the hosted ones run on their twins
 #          (start_placed).
 #       6. A lock naming a live supervisor for this head: exit 0. A lock
 #          whose process is gone is removed.
@@ -490,9 +491,11 @@
 # verification_carry_history). For each check the carry would carry or give a
 # base, the newest attempt that says anything of it decides:
 #   - it passed there: carried, or run on its base, as above;
-#   - it failed, timed out, was skipped for want of a sign-off, wasn't run
-#     because its definition changed, or has an outcome this script doesn't
-#     know: it runs, and a skipped one asks the local runner again;
+#   - it failed, couldn't start, timed out, was skipped for want of a sign-off,
+#     wasn't run because its definition changed, or has an outcome this script
+#     doesn't know: it runs, and a skipped one asks the local runner again;
+#   - the result has no record of it: it runs, unless the attempt's run.json
+#     shows it wasn't to run it, in which case an older attempt decides;
 #   - the attempt has no result (it was cut off, or the result was moved
 #     aside): the checks its run.json says it was to run run again. The ones it
 #     only carried, and an attempt stopped before its first command, say
@@ -503,8 +506,11 @@
 #     runs. It never stops the start;
 #   - no attempt says anything of it: carried as above.
 # A check that runs for one of these runs in full, with no
-# SHIRABE_VERIFY_BASE, unless the attempt that decided had run it on that same
-# base. --start says on stderr which checks it doesn't carry, and why.
+# SHIRABE_VERIFY_BASE, since a narrower run could miss what the last one here
+# found, unless the attempt that decided had run it on that same base. What
+# shows an attempt is its files here and its ledger line: with the whole head
+# directory moved aside before the attempt was archived, neither is left, and
+# the check is carried. --start says on stderr which checks it doesn't carry, and why.
 # A round that touches shared code reruns the full selection: when the
 # round's diff holds a path outside one skill's directory (not under
 # skills/<name>/) or a path no map entry matches, nothing is carried, since
@@ -4129,8 +4135,9 @@ INVOCATIONS=$(printf '%s' "$INVOCATIONS" | jq -c --argjson units "$COVERAGE_IDS"
     || die "could not mark the coverage units"
 
 # 5d. Under a hosted plan for this head and merge-base, a command placed on a
-#     hosted job runs there and not here: only the local_only ones start (a
-#     carried one still writes its record). A plan with no local_only command
+#     hosted job runs there and not here: only the local_only ones start, and
+#     those the plan took for carried that run again (a carried one still
+#     writes its record). A plan with no local_only command
 #     never sends the run here, so an empty set runs everything, as before.
 #     PLACED_ONLY marks the run, so its result isn't reused for a whole one.
 PLACED_ONLY=false
@@ -4152,7 +4159,11 @@ start_placed() {
             or (.rerun != null and ($all | index([$c]) == null)))]' <<<"$INVOCATIONS") \
         || die "could not apply the plan's placements"
     [ "$(jq '[.[] | select(.carried == null)] | length' <<<"$kept")" -gt 0 ] || return 0
-    echo "run-verification: hosted jobs run the rest of the selection; starting only the local-only commands: $(jq -r '[.[] | select(.carried == null) | .check] | join(", ")' <<<"$kept")" >&2
+    echo "run-verification: hosted jobs run the rest of the selection; starting only the local-only commands: $(jq -r --argjson local "$local_checks" '
+        def names: map(.check) | join(", ");
+        [.[] | select(.carried == null)]
+        | (map(select(.check as $c | $local | index([$c]) == null))) as $more
+        | (. - $more | names) + (if $more == [] then "" else "; and, since the plan took them for carried: \($more | names)" end)' <<<"$kept")" >&2
     INVOCATIONS=$kept
     PLACED_ONLY=true
 }

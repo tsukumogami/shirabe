@@ -2474,6 +2474,31 @@ jq -cn --arg h "$(git rev-parse HEAD)" --arg mb "$(git merge-base main HEAD)" \
 again_start s-ag-plan fail
 expect_rc "a plan that took the check for carried" 1
 ran "a plan that took the check for carried" "$RAN_CARRY"
+says "a plan that took the check for carried" \
+    "starting only the local-only commands: chk:a; and, since the plan took them for carried: flaky"
+
+echo "--- fix round: a plan that leaves the check to a hosted job"
+# This plan was made after the full run by hand, so it placed flaky too.
+by_hand s-ag-hosted
+rerun_asked s-ag-hosted
+jq -cn --arg h "$(git rev-parse HEAD)" --arg mb "$(git merge-base main HEAD)" \
+    '{resolution: "hosted-ci", head: $h, merge_base: $mb,
+      placements: [{check: "chk:a", place: "local_only"}, {check: "flaky", place: "hosted"}]}' \
+    > "$KOTO_STUB_STORE/s-ag-hosted/verification_plan"
+again_start s-ag-hosted fail
+ran "a check the plan leaves to a hosted job" "chk a base=$AGAIN_BASE "
+if jq -e 'any(.commands[]; .check == "flaky") | not' "$(result_of s-ag-hosted)" >/dev/null; then
+    pass "a check the plan leaves to a hosted job: it isn't recorded as carried"
+else fail "a check the plan leaves to a hosted job: $(jq -c .commands "$(result_of s-ag-hosted)")"; fi
+
+echo "--- fix round: --plan after the full run by hand"
+by_hand s-ag-planned
+"$START" --plan --session s-ag-planned > "$WORKDIR/plan.out" 2>&1
+if jq -e '([.started[].check] | sort) == ["chk:a", "flaky"]
+          and ([.carried[].check] | sort) == ["chk:b", "plain"]' \
+    "$KOTO_STUB_STORE/s-ag-planned/verification_plan" >/dev/null; then
+    pass "--plan after a failed full run: the failed check counts as started, the rest as carried"
+else fail "--plan after a failed full run: $(cat "$KOTO_STUB_STORE/s-ag-planned/verification_plan" "$WORKDIR/plan.out")"; fi
 
 # --- the lock, the state directories ------------------------------------------------------
 
