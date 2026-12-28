@@ -19,7 +19,7 @@ key() { printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '_'; }
 if [ -f "$FX/graphql.fail" ]; then cat "$FX/graphql.fail" >&2; exit 1; fi
 if [ -f "$FX/graphql.answer" ]; then cat "$FX/graphql.answer"; exit 0; fi
 ONE='i[0-9]+:repository\(owner:"[^"]+",name:"[^"]+"\)\{issue\(number:[0-9]+\)\{number comments\(first:[0-9]+\)\{totalCount nodes\{body lastEditedAt author\{__typename login\}\}\}\}\}'
-printf '%s\n' "$QUERY" | grep -qE "^query\{$ONE( $ONE)*\}\$" \
+grep -qE "^query\{$ONE( $ONE)*\}\$" <<<"$QUERY" \
     || { echo "stub gh: a GraphQL request of another shape: $QUERY" >&2; exit 1; }
 FIRST=$(printf '%s' "$QUERY" | sed -n 's/.*comments(first:\([0-9]*\)).*/\1/p' | sed -n 1p)
 printf '%s' "$QUERY" | grep -oE '[a-z]+[0-9]+:repository\(owner:"[^"]+",name:"[^"]+"\)\{issue\(number:[0-9]+\)' \
