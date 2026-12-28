@@ -1765,7 +1765,7 @@ end_reads() {
 # owes, into one JSON array sorted by number. owed_read runs for one finding
 # after another: it may ask koto, whose commands never run side by side here.
 read_scope_owed() {
-    local out=$1 r num n=0
+    local out=$1 r num n=0 total
     find_issues "repo:$REPO" "$T/found.sorted"
     if [ $# -ge 2 ]; then
         pick_own "$2" "$T/found.sorted" "$T/found.own"
@@ -1781,7 +1781,7 @@ read_scope_owed() {
         jq -s '.[0] + [.[1] | del(.view, .passed_fixes)]' "$T/reads.json" "$T/owed.json" >"$T/reads.tmp" \
             && mv "$T/reads.tmp" "$T/reads.json" || die_read "$r#$num: the read doesn't parse"
     done <"$T/found.sorted"
-    [ "$n" = "$(awk 'END { print NR }' "$T/found.sorted")" ] || die_read "read $n findings, not all that were found"
+    total=$(awk 'END { print NR }' "$T/found.sorted") && [ "$n" = "$total" ] || die_read "read $n findings, not all that were found"
     jq 'sort_by(.number)' "$T/reads.json" >"$out" || die_read "the findings can't be sorted"
 }
 
