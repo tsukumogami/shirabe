@@ -1096,6 +1096,11 @@ OQ=$(bash "$S" --input "$(variant left-open '.open_questions = "'"$QID"' w2/3"')
 has "left open: the Goal names each question and how to read it" "$OQ" "left open questions, which wait on the dispatcher now: \`$QID\`, \`w2/3\`. Read each with \`koto decisions history <identity>\`"
 refused "left open: a value that isn't an identity" "$(variant left-open-bad '.open_questions = "q1"')" \
     'open_questions: question identities, <raiser session id>/<decision id>, separated by single spaces'
+# ... and those a person answered that no run has used.
+OA=$(bash "$S" --input "$(variant answered-left '.answered_questions = "'"$QID"' w2/3"')" --return-path req_2:deliver --stdout)
+has "answered before: the Goal names each question and says to follow the answer" "$OA" "A person has answered what the worker before you asked, and no run has used the answer yet: \`$QID\`, \`w2/3\`. Read each with \`koto decisions history <identity>\` and follow the answer"
+refused "answered before: a value that isn't an identity" "$(variant answered-left-bad '.answered_questions = "q1"')" \
+    'answered_questions: question identities, <raiser session id>/<decision id>, separated by single spaces'
 refused "answered: a UUID elsewhere is still refused" "$(variant answered-uuid '.answered_question = "'"$QID"'" | .goal = "see '"$QID"'"')" \
     'input: a value carries a UUID-shaped token'
 # A re-legged /work-on worker's brief names the fix round that binds the new

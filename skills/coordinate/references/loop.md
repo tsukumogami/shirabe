@@ -1333,9 +1333,14 @@ first), then submit `move: redispatch` at `failure`, which says how the unit
 goes to a new worker. The redispatch input's `read_first`
 holds exactly `"${CLAUDE_PLUGIN_ROOT}/scripts/handoff-brief.sh" read --session <the
 worker's koto session>`, quotes included, so the next worker starts from the
-stopped one's brief. For `/deliver` and `/execute` the new worker starts a run
-of its own, since koto refuses to attach the old one from another instance
-(`origin_mismatch`), its recorded directory changed or not. Don't run
+stopped one's brief. The worker's session has to be stopped first: one that
+ended its turn and sits idle counts as running (`niwa stop <its session
+name>`). A new `/deliver` or `/execute` worker opens the old one's run names
+again, and koto refuses it a live run of another instance (`origin_mismatch`,
+its recorded directory changed or not) and an ended one whose question is
+still open (`holds_question`). `dispatch-worker.sh` then launches nobody and
+names each run and question: ending a run you didn't open is your reviewer's
+to decide, so put that need to them, and run it again afterwards. Don't run
 `/deliver` again from the old checkout instead: that removes the stopped
 `deliver-<topic>` session with its record, or stops at `failed=cleanup` while
 a question is open in it.

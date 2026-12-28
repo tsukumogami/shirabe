@@ -570,7 +570,7 @@ cat "$NIWA_OUT"
 EOF
 chmod +x "$T/niwa-stand-in.sh"
 hf() { (cd "$WS" && export NIWA="$T/niwa-stand-in.sh" NIWA_OUT NIWA_FAIL DC_CLAUDE_HOME="$T/claude" && hw "$@"); }
-job() { mkdir -p "$T/claude/jobs/$1" && jq -nc --arg n "$2" --arg s "${3-}" '{name: $n, state: $s}' >"$T/claude/jobs/$1/state.json"; }
+job() { mkdir -p "$T/claude/jobs/$1" && jq -nc --arg n "$2" --arg s "$3" '{name: $n, state: $s}' >"$T/claude/jobs/$1/state.json"; }
 rawjob() { mkdir -p "$T/claude/jobs/$1" && printf '%s' "$2" >"$T/claude/jobs/$1/state.json"; }
 nojob() { rm -rf "$T/claude/jobs/$1"; }
 seed "$(record_json roadmap plugin-system | jq -c --argjson a "$(holding alpha)" --argjson d "$(holding delta '{"dispatch_status": "dispatch-failed"}')" \

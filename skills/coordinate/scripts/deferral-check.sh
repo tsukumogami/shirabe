@@ -95,8 +95,8 @@
 # before, no other text of this run's session and no koto run on this machine
 # carries, cut so that niwa's 40-character session name keeps the number. The
 # detail's `continues` names the holding the new worker takes over from, or is
-# null, `held` is the Dispatch status of the topic's own row as it was
-# checked, or null, and `reason` says what the topic is now and why. A
+# null, `held` is the Dispatch status of the row the redispatch named, before
+# any new topic replaced it, or null, and `reason` says what the topic is now and why. A
 # dispatching row, which a rerun of dispatch-worker.sh settles, a dispatched
 # one on the message path, which is stranded first, and a topic with no row
 # keep their topic. The redispatched unit is its holding's Worker; a `unit`
@@ -468,7 +468,9 @@ fi
 # this one.
 lib_bounds "$T/parsed.json"
 
-# holding_by_unit: the redispatched `unit`, which is no holding's Worker, as
+# holding_by_unit: a coordinator on earlier texts, which said to tick
+# redispatch with the unit, may name it by its tag, cell or issue. This reads
+# the redispatched `unit`, which is no holding's Worker, as
 # the unit of exactly one: its Unit cell, the cell's tag, or the issue
 # pick_facts read for it (coord/pick.json), each with or without the host
 # repository. Sets UNIT to that holding's Worker; 1 when none or several fit.

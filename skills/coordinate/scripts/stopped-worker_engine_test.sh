@@ -145,6 +145,9 @@ sent_on() {
     at
 }
 
+said() { case "$(cat "$T/dw.err")" in *"$2"*) ok "$1" ;; *) bad "$1" "want [$2] in: $(cat "$T/dw.err")" ;; esac; }
+entries() { (cd "$WD" && bash "$PS/state-entry.sh" --session "$S" --list) | jq -r '.[].text'; }
+
 echo "== a stopped worker's unit is handed to one new worker =="
 job stopped
 if stopped_run handon; then
@@ -165,6 +168,10 @@ if stopped_run handon; then
     case "$B" in *'`feat/first`'*"\`$PUSHED\`"*) ok "handon: the brief names the old branch and its last pushed head" ;;
         *) bad "handon: the brief names the old branch and its last pushed head" "$(printf '%s' "$B" | grep -i 'held by')" ;; esac
     eq "handon: the old run is left where it stood" building "$(koto status "$CHILD" 2> /dev/null | jq -r .current_state)"
+    dispatch_new
+    eq "handon: run again, it launches nobody and exits 0" "0 1 1" "$DW_RC $(launches) $(grep -c '^already-dispatched' "$T/dw.out")"
+    said "handon: ... and says that the worker was launched in this visit" "$NEW was launched by an earlier run in this same visit, and this run launched nobody: submit dispatched: sent"
+    eq "handon: ... and the record gets no entry that nobody was launched" 0 "$(entries | grep -c '^nobody was launched')"
     eq "handon: sent is recorded, and the run goes on to pick" pick "$(sent_on)"
 else
     bad "handon: reach wait" "$(cat "$T/open.err" "$T/tick.err" 2> /dev/null)"
@@ -186,8 +193,6 @@ from() {
     export CLAUDE_AGENTS_MODE=
     [ "$1" = wait ] || NEW=$(check '.topic // empty')
 }
-said() { case "$(cat "$T/dw.err")" in *"$2"*) ok "$1" ;; *) bad "$1" "want [$2] in: $(cat "$T/dw.err")" ;; esac; }
-entries() { (cd "$WD" && bash "$PS/state-entry.sh" --session "$S" --list) | jq -r '.[].text'; }
 # sent_logged <topic>: how many times the run's log holds `dispatched: sent` for it.
 sent_logged() { jq -s --arg t "$1" '[.[] | select(.type == "evidence_submitted") | .payload.fields // {} | select(.dispatched == "sent" and .topic == $t)] | length' "$(logf)"; }
 untouched() { # untouched <label>: the old holding and its leg stand as they were
@@ -196,6 +201,7 @@ untouched() { # untouched <label>: the old holding and its leg stand as they wer
 }
 one_worker() { # one_worker <label>: the end every completed handover has
     eq "$1: one launch, one row for the unit" "1 $NEW:dispatched" "$(launches) $(unit_rows)"
+    eq "$1: no entry says that $NEW was dispatched before" 0 "$(entries | grep -c "^nobody was launched: $NEW was dispatched before")"
     eq "$1: the old leg is closed as superseded" "closed|superseded" "$(leg_reads)"
 }
 
@@ -205,7 +211,7 @@ if from dispatch; then
     dispatch_new
     exits "running: exit 10" 10
     untouched running
-    said "running: the message says to stop it and choose redispatch again" "the session of feat-1 still runs on this machine, or two sessions could be it. Stop it, or let it finish, then choose redispatch again"
+    said "running: the message says to stop it and choose redispatch again" "the session of feat-1 still runs on this machine, or two sessions could be it. One that ended its turn and sits idle counts as running: stop it with niwa stop <its session name>, or let it finish, then choose redispatch again"
     ONCE=$(entries | grep -c '^nobody was launched: ')
     dispatch_new
     eq "running: the record says so once, however often it is run" "1 1" "$ONCE $(entries | grep -c '^nobody was launched: ')"
@@ -258,6 +264,22 @@ if from dispatch; then
     exits "a failure on the leg: exit 0" 0
     eq "a failure on the leg: one launch, one row for the unit" "1 $NEW:dispatched" "$(launches) $(unit_rows)"
 fi
+if from dispatch; then
+    old_row "leg req-gone:work-on" > "$T/row.json"
+    write_as_agent state-holding.sh --topic feat-1 --row-file "$T/row.json" || bad "a leg koto lacks: write the row" "$(cat "$T/w.err")"
+    dispatch_new
+    exits "a leg koto lacks: exit 10" 10
+    eq "a leg koto lacks: nobody is launched" 0 "$(launches)"
+    said "a leg koto lacks: the message says so" "koto on this machine doesn't hold its leg req-gone:work-on"
+fi
+if from dispatch; then
+    holding other-1 "$(jq -nc --arg r "leg $REQ:deliver" '{unit: "Feature 2", entry_point: "deliver", return_path: $r}')" > "$T/row.json"
+    write_as_agent state-holding.sh --topic other-1 --row-file "$T/row.json" || bad "a shared request: write the row" "$(cat "$T/w.err")"
+    dispatch_new
+    exits "a shared request: exit 10" 10
+    eq "a shared request: nobody is launched, and the leg stands" "0 open|null" "$(launches) $(leg_reads)"
+    said "a shared request: the message names the other holding" "is on a request the live holding other-1 also names"
+fi
 if q_have; then
     if from dispatch && q_session "$T/work" peer \
         && q_raise "$T/work" "$CHILD" session:peer "Which night should the jobs move?" "Move night" "Sunday" "Monday"; then
@@ -278,9 +300,20 @@ if q_have; then
         exits "a question on a person: exit 10" 10
         untouched "a question on a person"
         said "a question on a person: the message names it" "$QI"
+        said "a question on a person: ... and the way on" "Once they have answered, or the question is closed, choose redispatch again"
         eq "a question on a person: it waits on them as before" true "$(q_open "$T/work" "$QI")"
         cmp -s "$T/q-before.json" "$T/q-history.json" && ok "a question on a person: its history is unchanged" \
             || bad "a question on a person: its history is unchanged" "$(cat "$T/q-history.json")"
+        # They answer, and the unit goes out with the answer.
+        eq "a question on a person: paused goes back to wait" wait "$(at --with-data "$(jq -nc --arg t "$NEW" '{dispatched: "paused", topic: $t}')")"
+        q_session "$T/work" owner-desk && q_answer "$T/work" "$QI" "Next year's" owner-desk || bad "a person's answer: record it" "$(cat "$T/q.err")"
+        hand_on "a person's answer"
+        exits "a person's answer: exit 0" 0
+        one_worker "a person's answer"
+        grep -F "$QI" "$T/work/.niwa/dispatch-briefs/$NEW.md" | grep -q '^A person has answered what the worker before you asked' \
+            && ok "a person's answer: the brief names the question and says to follow the answer" \
+            || bad "a person's answer: the brief names the question and says to follow the answer" "$(grep -i 'question\|answer' "$T/work/.niwa/dispatch-briefs/$NEW.md")"
+        said "a person's answer: the script names it too" "a person answered what the worker feat-1 asked and no run has used the answer, so the brief names it: $QI"
     else
         bad "a question on a person: raise it" "$(cat "$T/q.err")"
     fi
@@ -339,7 +372,7 @@ echo "== a replacement that never started =="
 if from dispatch; then
     : > "$T/niwa-bin/fail"
     dispatch_new
-    eq "failed launch: exit 3 or 4" yes "$(case "$DW_RC" in 3 | 4) echo yes ;; *) echo "$DW_RC: $(cat "$T/dw.err")" ;; esac)"
+    eq "failed launch: exit 3 or 4" yes "$(if [ "$DW_RC" = 3 ] || [ "$DW_RC" = 4 ]; then echo yes; else echo "$DW_RC: $(cat "$T/dw.err")"; fi)"
     FIRST=$NEW
     eq "failed launch: failed goes to failure" failure "$(at --with-data "$(jq -nc --arg t "$NEW" '{dispatched: "failed", topic: $t}')")"
     rm -f "$T/niwa-bin/fail"
@@ -350,6 +383,75 @@ if from dispatch; then
     exits "failed launch: exit 0" 0
     eq "failed launch: one launch, and one row that counts" "1 $NEW:dispatched" \
         "$(launches) $(live_body | jq -r '[.holdings[] | select(.dispatch_status != "dispatch-failed") | "\(.worker):\(.dispatch_status)"] | join(" ")')"
+fi
+
+echo "== a /deliver worker whose run names another instance can't open =="
+# The shipped opener makes both runs here: the old worker's, in $T/work, and
+# the new one's, in an instance of its own.
+open_deliver() { # open_deliver <dir> <request>
+    local a
+    a=$(bash "$REPO_ROOT/scripts/koto-open.sh" --alloc-dir) || return 1
+    jq -n --arg l "--koto-leg=$2:deliver" '["first", $l]' > "$a/tokens.json"
+    (cd "$1" && bash "$REPO_ROOT/skills/deliver/scripts/deliver-open.sh" "$a/tokens.json" > "$T/do.out" 2> "$T/do.err")
+}
+dispatch_deliver() { dispatch_as_agent "$(new_brief | jq -c '.entry_point = "deliver" | .entry_args = ["first"]')"; }
+mkdir -p "$T/new"
+git -C "$T/new" init -q -b main && git -C "$T/new" remote add origin https://github.com/acme/widgets.git \
+    && git -C "$T/new" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m start
+if from wait; then
+    REQ=$(koto request create --role deliver --template deliver.md --inputs '{"TOPIC":"first"}' \
+        --requested-by "$S" --coordinator-of-record coordinate-feat-1 | jq -r .request_id)
+    open_deliver "$T/work" "$REQ" || bad "deliver: open the old run" "$(cat "$T/do.err")"
+    # The first run of this case's holding ended with its leg; only deliver's is left.
+    (cd "$T/work" && koto cancel "$CHILD" > /dev/null 2>&1)
+    old_row "leg $REQ:deliver" | jq -c '.entry_point = "deliver"' > "$T/row.json"
+    write_as_agent state-holding.sh --topic feat-1 --row-file "$T/row.json" || bad "deliver: write the row" "$(cat "$T/w.err")"
+    keep_leg "$REQ" deliver
+    deliver_leg() { koto request get "$REQ" | jq -r '(.request // .) | "\(.request_state) \(.legs.deliver.abandoned_rationale)"'; }
+    eq "deliver: the redispatch tick reaches failure" failure "$(at --with-data '{"event":"redispatch","unit":"feat-1"}')"
+    eq "deliver: move: redispatch reaches dispatch" dispatch "$(at --with-data '{"move":"redispatch"}')"
+    NEW=$(check .topic)
+    if q_have; then
+        q_session "$T/work" peer && q_raise "$T/work" deliver-first session:peer "Which night should the jobs move?" "Move night" "Sunday" "Monday" \
+            || bad "deliver: raise a question" "$(cat "$T/q.err")"
+        q_open "$T/work" "$QI" > /dev/null; cp "$T/q-history.json" "$T/q-before.json"
+    fi
+    open_deliver "$T/new" "$REQ"
+    eq "deliver: koto refuses the live run to another instance" 1 "$(grep -c '^refused=origin_mismatch' "$T/do.out")"
+    dispatch_deliver
+    exits "deliver, a live run: exit 10" 10
+    eq "deliver, a live run: nothing changed" "0 feat-1:dispatched open null" "$(launches) $(unit_rows) $(deliver_leg)"
+    said "deliver, a live run: the message names it" "its live runs: deliver-first."
+    said "deliver, a live run: ... and sends ending it to the reviewer" "Ending a run you didn't open is for your reviewer to decide: put that need to them"
+    case "$(cat "$T/dw.err")" in *"koto cancel"*) bad "deliver, a live run: no command that ends it" "$(cat "$T/dw.err")" ;; *) ok "deliver, a live run: no command that ends it" ;; esac
+    eq "deliver, a live run: the record says so" 1 "$(entries | grep -c '^nobody was launched: .*its live runs: deliver-first')"
+    if q_have; then
+        said "deliver, a live run: the message names the question" "its open questions: $QI."
+        q_open "$T/work" "$QI" > /dev/null
+        cmp -s "$T/q-before.json" "$T/q-history.json" && ok "deliver, a live run: the question didn't move" \
+            || bad "deliver, a live run: the question didn't move" "$(cat "$T/q-history.json")"
+    fi
+    # The reviewer has the run ended.
+    koto cancel deliver-first > /dev/null 2> "$T/w.err" || bad "deliver: end the old run" "$(cat "$T/w.err")"
+    if q_have; then
+        dispatch_deliver
+        exits "deliver, an open question: exit 10" 10
+        eq "deliver, an open question: nobody is launched, and the old row stands" "0 feat-1:dispatched" "$(launches) $(unit_rows)"
+        said "deliver, an open question: the message names only that" "stand: its open questions: $QI."
+        koto request create --role deliver --template deliver.md --inputs '{"TOPIC":"first"}' \
+            --requested-by "$S" --coordinator-of-record coordinate-feat-1 > "$T/try.json"
+        open_deliver "$T/new" "$(jq -r .request_id "$T/try.json")"
+        eq "deliver: koto refuses the ended run's name while its question is open" 1 "$(grep -c '^refused=holds_question' "$T/do.out")"
+        (cd "$T/work" && "$SHIRABE_BIN" question settle "$QI" --in peer --chosen Sunday --reason "the quieter night" > "$T/q-settle.json" 2> "$T/q.err") \
+            || bad "deliver: settle the question" "$(cat "$T/q.err")"
+    fi
+    dispatch_deliver
+    exits "deliver, none left: exit 0" 0
+    eq "deliver, none left: one launch, one row for the unit" "1 $NEW:dispatched" "$(launches) $(unit_rows)"
+    RP=$(live_body | jq -r --arg t "$NEW" '.holdings[] | select(.worker == $t) | .return_path')
+    RP=${RP#leg }
+    open_deliver "$T/new" "${RP%%:*}"
+    eq "deliver, none left: the new worker opens its run in its own instance" 1 "$(grep -c '^session=deliver-first$' "$T/do.out")"
 fi
 
 echo "== a worker on the message path =="

@@ -263,7 +263,8 @@ up_branch_ahead() {
 # decided it that is the manager's own or one of its run (self-decided).
 #
 # The dispatch time is the latest `dispatch` evidence naming <unit> in the
-# manager's log; a holding with none there was carried in from an earlier
+# manager's log with `dispatched: sent`, since a `paused` or `failed` one
+# launched nobody and would move the bound past a decision already made; a holding with none there was carried in from an earlier
 # run, dispatched before this one started, so the run's own start stands in
 # for it, a later and so stricter bound. Nothing the manager writes in the
 # record decides it.

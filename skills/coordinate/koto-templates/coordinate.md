@@ -4689,7 +4689,8 @@ topic, but after the script's exit 11 never with a wider grant), 2 the record
 couldn't be read. The script's own exit codes are in its
 header; 10 with `nobody was launched` means the stopped worker's unit can't
 be handed on yet: its session still runs or can't be seen from this machine,
-its leg holds a success, or it left a question a person has to answer. The
+its leg holds a success, it left a question a person has to answer, or a
+new worker can't open the runs it left. The
 message names which, and the record keeps it as an entry; 5 means a live session already uses the topic, niwa is still making
 an instance for it (wait and run the script again), niwa lists a half-removed
 instance for it (use another topic), or niwa lists something for

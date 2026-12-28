@@ -7,8 +7,8 @@
 #   teardown-questions.sh [--check] [--no-person] --to <dispatcher> --reason <text> <session>...
 #
 # --check does every read and refusal below and stops before the first write:
-# a question that would be carried prints `open <identity> waiting on
-# <kind>:<name>`, and the last line is `teardown-questions: check <n> to
+# each open question prints `open <identity> waiting on <kind>:<name>`, one
+# that already waits on the dispatcher too, and the last line is `teardown-questions: check <n> to
 # carry`. --no-person refuses, naming each, while a question the unit's
 # sessions raised waits on a person. dispatch-worker.sh passes both when it
 # hands a stopped worker's unit to a new worker (shirabe#3259): the new worker
@@ -397,7 +397,6 @@ listed_whole() {
     [ -z "$why" ] || refused "koto has ${why%%"$TAB"*} question(s) or pass-up(s) of $1 (${why#*"$TAB"}) with no recipient, so they wait on nobody and are on no list; nothing was carried"
 }
 
-# The questions a person has answered and no run has used, to $T/answered.
 # link_run <session>: records $TO as its dispatcher. On 1, WHY says why koto
 # didn't.
 link_run() {
@@ -426,6 +425,7 @@ link_for_carry() {
     return 1
 }
 
+# The questions a person has answered and no run has used, to $T/answered.
 : >"$T/raised"
 for s in "$@"; do
     if ! "$KOTO" decisions raised "$s" >"$T/raised.json" 2>"$T/raised.err" || ! jq -e '.needs | arrays' "$T/raised.json" >/dev/null 2>>"$T/jq.err"; then
