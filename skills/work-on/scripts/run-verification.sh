@@ -511,9 +511,9 @@
 # found, unless the attempt that decided had run it on that same base. What
 # shows an attempt is its files here and its ledger line: with the whole head
 # directory moved aside before the attempt was archived, neither is left, and
-# the check is carried. --start names on stderr, with the reason, each check it
-# doesn't carry ("not carried") and each one that loses only its base ("not
-# narrowed to the round's changes").
+# the check is carried. --start names on stderr, with the reason, each check
+# these attempts keep it from carrying ("not carried") and each one that loses
+# only its base ("not narrowed to the round's changes").
 # A round that touches shared code reruns the full selection: when the
 # round's diff holds a path outside one skill's directory (not under
 # skills/<name>/) or a path no map entry matches, nothing is carried, since
