@@ -416,7 +416,7 @@ esac
 KOTO="${KOTO_BIN:-koto}"
 if ! command -v "$KOTO" >/dev/null 2>&1; then
     printf 'failed=koto_missing\n'
-    printf '%s: koto is not on PATH; install it with `tsuku install koto`\n' "$PROG" >&2
+    printf '%s: koto is not on PATH; install it with `tsuku install tsukumogami/koto`\n' "$PROG" >&2
     exit 127
 fi
 if ! command -v jq >/dev/null 2>&1; then

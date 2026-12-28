@@ -104,7 +104,7 @@ check_topic() { [[ "$1" =~ $RE_TOPIC ]] || usage "topic must match $RE_TOPIC"; }
 need_tools() {
     if ! command -v "$KOTO" >/dev/null 2>&1; then
         printf 'failed=koto_missing\n'
-        say "koto is not on PATH; /explore needs koto (install it with \`tsuku install koto\`)"
+        say "koto is not on PATH; /explore needs koto (install it with \`tsuku install tsukumogami/koto\`)"
         exit 127
     fi
     if ! command -v jq >/dev/null 2>&1; then
