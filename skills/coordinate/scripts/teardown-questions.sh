@@ -156,7 +156,9 @@
 # minutes the pass may have): many slow ones could each keep their own limit
 # and still outlast the caller, which then stops the pass without a last line.
 # After the first write only the limit of each read holds. A read over either
-# limit, or killed, refuses and says which. The writes, `session link` and
+# limit, or killed, refuses and says which. `koto session origin` is never
+# stopped (see ask), so one that never ends hangs the script; one that ends
+# after the limit for all reads refuses. The writes, `session link` and
 # `decisions carry`, have no limit: one stopped halfway wouldn't say whether
 # it was made.
 # bash 3.2.
@@ -216,8 +218,12 @@ begin() { local l; for l in "$@"; do : >"$T/$l" || unwritten "$l"; done; }
 keep() { printf '%s\n' "$2" >>"$T/$1" || unwritten "$1"; }
 
 # ask <out> <err> <koto arguments>...: one read of koto, under both limits.
-# koto's own exit, or 124 when it was stopped at a limit. ASK_WHY says that it
-# was stopped or killed, and is empty when koto ended by itself.
+# koto's own exit, or 124 when a limit was reached. ASK_WHY says that it was
+# stopped or killed or came too late, and is empty when its answer counts.
+# `session origin` is never stopped: it may be downloading a context entry,
+# koto writes that file in place, and `koto session resolve --keep local`
+# would upload a half one. Only the limit for all reads is looked at, before
+# it and after it.
 READS_FROM=$SECONDS
 ask() {
     local out=$1 err=$2 secs=$LIST_SECS left rc over="took longer than $LIST_SECS seconds and was stopped"
@@ -236,8 +242,17 @@ ask() {
             over="was stopped when the $READS_SECS seconds for all of koto's reads were over"
         fi
     fi
-    dc_with_deadline "$secs" dc_tree "$KOTO" "$@" </dev/null >"$out" 2>"$err"
-    rc=$?
+    if [ "$1 $2" = "session origin" ]; then
+        "$KOTO" "$@" </dev/null >"$out" 2>"$err"
+        rc=$?
+        if [ "$rc" -le 128 ] && [ -n "$READS_FROM" ] && [ $((SECONDS - READS_FROM)) -ge "$READS_SECS" ]; then
+            ASK_WHY="ended after the $READS_SECS seconds for all of koto's reads were over"
+            return 124
+        fi
+    else
+        dc_with_deadline "$secs" dc_tree "$KOTO" "$@" </dev/null >"$out" 2>"$err"
+        rc=$?
+    fi
     if [ "$rc" -eq 124 ]; then ASK_WHY=$over
     elif [ "$rc" -gt 128 ]; then ASK_WHY="was killed"; fi
     return "$rc"
@@ -277,8 +292,8 @@ jq -sc 'group_by(.identity)[] | (map(.addressee) | unique) as $a | .[0] + {holde
 # The dispatcher's kind, from the unit sessions' own origin: an anchor only
 # when one of them names it as its anchor dispatcher. A read that fails says
 # nothing, and the carry goes to session:<dispatcher>; koto refuses that if
-# it is wrong, and the refusal stops the script. One stopped or killed refuses
-# here.
+# it is wrong, and the refusal stops the script. One killed, or not answered
+# in the time for all reads, refuses here.
 DKIND=session
 for s in "$@"; do
     if ask "$T/origin.json" "$T/origin.err" session origin -- "$s" \
@@ -409,9 +424,9 @@ listed_whole() {
     begin list.said
     # With the first hint koto has read every session in place of the index,
     # with the second every prefix of the bucket.
-    grep -v -e "^koto: this bucket's index of aimed records isn't marked complete" \
-        -e '^hint: cloud sync: looking this session up listed every workspace prefix' "$T/list.err" | grep '[^[:space:]]' >"$T/list.said"
-    [ $? -le 1 ] || unwritten list.said
+    awk "/^koto: this bucket's index of aimed records isn't marked complete/ { next }
+        /^hint: cloud sync: looking this session up listed every workspace prefix/ { next }
+        NF" "$T/list.err" >"$T/list.said" 2>>"$T/jq.err" || unwritten list.said
     case "$rc" in
         0) ;;
         4) why="ran into koto's own time limit" ;;

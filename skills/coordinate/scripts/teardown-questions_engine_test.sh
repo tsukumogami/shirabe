@@ -1178,6 +1178,8 @@ EOF
 # busy host doesn't reach it with a read that ends.
 while IFS='|' read -r call read; do
     for how in slow killed; do
+        # session origin is never stopped: its own cases are below.
+        case "$how $call" in "slow session origin"*) continue ;; esac
         case "$how" in slow) words="took longer than 3 seconds and was stopped" ;; *) words="was killed" ;; esac
         TEARDOWN_LIST_SECS=3 HANG=$call HOW=$how made full
         grep -qF "$read $words" "$T/tq.out" && kept \
@@ -1193,6 +1195,18 @@ decisions open --person=owner|koto decisions open --person=owner
 decisions open --at coord|koto decisions open --at coord
 decisions list full|koto decisions list full --format v1
 EOF
+
+# koto session origin may be writing a downloaded entry, so it isn't stopped:
+# past the limit of a read its answer counts, and past the one for all reads
+# the script refuses once it has ended.
+TEARDOWN_LIST_SECS=3 HANG="session origin" HOW=pause made full
+[ "$(cat "$T/links")" = "full --dispatched-by coord" ] && ! grep -q 'stopped' "$T/tq.out" \
+    && pass "koto session origin past a read's limit: not stopped, and its answer counts" \
+    || fail "koto session origin past a read's limit, exit $RC, links $(cat "$T/links"): $(cat "$T/tq.out" "$T/tq.err")"
+TEARDOWN_READS_SECS=15 HANG="session origin" HOW=slow made full
+grep -qF "koto session origin full ended after the 15 seconds for all of koto's reads were over" "$T/tq.out" && kept \
+    && pass "koto session origin past the limit for all reads: refuses once it has ended, with nothing linked or carried" \
+    || fail "koto session origin past the limit for all reads, exit $RC, links $(cat "$T/links"): $(cat "$T/tq.out" "$T/tq.err")"
 
 # Reads that each keep their own limit still end together.
 TEARDOWN_READS_SECS=7 HANG="decisions list" HOW=pause made full full2 full3
