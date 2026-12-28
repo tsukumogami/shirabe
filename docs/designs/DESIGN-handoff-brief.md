@@ -653,9 +653,10 @@ each gap on average, less than half the 142 of the tightest healthy span below.
 The figure is set from that healthy side.
 
 Five within 240 that come back at or below the limit get a plain continue, with
-no advice. The advice belongs to three within 30 turns, where large reads are
-the likely cause. Five spread evenly over 240, as five at 130,919 can be, are
-60 turns apart, and no burst of reads stands out for the advice to name.
+no advice, unless the last three also fall within 30 turns. The advice belongs
+to those three, where large reads are the likely cause. Five spread evenly over
+240, as five at 130,919 can be, are 60 turns apart, and no burst of reads
+stands out for the advice to name.
 
 The test with ten in a row at 116,000 to 127,000, which the 3/8 limit stopped,
 now gets a plain continue too. It keeps more than half its window free each
@@ -665,7 +666,7 @@ check its latest three span 31 turns, one more than the advice covers.
 
 Known limits. The limit follows the window, but what a replacement starts with
 doesn't: under a 200,000 window the limit is 100,000, about where a replacement
-that loads a heavy skill starts, so a stop just above it can gain little. The
+that loads a heavy skill starts, so a stop just above it gains nothing. The
 check keeps nothing between runs, so a session that ignores the advice keeps
 getting it and is never stopped while its compactions leave it at or below the
 limit. And the size of a replacement rests on two measurements.

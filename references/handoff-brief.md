@@ -1132,7 +1132,8 @@ what the session sent. It has three answers:
   handover, so the session does its large reads through local agents that
   return short answers, and goes on.
 - `status: continue` alone, exit 0, otherwise. That includes five within 240
-  turns when any of them left the session at or below the limit.
+  turns when any of them left the session at or below the limit and the last
+  three don't fall within 30.
 
 Compactions count only while the newest is at most 30 turns old, so the advice
 and a thrash stop both end once the stretch is over. The advice is a line and
@@ -1153,6 +1154,9 @@ sent:
 - An older check doesn't know those two lines and refuses the report with exit
   2. Go by the status lines the session sent with it. Don't drop the two lines
   to get an answer: that check stops a session on pace alone.
+- An older check that knows the two lines may still have the lower limit, 3/8
+  of the window, and stop a session this one lets go on. Go by the status lines
+  the session sent then too.
 
 A refusal leaves the hard stop unchecked too, so when the report has a
 `hard_stop` line, compare `context_tokens` with it by hand.

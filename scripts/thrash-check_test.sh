@@ -94,13 +94,16 @@ OUT=$(run_stdin "$(sized "$C_TURNS" 40 "$C_AFTER")" 2>&1); rc=$?
 check "session C continues with advice" 'is_advice "$C_TURNS"'
 
 echo "== so do sessions that come back near 3/8 of the window but keep real room (#3169) =="
+# The issue has 130919 as one session's newest size only. Its other sizes and
+# all its turns are made up here.
 OUT=$(run_stdin "$(sized "40 52 66" 70 "130919 130919 130919")" 2>&1); rc=$?
 check "three that each left 130919 of 280000 give the advice" 'is_advice "40 52 66"'
 OUT=$(run_stdin "$(sized "25 39 48" 55 "114495 112597 123568")" 2>&1); rc=$?
 check "so do 114495, 112597 and 123568" 'is_advice "25 39 48"'
 OUT=$(run_stdin "$(sized "16 26 45" 59 "122358 132966 127693")" 2>&1); rc=$?
 check "and 122358, 132966 and 127693" 'is_advice "16 26 45"'
-# Only the newest of this session's six sizes is known, so all have it here.
+# Only the newest of this session's six sizes is known, so all have it here,
+# and every turn but 97 is made up.
 OUT=$(run_stdin "$(sized "20 40 60 75 86 97" 98 "116578 116578 116578 116578 116578")" 2>&1); rc=$?
 check "and 116578 after each of the latest five of six" 'is_advice "75 86 97"'
 OUT=$(run_stdin "$(sized "100 160 220 280 340" 341 "130919 130919 130919 130919 130919")" 2>&1); rc=$?
@@ -118,7 +121,7 @@ check "a stop with the newest 30 turns old" 'is_stop "361 365 380"'
 OUT=$(run_stdin "$(sized "361 365 380" 411 "240000 238000 241000")" 2>&1); rc=$?
 check "no stop with the newest 31 turns old" 'is_plain'
 
-echo "== five boundaries within 240 turns, each leaving it above the limit =="
+echo "== five boundaries within 240 turns stop only when each left it above the limit =="
 T10="510 526 530 533 542 566 574 592 610 623"
 OUT=$(run_stdin "$(sized "$T10" 626 "116000 127000 124000 118000 123000")" 2>&1); rc=$?
 check "ten in a row that come back just under half the window continue" 'is_plain'
