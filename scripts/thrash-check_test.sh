@@ -7,7 +7,8 @@
 # sizes after them near the window, small, and mixed; the newest boundary 30
 # and 31 turns old; an earlier run of three among spread ones; five boundaries
 # within 240 turns; the size limit's edge, with and without an integer window;
-# three sessions that refill fast and recover; a report without the turns and
+# three sessions that refill fast and recover, and four that keep about half
+# their window or more free; a report without the turns and
 # after_tokens lines, and with one of the two; fewer than three boundaries;
 # context_tokens above, equal to and under hard_stop, and with no hard_stop;
 # both reasons at once; every refusal (not key: value, unknown, repeated and
@@ -92,6 +93,22 @@ check "session B continues with advice" 'is_advice "$B_TURNS"'
 OUT=$(run_stdin "$(sized "$C_TURNS" 40 "$C_AFTER")" 2>&1); rc=$?
 check "session C continues with advice" 'is_advice "$C_TURNS"'
 
+echo "== so do sessions that come back near 3/8 of the window but keep real room (#3169) =="
+# The issue has 130919 as one session's newest size only. Its other sizes and
+# all its turns are made up here.
+OUT=$(run_stdin "$(sized "40 52 66" 70 "130919 130919 130919")" 2>&1); rc=$?
+check "three that each left 130919 of 280000 give the advice" 'is_advice "40 52 66"'
+OUT=$(run_stdin "$(sized "25 39 48" 55 "114495 112597 123568")" 2>&1); rc=$?
+check "so do 114495, 112597 and 123568" 'is_advice "25 39 48"'
+OUT=$(run_stdin "$(sized "16 26 45" 59 "122358 132966 127693")" 2>&1); rc=$?
+check "and 122358, 132966 and 127693" 'is_advice "16 26 45"'
+# Only the newest of this session's six sizes is known, so all have it here,
+# and every turn but 97 is made up.
+OUT=$(run_stdin "$(sized "20 40 60 75 86 97" 98 "116578 116578 116578 116578 116578")" 2>&1); rc=$?
+check "and 116578 after each of the latest five of six" 'is_advice "75 86 97"'
+OUT=$(run_stdin "$(sized "100 160 220 280 340" 341 "130919 130919 130919 130919 130919")" 2>&1); rc=$?
+check "five of 130919 within 240 turns, not three within 30: a plain continue" 'is_plain'
+
 echo "== the advice and the stop both end with the stretch =="
 OUT=$(run_stdin "$(sized "$B_TURNS 71" 72 "$B_AFTER 61144")" 2>&1); rc=$?
 check "session B after its fourth compaction: a plain continue" 'is_plain'
@@ -104,37 +121,41 @@ check "a stop with the newest 30 turns old" 'is_stop "361 365 380"'
 OUT=$(run_stdin "$(sized "361 365 380" 411 "240000 238000 241000")" 2>&1); rc=$?
 check "no stop with the newest 31 turns old" 'is_plain'
 
-echo "== five boundaries within 240 turns, each leaving it above the limit =="
+echo "== five boundaries within 240 turns stop only when each left it above the limit =="
 T10="510 526 530 533 542 566 574 592 610 623"
 OUT=$(run_stdin "$(sized "$T10" 626 "116000 127000 124000 118000 123000")" 2>&1); rc=$?
-check "ten in a row that come back near half the window stop" 'is_stop "566 574 592 610 623"'
-OUT=$(run_stdin "$(sized "100 160 220 280 340" 341 "120000 120000 120000 120000 120000")" 2>&1); rc=$?
+check "ten in a row that come back just under half the window continue" 'is_plain'
+OUT=$(run_stdin "$(sized "$T10" 626 "146000 157000 154000 148000 153000")" 2>&1); rc=$?
+check "ten in a row that come back above half the window stop" 'is_stop "566 574 592 610 623"'
+OUT=$(run_stdin "$(sized "100 160 220 280 340" 341 "150000 150000 150000 150000 150000")" 2>&1); rc=$?
 check "a span of exactly 240 stops" 'is_stop "100 160 220 280 340"'
-OUT=$(run_stdin "$(sized "100 160 220 280 341" 342 "120000 120000 120000 120000 120000")" 2>&1); rc=$?
+OUT=$(run_stdin "$(sized "100 160 220 280 341" 342 "150000 150000 150000 150000 150000")" 2>&1); rc=$?
 check "a span of 241 continues" 'is_plain'
-OUT=$(run_stdin "$(sized "100 160 220 280 340" 371 "120000 120000 120000 120000 120000")" 2>&1); rc=$?
+OUT=$(run_stdin "$(sized "100 160 220 280 340" 371 "150000 150000 150000 150000 150000")" 2>&1); rc=$?
 check "the newest 31 turns old continues" 'is_plain'
-OUT=$(run_stdin "$(sized "160 220 280 340" 341 "120000 120000 120000 120000")" 2>&1); rc=$?
+OUT=$(run_stdin "$(sized "160 220 280 340" 341 "150000 150000 150000 150000")" 2>&1); rc=$?
 check "four boundaries aren't enough" 'is_plain'
 
-echo "== the limit's edge: 3/8 of the window, 105000 of 280000 =="
-OUT=$(run_stdin "$(sized "100 160 220 280 340" 341 "105001 105001 105001 105001 105001")" 2>&1); rc=$?
+echo "== the limit's edge: half the window, 140000 of 280000 =="
+OUT=$(run_stdin "$(sized "100 160 220 280 340" 341 "140001 140001 140001 140001 140001")" 2>&1); rc=$?
 check "all five just above the limit stops" 'is_stop "100 160 220 280 340"'
-OUT=$(run_stdin "$(sized "100 160 220 280 340" 341 "105001 105001 104999 105001 105001")" 2>&1); rc=$?
+OUT=$(run_stdin "$(sized "100 160 220 280 340" 341 "140001 140001 139999 140001 140001")" 2>&1); rc=$?
 check "one of the five just below it doesn't" 'is_plain'
-OUT=$(run_stdin "$(sized "100 160 220 280 340" 341 "105000 105001 105001 105001 105001")" 2>&1); rc=$?
+OUT=$(run_stdin "$(sized "100 160 220 280 340" 341 "140000 140001 140001 140001 140001")" 2>&1); rc=$?
 check "nor does one exactly at it" 'is_plain'
-OUT=$(run_stdin "$(sized "100 110 120" 121 "105001 105001 105001")" 2>&1); rc=$?
+OUT=$(run_stdin "$(sized "100 110 120" 121 "140001 140001 140001")" 2>&1); rc=$?
 check "three in 30 turns, all just above: stops" 'is_stop "100 110 120"'
-OUT=$(run_stdin "$(sized "100 110 120" 121 "105001 104999 105001")" 2>&1); rc=$?
+OUT=$(run_stdin "$(sized "100 110 120" 121 "140001 139999 140001")" 2>&1); rc=$?
 check "one of the three just below: advice" 'is_advice "100 110 120"'
-OUT=$(run_stdin "$(sized "100 110 120" 121 "75001 75001 75001" 200000)" 2>&1); rc=$?
-check "the limit follows the window: 75000 of 200000" 'is_stop "100 110 120"'
+OUT=$(run_stdin "$(sized "100 110 120" 121 "100001 100001 100001" 200000)" 2>&1); rc=$?
+check "the limit follows the window: 100001 of 200000 is above it" 'is_stop "100 110 120"'
+OUT=$(run_stdin "$(sized "100 110 120" 121 "100000 100000 100000" 200000)" 2>&1); rc=$?
+check "and 100000 of 200000 isn't" 'is_advice "100 110 120"'
 for w in unset invalid; do
-    OUT=$(run_stdin "$(sized "100 110 120" 121 "105001 105001 105001" "$w")" 2>&1); rc=$?
-    check "window $w: 105001 is above the limit" 'is_stop "100 110 120"'
-    OUT=$(run_stdin "$(sized "100 110 120" 121 "105000 105000 105000" "$w")" 2>&1); rc=$?
-    check "window $w: 105000 isn't" 'is_advice "100 110 120"'
+    OUT=$(run_stdin "$(sized "100 110 120" 121 "140001 140001 140001" "$w")" 2>&1); rc=$?
+    check "window $w: 140001 is above the limit" 'is_stop "100 110 120"'
+    OUT=$(run_stdin "$(sized "100 110 120" 121 "140000 140000 140000" "$w")" 2>&1); rc=$?
+    check "window $w: 140000 isn't" 'is_advice "100 110 120"'
 done
 
 echo "== a report without the two lines, from an older context-size.sh =="

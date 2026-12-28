@@ -27,6 +27,7 @@ use shirabe_validate::{
 use shirabe_validate::{check_pr_writing_style, suppressed_terms};
 
 mod compaction;
+mod fault_report_cli;
 mod migrate;
 mod plan_outlines;
 mod populate;
@@ -138,6 +139,11 @@ enum Commands {
     /// koto recorded that did not read back, 8 a question no longer open,
     /// 11 a question raised and open whose content could not be read back.
     Question(question::QuestionArgs),
+    /// Note a fault in shirabe while working, and list, read, edit or delete
+    /// what was noted. It stays in a private folder and is sent nowhere.
+    /// `shirabe fault-report help` lists the commands;
+    /// docs/guides/fault-reports.md explains them.
+    FaultReport(fault_report_cli::Args),
     /// Read one koto session and print it as a dated, sourced document:
     /// `--session <name> --json`. Every fact carries the time of the record
     /// it comes from and its source. Exits 0 with the document, 2 usage,
@@ -506,6 +512,9 @@ fn exit_for_parse_error(err: clap::Error) -> ExitCode {
         if let Some(code) = shirabe::dashboard::parse_failure() {
             return code;
         }
+        if fault_report_cli::invoked() {
+            return fault_report_cli::usage_failure();
+        }
     }
     // Swallow a write failure (e.g. closed stdout) exactly as clap's own
     // `exit` does -- the exit code is the contract.
@@ -558,6 +567,7 @@ fn main() -> ExitCode {
             HookCommands::QuestionGuard => question_guard::run(),
         },
         Some(Commands::Question(args)) => question::run(args),
+        Some(Commands::FaultReport(args)) => fault_report_cli::run(args),
         Some(Commands::Dashboard(args)) => shirabe::dashboard::run(&args),
         Some(Commands::Seats(args)) => shirabe::dashboard::run_seats(&args),
         Some(Commands::Completion(args)) => shirabe::dashboard::completion::run(&args),

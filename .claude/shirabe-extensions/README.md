@@ -114,7 +114,7 @@ and **fails closed** (never reads as "verified").
 
 ### Suite-list entries whose koto cases need the hosted job
 
-Seven entries of `scripts/ci/build-and-test.list` have no unit in the map's `coverage`, so no
+Nine entries of `scripts/ci/build-and-test.list` have no unit in the map's `coverage`, so no
 sign-off can make the hosted job skip them: it runs each one whenever a change touches its
 paths. `scripts/check-ci-coverage.sh` lists them as entries no unit names. Five hold a suite
 that passes without koto and leaves out its koto cases. The first four had a unit and lost it;
@@ -136,6 +136,9 @@ against that version, not the one the hosted job installs.
 The seventh, `review-level-engine-class`, compiles the templates with koto to check that every
 file their gate digests cover is in the engine class. It skips itself without koto the same way,
 and it gets no unit for the same reason.
+
+The other two, `unit-ended` and `build-and-test@fault-report`, need koto as well: the second
+fails without it, so a unit would sign nothing off where koto is missing.
 
 A local unit's `PATH` holds the directories of the tools the map pins and the system's own.
 koto isn't one of those tools, so a unit finds one only where one of those directories
