@@ -414,9 +414,11 @@ main() {
       exit 0
     }
 
-    # A stranger's report is no task: it goes on marked, or not at all.
+    # A stranger's report is no task: it goes on marked, or not at all. The file
+    # is looked for first: under set -e, bash 3.2 ends at a missing one.
+    local marking="$SCRIPT_DIR/../../../../scripts/lib/fault-marking.sh"
     {
-      . "$SCRIPT_DIR/../../../../scripts/lib/fault-marking.sh" \
+      [ -r "$marking" ] && . "$marking" \
         && issue_body=$(fault_mark_text "$issue_body")
     } 2>/dev/null || {
       json_failed "Could not tell whether the issue is a fault report, or mark it as one"
