@@ -12,6 +12,7 @@ use std::process::ExitCode;
 
 use clap::{CommandFactory, Parser, Subcommand};
 use saphyr::{LoadableYamlNode, Yaml};
+use shirabe::question_guard;
 use shirabe_validate::rules::{load_rules, resolve_rules_path, Rules};
 use shirabe_validate::visibility::resolve_prose_vocabulary_from_dir;
 use shirabe_validate::{
@@ -34,7 +35,6 @@ mod populate;
 mod pr_body_hook;
 mod pre_action;
 mod question;
-mod question_guard;
 mod work_summary;
 
 /// The maximum accepted size of the `--custom-statuses` value, matching the

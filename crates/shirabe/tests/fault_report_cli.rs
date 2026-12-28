@@ -4,17 +4,14 @@
 
 use std::fs;
 use std::os::unix::fs::{symlink, PermissionsExt};
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::path::Path;
+use std::process::{Command, Stdio};
 
-use shirabe::fault_report::record::{Certainty, Origin, Place, Private, Record, Store};
-use shirabe::fault_report::text::Text;
+use shirabe::fault_report::record::{Certainty, Origin, Place, Private};
 
 mod fault_report_support;
-use fault_report_support::TempDir;
+use fault_report_support::{id_in, run, Said, Who, World, MARKER};
 
-/// A phrase that stands for a report's text.
-const MARKER: &str = "zebra-marker-7731";
 const VERBS: [&str; 8] = [
     "note",
     "lines",
@@ -25,174 +22,6 @@ const VERBS: [&str; 8] = [
     "delete",
     "not-private",
 ];
-
-const KOTO: &str = r#"#!/bin/sh
-printf '%s\n' "$*" >>"$KOTO_ANSWERS/calls"
-for last; do :; done
-case "$1 $2" in
-"session hierarchy") f="hierarchy-$last" ;;
-"status --") f="status-$last" ;;
-"request get") f="request-$last" ;;
-"context list") f="keys-$last" ;;
-"context get") f="key-$4-$(printf %s "$5" | tr / _)" ;;
-*) exit 2 ;;
-esac
-cat "$KOTO_ANSWERS/$f" 2>/dev/null || exit 2
-"#;
-
-struct World {
-    tmp: TempDir,
-}
-
-/// Who runs a command.
-#[derive(Clone, Copy)]
-enum Who<'a> {
-    /// The person, in a terminal of their own.
-    Terminal,
-    /// A session with nobody there.
-    Alone(&'a str),
-    /// A session nothing says that about.
-    Unsaid(&'a str),
-    /// A session a person uses.
-    Attended(&'a str),
-}
-
-struct Said {
-    code: i32,
-    out: String,
-    err: String,
-}
-
-impl From<Output> for Said {
-    fn from(o: Output) -> Said {
-        Said {
-            code: o.status.code().expect("an exit code"),
-            out: String::from_utf8(o.stdout).unwrap(),
-            err: String::from_utf8(o.stderr).unwrap(),
-        }
-    }
-}
-
-impl Said {
-    fn all(&self) -> String {
-        format!("{}|{}|{}", self.code, self.out, self.err)
-    }
-}
-
-impl World {
-    fn new() -> World {
-        let w = World {
-            tmp: TempDir::new(),
-        };
-        for dir in ["home/.config/shirabe", "repo/.git", "bin", "koto"] {
-            fs::create_dir_all(w.at(dir)).unwrap();
-        }
-        w.write("bin/koto", KOTO);
-        fs::set_permissions(w.at("bin/koto"), fs::Permissions::from_mode(0o755)).unwrap();
-        w.write(
-            "plugin/.claude-plugin/plugin.json",
-            r#"{"version":"1.2.3"}"#,
-        );
-        w.write("plugin/scripts/a.sh", "echo a\n");
-        w
-    }
-
-    fn at(&self, below: &str) -> PathBuf {
-        self.tmp.path().join(below)
-    }
-
-    fn write(&self, below: &str, content: &str) {
-        let path = self.at(below);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, content).unwrap();
-    }
-
-    fn setting(&self, content: &str) {
-        self.write("home/.config/shirabe/fault-reports", content);
-    }
-
-    fn command(&self, who: Who, args: &[&str]) -> Command {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_shirabe"));
-        c.arg("fault-report").args(args);
-        c.arg("--plugin").arg(self.at("plugin"));
-        let path = std::env::var("PATH").unwrap();
-        c.env_clear()
-            .env("PATH", format!("{}:{path}", self.at("bin").display()))
-            .env("HOME", self.at("home"))
-            .env("XDG_STATE_HOME", self.at("state"))
-            .env("KOTO_ANSWERS", self.at("koto"))
-            .current_dir(self.at("repo"));
-        match who {
-            Who::Terminal => {}
-            Who::Alone(id) => {
-                c.env("CLAUDE_CODE_SESSION_ID", id);
-                c.env("CLAUDE_CODE_SESSION_ATTENDED", "0");
-            }
-            Who::Unsaid(id) => {
-                c.env("CLAUDE_CODE_SESSION_ID", id);
-            }
-            Who::Attended(id) => {
-                c.env("CLAUDE_CODE_SESSION_ID", id);
-                c.env("CLAUDE_CODE_SESSION_ATTENDED", "1");
-            }
-        }
-        c
-    }
-
-    fn run_with(&self, who: Who, args: &[&str], stdin: &str) -> Said {
-        run(&mut self.command(who, args), stdin)
-    }
-
-    fn run(&self, who: Who, args: &[&str]) -> Said {
-        self.run_with(who, args, "")
-    }
-
-    fn store(&self) -> Store {
-        Store::new(self.at("state/shirabe/reports"))
-    }
-
-    /// Keep an entry, as a later version's report would lie there.
-    fn keep(&self, place: Place, origin: Origin, private: Option<Private>) -> String {
-        let text = Text::new(&format!("title {MARKER}"), "the body").unwrap();
-        let mut record = Record::new(origin, text, 1_700_000_000);
-        record.private = private;
-        let held = self.store().open_or_create().unwrap();
-        held.add(place, record, &[]).unwrap()
-    }
-
-    fn place(&self, id: &str) -> Option<Place> {
-        let held = self.store().open().unwrap()?;
-        held.get(id).unwrap().map(|(place, _)| place)
-    }
-
-    fn note(&self, who: Who, args: &[&str], text: &str) -> String {
-        let mut all = vec!["note"];
-        all.extend(args);
-        let said = self.run_with(who, &all, text);
-        assert_eq!(said.code, 0, "{}", said.all());
-        id_in(&said.out)
-    }
-}
-
-fn run(c: &mut Command, stdin: &str) -> Said {
-    use std::io::Write;
-    let mut child = c
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    // A command that refuses before it reads closes its end.
-    let _ = child.stdin.take().unwrap().write_all(stdin.as_bytes());
-    child.wait_with_output().unwrap().into()
-}
-
-fn id_in(text: &str) -> String {
-    text.split(|c: char| !c.is_ascii_alphanumeric())
-        .find(|w| w.len() == 16 && w.bytes().all(|b| b.is_ascii_hexdigit()))
-        .unwrap_or_else(|| panic!("no id in {text:?}"))
-        .to_string()
-}
 
 fn by(session: &str, run: &str) -> Origin {
     Origin {
