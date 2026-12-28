@@ -587,7 +587,7 @@ fi
 
 echo "== every topic of a unit, named again =="
 # named_again <label> <topic>...: a redispatch naming each of them launches
-# nobody, and names the holding that has the unit ($LIVE, as $LIVE_ST).
+# nobody, and the message says $HELD_SAYS.
 named_again() {
     local label=$1 t before
     shift
@@ -595,7 +595,7 @@ named_again() {
         before="$(launches) $(unit_rows)"
         hand_on "$label, $t named again" "$t"
         exits "$label, $t named again: exit 10" 10
-        said "$label, $t named again: the message names the holding" "is held by $LIVE ($LIVE_ST), whose worker is"
+        said "$label, $t named again: the message names the holding" "$HELD_SAYS"
         eq "$label, $t named again: nobody else is launched, and the rows stand" "$before" "$(launches) $(unit_rows)"
         eq "$label, $t named again: paused goes back to wait" wait "$(at --with-data "$(jq -nc --arg t "$NEW" '{dispatched: "paused", topic: $t}')")"
     done
@@ -629,22 +629,48 @@ for first in sent failed; do
             "$(live_body | jq -r '[.holdings[] | select(.dispatch_status != "dispatch-failed") | "\(.worker):\(.dispatch_status)"] | join(" ")')"
         eq "$l: sent goes on to pick" pick "$(sent_on)"
         eq "$l: and hold to wait" wait "$(at --with-data '{"choice":"hold"}')"
-        LIVE_ST=dispatched
+        HELD_SAYS="is held by $LIVE (dispatched), whose worker is"
         # shellcheck disable=SC2086 # one word per topic
         named_again "$l" $GONE
         NEW=$LIVE
         second_stops
         [ "$n" = 3 ] || GONE="$GONE $LIVE"
     done
-    # The last one stranded by hand: the unit goes on from it, not beside it.
+    # The last one stranded by hand, with no branch recorded: the unit goes on
+    # from it, not beside it.
     (cd "$WD" && koto request abandon-request "$(live_body | jq -r --arg t "$LIVE" '.holdings[] | select(.worker == $t) | .return_path[4:] | split(":")[0]')" \
         --rationale superseded > /dev/null 2> "$T/w.err") && write_as_agent state-holding.sh --topic "$LIVE" --strand || bad "strand the last one (the first $first)" "$(cat "$T/w.err")"
-    LIVE_ST=stranded
+    HELD_SAYS="then choose redispatch for $LIVE: its new worker is told to go on from what it left, since the record holds no branch of it"
     # shellcheck disable=SC2086
     named_again "the last one stranded (the first $first)" $GONE
     hand_on "the last one stranded, and named itself (the first $first)" "$LIVE"
     exits "the last one stranded, and named itself (the first $first): exit 0" 0
 done
+# strand_first: feat-1, stranded before any redispatch of its unit. Its
+# branch, feat/first, is on no remote here.
+strand_first() {
+    from wait || return 1
+    (cd "$WD" && koto request abandon-request "$REQ" --rationale superseded > /dev/null 2> "$T/w.err") \
+        && write_as_agent state-holding.sh --topic feat-1 --strand || bad "strand feat-1" "$(cat "$T/w.err")"
+}
+if strand_first; then
+    HELD_SAYS="then choose redispatch for feat-1: its new worker is told to go on from its branch feat/first"
+    named_again "a stranded holding" fresh-1
+    hand_on "a stranded holding, the way on" feat-1
+    exits "a stranded holding, the way on: exit 0" 0
+    one_worker "a stranded holding, the way on"
+    eq "a stranded holding, the way on: the brief names its branch" 1 "$(grep -c '`feat/first`' "$T/work/.niwa/dispatch-briefs/$NEW.md")"
+fi
+# As before dispatch_check gave new topics: a topic of the coordinator's own,
+# and the input names the stranded holding.
+if strand_first; then
+    eq "already stranded, taken over by hand: failure" failure "$(at --with-data '{"event":"redispatch","unit":"fresh-1"}')"
+    eq "already stranded, taken over by hand: dispatch" dispatch "$(at --with-data '{"move":"redispatch"}')"
+    NEW=$(check .topic)
+    dispatch_as_agent "$(new_brief | jq -c '.continues = "feat-1"')"
+    exits "already stranded, taken over by hand: exit 0" 0
+    one_worker "already stranded, taken over by hand"
+fi
 
 echo "== a /deliver worker whose run names another instance can't open =="
 # The shipped opener makes both runs here: the old worker's, in $T/work, and

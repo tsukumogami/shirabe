@@ -3706,9 +3706,12 @@ fi
 # comes before the first write. Not counted: the holding taken over, a
 # stranded one, and one whose dispatch failed, which never had a worker. A
 # redispatch that takes over nothing doesn't pass a stranded one either: its
-# branch would be left behind. A first dispatch isn't held here.
+# branch would be left behind. The stranded one can always be redispatched
+# itself, whether its branch is there, is gone or was never recorded, and a
+# redispatch whose input names it in `continues` isn't held. A first dispatch
+# isn't held here either.
 unit_held() {
-    local held other st who
+    local held other st who branch
     [ "$CHECK_CHOICE" = redispatch ] || [ -n "$CONTINUES" ] || return 0
     held=$(jq -r --arg u "$UNIT_IN" --arg t "$TOPIC" --arg c "$CONTINUES" 'def tag: split(": ")[0];
         [.[] | select(.worker != $t and .worker != $c and (.unit | tag) == ($u | tag) and .dispatch_status != "dispatch-failed")]
@@ -3718,6 +3721,11 @@ unit_held() {
     other=${held%% *} st=${held#* }
     who=$(wj_holding_of "$other" "$ALL_ROWS" | jq -r '.identity.session_name // "" | strings') || who=""
     record_entry "nobody was launched: unit [$UNIT_IN] is held by $other"
+    if [ "$st" = stranded ]; then
+        branch=$(jq -r --arg o "$other" '[.[] | select(.worker == $o) | .branch // "" | strings][0] // ""' <<<"$ALL_ROWS") || branch=""
+        [ -n "$branch" ] && branch="its branch $branch" || branch="what it left, since the record holds no branch of it"
+        die 10 "nobody was launched: unit [$UNIT_IN] was held by $other, which is stranded, and this redispatch doesn't take it over. Submit dispatched: paused, then choose redispatch for $other: its new worker is told to go on from $branch"
+    fi
     die 10 "nobody was launched: unit [$UNIT_IN] is held by $other ($st), whose worker is ${who:-not named in the record}. Submit dispatched: paused; if that worker is the one to replace, choose redispatch for $other then"
 }
 # A resumed dispatch is held only where it would launch, below: its own worker
