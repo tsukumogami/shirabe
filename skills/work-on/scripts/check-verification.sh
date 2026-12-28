@@ -396,9 +396,10 @@ cv_changed_message() {
     # tree: a change to the commit isn't enough there.
     here=$(jq -r "$VE_CLEAN_JQ"' [.commands[] | select(.outcome == "definition-changed" and .local_ci.fallback != null)
         | .check // .id | clean] | join(", ")' "$RESULT") || here=""
-    [ -z "$here" ] || echo "check-verification: $here ran and passed here, but the local runner gave no answer for it:" \
-        "it counts once the local runner passes it, with this attempt's result moved aside if the head is the same," \
-        "or once the merge-base is another. A commit that takes the change back isn't enough without one of the two." >&2
+    [ -z "$here" ] || echo "check-verification: $here ran and passed here, but the local runner did not pass it:" \
+        "it counts once the local runner does, with this attempt's result moved aside if the head is the same," \
+        "or once the merge-base is another. A commit that takes the change back isn't enough without one of the two." \
+        "If an earlier record or a key of the fix round can't be read, repair it or move it aside first." >&2
 }
 
 # cv_held_closed_message: exit 4's line when the closed route leaves a held

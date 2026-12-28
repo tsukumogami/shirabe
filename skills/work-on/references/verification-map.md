@@ -1003,7 +1003,9 @@ isn't.
 The way out is the runner's own pass: later attempts then start from it. That is so also when
 a later commit takes the change back, since a run in the working tree can't show that it did.
 A runner that reports the unit not run here, for want of a container runtime, say, gives no
-pass. On a host like that the hold lasts until the merge-base is another one.
+pass. On a host like that the hold lasts until the merge-base is another one. Where the cause is
+a record that can't be read, or a fix round whose keys don't say which runs came before it, that
+file or key has to be repaired or moved aside first.
 
 At exit 16 nothing passes without a line that says so. With a record that can't be read,
 every unit of the call is `failed`; a unit the record has no line for is `failed`; and a

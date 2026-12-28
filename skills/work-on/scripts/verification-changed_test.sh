@@ -459,6 +459,13 @@ if SHIRABE_LOCAL_CI_RUNNER="$WORKDIR/bin/runner" "$START" --start --session s-fu
     fail "the round can't be read, without SHIRABE_VERIFY_FULL: the start went on"
 else pass "the round can't be read, without SHIRABE_VERIFY_FULL: the start stops, as before"; fi
 unset UNREADABLE_KEY
+follow s-full-fix-2 s-full '{round: 2, fresh: true}'
+printf '{"round": 1, "sess' > "$KOTO_STUB_STORE/s-full/fix_rounds.jsonl"
+verify s-full-fix-2
+is "which rounds came before can't be read: no unit ends as an ordinary pass" 'all($r[]; .outcome == "definition-changed")'
+follow s-full-fix-3 s-full '{from: null}'
+verify s-full-fix-3
+is "the round names no run: no unit ends as an ordinary pass" 'all($r[]; .outcome == "definition-changed")'
 changed_env fresh
 follow s-fresh-fix-1 s-fresh '{fresh: true}'
 commit
@@ -486,7 +493,7 @@ no_answer
 verify s-aside
 is "the result moved aside: the unit doesn't end as an ordinary pass" '$r.alpha.outcome == "definition-changed"'
 rc_is "the result moved aside" 1
-if grep -qF 'alpha ran and passed here, but the local runner gave no answer' "$WORKDIR/verdict.err"; then
+if grep -qF 'alpha ran and passed here, but the local runner did not pass it' "$WORKDIR/verdict.err"; then
     pass "the result moved aside: the verdict names the way out"
 else fail "the result moved aside: the verdict says [$(cat "$WORKDIR/verdict.err")]"; fi
 

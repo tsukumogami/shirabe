@@ -537,7 +537,8 @@
 # hand. A koto failure reading the keys is exit 2, as in step 0. With `fresh`
 # or SHIRABE_VERIFY_FULL=1 a key that exists and can't be read doesn't stop the
 # start: every check runs, and changed_before treats every unit as one an
-# earlier attempt found changed. None of this runs a result already at this
+# earlier attempt found changed. It does so too when fix_round.json names no
+# run, round or base. None of this runs a result already at this
 # head again: move it aside for that.
 #
 # When a result is reused, and when a run goes on with no hosted checks. Where
@@ -695,9 +696,12 @@
 #     earlier round. The unit's record is definition-changed too, with
 #     exit_status null and `local_ci` {fallback, outcome, reason, record:
 #     null}. So is that of a unit whose newest record can't be read. A failure
-#     or a timed-out run is recorded as for any other command. The runner's own pass ends it, also when a later commit took the
-#     change back, since a run here can't show that it did. So does another
-#     merge-base. A unit the runner reports not run here gets no pass from it.
+#     or a timed-out run is recorded as for any other command. The runner's own
+#     pass ends it, also when a later commit took the change back, since a run
+#     here can't show that it did. So does another merge-base, but not where a
+#     record or a key of the round can't be read: that one has to be repaired
+#     or moved aside. A unit the runner reports not run here gets no pass from
+#     it.
 # A unit that runs here after falling back has no GitHub sign-in, as it would
 # have none under the runner, so a test that reaches the real gh doesn't spend
 # the account's hourly quota. The variables gh takes a token from are unset, and
@@ -2489,6 +2493,8 @@ carry_unread() {
 carry() {
     local rc fr from round fresh base prev rounds sdir cbase d h parent_result round_changed round_sel round_checks shared out off=""
     if ! command -v koto >/dev/null 2>&1; then
+        # Nothing says then whether this is a fix round, so changed_before
+        # reads this session's results alone.
         note "koto is not on PATH, so no fix_round.json can be read and nothing is carried; every selected check runs"
         return 0
     fi
@@ -2518,6 +2524,7 @@ carry() {
         note "${off:-fix_round.json of $SESSION names no run, round or base head, so nothing is carried; every selected check runs}"
         # Which runs came before isn't known then.
         EARLIER_UNREAD=1
+        note "$SESSION's earlier runs aren't known, so a unit that passes only in the working tree counts as definition-changed"
         return 0
     fi
 
