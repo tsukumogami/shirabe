@@ -8432,7 +8432,9 @@ and the next tick reads again. When the list of relevant checks can't be read,
 every listed check is read instead.
 A job skipped before the pull request was marked ready counts as skipped when its
 condition on drafts is in another repository's workflow, or reaches it through an
-input, a job output or an `env:`, since those aren't seen.
+input, a job output or an `env:`, since those aren't seen. It also counts as
+skipped when neither `pull_request` nor `pull_request_target` started its run. A
+step skipped inside a job that passed isn't seen either: the job counts as passed.
 
 While checks are still running the state holds on `ci_passing`; tick again once
 they finish. If the gate fails, fix what you can. Before you push, run again here

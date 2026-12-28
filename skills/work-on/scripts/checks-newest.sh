@@ -55,7 +55,10 @@
 #     or one that can't be read for certain, or it is a job of a called workflow
 #     in this repository whose file has one. A condition in another repository's
 #     workflow, or one passed on through an input, a job's output or an `env:`
-#     whose name doesn't say so, isn't seen. A skipped job of a called workflow is
+#     whose name doesn't say so, isn't seen. A condition is looked for only in
+#     runs that `pull_request` or `pull_request_target` started: a skip in any
+#     other run counts. A step skipped inside a job that passed isn't seen
+#     either, so that job counts as passed. A skipped job of a called workflow is
 #     named on stderr when the skip counts and its workflow calls another
 #     repository's.
 #   - Such a check skipped by a run created in the first 60 seconds after the
