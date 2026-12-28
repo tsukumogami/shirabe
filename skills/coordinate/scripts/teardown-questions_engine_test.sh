@@ -85,6 +85,9 @@
 #     naming the read, listings that are too slow together, naming the session
 #     they had reached, and a limit for them that can't be set. Nothing is
 #     linked or carried, and the same unit then passes
+#   the limit for all reads holds until the first link or carry: over the read
+#     right before the first carry when there's nothing to link, and over every
+#     read when there's nothing to write
 #   a damaged pass-up beside a question the owner answered: the refusal names
 #     the session and the file
 #
@@ -759,6 +762,20 @@ nth 2 "$QS"
 [ "$RC" -eq 1 ] && grep -qF "could not carry $QS to session:coord; carried before it: none" "$T/tq.out" && cmp -s "$T/s.before" "$T/s.after" \
     && pass "  ... and when it can't be read right before the carry, the question isn't carried" \
     || fail "the history read before the carry failing, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
+for how in slow killed; do
+    case "$how" in slow) words="took longer than 3 seconds and was stopped" ;; *) words="was killed" ;; esac
+    HOW=$how TEARDOWN_LIST_SECS=3 nth 2 "$QS"
+    [ "$RC" -eq 1 ] && grep -qF "left $QS waiting on session:peer: koto decisions history $QS $words" "$T/tq.out" && cmp -s "$T/s.before" "$T/s.after" \
+        && pass "  ... nor when that read is $how, and the question's line says why" \
+        || fail "the history read before the carry, $how, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
+done
+# The limit for all reads holds until the first write. w12 has nothing to link,
+# so that is the carry, and the read right before it still counts.
+HOW=slow TEARDOWN_READS_SECS=15 nth 2 "$QS"
+[ "$RC" -eq 1 ] && grep -qF "left $QS waiting on session:peer: koto decisions history $QS was stopped when the 15 seconds for all of koto's reads were over" "$T/tq.out" \
+    && grep -qF "could not carry $QS to session:coord; carried before it: none" "$T/tq.out" && cmp -s "$T/s.before" "$T/s.after" \
+    && pass "with nothing to link, the history read right before the first carry has the limit for all reads too" \
+    || fail "the read before the first carry past the limit for all reads, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
 nth uncounted "$QS"
 [ "$RC" -eq 1 ] && grep -qF "left $QS waiting on session:peer: koto stored the carry in coord without counting it (made up)" "$T/tq.out" \
     && ! grep -q '^carried ' "$T/tq.out" \
@@ -768,7 +785,14 @@ nth 3 "$QS"
     && grep -qF "refused: $QS was carried to session:coord, and koto's history of it can't be read afterwards" "$T/tq.out" \
     && pass "a history that can't be read right after the carry refuses, saying the carry stands" \
     || fail "the history read after the carry failing, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
-# That read has the limit of each read too, and says when it was stopped or
+# Both of w12's questions wait on coord now, so there is nothing to write, and
+# the limit for all reads holds to the end.
+HOW=slow TEARDOWN_READS_SECS=15 nth 2 "$QD"
+[ "$RC" -eq 1 ] && grep -qF "left $QD waiting on session:coord: koto decisions history $QD was stopped when the 15 seconds for all of koto's reads were over" "$T/tq.out" \
+    && ! grep -q '^carried ' "$T/tq.out" \
+    && pass "  ... and with nothing to link or carry, every read has it" \
+    || fail "a read past the limit for all reads with nothing to write, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
+# The read after a carry has the limit of each read, and says when it was stopped or
 # killed, in the last line, which the pass quotes.
 for how in slow killed; do
     raise w12 "after-$how" "Which host should the $how jobs move to?" --to session:peer || finish

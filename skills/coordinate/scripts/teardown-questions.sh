@@ -227,7 +227,8 @@ keep() { printf '%s\n' "$2" >>"$T/$1" || unwritten "$1"; }
 # `session origin` is never stopped: it may be downloading a context entry,
 # koto writes that file in place, and `koto session resolve --keep local`
 # would upload a half one. Only the limit for all reads is looked at, before
-# it and after it.
+# it and after it. READS_FROM is when that limit began; the first link or
+# carry clears it, so with neither it holds to the end.
 READS_FROM=$SECONDS
 ask() {
     local out=$1 err=$2 secs=$LIST_SECS left rc over="took longer than $LIST_SECS seconds and was stopped"
@@ -575,8 +576,8 @@ done <"$T/involved.once"
 
 # The links, before any carry, since one that fails refuses.
 awk '!seen[$1]++ { print $1 }' "$T/links" >"$T/runs" || unwritten runs
-READS_FROM=""
 while IFS= read -r RUN; do
+    READS_FROM=""
     "$KOTO" session link "$RUN" --dispatched-by "$TO" >"$T/link.out" 2>"$T/link.err" \
         || refused "koto session link $RUN --dispatched-by $TO failed: $(jq -r '(.error | strings) // .error.message // empty' "$T/link.out" 2>>"$T/jq.err")$(head -c 300 "$T/link.err" | tr '\n' ' '), so an answer to $(awk -v r="$RUN" '$1 == r { printf "%s%s", (n++ ? ", " : ""), $2 }' "$T/links") wouldn't show at $TO; nothing was carried"
 done <"$T/runs"
@@ -628,6 +629,7 @@ while IFS= read -r q; do
         say "left $id waiting on $addr: it already waits on the dispatcher, so it needs no carry"
         continue
     fi
+    READS_FROM=""
     if "$KOTO" decisions carry --in "$TO" --to "$DEST" --reason "$REASON" --by=session -- "$raiser" "$did" \
         >"$T/c.out" 2>"$T/c.err" && jq -e '.counts == true' "$T/c.out" >/dev/null 2>>"$T/jq.err"; then
         say "carried $id to $DEST"

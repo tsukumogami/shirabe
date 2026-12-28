@@ -1178,6 +1178,7 @@ run_pass
 # session is lost): a folder stands in its place. Passed over, it would show
 # no question. questions.out, which teardown-questions.sh prints to, is emptied
 # at that script's first sort instead: its lines are lost, though it exits 0.
+# With `closed` the script starts with its output closed and exits 74.
 mkdir -p "$T/blockbin"
 cat >"$T/blockbin/mktemp" <<EOF
 #!$(command -v bash)
@@ -1200,7 +1201,12 @@ L=\$($(command -v cat) "$T/blockdir")/questions.out
 [ "\$BLOCK \$LATE" != "questions.out late" ] || [ ! -f "\$L" ] || { $(command -v rm) "\$L"; : >"\$L"; }
 exec $(command -v sort) "\$@"
 EOF
-chmod +x "$T/blockbin/mktemp" "$T/blockbin/basename" "$T/blockbin/sort"
+cat >"$T/blockbin/bash" <<EOF
+#!$(command -v bash)
+case "\$BLOCK \$LATE \$1" in "questions.out closed "*/teardown-questions.sh) exec $(command -v bash) "\$@" >&- ;; esac
+exec $(command -v bash) "\$@"
+EOF
+chmod +x "$T/blockbin/mktemp" "$T/blockbin/basename" "$T/blockbin/sort" "$T/blockbin/bash"
 while read -r list late; do
     setup_run
     if [ -n "$late" ]; then
@@ -1211,11 +1217,11 @@ while read -r list late; do
     LATE=$late BLOCK=$list PATH="$T/blockbin:$PATH" run_pass
     # person.left is written after the carries, and what questions.out lost is
     # only seen after them; the others are written before.
-    case "$list $late" in "person.left "|"questions.out late") early="" ;; *) early=1 ;; esac
+    case "$list $late" in "person.left "|"questions.out late"|"questions.out closed") early="" ;; *) early=1 ;; esac
     [ "$RC" = 1 ] && no_removal && [ "$(entries_for aaaa)" = 0 ] && { [ -z "$early" ] || [ -z "$(line_of 'koto decisions carry')" ]; } \
         && case "$LAST" in "teardown-pass: refused: can't write its list $list, so "*) true ;; *) false ;; esac \
-        && ok "the list $list can't be written${late:+, partway}: refuses the pass naming it, with nothing recorded or removed" \
-        || bad "the list $list can't be written${late:+, partway}: refuses the pass naming it, with nothing recorded or removed" "exit $RC: $OUT $ERR"
+        && ok "the list $list can't be written${late:+, $late}: refuses the pass naming it, with nothing recorded or removed" \
+        || bad "the list $list can't be written${late:+, $late}: refuses the pass naming it, with nothing recorded or removed" "exit $RC: $OUT $ERR"
 done <<EOF
 decisions
 decisions.read
@@ -1224,6 +1230,7 @@ ksess.names
 ksess.names late
 questions.out
 questions.out late
+questions.out closed
 person.left
 EOF
 
