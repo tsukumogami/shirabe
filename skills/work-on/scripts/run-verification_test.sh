@@ -2599,9 +2599,14 @@ for LIMIT in 4000 "$START_LIMIT_MS"; do
 done
 case "$RC $OUT" in
     *"failed 1, late"*) fail "a --start that hangs did not end the suite: $OUT" ;;
-    "1 "*"had not returned after ${LIMIT}ms and was stopped"*) pass "a --start that hangs is stopped at its limit and ends the suite ($((T1 - T0))ms for a limit of ${LIMIT}ms)" ;;
+    "1 "*"ms and was stopped, past its limit of ${LIMIT}ms"*) pass "a --start that hangs is stopped at its limit and ends the suite ($((T1 - T0))ms for a limit of ${LIMIT}ms)" ;;
     *) fail "a --start that hangs: exit $RC, $OUT" ;;
 esac
+MS=${OUT#*"had not returned after "}
+MS=${MS%%ms*}
+[ "$MS" -ge "$LIMIT" ] 2>/dev/null && [ "$MS" -le $((T1 - T0)) ] \
+    && pass "the message for a --start that hangs gives the time that was measured (${MS}ms)" \
+    || fail "a --start that hangs, stopped at ${LIMIT}ms and over in $((T1 - T0))ms, is reported with [$MS]ms"
 [ -z "$WATCH_PID" ] || case "$OUT" in
     *hang-start.sh*) pass "a --start that hangs is listed before it is stopped" ;;
     *) fail "a --start that hangs is not listed: $OUT" ;;
@@ -2609,6 +2614,52 @@ esac
 LEFT=$(ps -A -ww -o pid= -o command= | grep -F -e "$WORKDIR/hang" -e "$WORKDIR/state/shirabe/verification/s-hangstart-" | grep -v grep)
 [ -s "$WORKDIR/hang.rec" ] && [ -z "$LEFT" ] && pass "a stopped --start leaves neither its supervisor nor its command running" \
     || fail "after a stopped --start (its command started: $(cat "$WORKDIR/hang.rec" 2>&1)): still running [$LEFT]"
+
+echo "--- the timer that stops a --start that hangs"
+# early_sleep: a sleep that ends early and fails, for this shell and its timers.
+# The scripts it starts keep the real one.
+early_sleep() { sleep() { command sleep 0.1; return 1; }; }
+# With it, a --start that takes two seconds must still return by itself.
+mkrepo earlysleep "$(map "{\"ok\": $(rec "$WORKDIR/earlysleep.rec" ok)}" '[]' '["ok"]')"
+change top.txt
+: > "$WORKDIR/stalled" # start_says then bounds it at the ceiling
+early_sleep
+start_says delay-start.sh s-earlysleep "$START_LIMIT_MS"
+unset -f sleep
+rm -f "$WORKDIR/stalled"
+case "$OUT" in
+    *"returned in"*"failed 0, late 0") pass "a timer whose sleep ends early doesn't stop --start" ;;
+    *) fail "a timer whose sleep ends early: $OUT" ;;
+esac
+settle s-earlysleep
+# timer_case <label> <ms>: a process that would run for 20 seconds is stopped
+# after two, not before, on a clock that moves by <ms> once the timer runs.
+timer_case() {
+    local t0 ms rc
+    rm -f "$WORKDIR/hung"
+    set -m
+    (exec sleep 20) &
+    START_PID=$!
+    set +m
+    t0=$(now_ms)
+    stop_after 2000 "$START_PID" "$WORKDIR/hung" "$((t0 - $2))"
+    wait "$START_PID" 2>/dev/null
+    rc=$?
+    START_PID=""
+    ms=$(($(now_ms) - t0))
+    timer_stop
+    if [ "$rc" -eq 137 ] && [ -e "$WORKDIR/hung" ] && [ "$ms" -ge 2000 ]; then
+        pass "$1: a process that hangs is stopped after its limit of 2000ms (${ms}ms)"
+    else
+        fail "$1: with a limit of 2000ms, a process that hangs ended after ${ms}ms with exit $rc"
+    fi
+}
+timer_case "a sleep that runs to its end" 0
+early_sleep
+timer_case "a sleep that ends early" 0
+unset -f sleep
+timer_case "a clock set forward an hour" 3600000
+timer_case "a clock set back an hour" -3600000
 
 # What --start must do, checked by order (returns_first).
 echo "--- --start returns before its command ends"
