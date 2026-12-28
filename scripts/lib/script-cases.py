@@ -69,8 +69,9 @@ A script case:
    "handoff": "execute", "run": "scripts/check-handoff.sh deliver execute"}
 
 `name` is what tells one case from another and what --scenario selects. Older
-cases also carry a number in `id`; a new one takes none. In the output lines
-below, a case without an <id> has its name alone: `PASS <name>`.
+cases also carry a number in `id`; a new one takes none. In every output line
+this text shows, above or below, a case with no id has its name alone:
+`PASS <name>`.
 
 Before anything runs, `run` is split into words on spaces and checked:
 
