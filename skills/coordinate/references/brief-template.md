@@ -470,7 +470,11 @@ steps the brief doesn't hand it, which come back to you in a report.>
   yourself is the workspace's call.
 - Don't file new issues: propose them in a report.
 - Follow the target repository's conventions (its CLAUDE.md) for commit
-  messages, pull request bodies and what may appear on GitHub.
+  messages, pull request bodies and what may appear on GitHub, and start
+  every local test suite with
+  `"${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/start-suite.sh" run [--run <your /work-on run>] -- <command>`,
+  one command per call, no other way (no run: omit `--run`;
+  `red-first.sh` makes this check itself: start it directly).
 
 ## Reporting
 

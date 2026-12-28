@@ -89,8 +89,8 @@ The record keeps the command, the base, the reproducing tests and any harness
 files the command names with their blob ids, the exit, the last 40 lines of
 output (at most 4,096 bytes), the lines around the marker, the passage, the
 marker and the time. The command gets only `PATH`, `HOME`, `LANG` and `TMPDIR`
-from the environment, runs in its own process group, and is killed after
-`--timeout` seconds (600 unless given). That keeps credential variables out
+from the environment, runs in its own process group, and is killed with
+every process it started after `--timeout` seconds (600 unless given). That keeps credential variables out
 by accident; it is not a sandbox, and the agent could run the command anyway.
 
 The marker shows the check failed with the reported symptom, not that it
@@ -141,6 +141,11 @@ prints `timed out:` rather than `failed:`, and `check-green` holds it the same
 way; record the green again with a longer `--timeout` rather than changing the
 code. The green record keeps `timed_out`, `timeout_secs` and `duration_secs`,
 as the red's keeps its bound and duration, so the margin can be read back.
+
+`red` and `green` start their command only when this machine's load is below its
+limit and no other suite of this session runs, the check `start-suite.sh` makes.
+Otherwise they print `not started:` with the reason, exit 75 and record nothing,
+so the run is neither red nor green. Go on with other work and try again later.
 
 ## Held test changes
 

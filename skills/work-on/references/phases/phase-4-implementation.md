@@ -38,6 +38,9 @@ For each step in the plan:
 Run the project's validation commands (from CLAUDE.md or language skill):
 - Linting/formatting, type checking, unit tests
 
+Start each test suite with `start-suite.sh run --run <WF>`, as the state's
+directive shows, never by itself.
+
 If tests fail:
 - **Simple fix**: fix and re-run
 - **Test bug**: a test edit holds the unit until the review panels have judged
@@ -157,7 +160,7 @@ and design intent drift.
 
 ## Evidence
 
-- `implementation_status: complete` — all steps done, tests pass. Submit it alone, with no `issue_type`: koto records the changed paths (`changed_paths_record`) and then asks for the type once, at `issue_type_routing`
+- `implementation_status: complete` — all steps done, and every suite started passed at HEAD; otherwise it takes `local_suites` with it, as the state's directive says. Submit no `issue_type`: koto records the changed paths (`changed_paths_record`) and then asks for the type once, at `issue_type_routing`
 - `implementation_status: partial_tests_failing_retry` — fixing failures (the state's directive carries the cap)
 - `implementation_status: partial_tests_failing_escalate` — cannot fix
 - `implementation_status: scope_expanded_retry` — scope grew beyond the plan mid-implementation; route back to `analysis` to rewrite the plan rather than proceeding with stale decisions

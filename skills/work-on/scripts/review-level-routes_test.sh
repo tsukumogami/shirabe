@@ -398,7 +398,7 @@ new_case() {
 # decides is not asked, and goes on as a code answer would.
 choose_and_implement() {
     [ "$2" = - ] || setlevel "$1" "$2"
-    tick "$1" '{"implementation_status":"complete"}'
+    tick "$1" '{"implementation_status":"complete","local_suites":"left_to_verification"}'
     if [ "$NEXT_STATE" = issue_type_routing ]; then
         tick "$1" "{\"issue_type\":\"$3\"}"
     elif [ "$3" != code ] || [ "$(visits "$1" review_level_check)" = 0 ]; then
@@ -455,7 +455,7 @@ if new_case "$S" "$SMALL"; then
     expect_state "plan_ready" implementation
     [ "$(events "$S")" = bound ] && pass "fix_determination recorded the bound and no level" \
         || fail "ledger events are [$(events "$S")]"
-    tick "$S" '{"implementation_status":"complete"}'
+    tick "$S" '{"implementation_status":"complete","local_suites":"left_to_verification"}'
     [ "$NEXT_STATE" = issue_type_routing ] && tick "$S" '{"issue_type":"code"}'
     expect_state "a code run that never submitted a level, in the tick that answers its type" light_review
     expect_visits "$S" review_level_check 1
@@ -474,7 +474,7 @@ if AT_ANALYSIS='"$RL" set "$s" full --reason "the plan touches the release path"
     [ "$(ledger "$S" | jq -r 'select(.event == "choose") | "\(.to)|\(.reason)"')" = "full|the plan touches the release path" ] \
         && pass "set at analysis is accepted and recorded with its reason" || fail "ledger is [$(ledger "$S")]: $(cat "$WORKDIR/set.out")"
     expect_state "plan_ready after a raise at analysis" implementation
-    tick "$S" '{"implementation_status":"complete"}'
+    tick "$S" '{"implementation_status":"complete","local_suites":"left_to_verification"}'
     [ "$NEXT_STATE" = issue_type_routing ] && tick "$S" '{"issue_type":"code"}'
     expect_state "a docs-sized change raised to full at analysis" scrutiny
     [ "$(events "$S")" = "bound choose check" ] && pass "the check kept the raise: no from_facts line" \
@@ -489,7 +489,7 @@ fi
 # 201 lines of script: past the light cap, so class:executable keeps standard.
 S=no-level-standard
 if new_case "$S" 'mkdir -p scripts && seq 1 201 > scripts/tool.sh'; then
-    tick "$S" '{"implementation_status":"complete"}'
+    tick "$S" '{"implementation_status":"complete","local_suites":"left_to_verification"}'
     expect_state "a script change with no level submitted, decided by code_route" scrutiny
     expect_visits "$S" review_level_check 1
     expect_visits "$S" issue_type_routing 1
@@ -580,7 +580,7 @@ for MODE in shadow auto; do
     new_case "$S" "$SMALL" || continue
     export KOTO_DECIDER="$MODE" KOTO_DECIDER_API_KEY=routes-test-key \
         KOTO_DECIDER_ENDPOINT="http://127.0.0.1:9/v1/systemone"
-    tick "$S" '{"implementation_status":"complete"}'
+    tick "$S" '{"implementation_status":"complete","local_suites":"left_to_verification"}'
     expect_state "decider $MODE: implementation done" issue_type_routing
     tick "$S" '{"issue_type":"code"}'
     unset KOTO_DECIDER KOTO_DECIDER_API_KEY KOTO_DECIDER_ENDPOINT
@@ -692,7 +692,7 @@ if new_case "$S" "$SMALL" && choose_and_implement "$S" - code; then
     # Past the light cap's 200 lines: 40 would still be capped to light.
     seq 1 200 >> docs/notes.md
     git commit -q -am "fix: a bigger change"
-    tick "$S" '{"implementation_status":"complete"}'
+    tick "$S" '{"implementation_status":"complete","local_suites":"left_to_verification"}'
     tick "$S" '{"issue_type":"code"}'
     expect_state "the light run whose fix passed the cap's 200 lines" scrutiny
     expect_visits "$S" light_review 1
@@ -709,7 +709,7 @@ echo "--- engine: a hand rebind"
 S=rebind
 if new_case "$S" "$SMALL"; then
     setlevel "$S" standard
-    tick "$S" '{"implementation_status":"complete"}'
+    tick "$S" '{"implementation_status":"complete","local_suites":"left_to_verification"}'
     koto init "$S" --template "$TEMPLATE" --attach-live --var PLUGIN_ROOT="$PLUGIN_ROOT" \
         --var REVIEW_LEVEL=light >/dev/null 2>&1 || fail "$S: the hand rebind was refused"
     tick "$S" '{"issue_type":"code"}'
@@ -725,7 +725,7 @@ fi
 S=reset
 if new_case "$S" "$SMALL"; then
     setlevel "$S" standard
-    tick "$S" '{"implementation_status":"complete"}'
+    tick "$S" '{"implementation_status":"complete","local_suites":"left_to_verification"}'
     koto init "$S" --template "$TEMPLATE" --attach-live --var PLUGIN_ROOT="$PLUGIN_ROOT" >/dev/null 2>&1 \
         || fail "$S: the attach was refused"
     tick "$S" '{"issue_type":"code"}'

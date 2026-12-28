@@ -142,6 +142,9 @@ mkdir -p "$WORKDIR/bin" "$GH_ISSUES"
 # answers with an issue the login `me` already holds, so the walk takes it
 # with no write.
 . "$PLUGIN_ROOT/scripts/lib/gh-issue-testlib.sh"
+# red-first.sh starts nothing on a busy machine: a limit no load reaches, and
+# a lock of this suite's own.
+export SHIRABE_SUITE_LOAD_LIMIT=100000 XDG_STATE_HOME="$WORKDIR/state"
 _path=$PATH
 gh_issue_stand_in "$WORKDIR/claimgh"
 PATH=$_path
@@ -332,7 +335,7 @@ if walk "$S" 2 full --var ISSUE_TYPE=task; then
     git commit -q -am "feat: drop the exclamation mark"
     "$TC" note "$S" --file tests/greet_test.sh --reason "the issue asks for the expected value to change" >/dev/null 2>&1 \
         && pass "the run records why it edited the test" || fail "test-change.sh note failed"
-    tick "$S" '{"implementation_status":"complete"}'
+    tick "$S" '{"implementation_status":"complete","local_suites":"left_to_verification"}'
     # Routed as a task, the edit skips the panels, so none has judged it.
     tick "$S" '{"issue_type":"task"}'
     settle_verification "$S"
@@ -348,7 +351,7 @@ if walk "$S" 2 full --var ISSUE_TYPE=task; then
     [ "$(visits "$S" finalization)" = 0 ] && pass "finalization is not reached with an unjudged edit" || fail "finalization was entered"
     tick "$S" '{"counting_status":"declined"}'
     expect_state "declined for a due test goes back to implementation" implementation
-    tick "$S" '{"implementation_status":"complete"}'
+    tick "$S" '{"implementation_status":"complete","local_suites":"left_to_verification"}'
     tick "$S" '{"issue_type":"code"}'
     expect_state "routed as code, the edit reaches the panels" scrutiny
     record_round "$S" scrutiny "[{\"seat\":\"completeness\",\"findings\":[],$JUDGED},{\"seat\":\"justification\",\"findings\":[],$JUDGED},{\"seat\":\"intent\",\"findings\":[],$JUDGED}]"
@@ -372,7 +375,7 @@ if walk "$S" 3 light --var VERIFICATION=hosted-ci --var "VERIFICATION_DEFERRAL_R
     printf '#!/bin/sh\nout=$(./greet.sh Ada)\n[ "$out" = "Hello, Ada!" ] || exit 1\n' > tests/ada_test.sh
     git add tests/ada_test.sh
     git commit -q -m "test: a second name"
-    tick "$S" '{"implementation_status":"complete"}'
+    tick "$S" '{"implementation_status":"complete","local_suites":"left_to_verification"}'
     tick "$S" '{"issue_type":"task"}'
     expect_state "an added test" finalization
     [ "$(ledger "$S" | jq -r 'select(.event == "accept" or .event == "seat")' | wc -l | tr -d ' ')" = 0 ] \
@@ -387,7 +390,7 @@ S=tc_spent
 if walk "$S" 2 light --var VERIFICATION=hosted-ci --var "VERIFICATION_DEFERRAL_REASON=the fixture has no CI" --var ISSUE_TYPE=task; then
     drop_mark
     git commit -q -am "feat: drop the exclamation mark"
-    tick "$S" '{"implementation_status":"complete"}'
+    tick "$S" '{"implementation_status":"complete","local_suites":"left_to_verification"}'
     tick "$S" '{"issue_type":"task"}'
     expect_state "a due test with a retry left" pass_counting
     case "$(gate_stdout tests_counted)" in
@@ -410,12 +413,12 @@ S=tc_task_loop
 if walk "$S" 2 light --var VERIFICATION=hosted-ci --var "VERIFICATION_DEFERRAL_REASON=the fixture has no CI" --var ISSUE_TYPE=task; then
     drop_mark
     git commit -q -am "feat: drop the exclamation mark"
-    tick "$S" '{"implementation_status":"complete"}'
+    tick "$S" '{"implementation_status":"complete","local_suites":"left_to_verification"}'
     tick "$S" '{"issue_type":"task"}'
     expect_state "routed as a task, the edited test is held" pass_counting
     tick "$S" '{"counting_status":"declined"}'
     expect_state "declined goes back to implementation" implementation
-    tick "$S" '{"implementation_status":"complete"}'
+    tick "$S" '{"implementation_status":"complete","local_suites":"left_to_verification"}'
     tick "$S" '{"issue_type":"task"}'
     expect_state "routed as a task again, with still no panel on record" done_blocked
     case "$(koto context get "$S" failure_reason 2>/dev/null)" in
@@ -453,7 +456,7 @@ EOF
     seq 1 201 > scripts/tool.sh
     git add -A
     git commit -q -m "fix: refuse an empty name"
-    tick "$S" '{"implementation_status":"complete"}'
+    tick "$S" '{"implementation_status":"complete","local_suites":"left_to_verification"}'
     # A code hint over a diff with scripts in it takes the code route on entry
     # (code_route); the question is asked only when it didn't.
     [ "$STATE" = issue_type_routing ] && tick "$S" '{"issue_type":"code"}'
@@ -481,7 +484,7 @@ if walk "$S" 2 full; then
     drop_mark
     git commit -q -am "feat: drop the exclamation mark"
     "$TC" note "$S" --file tests/greet_test.sh --reason "the issue asks for the expected value to change" >/dev/null 2>&1
-    tick "$S" '{"implementation_status":"complete"}'
+    tick "$S" '{"implementation_status":"complete","local_suites":"left_to_verification"}'
     [ "$STATE" = issue_type_routing ] && tick "$S" '{"issue_type":"code"}'
     expect_state "a full code change" scrutiny
     record_round "$S" scrutiny "[{\"seat\":\"completeness\",\"findings\":[],$JUDGED},{\"seat\":\"justification\",\"findings\":[],$JUDGED},{\"seat\":\"intent\",\"findings\":[],$JUDGED}]"
@@ -514,7 +517,7 @@ if walk "$S" 2 full; then
     expect_state "counting_status test_gap from a held edit" implementation
     [ "$(ledger "$S" | jq -r 'select(.event == "decline" or .event == "seat") | .event' | wc -l | tr -d ' ')" = 0 ] \
         && pass "a test gap writes no seat or decline line to the ledger" || fail "the ledger is [$(ledger "$S")]"
-    tick "$S" '{"implementation_status":"complete"}'
+    tick "$S" '{"implementation_status":"complete","local_suites":"left_to_verification"}'
     [ "$STATE" = issue_type_routing ] && tick "$S" '{"issue_type":"code"}'
     expect_state "the lap after the test gap" scrutiny
     GOT=$(koto context get "$S" scrutiny_scope.json 2>/dev/null | jq -r '[.decisions[] | "\(.seat):\(.decision):\(.reason | split(":")[0] | select(. == "items-due") // "-"):\([.due_items[]?.item] | join("+"))"] | join(",")')
@@ -556,7 +559,7 @@ if WALK_FROM=person-main walk "$S" 2 light --var VERIFICATION=hosted-ci --var "V
     esac
     drop_mark
     git commit -q -am "feat: drop the exclamation mark"
-    tick "$S" '{"implementation_status":"complete"}'
+    tick "$S" '{"implementation_status":"complete","local_suites":"left_to_verification"}'
     tick "$S" '{"issue_type":"task"}'
     expect_state "the edited test is held" pass_counting
     case "$(gate_stdout tests_counted)" in
