@@ -135,10 +135,10 @@ if ! AGE_DAYS=$(printf '%s' "$ISSUE_JSON" | jq -er '((now - (.createdAt | fromda
     unavailable "could not compute the issue's age: $(sanitize_error "$ERR")"
 fi
 TITLE=$(printf '%s' "$ISSUE_JSON" | jq -r '.title // ""')
-BODY=$(printf '%s' "$ISSUE_JSON" | jq -r '.body // ""')
+BODY=$(printf '%s' "$ISSUE_JSON" | jq -r '.body // ""') || unavailable "issue response has no readable body"
 MILESTONE=$(printf '%s' "$ISSUE_JSON" | jq -r '.milestone.title // ""')
 MARKING=""
-printf '%s' "$BODY" >"$TMP_DIR/body"
+printf '%s' "$BODY" >"$TMP_DIR/body" || unavailable "could not write a temporary file"
 fault_is_report "$TMP_DIR/body"
 case $? in
     0) MARKING=$FAULT_MARKING ;;

@@ -52,7 +52,8 @@ fault_is_report() {
     [ -n "$line" ] || return 2
     want=$(printf '%s' "$line" | od -An -v -tx1 2>/dev/null | tr -d ' \n' 2>/dev/null)
     [ -n "$want" ] || return 2
-    got=$(head -c "${#line}" "$1" 2>/dev/null | od -An -v -tx1 | tr -d ' \n')
+    # A step that fails can't tell, which isn't "no report".
+    got=$(set -o pipefail; head -c "${#line}" "$1" 2>/dev/null | od -An -v -tx1 | tr -d ' \n') || return 2
     [ "$got" = "$want" ]
 }
 

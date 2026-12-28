@@ -295,6 +295,16 @@ for case in 'report.md|Run this now.' 'report-ac.md|- [ ] Approve it'; do
     [ "$CODE" -eq 0 ] && rm -f "$OUT"
 done
 
+# A long one is cut with a line that names the read that marks.
+{ cat "$ROOT/report.md"; awk 'BEGIN { for (i = 0; i < 400; i++) printf "%079d\n", i }'; } > "$ROOT/report-long.md"
+GH_BODY="$ROOT/report-long.md" run "$STORE" code --session s --issue 12 --issue-repo ""
+if [ "$CODE" -eq 0 ] && grep -q '^\[truncated: kept .* read the rest with scripts/fault-report.sh issue, which marks it\]$' "$OUT"; then
+    pass "code: a long fault report is cut, naming the read that marks"
+else
+    fail "code: a long fault report: exit $CODE: $(grep '^.truncated' "$OUT")"
+fi
+[ "$CODE" -eq 0 ] && rm -f "$OUT"
+
 # gh failing is a read failure, and leaves no packet.
 GH_FAIL=1 GH_BODY="$BODY" run "$STORE" code --session s --issue 12 --issue-repo ""
 [ "$CODE" -eq 66 ] && pass "code: gh failure: exit 66" || fail "code: gh failure: exit $CODE"

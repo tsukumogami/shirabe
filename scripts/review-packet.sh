@@ -231,6 +231,11 @@ emit_capped() {
         { n = length($0) + 1; if (used + n > cap) exit; used += n }
         END { print used + 0 }
     ' "$file")
+    # The source of a marked text is an issue, which gh would show unmarked.
+    if [ "$(head -c 13 "$file")" = "FAULT REPORT:" ]; then
+        echo "[truncated: kept $kept of $total bytes; read the rest with scripts/fault-report.sh issue, which marks it]"
+        return 0
+    fi
     echo "[truncated: kept $kept of $total bytes; read the source directly if a finding needs the rest]"
 }
 

@@ -33,7 +33,9 @@ repository's design docs, whose `#<N>` names a different issue.
   malformed `--issue-repo` means the command wasn't run as the directive
   gives it: run that command again. Otherwise submit `status: blocked` with
   the reason as `detail`, which ends the run at `done_blocked`. If the context comes another way instead (you
-  gather it from the issue and store it under `context.md` yourself, say),
+  gather it from the issue and store it under `context.md` yourself, say, with
+  `"${CLAUDE_PLUGIN_ROOT}/scripts/fault-report.sh" issue <ref>`, whose output goes in
+  unchanged, any marking and `| ` prefixes included),
   submit `status: override` with `detail` naming where it came from.
 
 ### Read and Summarize
@@ -42,7 +44,8 @@ Review the script's stdout output. Fill in the TODO items in the frontmatter
 based on the design excerpt. If context is incomplete, gather more from:
 - Related design docs or code files
 - Recently merged PRs for relevant patterns
-- Open or closed issues for prior decisions
+- Open or closed issues for prior decisions, each read with
+  `"${CLAUDE_PLUGIN_ROOT}/scripts/fault-report.sh" issue <ref>`
 - Milestone context for broader goals
 
 If you updated the content, store it back under `context.md`, by stdin pipe or

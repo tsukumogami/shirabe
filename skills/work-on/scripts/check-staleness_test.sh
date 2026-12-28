@@ -223,6 +223,13 @@ else
     fail "a fault report differs in nothing else: $OUT"
 fi
 
+NOBODY="$WORK/nobody"
+mkdir -p "$NOBODY"
+printf '#!/bin/sh\ncase "$*" in *".body // "*) exit 5 ;; esac\nexec "%s" "$@"\n' "$(command -v jq)" > "$NOBODY/jq"
+chmod +x "$NOBODY/jq"
+run_check PATH="$NOBODY:$STUB_DIR:$PATH" STUB_ISSUE="$PLAIN"
+expect_rc "a body that can't be read is unavailable, not unmarked" 3
+
 echo "== unavailable =="
 
 run_check STUB_ISSUE="$(issue_json 2 '' '')" GH_FAIL_VIEW=1

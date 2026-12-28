@@ -69,6 +69,15 @@ is 1 "half of the line makes no report" "$T/half"
 is 1 "a changed line makes no report" "$T/changed"
 is 1 "an empty text is no report" "$T/empty"
 is 2 "a text that can't be read can't be told" "$T/nothing-here"
+KEPT=$PATH
+for tool in head od tr; do
+    mkdir "$T/no-$tool"
+    printf '#!/bin/sh\nexit 1\n' >"$T/no-$tool/$tool"
+    chmod +x "$T/no-$tool/$tool"
+    PATH="$T/no-$tool:$KEPT"
+    is 2 "with $tool failing a report can't be told" "$T/report"
+    PATH=$KEPT
+done
 
 # --- other text, byte for byte ---------------------------------------------
 

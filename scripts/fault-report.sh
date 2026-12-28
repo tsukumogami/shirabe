@@ -85,6 +85,11 @@ print_issue() {
     elif [[ "$ref" =~ ^([A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+)#([0-9]+)$ ]]; then
         set -- "${BASH_REMATCH[2]}" --repo "${BASH_REMATCH[1]}"
     elif [[ "$ref" =~ ^https://[A-Za-z0-9.-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/issues/[0-9]+$ ]]; then
+        # gh takes any host, and may send it a token.
+        case "$ref" in
+            https://github.com/* | "https://${GH_HOST:-github.com}/"*) ;;
+            *) issue_failed 2 "the address isn't on the host gh is set to" ;;
+        esac
         set -- "$ref"
     else
         issue_failed 2 "issue takes 7, #7, owner/repo#7 or an issue's address"
@@ -97,7 +102,7 @@ print_issue() {
     # holds a line end, so the first such line is gh's.
     issue_gh "$WORK/issue" "$@"
     grep -qx -- '--' "$WORK/issue" || issue_failed 5 "gh's answer isn't an issue"
-    sed '1,/^--$/d' "$WORK/issue" >"$WORK/body"
+    sed '1,/^--$/d' "$WORK/issue" >"$WORK/body" || issue_failed 5 "the text can't be read"
     fault_show "$WORK/issue" "$WORK/body" >"$WORK/out" || issue_failed 5 "the text can't be marked"
 
     if [ -n "$comments" ]; then

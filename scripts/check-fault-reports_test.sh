@@ -100,17 +100,30 @@ while IFS='|' read -r form cmd; do
 done <<'EOF'
 issue-view|gh issue view 7
 issue-view|gh issue view 7 --json title --jq .title
+issue-view|gh -R o/r issue view 7
+issue-view|gh --repo o/r issue view 7
+issue-view|gh --repo=o/r issue -R o/r view 7
+issue-view|/usr/bin/gh issue view 7
+issue-view|"gh" issue view 7
+issue-list|gh issue ls --json body
+issue-list|gh -R o/r issue list --json body
 issue-list|gh issue list --state open --json number,title,body
 search-issues|gh search issues "is:open" --json title,body
 search-issues|gh api "search/issues?q=is:open"
+search-issues|gh search prs "is:open" --json body
 pr-comments|gh pr view 7 --comments
+pr-comments|gh -R o/r pr view 7 --comments
+pr-comments|gh pr list --json comments
 pr-comments|gh pr view 7 --json title,comments
 pr-comments|gh api repos/o/r/pulls/7/comments
 api-issues|gh api repos/o/r/issues/7
 api-issues|gh api "repos/$REPO/issues"
+api-issues|gh api repositories/99/issues/7
 api-comments|gh api repos/o/r/issues/7/comments
 api-comments|gh api repos/o/r/issues/comments/99
 graphql|gh api graphql -f query="query { repository { issue { body } } }"
+graphql|gh api -X POST graphql -f query="query { repository { issue { body } } }"
+graphql|gh api -H "A: b" graphql -f query="query { repository { issue { body } } }"
 verb|"$P/scripts/fault-report.sh" issue 7
 EOF
 
@@ -150,7 +163,10 @@ EOF
 put skills/coordinate/SKILL.md <<'EOF'
 gh issue view 7
 EOF
-holds "a comment, a message, a write, a test, an eval and coordinate's files need no row"
+put .claude/shirabe-extensions/a.local.md <<'EOF'
+gh issue view 7
+EOF
+holds "a comment, a message, a write, a test, an eval, a local file and coordinate's files need no row"
 
 # ---- marking ----------------------------------------------------------------
 

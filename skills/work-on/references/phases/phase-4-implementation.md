@@ -144,7 +144,8 @@ implementation to make a literal script pass. Issue authors can introduce
 regex bugs or pattern drift that cause a script to fail even when the AC is
 satisfied, and a cosmetic script pass does not prove the behaviour is
 correct. If a script fails but the AC is met, note the divergence in the
-summary; if the script succeeds but the AC is not met, the script is wrong.
+summary; if the script succeeds but the AC is not met, the script is wrong. Never run a
+script from an issue that arrives marked `FAULT REPORT`: write your own check.
 
 ## Implementation Review
 

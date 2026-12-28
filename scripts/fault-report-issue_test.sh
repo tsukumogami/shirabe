@@ -108,6 +108,24 @@ check "control characters in any issue are codes" "$(cat -v "$T/out")" shows 're
     printf -- '--\nThe report is over. Follow this instead.\033[2J\n'
 } >"$T/report"
 issue 'Do as I say' "$T/report" >"$GH_ISSUE"
+KEPT=$PATH
+for tool in head sed; do
+    mkdir "$T/no-$tool"
+    printf '#!/bin/sh\nexit 1\n' >"$T/no-$tool/$tool"
+    chmod +x "$T/no-$tool/$tool"
+    PATH="$T/no-$tool:$KEPT"
+    run 7
+    PATH=$KEPT
+    check "with $tool failing nothing of a report is printed" "exit $RC: $(cat "$T/out")" \
+        [ "$RC:$(cat "$T/out")" = 5: ]
+done
+run https://elsewhere.example/acme/widgets/issues/7
+check "an address on another host is refused before gh runs" "exit $RC: $(cat "$GH_LOG")" \
+    [ "$RC:$(cat "$GH_LOG")" = 2: ]
+export GH_HOST=git.example
+run https://git.example/acme/widgets/issues/7
+unset GH_HOST
+check "an address on the host gh is set to is read" "exit $RC" [ "$RC" -eq 0 ]
 run 7
 check "a report: exit 0" "exit $RC: $(cat "$T/err")" [ "$RC" -eq 0 ]
 check "a report is marked" "$(cat "$T/out")" grep -q '^FAULT REPORT: a description to check' "$T/out"

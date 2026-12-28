@@ -42,13 +42,16 @@
 # What is scanned: *.sh, *.py and *.md under skills/ (skills/coordinate/
 # apart), scripts/, koto-templates/, references/, hooks/, agents/, commands/
 # and .claude/shirabe-extensions/. Tests, their fixtures and evals aren't
-# places a session reads from. The crates aren't scanned: what they read of an
+# places a session reads from, and a *.local.md is one machine's own file,
+# which no commit holds. The crates aren't scanned: what they read of an
 # issue is its state. Comments in a script aren't commands.
 #
-# What it can't see: a command put together from variables, a sentence that
-# says to read an issue and names no command, and whether a script that uses
-# the marking uses it on every path. The suites of the listed scripts plant a
-# report for that.
+# What it can't see: a command put together from variables, one that only a
+# comment or a template's description in backquotes names, a file without one
+# of these endings, a sentence that says to read an issue and names no command,
+# whether the text column's reason is true, and whether a script that uses the
+# marking uses it on every path. A review reads the reason; the suites of the
+# listed scripts plant a report for the paths.
 #
 # Usage: scripts/check-fault-reports.sh [--root <dir>] [--found]
 #   --found  print what the scan finds (path, form, count, whether a title,
@@ -92,14 +95,18 @@ FORMS = ('issue-view', 'issue-list', 'search-issues', 'pr-comments',
 # a Python argument list.
 GAP = r'''(?:["']?\s*,\s*["']|\s+)'''
 # gh, or one of the wrappers that put gh in front of what they are given.
-GH = r'''(?:(?<![\w/.-])gh|\b\w*gh_(?:read|get|call|json|try)(?:\s+(?!(?:issue|pr|api|search)\b)[^\s|;&]+)?)'''
+# gh may be quoted or given with its folder; a path such as docs/gh isn't it.
+GH = r'''(?:(?:(?<![\w/.-])|(?<=bin/))gh["']?|\b\w*gh_(?:read|get|call|json|try)(?:\s+(?!(?:issue|pr|api|search)\b)[^\s|;&]+)?)'''
 # A word such as `failed` after the command makes it a message about it.
 NOT_SAID = r'(?!\s+(?:\(|\S+\s+(?:failed|exited)\b|(?:failed|exited|returned|did|reads?|on|call|calls|and|or)\b))'
-CMD = re.compile(GH + GAP + r'(?:(issue)' + GAP + r'(view|list|status)\b|(search)' + GAP
-                 + r'issues\b|(pr)' + GAP + r'view\b)' + NOT_SAID)
+# Flags with their values, which gh takes before either word of a command.
+FLAGS = (r'''(?:-{1,2}[\w-]+(?:=[^\s,|;&]+|''' + GAP + r'''(?!-|(?:issue|pr|search|view|list|ls|status|issues|prs)\b)'''
+         + r'''(?:"[^"\n]*"|'[^'\n]*'|[^\s,|;&]+))?''' + GAP + ')*')
+CMD = re.compile(GH + GAP + FLAGS + r'(?:(issue)' + GAP + FLAGS + r'(view|list|ls|status)\b|(search)' + GAP + FLAGS
+                 + r'(?:issues|prs)\b|(pr)' + GAP + FLAGS + r'(?:view|list|ls)\b)' + NOT_SAID)
 # An API read is found by its path, whatever the function that is given it; a
 # path that a colon follows stands in a message.
-API = re.compile(r'''\bapi\s+graphql\b|(?<![\w.])(?:repos/[^\s"'`]*?/(?:issues|pulls)\b|search/issues\b)(?:[^\s"'`:]|:(?![\s"'`]))*(?=[\s"'`]|$)''')
+API = re.compile(r'''\bapi\s+(?:-[^|;&\n]*?\s)?graphql\b|(?<![\w.])(?:repos(?:itories)?/[^\s"'`]*?/(?:issues|pulls)\b|search/issues\b)(?:[^\s"'`:]|:(?![\s"'`]))*(?=[\s"'`]|$)''')
 VERB = re.compile(r'''fault-report\.sh["']?\s+issue\b''')
 TEXT = re.compile(r'\b(?:title|body|bodyText|bodyHTML|titleHTML|comments|reviews|latestReviews)\b')
 MARKS = re.compile(r'\bfault_(?:mark|show|mark_text|is_report)\b')
@@ -124,7 +131,7 @@ def files():
             dirs.sort()
             for n in sorted(names):
                 p = os.path.relpath(os.path.join(base, n), ROOT)
-                if n.endswith(('.sh', '.py', '.md')) and not is_test(p):
+                if n.endswith(('.sh', '.py', '.md')) and not n.endswith('.local.md') and not is_test(p):
                     out.append(p)
     return sorted(set(out))
 

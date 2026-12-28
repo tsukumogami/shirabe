@@ -38,7 +38,8 @@ From the input, derive:
 - **Background**: relevant context from the parent's domain
 - **Complexity**: standard (fast path) or critical (full path)
 
-If invoked standalone, read the codebase and recent issues to build background context.
+If invoked standalone, read the codebase and recent issues to build background context,
+each issue with `"${CLAUDE_PLUGIN_ROOT}/scripts/fault-report.sh" issue <ref>`.
 
 ### 0.3 Write Context Artifact
 

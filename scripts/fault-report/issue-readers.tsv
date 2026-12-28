@@ -23,12 +23,15 @@ scripts/misbehavior.sh	api-issues	2	shared-none	-	only the finding record in the
 scripts/misbehavior.sh	pr-comments	1	shared-none	-	reviews are counted by state and head
 scripts/misbehavior.sh	search-issues	1	shared-none	-	numbers and labels of findings are taken; no title or body is printed
 scripts/review-packet.sh	issue-view	3	marks	-	the packet's issue section, which a reviewer reads
+scripts/review-packet.sh	verb	1	marks	-	nothing is read here: the line under a cut report names the verb for the rest
 scripts/unit-claim.sh	graphql	1	shared-none	skills/roadmap/scripts/roadmap-issues.sh,skills/execute/scripts/claim-check.sh,skills/execute/SKILL.md,skills/execute/koto-templates/execute.md,skills/work-on/scripts/issue-take.sh,skills/work-on/scripts/work-on-open.sh,skills/work-on/SKILL.md	-
+skills/decision/references/phases/phase-0-context.md	verb	1	marks	-	what the verb prints: the issue, and the comments when asked for
 skills/execute/scripts/held/held-open.sh	issue-view	1	shared	skills/execute/scripts/held/held-take.sh=mentions	the title goes onto the draft pull request it opens, and it prints none of it; /coordinate's take-check.sh and roadmap-held.sh call it directly too, and nothing marks the title there
 skills/execute/scripts/held/held-read.sh	graphql	1	shared-none	skills/execute/scripts/held/held-open.sh,skills/execute/scripts/held/held-take.sh,skills/execute/scripts/held/held-check.sh,skills/work-on/scripts/issue-take.sh	-
 skills/execute/scripts/merge-verdict.sh	graphql	1	none	-	-
 skills/explore/SKILL.md	verb	3	marks	-	what the verb prints: the issue, and the comments when asked for
 skills/explore/references/phases/phase-0-setup.md	verb	2	marks	-	what the verb prints: the issue, and the comments when asked for
+skills/explore/references/phases/phase-1-scope.md	verb	2	marks	-	what the verb prints: the issue, and the comments when asked for
 skills/plan/SKILL.md	issue-list	1	titles	-	the titles of a design's filed issues, to find them again
 skills/plan/references/phases/phase-1-analysis.md	issue-list	1	titles	-	the titles of a design's filed issues, to find them again
 skills/plan/references/phases/phase-3-decomposition.md	issue-list	1	titles	-	names the search for a design's filed issues
@@ -47,7 +50,9 @@ skills/roadmap/scripts/roadmap-issues.sh	issue-view	3	shared	skills/roadmap/SKIL
 skills/work-on/SKILL.md	verb	5	marks	-	what the verb prints: the issue, and the comments when asked for
 skills/work-on/koto-templates/work-on.md	verb	1	marks	-	what the verb prints: the issue, and the comments when asked for; stored as context.md
 skills/work-on/references/agent-instructions/phase-3-analysis.md	verb	1	marks	-	what the verb prints: the issue, and the comments when asked for
+skills/work-on/references/phases/phase-0-context-injection.md	verb	2	marks	-	what the verb prints: the issue, and the comments when asked for
 skills/work-on/references/phases/phase-1-setup.md	verb	1	marks	-	what the verb prints: the issue, and the comments when asked for
+skills/work-on/references/phases/phase-2-introspection.md	verb	1	marks	-	what the verb prints: the issue, and the comments when asked for
 skills/work-on/references/phases/phase-3-analysis.md	verb	1	marks	-	what the verb prints: the issue, and the comments when asked for
 skills/work-on/references/phases/phase-4-implementation.md	verb	1	marks	-	what the verb prints: the issue, and the comments when asked for
 skills/work-on/references/scripts/extract-context.sh	issue-view	1	marks	-	the body stored as context.md
