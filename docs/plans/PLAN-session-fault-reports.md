@@ -221,33 +221,21 @@ copied line it lets through can't be taken back once a report is public.
 
 **Acceptance Criteria**:
 - [ ] The first change moves the rule on who may see or handle an entry, and the reader
-  of the harness's session record, from the command files into the library, and narrows
-  `lines` and `drop`. They answer the session that wrote the line, one that holds the
-  run it was noted in, the run that started that one or the run that will ask, the
-  person and their delegate. There's a test for each, among them a starting run without
-  the question and a run further up that asks. An unrelated session that names the run
-  gets no line and can't drop one (AC33)
-- [ ] `lines` always tells a session that lines of runs it isn't known to work on aren't
-  shown, and where the person finds them, whether there are any or not. When koto
-  couldn't be asked, `lines` and `drop` say so. The links are read once per command,
-  with a time limit. An ended run that koto still has counts, and so does a link to an
-  earlier anchor of the same harness session. That holds for fault reports only: the
-  lookup of the question commands gives the same answers as before, and a test has a
-  session with one live and one ended run (AC33)
-- [ ] A test with real koto has a session with a new id carry the writing run on, once
-  after a takeover and once after a restart. It reads the lines back and drops one. With
-  the run's folder outside the new session's workspace, where koto writes no link, it
-  gets the sentence on lines that aren't shown (AC34)
+  of the harness's session record, from the command files into the library. It's a pure
+  move: every command answers as before, and the existing tests pass unchanged
+- [ ] The second change is a commit of its own. Inside a session `lines` and `drop`
+  handle a private line only for the session that wrote it, compared by session id, and
+  the koto lookup that hides private lines today is gone. One test, with a delegate
+  named and without, shows that another session gets neither the line nor a number and
+  can't drop it, that the notice reads the same when there is none, names the person's
+  command, and that the writing session and the person's terminal get the line. The
+  guide says in one sentence who gets a private line; it replaces the one that ties this
+  to an unclear `delegate` line (AC24, AC33)
 - [ ] A test has a coordinator that only sent the run out as the delegate: it can list,
   read, edit and delete the run's entries (AC35)
-- [ ] A delegate whose session is, or holds, the writing run, the run that started it or
-  the run that was to ask about the line is refused, and so is one for which koto can't
-  say. In one test per run the person's file names the delegate by one koto session and
-  it holds the run under another name, once with the run ended. The message says that the
-  person can decide, and how, and the entry is still there (AC36)
-- [ ] The guide no longer says that every session can read and drop another's lines. It
-  says that the rule prevents mistakes and isn't a lock, since any program on the same
-  account can open the files
+- [ ] A delegate whose run started the writing run, or was to ask about the line, is
+  refused by the names in the record. The message says that the person can decide, and
+  how, and the entry is still there (AC36)
 - [ ] `fault-report.sh check <file>` works in the design's fixed order (characters,
   form, shapes, names, copies), names the rule and the line for each finding, and prints
   none of the words it found
@@ -719,10 +707,10 @@ one for another text, would publish under the person's name.
   a missing `--task` on `ask`, `picked` or `send-held` are each refused, one test each.
   As delegate, a caller the person's file doesn't name, the session or run that wrote
   the report, the run that started that one and the run that was to ask about the line
-  are refused too, and so is a session that holds one of them under another name; the
-  message says that the person can decide, the report stays held and the calling run
-  finishes (AC36). A coordinator that only sent the run out can send it as delegate
-  (AC35). The writing session with the person's pick goes on (AC7, AC8, AC17, AC19)
+  are refused too; the message says that the person can decide, the report stays held
+  and the calling run finishes (AC36). A coordinator that only sent the run out can send
+  it as delegate (AC35). The writing session with the person's pick goes on (AC7, AC8,
+  AC17, AC19)
 - [ ] The prompt comes at the run's next stop for the person or with its closing
   message, and the run stops as often as without the report. An unanswered prompt, and a
   run with no person, leave the report held (AC7)
@@ -963,6 +951,10 @@ It changes every ending of the four most used workflows; a mistake would stop ru
 - [ ] Under *never* the question is only about private findings. It says that a fault in
   code the session was asked to work on is filed directly and that proposals and remarks
   about cost aren't reports, and a *no* starts no reporting workflow (AC25, AC28)
+- [ ] The question says in half a sentence, in each of its forms, that whatever isn't
+  meant for other sessions belongs in a private line. The number it gives counts private
+  lines only when this session wrote them, and it names `lines` also when the number is
+  zero (AC25)
 - [ ] With `closing` broken, timed out or an outdated program, the question is still
   asked and the run still ends. The run's record differs by at most its answers (AC21)
 - [ ] `closing` prints fixed words and counts only. A marker phrase from a noted line is

@@ -424,17 +424,11 @@ Words used below:
     comparer, and a person or delegate who opens it or is asked about it. koto
     can copy its sessions to shared storage, so text that got into one could
     leave the machine.
-  - A line noted during a run (R19) can be read back and dropped by the session
-    that wrote it and its helpers, by the session that works on the run that
-    started the writing run, also through another run when that one is to ask
-    about the line, by a session that carries the writing run on after a
-    takeover or a restart, and by the person or their delegate, who gets no
-    private one. No other session gets it, nor does one for which that can't be
-    found out. A session that gets a line withheld, or might, is told that the
-    person finds every line in the list. While it isn't clear whether a session
-    is the delegate, it gets only the private lines it wrote. This keeps a
-    session from reading or dropping somebody else's lines by mistake. It isn't
-    a lock: any program on the same account can open the files.
+  - An ordinary line noted during a run (R19) can be read and dropped by any
+    session on the same account that names the run. A private line can be read
+    and dropped only by the session that wrote it, its helpers included, and by
+    the person. Any other session is told that there may be private lines and
+    how the person sees them, in the same words whether there are any or not.
   - The person can list, read, edit, send and delete held reports. A private
     finding, and a report that R12 says nobody can send, can be listed, read and
     deleted, never edited or sent.
@@ -467,15 +461,16 @@ Words used below:
   sent the run out.
 
   Some sessions can't be the delegate for a report: the one that wrote it, any
-  helper it started, one that works on the run that wrote it, one whose run
-  started that run for a part of its own work, and one whose run was to be asked
-  about the noted line. After a takeover the record can't show any more that the
-  starting run and the writing run were in the same hands. A coordinator that
-  only sent the run out, to a session of its own, can be the delegate. It gets
-  R11's notice like any session that started a run, and no more. When a delegate
-  is refused for such a report, the message says that the person can decide on
-  it, and how. The report stays held, and no run waits for it. A takeover that
-  koto has no record of can't be noticed here.
+  helper it started, the run that wrote it, a run that started that one for a
+  part of its own work, and a run that was to be asked about the noted line.
+  After a takeover the record can't show any more that the starting run and the
+  writing run were in the same hands. This goes by the names in the record, so a
+  delegate that took one of these runs over under another name isn't noticed. A
+  coordinator that only sent the run out, to a session of its own, can be the
+  delegate. It gets R11's notice like any session that started a run, and no
+  more. When a delegate is refused for such a report, the message says that the
+  person can decide on it, and how. The report stays held, and no run waits for
+  it.
 
 - **R16. Limits.** Automatic sends are limited, those of R13 included: three new
   issues per run, and in any 24 hours five new issues and ten comments per
@@ -542,7 +537,8 @@ Words used below:
 - **R20. Once at each ending.** Each run asks its session one question
   before it closes: did it meet a fault in shirabe, or a private finding, that
   hasn't been dealt with? It reads back the lines R19 left. The session answers
-  it, not the person.
+  it, not the person. It also says that whatever isn't meant for other sessions
+  belongs in a private line.
   - It's asked on every ending the run reaches by its own answer, an unfinished
     one too, and only once for that ending.
   - A run that stops at such an ending and is continued later is asked at both.
@@ -889,17 +885,19 @@ tracker or starts an agent. The last two groups are checked as they say.
   back by the closing question. In a run that ended without the question, it's
   listed with the held reports and can be read and deleted, not sent. Under
   *never* an ordinary fault can't be noted and a private one can. A noted
-  private one isn't shown to a delegate.
+  private one isn't shown to a delegate or to any session but the one that wrote
+  it, unless the person opens it there.
 - [ ] **AC25 (R20, R21):** In a run of each of the 17 skills other than
   `coordinate`, the closing question appears exactly once, on a finished ending
   and on an unfinished one the run reaches by its own answer. A run that waits,
   is continued and then ends gets it at both endings; the second says that it's
   about what happened since the first, and reads back only lines noted since. A
   gate that refuses several times doesn't bring it up. Under *never* it asks
-  only about private findings. A child run in the same session doesn't ask, and
-  its noted line shows up in the parent's question. One whose parent has no such
-  question asks, and so does a child run in its own session. A *no* starts no
-  reporting workflow.
+  only about private findings. It says that whatever isn't meant for other
+  sessions belongs in a private line. A child run in the same session doesn't
+  ask, and its noted line shows up in the parent's question. One whose parent
+  has no such question asks, and so does a child run in its own session. A *no*
+  starts no reporting workflow.
 - [ ] **AC26 (R23):** The change adds no skill folder. The only lines it adds to a
   SKILL.md or a reference file are R18's marking at places that tell a session to
   read an issue.
@@ -915,25 +913,19 @@ tracker or starts an agent. The last two groups are checked as they say.
   Before reports can be sent, a clean, confirmed report under *always*, and one
   met with GitHub unreachable, are held as "Waiting for you" with no prompt to
   send them, and neither goes out by itself once reports can be sent.
-- [ ] **AC33 (R14, noted lines):** A line noted in a run can be read back and
-  dropped by the session that wrote it, by the one that works on the run that
-  started it, by one whose run started that one and will ask about the line, by
-  the person and by their delegate, a private one not by the delegate. An
-  unrelated session that names the run gets no line and can't drop one by its
-  id. It's told where the person finds every line, whether there are any or not.
-- [ ] **AC34 (R14, a takeover):** A new session that carries the writing run on,
-  after a takeover and after a restart, reads the run's lines back and drops
-  one. Where it can't be found out that it carries the run on, it's told that
-  lines may be missing and where the person finds them.
+- [ ] **AC33 (R14, noted lines):** A session that names another session's run
+  gets its ordinary lines and can drop one. It gets no private one and can't
+  drop one by its id, with a delegate named in the person's file and without.
+  It's told that there may be private lines and how the person sees them, in the
+  same words when there are none. The session that wrote a private line, a helper
+  it started, and the person in a terminal read it and can drop it.
 - [ ] **AC35 (R15, a coordinator):** A coordinator that only sent a run out, and
   is named in the person's file, can list, read, edit, send and delete the run's
   held reports.
 - [ ] **AC36 (R15, refused):** A delegate whose run started the writing run, or
-  was to be asked about the line, is refused as the writing session is, also
-  when it took that run or the writing run over and the person's file knows it
-  by another name and koto has a record of that. The message names the person as
-  the one who can decide, and how. The report is still held afterwards, and the
-  calling run goes on and finishes.
+  was to be asked about the line, is refused as the writing session is. The
+  message names the person as the one who can decide, and how. The report is
+  still held afterwards, and the calling run goes on and finishes.
 
 ### Before and after the release
 
@@ -1077,11 +1069,14 @@ Each of these could have gone another way.
     over the starting run, the record no longer shows that one session had
     both, and the writer's side could approve its own report. A coordinator that
     only sent the run out had no part in the text, so it may.
-16. **Noted lines are for those who work on the run (R14).** Letting every
-    session read them would be simpler, but then one could read or drop
-    another's by mistake. The session that carries a run on is among the
-    readers, or the lines would get stuck. There's no proof of who asks, since
-    any program on the account can open the files anyway.
+16. **A session that names a run can read and drop its ordinary lines (R14).**
+    Limiting them to those who work on the run would need a lookup of who holds
+    it, which misses some sessions that carry a run on, so their lines would get
+    stuck. A session gets another's lines only when it names that run itself, so
+    it hardly happens by mistake. Nor would a limit be a lock, since any program
+    on the same account can open the files. What isn't meant for other sessions
+    goes into a private line, which only the session that wrote it and the person
+    get from a command. That needs no lookup, only the session's id.
 17. **The figures are starting values:** two rewrites, two full reproduction
     attempts and four in all, 60 seconds for a send and 20 for the published
     list, three new issues a run, five new issues and ten comments in 24 hours,
