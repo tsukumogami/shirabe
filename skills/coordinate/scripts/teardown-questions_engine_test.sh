@@ -80,6 +80,13 @@
 #     refuse
 #   a carry whose `from` is a session though the owner had the question by
 #     then refuses, and so do runs that name each other as dispatcher
+#   a list the script can't write, at its start or partway, refuses (exit 1)
+#     naming it; so does each read of koto that is killed or over its limit,
+#     naming the read, listings that are too slow together, naming the session
+#     they had reached, and a limit for them that can't be set. Nothing is
+#     linked or carried, and the same unit then passes
+#   a damaged pass-up beside a question the owner answered: the refusal names
+#     the session and the file
 #
 # Usage: bash skills/coordinate/scripts/teardown-questions_engine_test.sh
 #   koto and jq on PATH; shirabe from SHIRABE_BIN, else the tree's
@@ -1005,7 +1012,7 @@ tl() {
 }
 READ="koto decisions list hurt --format v1"
 while IFS='|' read -r how words; do
-    TEARDOWN_LIST_SECS=$([ "$how" = slow ] && echo 1 || echo 60) tl "$how" hurt
+    TEARDOWN_LIST_SECS=$([ "$how" = slow ] && echo 3 || echo 60) tl "$how" hurt
     held "$READ $words" && pass "koto's listing of hurt, $how: refuses with nothing carried, saying why" \
         || fail "koto's listing of hurt, $how, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
 done <<'EOF'
@@ -1013,7 +1020,7 @@ format|isn't a command this koto knows (exit 2: --format takes v1)
 deadline|ran into koto's own time limit (exit 4: the bucket was too slow)
 fails|failed (exit 3: made up)
 killed|was killed (exit 137)
-slow|took longer than 1 seconds and was stopped (exit 124)
+slow|took longer than 3 seconds and was stopped (exit 124)
 nothing|printed no list of decisions
 half|printed no list of decisions
 twice|printed no list of decisions
@@ -1086,6 +1093,144 @@ tq hurt
 [ "$RC" -eq 0 ] && grep -qxF "left $QP waiting on person:owner: $STAYS" "$T/tq.out" \
     && pass "a file without the fields koto can do without doesn't refuse" || fail "a file without them, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
 cat "$T/hurt.saved" >"$HF"
+
+# --- a list the script can't write, and a read that doesn't end ----------------
+
+# full has something for each list the script keeps: a question the owner
+# answered, one that waits on the owner and needs a link, and one to carry.
+# made/mktemp gives the script $T/work as its folder, with a folder in the
+# place of the list BLOCK names, so nothing can be written to it. With AT,
+# made/koto puts that folder there at the first call AT names, when the list
+# is already begun. HANG names a call of koto that sleeps, dies or takes its
+# time, as HOW says. A link or a carry is noted in $T/links and made only with
+# WRITE, so a case that goes too far leaves the store as it was for the next.
+mkdir "$T/full" "$T/full2" "$T/full3" "$T/made"
+start full
+start full2
+start full3
+owner_asks full
+QA=$AQI
+app_give full "go on" || fail "full: $APP_WHY"
+owner_asks full
+QP=$AQI
+raise full prune "Which scheduler should prune the old reports?" --to session:peer || finish
+QS=$QID
+history_of "$QS" "$T/s.before"
+cat >"$T/made/mktemp" <<EOF
+#!$(command -v bash)
+case "\$*" in */teardown-questions.X*) ;; *) exec $(command -v mktemp) "\$@" ;; esac
+$(command -v mkdir) "$T/work" || exit 1
+[ -z "\$BLOCK" ] || [ -n "\$AT" ] || $(command -v mkdir) "$T/work/\$BLOCK"
+echo "$T/work"
+EOF
+cat >"$T/made/koto" <<EOF
+#!$(command -v bash)
+case "\$1 \$2" in
+    "session link") echo "\$3 \$4 \$5" >>"$T/links"; [ -n "\$WRITE" ] || exit 1 ;;
+    "decisions carry") echo carry >>"$T/links"; [ -n "\$WRITE" ] || exit 1 ;;
+esac
+if [ -n "\$AT" ] && [ -f "$T/work/\$BLOCK" ]; then
+    case "\$*" in "\$AT"*) $(command -v rm) "$T/work/\$BLOCK"; $(command -v mkdir) "$T/work/\$BLOCK" ;; esac
+fi
+if [ -n "\$HANG" ]; then
+    case "\$HOW \$*" in
+        "slow \$HANG"*) $(command -v sleep) 20 ;;
+        "pause \$HANG"*) $(command -v sleep) 4 ;;
+        "killed \$HANG"*) kill -KILL \$\$ ;;
+    esac
+fi
+exec $(command -v koto) "\$@"
+EOF
+chmod +x "$T/made/mktemp" "$T/made/koto"
+# kept: the run refused, and linked and carried nothing
+kept() {
+    history_of "$QS" "$T/s.after"
+    [ "$RC" -eq 1 ] && ! grep -q "^carried " "$T/tq.out" && [ ! -s "$T/links" ] && cmp -s "$T/s.before" "$T/s.after"
+}
+# made <session>...: the script with both stand-ins; BLOCK, AT, HANG, HOW and
+# WRITE come from the caller
+made() {
+    : >"$T/links"
+    WRITE="${WRITE:-}" BLOCK="${BLOCK:-}" AT="${AT:-}" HANG="${HANG:-}" HOW="${HOW:-}" PATH="$T/made:$PATH" KOTO="$T/made/koto" \
+        bash "$TQ" --to coord --reason "$REASON" "$@" >"$T/tq.out" 2>"$T/tq.err"
+    RC=$?
+}
+for list in sessions all questions raised raised.once involved answered todo links involved.once list.said runs; do
+    BLOCK=$list made full
+    held "can't write its list $list" \
+        && pass "the list $list can't be written: refuses naming it, with nothing linked or carried" \
+        || fail "the list $list can't be written, exit $RC, links $(cat "$T/links"): $(cat "$T/tq.out" "$T/tq.err")"
+done
+while read -r list at; do
+    BLOCK=$list AT=$at made full
+    grep -qF "can't write its list $list" "$T/tq.out" && kept \
+        && pass "the list $list can't be added to: refuses naming it, with nothing linked or carried" \
+        || fail "the list $list can't be added to, exit $RC, links $(cat "$T/links"): $(cat "$T/tq.out" "$T/tq.err")"
+done <<EOF
+involved decisions history $QA
+answered decisions history $QA
+links decisions history $QP
+todo decisions history $QS
+EOF
+
+# Each read has the limit, one that is over it and one that is killed say
+# which, and neither passes for an answer. The limit is 3 seconds, so that a
+# busy host doesn't reach it with a read that ends.
+while IFS='|' read -r call read; do
+    for how in slow killed; do
+        case "$how" in slow) words="took longer than 3 seconds and was stopped" ;; *) words="was killed" ;; esac
+        TEARDOWN_LIST_SECS=3 HANG=$call HOW=$how made full
+        grep -qF "$read $words" "$T/tq.out" && kept \
+            && pass "$read, $how: refuses with nothing linked or carried, saying why" \
+            || fail "$read, $how, exit $RC, links $(cat "$T/links"): $(cat "$T/tq.out" "$T/tq.err")"
+    done
+done <<EOF
+decisions open --at full|koto decisions open --at full
+session origin -- full|koto session origin full
+decisions raised full|koto decisions raised full
+decisions history $QA|koto decisions history $QA
+decisions open --person=owner|koto decisions open --person=owner
+decisions open --at coord|koto decisions open --at coord
+decisions list full|koto decisions list full --format v1
+EOF
+
+# Reads that each keep their own limit still end together.
+TEARDOWN_READS_SECS=7 HANG="decisions list" HOW=pause made full full2 full3
+tail -n 1 "$T/tq.out" | grep -Eq "koto decisions list (full|full2|full3) --format v1 (was stopped when|wasn't started, since) the 7 seconds for all of koto's reads were over" && kept \
+    && pass "listings that are too slow together: refuses naming the session it had reached" \
+    || fail "listings too slow together, where the refusal names the session they had reached: exit $RC, links $(cat "$T/links"): $(cat "$T/tq.out" "$T/tq.err")"
+for n in 0 541 1.5 soon; do
+    TEARDOWN_READS_SECS=$n made full
+    [ "$RC" -eq 1 ] && grep -q '^teardown-questions: refused: TEARDOWN_READS_SECS isn.t a number of seconds from 1 to 540' "$T/tq.out" \
+        && pass "a limit of $n for all reads refuses" || fail "a limit of $n for all reads, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
+done
+
+WRITE=yes made full
+[ "$RC" -eq 0 ] && [ "$(tr '\n' ' ' <"$T/links")" = "full --dispatched-by coord carry " ] && at_coord "$QP" \
+    && grep -qxF "answered $QA by person:owner: no run has used the answer" "$T/tq.out" \
+    && grep -qxF "carried $QS to session:coord" "$T/tq.out" && [ "$(tail -n 1 "$T/tq.out")" = "teardown-questions: done 1 carried" ] \
+    && pass "after those refusals the same unit passes: one link, one carry, the answer named" \
+    || fail "full after the refusals, exit $RC, links $(cat "$T/links"): $(cat "$T/tq.out" "$T/tq.err")"
+
+# A damaged pass-up beside a question the owner answered: the answered one's
+# history is read first, and it has to say where the damage is.
+mkdir "$T/torn2" "$T/via"
+start via --dispatched-by coord
+start torn2 --dispatched-by coord
+owner_asks torn2
+QA=$AQI
+app_give torn2 "go on" || fail "torn2: $APP_WHY"
+raise torn2 mirror "Which mirror should the nightly jobs use?" --to session:via || finish
+QP=$QID
+"$T/bin/passup" via torn2 "$QP" >"$T/passup.out" 2>&1
+UPF=$(ls -d "$(koto session dir via)/ctx/koto/aimed/${QP%/*}"/*)
+on_list "$QP" && [ -f "$UPF" ] || fail "via passing $QP up: $(cat "$T/passup.out")"
+chmod u+w "$UPF"
+echo '{}' >"$UPF"
+tq torn2
+[ "$RC" -eq 1 ] && [ ! -s "$T/links" ] && ! grep -q '^carried ' "$T/tq.out" && tail -n 1 "$T/tq.out" | grep -F "via/${UPF##*/}" | grep -qF "$QA" \
+    && pass "a damaged pass-up beside an answered question: the refusal names the session and the file" \
+    || fail "a damaged pass-up beside an answered question, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
 
 # --- runs that name each other as dispatcher -----------------------------------
 

@@ -607,6 +607,31 @@ PATH="$T/reader:$PATH" bash "$HERE/teardown-defect.sh" --session "$SR" >/dev/nul
 eq "  ... and run again: one entry and one row" "0 1 w5|confirm-incomplete" "$rc $(defect_entries) $(defect_row)"
 eq "  ... having read its own entry and none of the older ones" record/entries/000021 "$(LC_ALL=C sort -u "$T/reader/entry-reads")"
 
+# Cut between its two writes, and the entry can't be read when it runs again:
+# koto answers it with nothing (empty), or its read or the list of the entries
+# fails. That isn't a record without the entry, so nothing is written and the
+# step stops; the run after that finds the entry.
+mkdir -p "$T/noentry"
+cat >"$T/noentry/koto" <<EOF
+#!/usr/bin/env bash
+case "\$NOENTRY \$*" in
+    "empty context get "*" record/entries/"*) exit 0 ;;
+    "get context get "*" record/entries/"*|"list context list --prefix record/entries/ "*) echo "made up" >&2; exit 3 ;;
+esac
+exec "$(command -v koto)" "\$@"
+EOF
+chmod +x "$T/noentry/koto"
+for how in empty get list; do
+    defect_setup
+    CUT_NTH=1 cut_run after 'koto context add * record/entries/*' bash "$HERE/teardown-defect.sh" --session "$SR"
+    cut_hit && ok "a defect cut after its entry, before one that can't be read ($how)" || bad "a defect cut after its entry, before one that can't be read ($how)" "$(cat "$T/cut/err")"
+    OUT=$(NOENTRY=$how PATH="$T/noentry:$PATH" bash "$HERE/teardown-defect.sh" --session "$SR" 2>"$T/err"); rc=$?
+    eq "  ... run again: stops with no second entry, no row and no verdict" "2 1  " "$rc $(defect_entries) $(defect_row) $OUT"
+    grep -q "cannot list the record's entries: " "$T/err" && ok "  ... saying that the entries can't be listed" || bad "  ... saying that the entries can't be listed" "$(cat "$T/err")"
+    bash "$HERE/teardown-defect.sh" --session "$SR" >/dev/null 2>"$T/err"; rc=$?
+    eq "  ... and once it reads again: one entry and one row" "0 1 w5|confirm-incomplete" "$rc $(defect_entries) $(defect_row)"
+done
+
 # A reason the record refuses (a home-directory path, on a public host) is
 # refused every time, and the entry now goes first: without its own answer the
 # defect would never be recorded and every visit would end here.
