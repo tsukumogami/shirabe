@@ -419,13 +419,14 @@ mkfifo "$WORKDIR/silent" || exit 2
 #
 # A sleep that has ended doesn't show that its time has passed: it may have been
 # stopped, or never have started. So the timer reads the clock after each sleep
-# and sleeps again for what is left. It sleeps for five seconds at most and
-# counts no more than it meant to sleep, and never less than nothing, so a clock
-# set back adds at most one such sleep to the limit. One set forward takes off at
-# most one, and only when that sleep was cut short too. When the clock can't be
-# read, a sleep that succeeded counts as slept. After one that failed, the timer
-# waits a second on a pipe nobody writes to, so that it doesn't run without a
-# pause.
+# and sleeps again for what is left. Without python3 the clock can be set
+# meanwhile. So it sleeps for five seconds at most and counts no more than it
+# meant to sleep, and never less than nothing: a clock set back adds at most one
+# such sleep to the limit, and one set forward takes off at most one, and only
+# when that sleep was cut short too. A clock that can't be read would leave a
+# hang without a limit, so a sleep that succeeded then counts as slept. After one
+# that failed, the timer waits a second on a pipe nobody writes to, so that it
+# doesn't run without a pause.
 stop_after() {
     set -m
     (
@@ -2638,6 +2639,14 @@ MS=${MS%%ms*}
 [ "$MS" -ge "$LIMIT" ] 2>/dev/null && [ "$MS" -le $((T1 - T0)) ] \
     && pass "the message for a --start that hangs gives the time that was measured (${MS}ms)" \
     || fail "a --start that hangs, stopped at ${LIMIT}ms and over in $((T1 - T0))ms, is reported with [$MS]ms"
+# There the limit itself would do too; a time far from the limit tells them apart.
+MEASURED=$(timed_start() { START_RC=137 START_HUNG=1 START_MS=98765 REF_MS=1 BOUND_MS=1; }
+    explain_start() { :; }
+    start s-measured)
+case "$MEASURED" in
+    *"had not returned after 98765ms and was stopped, past its limit of ${START_LIMIT_MS}ms"*) pass "that message gives the measured time, not the limit" ;;
+    *) fail "a --start stopped after 98765ms, with a limit of ${START_LIMIT_MS}ms: $MEASURED" ;;
+esac
 [ -z "$WATCH_PID" ] || case "$OUT" in
     *hang-start.sh*) pass "a --start that hangs is listed before it is stopped" ;;
     *) fail "a --start that hangs is not listed: $OUT" ;;
@@ -2663,20 +2672,21 @@ case "$OUT" in
     *) fail "a timer whose sleep ends early: $OUT" ;;
 esac
 settle s-earlysleep
-# timer_case <label> <ms> [unreadable]: a process that would run for 20 seconds is stopped
-# after two, not before, on a clock that moves by <ms> once the timer runs. With
-# `unreadable`, the timer's clock prints nothing.
+# timer_case <label> <ms> [<limit ms> [unreadable]]: a process that would run for
+# 20 seconds is stopped by a timer with that limit, 2000 if none is given, and
+# not in its first two seconds, on a clock that moves by <ms> once the timer runs.
+# With `unreadable`, the timer's clock prints nothing.
 NOW_MS=$(declare -f now_ms)
 timer_case() {
-    local t0 ms rc
+    local t0 ms rc limit=${3:-2000}
     rm -f "$WORKDIR/hung"
     set -m
     (exec sleep 20) &
     START_PID=$!
     set +m
     t0=$(now_ms)
-    [ "${3-}" != unreadable ] || now_ms() { :; }
-    stop_after 2000 "$START_PID" "$WORKDIR/hung" "$((t0 - $2))"
+    [ "${4-}" != unreadable ] || now_ms() { :; }
+    stop_after "$limit" "$START_PID" "$WORKDIR/hung" "$((t0 - $2))"
     eval "$NOW_MS"
     wait "$START_PID" 2>/dev/null
     rc=$?
@@ -2684,22 +2694,23 @@ timer_case() {
     ms=$(($(now_ms) - t0))
     timer_stop
     if [ "$rc" -eq 137 ] && [ -e "$WORKDIR/hung" ] && [ "$ms" -ge 2000 ]; then
-        pass "$1: a process that hangs is stopped after its limit of 2000ms (${ms}ms)"
+        pass "$1: with a limit of ${limit}ms, a process that hangs is stopped after ${ms}ms"
     else
-        fail "$1: with a limit of 2000ms, a process that hangs ended after ${ms}ms with exit $rc"
+        fail "$1: with a limit of ${limit}ms, a process that hangs ended after ${ms}ms with exit $rc"
     fi
 }
 timer_case "a sleep that runs to its end" 0
 early_sleep
 rm -f "$WORKDIR/sleeps"
 timer_case "a sleep that ends early" 0
-unset -f sleep
 N=$(grep -c '' "$WORKDIR/sleeps")
 [ "$N" -le 4 ] && pass "a sleep that ends early: the timer pauses before it sleeps again ($N sleeps)" \
     || fail "a sleep that ends early: the timer slept $N times in two seconds"
-timer_case "a clock set forward an hour" 3600000
+# The hour counts as one sleep of five seconds, and the sixth is still waited for.
+timer_case "a clock set forward an hour, and a sleep that ends early" 3600000 6000
+unset -f sleep
 timer_case "a clock set back an hour" -3600000
-timer_case "a clock that can't be read" 0 unreadable
+timer_case "a clock that can't be read" 0 2000 unreadable
 
 # What --start must do, checked by order (returns_first).
 echo "--- --start returns before its command ends"
