@@ -97,11 +97,13 @@
 # was taken from it, opens no entry, beside a taken one too, and the verdict
 # ends `unplaced:<n>`, n the number of such lines: one with a question mark or a
 # decision phrasing, each line under a questions heading, and any other line
-# with the word `question` in it, a heading with nothing under it included.
-# Words that say there are none (`no open questions`, `Questions: none`) ask
-# nothing. A line that only speaks of a question is counted too, since it can't
-# be told from one that asks. A question written with none of these can't be
-# told from a plain sentence.
+# with the word `question` in it or `Q1` in front, a heading with nothing under
+# it included. A line that ends by saying there are none (`no open questions`,
+# `Questions: none`) asks nothing, but an item right under it does (no blank
+# line between), and so does any line right under one that ends in a colon. A
+# line that only speaks of a question is counted too, since it can't be told
+# from one that asks. A question written with none of these can't be told from a
+# plain sentence.
 #
 # The reads that failed. koto runs this in the background with a limit of 300
 # seconds, and starts it again on the tick after a run that ended badly. Such
@@ -360,8 +362,10 @@ FIXED=0
 if [[ $FIRST =~ $RE_ESC ]] || [[ $FIRST =~ $RE_WDR ]] || grep -qaE "$RE_ESC_LINES|$RE_WDR_LINES" "$T/report"; then FIXED=1; fi
 # The lines of a checkpoint message that seem to ask something and weren't taken
 # above (see the header). It isn't a list of known headings: any line with the
-# word `question` or `questions` left in it, once the words that say there are
-# none are taken out, seems to ask something, and so does one that starts `Q1:`.
+# word `question` in it seems to ask something, unless it ends by saying that
+# there are none, and so does one that starts `Q1` or `Q:`. An item right under a
+# line that says there are none counts too, and anything right under one that
+# ends in a colon.
 if [ "${REPORT%% *}" = progress ] && [ "$FIXED" = 0 ]; then
     phrase_lines decision "$T/report" > "$T/asks" || fail "the phrasing list can't be read"
     cut -f1 "$T/all.raw" > "$T/taken" || fail "cannot read the report's lines"
@@ -371,25 +375,22 @@ if [ "${REPORT%% *}" = progress ] && [ "$FIXED" = 0 ]; then
         # none <text>: whether the text only says that there is nothing.
         function none(s) { return s ~ /^(none|no|nothing|n\/a|0|-)([ \t]+(so far|yet|open|now|for now|right now|at this time|at the moment|for you|from me))?[.!]?$/ }
         # heading <text> <raw>: 1 when the line heads questions, 2 when it only
-        # speaks of one, 0 when it does neither. Sets nohead when it says there
-        # are none in a way that an item under it would contradict, and says when
-        # it says nothing else.
+        # speaks of one, 0 when it does neither. Sets says when it speaks of
+        # questions only to end by saying that there are none.
         function heading(t, raw,    u, w, words) {
-            nohead = 0; u = " " t
-            if (raw !~ ITEM && (u ~ NO ":$" || u ~ NONE)) nohead = 1
-            gsub(NO "([.;!)]|:?$)", " ", u); gsub(NONE, " ", u)
-            w = u; gsub(/[^a-z0-9]+/, " ", w); sub(/^ /, "", w); sub(/ $/, "", w)
-            says = (w == "" && t ~ /question/)
-            if ((" " w " ") !~ / questions? / && u !~ /^ q[0-9]+[ \t]*[-:.)]/) return 0
+            says = 0; u = " " t
+            if (sub(NO "$", " ", u) || sub(NONE "$", " ", u)) says = (u !~ /question/)
+            if (u !~ /question/ && u !~ /^ [(]?q([0-9]+([^a-z0-9]|$)|[.:)])/) return 0
             if (t ~ /:$/ || raw ~ /^[ \t>]*#/ || raw ~ /^[ \t>]*(([-*+]|[0-9]+[.)])[ \t]+)?(\*\*|__).*(\*\*|__)[ \t]*$/) return 1
+            w = u; gsub(/[^a-z0-9]+/, " ", w); sub(/^ /, "", w); sub(/ $/, "", w)
             return (split(w, words, " ") <= 4 && t !~ /:/ && raw !~ ITEM) ? 1 : 2
         }
         BEGIN {
             ITEM = "^[ \t>]*([-*+][ \t]|[0-9]+[.)]|[A-Za-z][.)][ \t])"
-            tail = "( (so far|yet|open|now|for now|right now|here|at this time|at this point|at the moment|for (you|me|us|the coordinator)|from (you|me|us)))*[ \t]*"
-            # `no open questions`, and `questions: none`
-            NO = "[^a-z0-9](no|zero|without)( (any|more|open|new|further|other|pending|blocking|outstanding))* questions?" tail
-            NONE = "[^a-z0-9]question(s|[(]s[)])?" tail ":[ \t]*(none|no|nothing|n/a|0|-)" tail "([.;!)]|$)"
+            tail = "( (so far|yet|open|now|for now|right now|here|at this time|at this point|at the moment|for (you|me|us|the coordinator)|from (you|me|us|my side)))*[ \t]*"
+            # `no open questions` and `questions: none`, at the end of a line
+            NO = "[^a-z0-9](no|zero|without)( (any|more|open|new|further|other|pending|blocking|outstanding|unresolved|unanswered))* questions?" tail "[.!)]*:?"
+            NONE = "question(s|[(]s[)])?" tail ":[ \t]*(none|no|nothing|n/a|0|-)" tail "[.!)]*"
         }
         FILENAME == ARGV[1] { taken[$1 + 0] = 1; next }
         FILENAME == ARGV[2] { count($1 + 0); next }
@@ -397,21 +398,28 @@ if [ "${REPORT%% *}" = progress ] && [ "$FIXED" = 0 ]; then
             sub(/\r$/, "")
             if (index($0, "?")) count(FNR)
             t = tolower($0)
-            gsub(/_/, " ", t); gsub(/[*#>`~]/, "", t)
+            gsub(/[_*#>`~ \t]+/, " ", t)
             sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t)
             if (t == "") { gap = 1; next }
             bare = t; sub(/^([-+]|[0-9]+[.)])[ \t]+/, "", bare)
             item = ($0 ~ ITEM); was = nohead; nohead = says = kind = 0
             if (!(FNR in taken)) kind = heading(bare, $0)
+            # That there are none, under a questions heading or on a line that
+            # is no list item itself.
+            if (head && !under && (says || none(bare))) { head = 0; nohead = 1; gap = 0; next }
+            if (says && (bare ~ /:$/ || !item)) nohead = (bare ~ /:$/) ? 2 : 1
             if (kind || nohead) close_part()
             if (kind == 1) { head = FNR; under = 0; gap = 0; next }
             if (kind == 2) { count(FNR); next }
-            # An item right under a line that says there are none.
-            if (was && item && !gap) { count(FNR); nohead = 1 }
+            # An item right under a line that says there are none, or anything
+            # right under one that ends in a colon.
+            if (was && !gap) {
+                if (none(bare)) nohead = was
+                else if (item || was == 2) { count(FNR); nohead = 1 }
+            }
             if (nohead) { gap = 0; next }
             if (!head) next
             if ($0 ~ /^[ \t]*#/) { close_part(); next }
-            if (!under && (says || none(bare))) { head = 0; next }
             # Up to a blank line, all that stands under the heading; after
             # one, only a further item.
             if (item || !under || !gap) { count(FNR); under = 1; gap = 0 }

@@ -320,13 +320,15 @@ A checkpoint message (the `progress` event) that asks nothing is answered `none`
 list (shirabe#3560): reading it costs more the more runs the host keeps, and the message has no
 use for it. The check is on the text alone, and wider than the extraction. A message is plain
 only when no line of it, quoted and fenced ones included, holds a question mark, the word
-`question`, a decision phrasing, a question identity or a coordinator's fixed line. Words that say
-there are none (`no open questions`, `Questions: none`) don't count, unless an item stands right
-under them. The word alone is enough on purpose: a list of heading forms always misses the next
-one, and a status line that only mentions a question costs no more than the read it cost before. A
-question written with none of these (`I need a decision on the pin.`) can't be told from a plain
-sentence: it counts as plain, and the extraction would have found nothing in it either. Six facts
-of the run have to hold as well:
+`question` or a `Q1:` in front, a decision phrasing, a question identity or a coordinator's fixed
+line. A line that ends by saying there are none (`no open questions`, `Questions: none`) doesn't
+count, unless an item stands right under it with no blank line between, or any text when it ends
+in a colon. When more text follows those words on the line, it counts. Only in a plain list, where
+that line is an item itself, is the next item passed over. The word alone is enough on purpose: a
+list of heading forms always misses the next one, and a status line that only mentions a question
+costs no more than the read it cost before. A question written with none of these (`I need a
+decision on the pin.`) can't be told from a plain sentence: it counts as plain, and the extraction
+would have found nothing in it either. Six facts of the run have to hold as well:
 
 - the session log has the message as a `progress` event, not a `report` that was demoted to one,
   and `report_facts` found its holding and refused no pull request;
