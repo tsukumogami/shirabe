@@ -219,7 +219,8 @@ Words used below:
 
   A comment is sent only when the shirabe version, the script or the
   circumstances differ from what the issue already says, and at most once per
-  account, issue and shirabe version. Otherwise nothing is sent.
+  account, issue and shirabe version, apart from R13's one exception. Otherwise
+  nothing is sent.
 
 ### Whose fault it is
 
@@ -299,11 +300,13 @@ Words used below:
   they name. That choice stands, also over R8's limit of one comment per
   account, issue and version.
 
-  Two repositories count for a held report: the one it was written in and the one
-  it's sent from, each with the value it names at the time of sending. When either
-  says *never*, only the person can send the report, after a line that tells them
-  so. A decider can't, and nothing goes out by itself. A value that can't be read
-  by then, because the repository is gone for instance, counts as *ask* (R7).
+  Two repositories count for a held report: the one it was written in and the
+  one it's sent from, each with the value it names at the time of sending. When
+  either says *never*, only the person can send the report, after a line that
+  tells them so. A decider can't, and nothing goes out by itself. A value that
+  can't be read by then, because the repository is gone for instance, counts as
+  *ask* (R7). A written task's value counts only for the session that has the
+  task.
 
   Every send runs R3, R4 and R10 afresh, and R8 too when nobody picked a place.
   The mechanical check then uses the names from the place the report was written
@@ -396,9 +399,10 @@ Words used below:
      Accepting says that the report describes a fault to look at. It gives it no
      place in the order of work. The role can also turn a report down: it then
      counts as read, and no work starts on it.
-  6. *What nobody has read.* The accepting step also prints the issues and
-     comments that start with the opening line and were neither accepted nor
-     turned down as they now read. It takes them straight from the tracker.
+  6. *What nobody has read.* The accepting step also prints a list, with links
+     and without their text, of the issues and comments that start with the
+     opening line and were neither accepted nor turned down as they now read. It
+     takes them straight from the tracker.
 
   In `/coordinate`, the marking and the refusals come with the second part (R27).
 
@@ -468,13 +472,14 @@ Words used below:
   is tried once on about 40 invented texts, half of them with a private detail,
   and what it missed is stated in the pull request. The role in R18 decides
   whether the reader is good enough for the release. A private detail in a text
-  the reader let through counts against it, whatever the average is. After the
-  release, the owner of the maintainers' own machines sets them to *always*;
-  otherwise they're treated like anyone's. The first 20 reports they send are
-  each read by the role in R18, who had no part in writing them. The owner hears
-  of it only if a report let a private detail through. They then switch the
-  machines to *ask* until the cause is fixed, and the count of 20 starts again.
-  No milestone waits for an outside user.
+  the reader let through counts against it, whatever the average is. If it
+  isn't, the release waits for a reader that is. After the release, the owner of
+  the maintainers' own machines sets them to *always*; otherwise they're treated
+  like anyone's. The first 20 reports they send are each read by the role in
+  R18, who had no part in writing them. The owner hears of it only if a report
+  let a private detail through. They then switch the machines to *ask* until the
+  cause is fixed, and the count of 20 starts again. No milestone waits for an
+  outside user.
 
 - **R27. The second part.** `/coordinate` comes in a pull request of its own,
   after tsukumogami/shirabe#3514. Nothing in the first part changes a file of
@@ -716,7 +721,8 @@ agent. The last two groups are checked as they say.
   says that the machines' owner set them to *always*. If a report held a private
   detail, the note says when the owner was told, when they switched the machines
   to *ask*, and that the count started again. If none did, the owner was sent
-  nothing. The note repeats no private detail and names no machine or session.
+  nothing about the reports. The note repeats no private detail and names no
+  machine or session.
 
 ### The second part
 
