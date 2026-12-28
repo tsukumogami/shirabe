@@ -79,8 +79,9 @@ EOF
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_ATTR_SOURCE \
     GIT_LITERAL_PATHSPECS GIT_GLOB_PATHSPECS GIT_NOGLOB_PATHSPECS GIT_ICASE_PATHSPECS \
     GIT_CEILING_DIRECTORIES
-# The repository's own hooks don't run for a copy.
-git() { command git -c core.hooksPath=/dev/null "$@"; }
+# The repository's own hooks don't run for a copy, and git starts no file watcher,
+# which would write into the repository's git folder.
+git() { command git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
 
 # need_records -- sets RECORDS, the folder the records are in.
 need_records() {

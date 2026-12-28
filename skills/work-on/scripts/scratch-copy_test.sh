@@ -123,6 +123,14 @@ run remove "$C"
 rm .git/hooks/post-index-change
 if [ -e "$W/hook-ran" ]; then no "make: the repository's hooks don't run"; else ok "make: the repository's hooks don't run"; fi
 
+mkdir "$W/stand-in"
+printf '#!/bin/sh\necho "$*" >> "%s/git-calls"\nexec "%s" "$@"\n' "$W" "$(command -v git)" > "$W/stand-in/git"
+chmod +x "$W/stand-in/git"
+C=$(PATH="$W/stand-in:$PATH" "$SCRATCH" make HEAD)
+eq "make: every git call has the file watcher switched off" "new 0" \
+    "$(cat "$C/file") $(grep -vc -e '-c core.fsmonitor=false' "$W/git-calls")"
+run remove "$C"
+
 # Line endings follow the commit's .gitattributes, not the checked-out one.
 git init -q -b main "$W/endings"
 printf 'a\n' > "$W/endings/a.txt"
