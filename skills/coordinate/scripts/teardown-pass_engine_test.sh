@@ -105,6 +105,8 @@ pass() { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
 fail() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n     %s\n' "$1" "${2-}"; }
 eq()   { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1" "want [$2], got [$3]"; fi; }
 has()  { case "$2" in *"$3"*) pass "$1" ;; *) fail "$1" "missing [$3] in [$2]" ;; esac; }
+. "$HERE/testdata/engine-why.sh"
+why_on_fail fail
 
 # --- the plugin tree ------------------------------------------------------------------------------
 
@@ -320,7 +322,7 @@ start() {
     printf 'w5' >"$T/v"; koto context add "$SESS" teardown_topic --from-file "$T/v" >/dev/null
     tick --with-data '{"go":"teardown"}'
 }
-tick() { (cd "$W" && koto next "$SESS" --no-cleanup "$@" >"$T/next.json" 2>&1); }
+tick() { (cd "$W" && why_next "$SESS" --no-cleanup "$@" >/dev/null); }
 at() { (cd "$W" && koto status "$SESS" 2>/dev/null) | jq -r '.current_state // .state // "gone"'; }
 ctx() { koto context get "$SESS" "$1" 2>/dev/null; }
 # visits_to <state>: the log's entries into a state, one sequence number per line.

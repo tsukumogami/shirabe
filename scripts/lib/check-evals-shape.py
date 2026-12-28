@@ -9,8 +9,13 @@ The pull request gate (scripts/check-skill.sh) runs this on every changed
 skill. It checks the file the eval harness reads without running it:
 
   - the file parses as JSON and is an object with an `evals` list;
-  - no two entries share an `id`: an id names one scenario, so a repeat is
-    refused, naming both entries. Entries without an `id` aren't compared;
+  - no two entries share a `name`: a scenario is selected and recorded by its
+    name, so a repeat is refused, naming both entries. A name holds only letters,
+    digits, `.`, `_` and `-`: a report cuts a name at its first `: `, and the
+    release record (scripts/lib/eval-pass-rates.py) takes no others;
+  - no two entries share an `id`, the number older entries carry: a repeat is
+    refused the same way. A new entry takes no `id`, since two open branches
+    can pick the same next number, and entries without one aren't compared;
   - every entry declares its `grader`: `"script"` for a case
     scripts/lib/script-cases.py runs, or `"description"` for a case that
     describes a behaviour in prose and never runs. A missing grader, or any
@@ -121,6 +126,9 @@ import re
 import sys
 
 SLUG = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+# Equal to CASE_NAME_RE in scripts/lib/eval-pass-rates.py, and matched with
+# fullmatch as it is there.
+CASE_NAME = re.compile(r"[A-Za-z0-9._-]+")
 HANDOFF_SCRIPT = "scripts/check-handoff.sh"
 TEMPLATED = re.compile(r"\{\{[A-Za-z_][A-Za-z0-9_]*\}\}")
 LEG_FLAG = re.compile(r"--koto-leg=[^\s`'\":]+:([A-Za-z0-9][A-Za-z0-9._-]*|\{\{[A-Za-z_][A-Za-z0-9_]*\}\})")
@@ -369,13 +377,15 @@ def check(path, skill_md):
     handoffs = {}
     edges = {}
     ids = {}
+    names = {}
 
     for index, entry in enumerate(evals):
         where = "%s: %s" % (path, label(index, entry))
         if not isinstance(entry, dict):
             problems.append("%s: not a JSON object" % where)
             continue
-        if "id" in entry:
+        # A null id counts as none, as scripts/lib/script-cases.py reads it.
+        if entry.get("id") is not None:
             # Keyed by the JSON text, so 1 and true stay two ids.
             key = json.dumps(entry["id"], sort_keys=True)
             if key in ids:
@@ -384,9 +394,18 @@ def check(path, skill_md):
                 ids[key] = label(index, entry)
         if not non_empty_string(entry.get("name")):
             problems.append("%s: missing or empty `name`" % where)
-        elif "," in entry["name"]:
-            # scripts/run-evals.sh --scenario takes a comma-separated list.
-            problems.append("%s: `name` can't contain a comma" % where)
+        else:
+            if entry["name"] in names:
+                problems.append("%s: repeated name %s, also on %s"
+                                % (where, json.dumps(entry["name"]), names[entry["name"]]))
+            else:
+                names[entry["name"]] = label(index, entry)
+            if "," in entry["name"]:
+                # scripts/run-evals.sh --scenario takes a comma-separated list.
+                problems.append("%s: `name` can't contain a comma" % where)
+            elif not CASE_NAME.fullmatch(entry["name"]):
+                problems.append("%s: `name` may hold only letters, digits, `.`, `_` and `-`"
+                                % where)
         if entry.get("grader") == "script":
             # A script-graded case runs a command, not a prompt: it needs the
             # command and the skill it hands off to, and no criteria.

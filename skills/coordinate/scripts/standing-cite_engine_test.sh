@@ -176,6 +176,8 @@ koto_legacy_env_enable
 # session_seed and koto_store_ready.
 . "$HERE/testdata/engine-session.sh"
 . "$HERE/testdata/engine-tick.sh"    # pass_next: koto next, ticking on while reconcile_pass is pending
+. "$HERE/testdata/engine-why.sh"
+why_on_fail bad
 
 # koto refuses a --var value outside its allowlist (a `+` in a checkout's
 # path, for one), so PLUGIN_ROOT is a symlink to the repository.

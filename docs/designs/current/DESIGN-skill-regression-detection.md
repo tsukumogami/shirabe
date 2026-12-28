@@ -338,7 +338,8 @@ Key assumptions:
   rather than passing.
 - `eval-pass-rates.py` can accept a script measurement: `models:
   ["script"]`, no session model, one run, a scenario set hashed over the
-  script cases' ids and commands, and a per-case `cases` list.
+  script cases' ids (names, for cases that have no id) and commands, and a
+  per-case `cases` list.
 - No release since v0.24.0 has an asset, so the first release after this
   lands has no baseline for any skill. That release still stops on any
   failing case; it just can't call the failure a drop.
@@ -469,7 +470,6 @@ and uploads a new record.
 
 ```json
 {
-  "id": 34,
   "name": "handoff-execute-contract",
   "grader": "script",
   "handoff": "execute",
@@ -498,7 +498,7 @@ case has no `prompt` or `expectations`.
   "assertions": {"passed": 2, "graded": 2},
   "pass_rate": 1.0,
   "models": ["script"],
-  "scenario_set": "sha256:<hex over the script cases' ids and run commands>",
+  "scenario_set": "sha256:<hex over the script cases' ids, or names where a case has no id, and run commands>",
   "cases": [{"name": "handoff-execute-contract", "verdict": "pass"}],
   "measured_at": "0.40.0"
 }

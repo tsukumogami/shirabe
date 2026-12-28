@@ -89,6 +89,9 @@ has_args() {
 # Two hosts on one bucket, each workspace a clone-shaped directory in a niwa
 # instance that permits every finishing step.
 . "$HERE/testdata/cloud-hosts.sh"
+. "$HERE/testdata/engine-tick.sh"
+. "$HERE/testdata/engine-why.sh"
+why_on_fail bad
 ktg_on_exit 's3_stop; case "$T" in */coordinate-test.*) rm -rf "$T" ;; esac'
 s3_start || { bad "the fake S3 server starts" "$(cat "$T/s3/log" 2>&1)"; done_tests importer-call-engine; exit 1; }
 host_make a; host_make b
@@ -107,7 +110,9 @@ ON=a
 # records the Claude session running the opener as the new run's driver.
 B_ID=$(printf '%s-0000-4000-8000-%012d' bbbbbbbb 2)
 CALLER_ID=
-tick() { host_on "$ON" koto next "$S" "$@" --no-cleanup 2>"$T/tick.err"; }
+# The helpers above run koto where the run is (testdata/engine-tick.sh).
+engine_koto() { host_on "$ON" koto "$@"; }
+tick() { pass_next "$S" "$@" --no-cleanup 2>"$T/tick.err"; }
 at() { tick "$@" | jq -r '.state // empty'; }
 run() { local s=$1; shift; host_on "$ON" bash "$PS/$s" --session "$S" "$@"; } # run <script> <args...>: on session $S, on host $ON
 # start <args json>: the opener on host $ON, as the Claude session $CALLER_ID
