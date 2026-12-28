@@ -211,7 +211,11 @@ chmod +x "$T/bin/koto" "$T/bin/gh" "$T/psbin/ps"
 PATH="$T/bin:$PATH"
 export PATH
 
-S=coordinate-roadmap-plugin-system-20260926T080000Z
+# A name of its own for each run: the watcher finds a session's watchers with ps
+# over the whole machine, so under one name two runs of this suite would stop
+# and count each other's. The process id goes in the slug, since the time after
+# it is six digits and a process id can have seven.
+S=coordinate-roadmap-plugin-system-$$-20260926T080000Z
 ME=$(id -u)
 OTHER=$((ME + 1))
 

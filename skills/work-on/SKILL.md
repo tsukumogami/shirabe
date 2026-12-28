@@ -203,8 +203,10 @@ head nothing is verifying. Exit 7 is the same with a launcher that keeps failing
 row launched no supervisor, so the state holds instead of trying again, and
 `verification_status: blocked` ends the run at `done_blocked`.
 A coverage unit whose definition the commit changes is never a pass either, since the
-local runner starts it under neither definition: it exits 5 when only its `paths` gained
-entries and everything else passed, so that its hosted job can settle it, else 1.
+local runner starts it under neither definition: it exits 5 when everything else passed and
+either its `paths` only gained entries or its suite-list entry's command changed alone, so that
+its hosted job can settle it, else 1. A changed command is settled only once the pull request
+shows the old and the new one.
 Exit 5 is the timed-out hold: a check timed out, or this attempt skipped one that didn't
 pass when last run at the same head and merge-base, or there is such a changed unit, none
 failed in this attempt, and the

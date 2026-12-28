@@ -112,7 +112,10 @@
 #   effective `env` (the map's `local_ci.env` with the unit's own over it)
 #   and `tool_pins`, the pin, the probe and, where declared, the `sha256` of
 #   each tool it names (not its `provision` route, which changes how this
-#   run obtains the pin and nothing a hosted run starts). So a commit that changes a pin or `local_ci.env`
+#   run obtains the pin and nothing a hosted run starts); and, for a unit that
+#   starts one entry of a suite list, the command of that entry in each side's
+#   list, under the name `suite list command` (null for a side whose list has
+#   no such entry or can't be read). So a commit that changes a pin or `local_ci.env`
 #   changes every unit that uses it, a unit the commit adds included. A unit
 #   the commit removes from the map is changed too: its line says it was
 #   removed, it is not run, and the run exits 16. The
@@ -320,7 +323,9 @@
 #   `platform_uname`; `selection` (by the change's paths, or the ids named
 #   with --unit) and `units_not_selected`, the declared units the run did
 #   not select; `runner` (its commit, and whether its own files had
-#   uncommitted changes: this script, local-ci/, verification-lib.sh, and
+#   uncommitted changes: this script, local-ci/, verification-lib.sh, the
+#   suite list's readers verification-changed.sh, lib/suite-run.sh and
+#   lib/suite-skip.sh, and
 #   the drift check's check-ci-coverage.sh and ci-coverage-lib.sh);
 #   `env_names` and `locale`; `min_free_gb` (the threshold, and `from`, one
 #   of default-branch, tested-commit, runner-default, working-copy);
@@ -446,6 +451,11 @@ FAILED_LOG_LINES=200
 # shellcheck source=../skills/work-on/scripts/verification-lib.sh
 . "$SCRIPT_DIR/../skills/work-on/scripts/verification-lib.sh" \
     || { echo "local-ci: cannot load verification-lib.sh from $SCRIPT_DIR/../skills/work-on/scripts" >&2; exit 2; }
+# A suite list is read by vc_list_json, which the settling of a changed unit
+# reads it by too.
+# shellcheck source=../skills/work-on/scripts/verification-changed.sh
+. "$SCRIPT_DIR/../skills/work-on/scripts/verification-changed.sh" \
+    || { echo "local-ci: cannot load verification-changed.sh from $SCRIPT_DIR/../skills/work-on/scripts" >&2; exit 2; }
 # shellcheck source=local-ci/tree.sh
 . "$SCRIPT_DIR/local-ci/tree.sh" \
     || { echo "local-ci: cannot load local-ci/tree.sh from $SCRIPT_DIR" >&2; exit 2; }
@@ -790,6 +800,43 @@ case $? in
     1) MERGED_MAP=null ;;
     *) exit 2 ;;
 esac
+# list_commands <commit> <file>: {<list file>: {<entry>: <its command>}} for
+# every suite list a unit of the default branch's map starts an entry of, as
+# <commit> holds it: a unit whose `run` names another entry in the merged map
+# has a changed `run`. A list the commit doesn't have has no entries here, so
+# every unit of it differs from a side that reads it. One that can't be read
+# (the suite runner's own reader refuses it, it is a link out of the commit, or
+# git names no file by such a path) is null: its units differ from any side, the
+# other side's null included. <file> is scratch. Returns 1 when that can't be
+# worked out.
+list_commands() {
+    local lists list out="{}" one blob
+    # The map's fields are checked later, so a unit of the wrong shape names no
+    # list here.
+    lists=$(json_in "$DEFAULT_MAP" | jq -rn "$LCI_UNITS_DEFS_JQ"'
+        [inputs | objects | .coverage | arrays | .[] | objects | .run | arrays
+         | select(all(plain)) | list_ref | select(. != null) | .file] | unique | .[]') || return 1
+    while IFS= read -r list; do
+        [ -n "$list" ] || continue
+        if blob=$(vc_list_blob "$1" "$list" lci_tree_git "$PRISTINE"); then
+            [ -n "$blob" ] || continue
+            lci_tree_git "$PRISTINE" cat-file blob "$blob" > "$2" 2>/dev/null || return 1
+            one=$(vc_list_json "$2" 2>/dev/null) || one=null
+        else
+            one=null
+        fi
+        [ "$one" != null ] \
+            || echo "local-ci: the suite list $(printf '%s' "$list" | lci_tree_printable) of $1 can't be read, so no unit of it has a command there" >&2
+        out=$(json_in "$out" "$one" | jq -cn --arg list "$list" \
+            '[inputs] as [$all, $one] | $all + {($list): ($one | if . == null then null else map({key: .name, value: .command}) | from_entries end)}') || return 1
+    done <<EOF
+$lists
+EOF
+    printf '%s\n' "$out"
+}
+DEFAULT_LISTS=$(list_commands "$LCI_DEFAULT_COMMIT" "$RUNNER_DIR/default.list") \
+    && MERGED_LISTS=$(list_commands "$LCI_MERGE_COMMIT" "$RUNNER_DIR/merged.list") \
+    || { echo "local-ci: could not read the suite lists the units name" >&2; exit 2; }
 # The two map files as git names them, for the record: a result is the result
 # of these two maps, and a reader holding the same two can tell.
 DEFAULT_MAP_BLOB=$(lci_tree_git "$PRISTINE" rev-parse --verify --quiet "$LCI_DEFAULT_COMMIT:$MAP_PATH" 2>/dev/null) || DEFAULT_MAP_BLOB=""
@@ -832,11 +879,14 @@ if [ -z "$NAMED_DEFAULT$NAMED_MERGED" ]; then
 fi
 
 # The units of both sides, validated: the default branch's, then those the
-# tested commit adds. $d and $m are the two maps, null for a side with none.
+# tested commit adds. $d and $m are the two maps, null for a side with none,
+# and $dlists and $mlists what list_commands read of their suite lists;
+# $command_field is the name of a changed command's field, which
+# verification-changed.sh defines and matches on.
 # The field rules are local-ci/units.sh's, which the coverage reader shares.
 # shellcheck disable=SC2016 # a jq program: its $names are jq's, not the shell's
 UNITS_JQ="$LCI_UNITS_DEFS_JQ"'
-[inputs] as [$d, $m]
+[inputs] as [$d, $m, $dlists, $mlists]
 | try (
   ($d | side_units("the default branch map")) as $du
   | ($m | side_units("the tested commit map")) as $mu
@@ -878,11 +928,23 @@ UNITS_JQ="$LCI_UNITS_DEFS_JQ"'
   | def compared($used; $theirs):
       if $theirs == null then [{field: "coverage entry", default_branch: "declared", tested_commit: null}]
       else ($used | effective($env; $tools)) | unit_changes($theirs | effective($menv; $mtools)) end;
+    # What a unit of a suite list starts is not in its `run`, which names the
+    # entry: it is the command on that line of the list, and the list is read
+    # from the tested tree. So the two commands are compared as a field of the
+    # unit would be, for a unit both sides start by the same entry. Another
+    # entry, or none, is a changed `run` already.
+    def command_changes($used; $theirs):
+      ($used.run | list_ref) as $l
+      | if $l == null or $theirs == null or ($theirs.run | list_ref) != $l then []
+        else ($dlists[$l.file][$l.entry]) as $a | ($mlists[$l.file][$l.entry]) as $b
+          | (any($dlists, $mlists; has($l.file) and .[$l.file] == null)) as $unread
+          | if $a == $b and ($unread | not) then [] else [{field: $command_field, default_branch: $a, tested_commit: $b}] end
+        end;
     ([$du[] | . as $u
       | (first($mu[] | select(.id == $u.id)) // null) as $o
       # tested_paths: the paths the tested commit gives the unit, which is
       # what the hosted path filter is read from.
-      | $u + {changed: compared($u; $o),
+      | $u + {changed: (compared($u; $o) + command_changes($u; $o)),
               tested_paths: (if $o == null then $u.paths else $o.paths end)}]
      # A unit the commit adds is its own on both sides, and still runs here
      # under the default branch env and pins.
@@ -896,7 +958,7 @@ UNITS_JQ="$LCI_UNITS_DEFS_JQ"'
      min_free_from: (if ($lc.min_free_gb // null) != null then $ltoken else "runner-default" end)}
 ) catch {error: (if type == "string" then . else tostring end)}
 '
-UNITS=$(json_in "$DEFAULT_MAP" "$MERGED_MAP" | jq -cn "$UNITS_JQ") \
+UNITS=$(json_in "$DEFAULT_MAP" "$MERGED_MAP" "$DEFAULT_LISTS" "$MERGED_LISTS" | jq -cn --arg command_field "$VC_COMMAND_FIELD" "$UNITS_JQ") \
     || { echo "local-ci: could not read the coverage units" >&2; exit 2; }
 ERR=$(jq -r '.error // empty' <<<"$UNITS")
 if [ -n "$ERR" ]; then
@@ -1260,6 +1322,7 @@ if [ -n "$RUNNER_COMMIT" ]; then
     # The pathspecs are read from the scripts directory, where -C puts git.
     if [ -n "$(git -C "$SCRIPT_DIR" status --porcelain -- local-ci.sh local-ci \
             check-ci-coverage.sh ci-coverage-lib.sh \
+            ../skills/work-on/scripts/verification-changed.sh lib/suite-run.sh lib/suite-skip.sh \
             ../skills/work-on/scripts/verification-lib.sh 2>/dev/null)" ]; then
         RUNNER_DIRTY=true
     else

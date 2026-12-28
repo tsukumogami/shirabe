@@ -41,6 +41,8 @@ export PATH
 koto_legacy_env_enable
 . "$HERE/testdata/engine-session.sh"
 . "$HERE/testdata/engine-tick.sh"    # pass_next: koto next, ticking on while reconcile_pass is pending
+. "$HERE/testdata/engine-why.sh"
+why_on_fail bad
 
 ln -s "$REPO_ROOT" "$T/plugin"
 PR="$T/plugin"

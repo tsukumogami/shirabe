@@ -118,6 +118,8 @@ PS="$PR/skills/coordinate/scripts"
 # niwa instance that permits every finishing step, so the posture reads
 # `readable`.
 . "$HERE/testdata/cloud-hosts.sh"
+. "$HERE/testdata/engine-tick.sh"
+. "$HERE/testdata/engine-why.sh"
 ktg_on_exit 's3_stop; case "$T" in */coordinate-test.*) rm -rf "$T" ;; esac'
 s3_start || { bad "the fake S3 server starts" "$(cat "$T/s3/log" 2>&1)"; done_tests handover-engine; exit 1; }
 host_make a; host_make b; host_make c
@@ -136,14 +138,17 @@ ON=a
 # beside the read's own writes, and on a shared bucket either of the two can
 # then be answered push_owed (exit 3) in place of its answer. host_on runs koto
 # through env, which passes ktg_settle_background's function by, so the wait is
-# here. koto's last answer is kept in $T/tick.out for bad to print.
+# here. pass_next goes on past a reconcile pass that answers pending. koto's
+# last answer is kept in $T/tick.out for bad to print.
+# The helpers above run koto where the run is (testdata/engine-tick.sh).
+engine_koto() { host_on "$ON" koto "$@"; }
 tick() {
     local rc n=0
-    host_on "$ON" koto next "$S" "$@" --no-cleanup >"$T/tick.out" 2>"$T/tick.err"
+    pass_next "$S" "$@" --no-cleanup >"$T/tick.out" 2>"$T/tick.err"
     rc=$?
     while [ "$n" -lt 3 ] && grep -q '"name":"__action__".*"status":"running"' "$T/tick.out"; do
         run pick-facts.sh --hold >"$T/hold.out" 2>&1
-        host_on "$ON" koto next "$S" --no-cleanup >"$T/tick.out" 2>"$T/tick.err"
+        pass_next "$S" --no-cleanup >"$T/tick.out" 2>"$T/tick.err"
         rc=$?
         n=$((n + 1))
     done
@@ -156,6 +161,7 @@ bad() {
     [ ! -s "$T/tick.out" ] || printf '     the last tick: %s\n' "$(jq -c 'del(.directive, .details)' "$T/tick.out" 2>/dev/null | cut -c1-900)"
     [ ! -s "$T/tick.err" ] || tail -n 3 "$T/tick.err" | cut -c1-300 | sed 's/^/     koto stderr: /'
 }
+why_on_fail bad
 at() { tick "$@" | jq -r '.state // empty'; }
 run() { # run <script> <args...>: a coordinate script on session $S, on host $ON
     local s=$1; shift
@@ -355,7 +361,7 @@ if [ -n "$TAKEOVER" ]; then
     # state and reconciles on B from its first ticks, through its find.
     S=$SUCC
     STATE=$(at); i=0
-    while [ "$STATE" != reconcile ] && [ -n "$STATE" ] && [ "$i" -lt 20 ]; do STATE=$(at); i=$((i + 1)); done
+    while [ "$STATE" != reconcile ] && [ -n "$STATE" ] && [ "$i" -lt 20 ] && ! pass_gave_up "$T/tick.err"; do STATE=$(at); i=$((i + 1)); done
     eq "the new run's first ticks bring it to reconcile on B" reconcile "$STATE"
 else
     eq "it is at reconcile" reconcile "$(at)"
@@ -464,7 +470,7 @@ if [ -n "$TAKEOVER" ]; then
     # until its own reconcile on C.
     run reconcile-report-get.sh --check >/dev/null 2>&1; eq "the hub's check is not clear on C before the new run's first tick" 1 $?
     STATE=$(at); i=0
-    while [ "$STATE" != reconcile ] && [ -n "$STATE" ] && [ "$i" -lt 20 ]; do STATE=$(at); i=$((i + 1)); done
+    while [ "$STATE" != reconcile ] && [ -n "$STATE" ] && [ "$i" -lt 20 ] && ! pass_gave_up "$T/tick.err"; do STATE=$(at); i=$((i + 1)); done
     eq "the new run's first ticks take it through a full reconcile on C" reconcile "$STATE"
 else
     OUT=$(host_on c bash "$PS/coordinate-open.sh" --plugin-root "$PR" "$T/args.json" 2>"$T/open.err")

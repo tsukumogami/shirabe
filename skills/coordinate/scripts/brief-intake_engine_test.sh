@@ -119,6 +119,9 @@ esac
 koto_legacy_env_enable
 # session_seed and koto_store_ready.
 . "$HERE/testdata/engine-session.sh"
+. "$HERE/testdata/engine-tick.sh"
+. "$HERE/testdata/engine-why.sh"
+why_on_fail bad
 # `gh` is testdata/gh.
 export COORD_TESTDATA="$HERE/testdata"
 cat > "$T/bin/gh" <<'EOF'
@@ -147,7 +150,7 @@ crit() { if [ -z "$WHY" ]; then ok "$1"; else bad "$1" "${WHY#; }"; fi; WHY=; }
 stop() { bad "$1" "${2-}"; done_tests brief-intake-engine; exit 1; }
 
 # ---- helpers ---------------------------------------------------------------
-at() { (cd "$WD" && koto next "$1" "${@:2}" --no-cleanup 2>"$T/tick.err") | jq -r '.state // empty'; }
+at() { (cd "$WD" && pass_next "$1" "${@:2}" --no-cleanup 2>"$T/tick.err") | jq -r '.state // empty'; }
 ctx() { (cd "$WD" && koto context get "$1" "$2" 2>/dev/null); }
 put() { (cd "$WD" && koto context add "$1" "$2" --from-file "$3"); }
 # snap: the record's key list, and every key but an entry as hex bytes.
@@ -1039,18 +1042,18 @@ crit "after a restart carry, the successor holds the briefs-read row and the 60 
 # The rotation carry: state-open.sh --carry, from one rotation of a
 # discipline to the next.
 DSLUG=coordinate-discipline-brk
-dat() { (cd "$WD" && koto next "$1" "${@:2}" --no-cleanup 2>"$T/tick.err") | jq -r '.state // empty'; }
+dat() { (cd "$WD" && pass_next "$1" "${@:2}" --no-cleanup 2>"$T/tick.err") | jq -r '.state // empty'; }
 dw() { local s=$1; shift; (cd "$WD" && bash "$PS/state-stored-set.sh" --session "$s" "$@"); }
 dday() { jq -rn --argjson n "$1" 'now + ($n * 86400) | strftime("%Y-%m-%d")'; }
 R1=$DSLUG-20261101T090000Z
 R2=$DSLUG-20261101T100000Z
 dvars; (cd "$WD" && bash "$PR/scripts/koto-open.sh" "$R1" "$TPL" "$T/dvars.json") > /dev/null 2> "$T/dopen.err" || needf "the first rotation opens: $(cat "$T/dopen.err")"
 ST=$(dat "$R1")
-[ "$ST" = record_open ] || needf "the first rotation's find: [$ST] $(cat "$T/tick.err")"
+[ "$ST" = record_open ] || needf "the first rotation's find: [$ST]"$'\n'"$(tick_why "$R1")"
 (cd "$WD" && bash "$PS/state-open.sh" --session "$R1" --role manager --start "$(dday 0)" --end "$(dday 6)") > /dev/null 2> "$T/dopen.err" \
     || needf "the first rotation's record opens: $(cat "$T/dopen.err")"
 ST=$(dat "$R1" --with-data '{"opened":"opened"}')
-[ "$ST" = reconcile ] || needf "the first rotation reaches reconcile: [$ST] $(cat "$T/tick.err")"
+[ "$ST" = reconcile ] || needf "the first rotation reaches reconcile: [$ST]"$'\n'"$(tick_why "$R1")"
 dw "$R1" --host briefs:lane "$HOME/briefs/lane.md" > /dev/null 2> "$T/w.err" || needf "--host on the first rotation: $(cat "$T/w.err")"
 dw "$R1" --intake lane --by coord > /dev/null 2> "$T/err"
 need "the first rotation's intake: exit" 1 "$?"
@@ -1061,11 +1064,11 @@ dvars; (cd "$WD" && bash "$PR/scripts/koto-open.sh" "$R2" "$TPL" "$T/dvars.json"
 # The opener cancels every other live run of the scope as it opens the next one.
 (cd "$WD" && koto cancel "$R1") > /dev/null 2> "$T/cancel.err" || needf "the first rotation is cancelled: $(cat "$T/cancel.err")"
 ST=$(dat "$R2")
-[ "$ST" = predecessor_carry ] || needf "the next rotation's find: [$ST] $(cat "$T/tick.err")"
+[ "$ST" = predecessor_carry ] || needf "the next rotation's find: [$ST]"$'\n'"$(tick_why "$R2")"
 (cd "$WD" && bash "$PS/state-open.sh" --session "$R2" --carry --role manager) > /dev/null 2> "$T/dopen.err" \
     || needf "state-open.sh --carry: $(cat "$T/dopen.err")"
 ST=$(dat "$R2" --with-data '{"carry":"carried"}')
-[ "$ST" = reconcile ] || needf "the next rotation reaches reconcile: [$ST] $(cat "$T/tick.err")"
+[ "$ST" = reconcile ] || needf "the next rotation reaches reconcile: [$ST]"$'\n'"$(tick_why "$R2")"
 need "the rotation carry: its briefs-read row" "[\"lane $C61_D 60/61\"]" "$(ctx "$R2" record/run | jq -c '[.[] | select(.key == "briefs-read") | .value]')"
 need "  ... and the 60 rows it went past" "$(ctx "$R1" record/standing | jq -c .)" "$(ctx "$R2" record/standing | jq -c .)"
 dw "$R2" --host briefs:lane "$HOME/briefs/lane.md" > /dev/null 2> "$T/w.err" || needf "--host on the next rotation: $(cat "$T/w.err")"

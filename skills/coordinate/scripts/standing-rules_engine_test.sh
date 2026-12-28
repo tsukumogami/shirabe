@@ -236,9 +236,9 @@ koto_store_ready || stop "this koto has the session store's features" "koto lack
 # ---- record A ----------------------------------------------------------------
 open_roadmap "$A" rules || stop "run A opens" "$(cat "$T/open.out" "$T/open.err")"
 (cd "$WD" && session_seed "$A" "$RECORD" 2026-10-20T08:00:00Z) || stop "record A's first state is seeded" ""
-[ "$(at "$A")" = reconcile ] || stop "run A finds its record" "$(cat "$T/tick.err")"
-[ "$(at "$A" --with-data '{"reconciled":"reported"}')" = pick ] || stop "run A reaches pick" "$(cat "$T/tick.err")"
-[ "$(at "$A" --with-data '{"choice":"hold"}')" = wait ] || stop "run A holds to wait" "$(cat "$T/tick.err")"
+[ "$(at "$A")" = reconcile ] || stop "run A finds its record" "$(tick_why "$A")"
+[ "$(at "$A" --with-data '{"reconciled":"reported"}')" = pick ] || stop "run A reaches pick" "$(tick_why "$A")"
+[ "$(at "$A" --with-data '{"choice":"hold"}')" = wait ] || stop "run A holds to wait" "$(tick_why "$A")"
 # The five event rows, through today's writer: s1 to s5.
 agent "$A" state-stored-set.sh --standing pause --on "Feature 1" --until lifted --what "hold the first lane" \
     --owner "the human" --relayed-by "the process owner" > /dev/null 2> "$T/w.err" || stop "A's pause is written" "$(cat "$T/w.err")"
@@ -329,9 +329,9 @@ ctx "$A" record/standing > "$T/A.standing"
 jq -c '.standing |= map(select(.kind != "rule"))' "$T/A.record" > "$T/B.seed" 2>/dev/null
 open_roadmap "$B" rules || stop "run B opens" "$(cat "$T/open.out" "$T/open.err")"
 (cd "$WD" && session_seed "$B" "$(cat "$T/B.seed")" 2026-10-20T08:00:00Z) || stop "record B is seeded" ""
-[ "$(at "$B")" = reconcile ] || stop "run B finds its record" "$(cat "$T/tick.err")"
-[ "$(at "$B" --with-data '{"reconciled":"reported"}')" = pick ] || stop "run B reaches pick" "$(cat "$T/tick.err")"
-[ "$(at "$B" --with-data '{"choice":"hold"}')" = wait ] || stop "run B holds to wait" "$(cat "$T/tick.err")"
+[ "$(at "$B")" = reconcile ] || stop "run B finds its record" "$(tick_why "$B")"
+[ "$(at "$B" --with-data '{"reconciled":"reported"}')" = pick ] || stop "run B reaches pick" "$(tick_why "$B")"
+[ "$(at "$B" --with-data '{"choice":"hold"}')" = wait ] || stop "run B holds to wait" "$(tick_why "$B")"
 agent "$B" state-read.sh --record > "$T/B.record" 2> "$T/B.record.err"
 RC_B=$?
 (cd "$WD" && CLAUDE_CODE_SESSION_ID=$SID bash "$PS/state-stored-set.sh" --session "$B" --rules) > "$T/B.rules" 2> "$T/B.rules.err"; RC_BRULES=$?
@@ -383,15 +383,15 @@ carry_case() {
     local p q
     p=$(open_discipline)
     [ -n "$p" ] || { needf "the first rotation opens: $(cat "$T/open.err")"; return; }
-    [ "$(at "$p")" = record_open ] || { needf "the first rotation's find reads first: $(cat "$T/tick.err")"; return; }
+    [ "$(at "$p")" = record_open ] || { needf "the first rotation's find reads first:"$'\n'"$(tick_why "$p")"; return; }
     agent "$p" state-open.sh --role manager --start "$(day -7)" --end "$(day 6)" > /dev/null 2> "$T/w.err" || { needf "the first rotation opens its record: $(cat "$T/w.err")"; return; }
-    [ "$(at "$p" --with-data '{"opened":"opened"}')" = reconcile ] || { needf "the first rotation reaches reconcile: $(cat "$T/tick.err")"; return; }
+    [ "$(at "$p" --with-data '{"opened":"opened"}')" = reconcile ] || { needf "the first rotation reaches reconcile:"$'\n'"$(tick_why "$p")"; return; }
     put "$p" record/standing "$T/A.standing" || { needf "A's record/standing goes into the rotation"; return; }
     ctx "$p" record/rotation | jq -c --arg e "$(day -1)" '.end = $e' > "$T/rot.json"
     agent "$p" state-stored-set.sh --rotation "$T/rot.json" > /dev/null 2> "$T/w.err" || { needf "the rotation's window ends yesterday: $(cat "$T/w.err")"; return; }
     q=$(open_discipline)
     [ -n "$q" ] && [ "$q" != "$p" ] || { needf "the next rotation opens: $(cat "$T/open.out" "$T/open.err")"; return; }
-    [ "$(at "$q")" = predecessor_carry ] || { needf "the next rotation's find names its predecessor: $(cat "$T/tick.err")"; return; }
+    [ "$(at "$q")" = predecessor_carry ] || { needf "the next rotation's find names its predecessor:"$'\n'"$(tick_why "$q")"; return; }
     agent "$q" state-open.sh --carry > "$T/carry.out" 2> "$T/carry.err"
     need "state-open.sh --carry exits 0, carried from the first rotation" "0 carried=$p" "$? $(tail -1 "$T/carry.out")"
     ctx "$q" record/standing > "$T/Q.standing"
@@ -463,7 +463,7 @@ crit "6. --rules --id prints exactly the rows named; --id s99 exits non-zero, pr
 # ---- 7: malformed rule rows ---------------------------------------------------
 open_roadmap "$BAD" rules-bad || stop "the malformed rows' run opens" "$(cat "$T/open.out" "$T/open.err")"
 (cd "$WD" && session_seed "$BAD" "$(stored_record rules-bad '[]')" 2026-10-20T08:00:00Z) || stop "its record is seeded" ""
-[ "$(at "$BAD")" = reconcile ] || stop "the malformed rows' run finds its record" "$(cat "$T/tick.err")"
+[ "$(at "$BAD")" = reconcile ] || stop "the malformed rows' run finds its record" "$(tick_why "$BAD")"
 for f in owner relayed-by no-source empty-source on decision-11-digits decision-dash-session skill-dotdot skill-39-hex; do
     put "$BAD" record/standing "$SR_TD/bad-$f.json" || { needf "$f: the row isn't seeded"; continue; }
     snapshot "$BAD" > "$T/bad.before"
@@ -482,7 +482,7 @@ crit "7. each malformed rule row is refused by --rules and the record read, 65, 
 open_roadmap "$NOW_S" rules-today || stop "today's run opens" "$(cat "$T/open.out" "$T/open.err")"
 (cd "$WD" && session_seed "$NOW_S" "$(stored_record rules-today '[]')" 2026-10-20T08:00:00Z) || stop "today's record is seeded" ""
 put "$NOW_S" record/standing "$SR_TD/standing-today.json" || stop "today's record/standing is seeded verbatim" ""
-[ "$(at "$NOW_S")" = reconcile ] || stop "today's run finds its record" "$(cat "$T/tick.err")"
+[ "$(at "$NOW_S")" = reconcile ] || stop "today's run finds its record" "$(tick_why "$NOW_S")"
 ctx "$NOW_S" record/standing > "$T/today.before"
 cmp -s "$SR_TD/standing-today.json" "$T/today.before" || needf "the seeded record/standing isn't the testdata file: $(cat "$T/today.before")"
 agent "$NOW_S" state-stored-set.sh --run friction friction-log --by "the human" > /dev/null 2> "$T/w.err"
