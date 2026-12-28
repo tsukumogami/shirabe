@@ -401,14 +401,36 @@ Every tick the watcher brought carries a new optional `wake` field on the
 carry `message`. koto logs evidence, so the run's log becomes the wake
 record, and `coord-log.sh wake-record --session <run>` prints one line per
 wake with its time, cause, unit and whether the tick acted. Its cause is
-the PRD's wake cause, resolved from the evidence and the path the tick took: `report` for a worker's message carrying a report and for a `ring` whose `leg` tick took in a leg result, `question` for a `ring` whose tick entered a question addressed to the run, `checks`, `bound`, and `message` for any other worker message; a `ring` whose tick found neither is `report` with acted false. The unit is the evidence's unit, or for a `ring` the topic of the holding the following `leg_pick` read, so the record speaks the PRD's causes even though the
+the PRD's wake cause, resolved from the evidence and the path the tick took: `report` for a worker's message carrying a report and for a `ring` whose `leg` tick took in a leg result, `question` for a `ring` whose tick entered a question addressed to the run, `checks`, `bound`, and `message` for any other worker message; a `ring` whose tick found neither is `report` with acted false, which means a ring whose ticks took nothing in, not a worker's report. The unit is the evidence's unit, or for a `ring` that acted the topic of the holding the following `leg_pick` read, so the record speaks the PRD's causes even though the
 watcher can't tell a leg result's ring from a question's. A tick acted on
 nothing when its path from `wait` back to `wait` passed only through a read
 state's no-op verdict: `leg_pick` offering none, `checks_facts` finding the
 finish `stale`, `closed` or `unreadable`, `quiet_check` reading
-`quiet-none`. `coord-log.sh wakes`
-counts `checks` as a wake for its unit, so a holding's Wakes column stays
-right.
+`quiet-none`; or through a look at a leg that is still open: `leg_pick` to
+`wait_leg`, then `wait_leg` back to `leg_pick` (`rescan`) or to `wait`
+(`back`). `wait_leg` takes those two edges only while its gate reads the leg
+open. A result, a question, and a refused, abandoned or missing leg leave it
+for `take_report`, `origin_hold` or `leg_spent`, and the tick acted.
+`coord-log.sh wakes` counts `checks` as a wake for its unit, so a holding's
+Wakes column stays right.
+
+A ring that finds only open legs doesn't stop at `wait_leg`. `wait-target.sh
+select` picks nothing, and the run takes the `leg_pick` to `wait` edge. It
+tells a ring's `leg` tick from one the manager makes for a quiet worker by the
+run's own log (`coord-log.sh ring-tick`): a ring's carries `wake: ring`, or
+carries no `wake` and follows a ring's that `leg_pick` hasn't yet answered with
+none. Any other `leg` tick still opens the oldest open leg, and so does one
+whose log can't be read.
+
+The record doesn't say what an empty ring was about, because koto can't tell.
+A line in the wake file is an opaque token meaning "look again", and `koto
+request watch` prints the session, whether it woke and the cursor. A leg's
+result, a question raised, answered or readdressed and a declared wait ending,
+among others, all ring the same way. `wait_target`, which every `leg` tick
+writes, shows one thing such a ring can leave to act on: `unentered` lists the
+questions addressed to the run that have no entry. An answer to a question the
+run raised and a declared wait that ended aren't listed there; the question's
+own history and the wait's own record in koto show those.
 
 The waiting step's Waking paragraph is rewritten in fewer bytes: run
 `wait-watch.sh --check` on every visit and arm on `armed=no`; map each cause
@@ -505,7 +527,8 @@ calls at most, so it finishes inside koto's 30-second limit.
 `checks` event for its unit. New subcommand `wake-record --session S
 [--after-time T]` prints, one JSON line per wake, `{time, cause, unit,
 acted}`, with cause and unit resolved as the Decision Outcome
-describes.
+describes. New subcommand `ring-tick --session S` exits 0 when the `leg` tick
+being made is a ring's and 1 when it isn't.
 
 **`skills/coordinate/scripts/coord-verdict.sh`** (changed). Learns the
 `checks_facts` verdicts.
@@ -605,9 +628,11 @@ ring is an append that a watch reads as one wake however many appends
 arrived since its cursor, so a burst of raised questions costs one turn,
 and a watcher re-armed with the cursor its last wake printed doesn't wake
 again for appends it already covered. A worker that keeps raising questions
-one at a time still costs a turn each; the wake record shows it as one unit
-with many `ring` wakes, which the existing misbehavior finding path takes
-up. The koto change's own review carries the rate point.
+one at a time still costs a turn each. While its leg is open, the wake record
+shows those rings as `report` wakes with acted false and no unit, and
+`wait_target`'s `unentered` names who raised each question; the existing
+misbehavior finding path takes it up. The koto change's own review carries the
+rate point.
 
 **The wake file.** koto creates `<koto home>/wakes/<session>` under the user's
 koto directory with the user's permissions, and it validates the session

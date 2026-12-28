@@ -1796,33 +1796,36 @@ fn check_recipient_resolves(recipient: &str) -> Result<(), Failure> {
 /// Whether the session or anchor a question waits on can still answer it:
 /// `live`; `stopped`, an anchor that has closed (koto holds its `-closed`
 /// record) or a koto session at a terminal state; or `missing`, a name koto
-/// holds nothing for. `None` for a person addressee. No cache here: the one
-/// caller, `read_standings`, reads each distinct addressee once.
+/// holds nothing for. An anchor is judged by its close record however the
+/// addressee names it: a dispatch link keeps it as `session:<name>`, and
+/// `koto status` reads an anchor as open after it has closed. `None` for a
+/// person addressee. No cache here: the one caller, `read_standings`, reads
+/// each distinct addressee once.
 fn addressee_standing(addressee: &str) -> Result<Option<&'static str>, Refused> {
-    let Some((name, anchor)) = recipient_name(addressee) else {
+    let Some((name, named_anchor)) = recipient_name(addressee) else {
         return Ok(None);
     };
-    let standing = match koto::run(&["session", "origin", "--", name]) {
-        Err(r) if r.not_found() => "missing",
+    let origin = match koto::run(&["session", "origin", "--", name]) {
+        Ok(origin) => origin,
+        Err(r) if r.not_found() => return Ok(Some("missing")),
         Err(r) => return Err(r),
-        Ok(_) if anchor => {
-            let closed = format!("{name}{ANCHOR_CLOSED}");
-            match koto::run(&["session", "origin", "--", &closed]) {
-                Ok(_) => "stopped",
-                Err(r) if r.not_found() => "live",
-                Err(r) => return Err(r),
-            }
-        }
-        Ok(_) => {
-            let st = koto::run(&["status", name])?;
-            if st.get("is_terminal").and_then(Value::as_bool) == Some(true) {
-                "stopped"
-            } else {
-                "live"
-            }
-        }
     };
-    Ok(Some(standing))
+    // koto gives an anchor's origin with `via` the anchor's own name, also
+    // when another session dispatched the anchor. For any other session `via`
+    // is null or the anchor that holds it.
+    let anchor = named_anchor || origin.get("via").and_then(Value::as_str) == Some(name);
+    let stopped = if anchor {
+        let closed = format!("{name}{ANCHOR_CLOSED}");
+        match koto::run(&["session", "origin", "--", &closed]) {
+            Ok(_) => true,
+            Err(r) if r.not_found() => false,
+            Err(r) => return Err(r),
+        }
+    } else {
+        let st = koto::run(&["status", name])?;
+        st.get("is_terminal").and_then(Value::as_bool) == Some(true)
+    };
+    Ok(Some(if stopped { "stopped" } else { "live" }))
 }
 
 /// The suffix of the session koto records when an anchor closes.
@@ -2679,6 +2682,8 @@ fn store_items() -> Result<Vec<Value>, koto::Refused> {
             field: None,
             check: None,
             reason: None,
+            session: None,
+            machine: None,
             stopped: None,
             error: "koto decisions open --person owner printed no `questions` list".into(),
         });
@@ -5264,8 +5269,18 @@ fn withdraw_cmd(a: &WithdrawArgs, in_: &str) -> Result<Value, Failure> {
     }))
 }
 
+/// koto's refusals of a person's answer for where the asking session runs: in
+/// another koto home, or somewhere koto couldn't tell.
+const SESSION_ELSEWHERE: &str = "session_elsewhere";
+const SESSION_PLACE_UNREAD: &str = "session_place_unread";
+
+/// The reasons koto gives with [`SESSION_PLACE_UNREAD`] that a second try may
+/// not meet. Any other, one this list doesn't know included, is taken as one
+/// that waiting doesn't change.
+const PLACE_MAY_PASS: [&str; 3] = ["timeout", "unreachable", "throttled"];
+
 /// What `answer` has found before its write, for the not-recorded result
-/// when a read stops it.
+/// when a read stops it or koto refuses the answer over the session's place.
 #[derive(Default)]
 struct AnswerKnown {
     call: Option<(String, usize)>,
@@ -5412,7 +5427,7 @@ fn answer_retry(
 }
 
 /// What the owner chose (`chosen`) and when (`picked_at`), for a refusal or an
-/// error that prints a retry: from the record for the pick at `call`, and from --option
+/// error that names the choice: from the record for the pick at `call`, and from --option
 /// and the turn it was typed in for a typed reply. Each is left out when it
 /// isn't known, and a picked reply with the shape of a secret always is.
 fn owners_choice(
@@ -6517,6 +6532,78 @@ fn asked_here_hint(
     ))
 }
 
+/// koto refused the owner's answer because the asking session runs in another
+/// koto home, or because it couldn't tell where that session runs. Nothing
+/// was recorded, so `next` tells the owner that and what to do.
+///
+/// The answer is named in this error and nowhere else: nothing is kept, and
+/// nothing is run again here. A caller that wants a second try after a
+/// reason that may pass runs `retry_command` itself.
+fn place_refused(a: &AnswerArgs, r: &Refused, known: &AnswerKnown) -> Failure {
+    let choice = owners_choice(a, known, known.call.as_ref());
+    let open = if a.typed {
+        "The reply isn't recorded, and the question is still open."
+    } else {
+        "The answer isn't recorded and the question is still open."
+    };
+    let told = match choice.get("chosen").and_then(Value::as_str) {
+        Some(pick) if !a.typed => format!("{open} You picked: {pick}."),
+        _ => open.to_string(),
+    };
+    let mut f = Failure::koto(r);
+    f.message = format!("{}. {open}", f.message.trim_end_matches('.'));
+    f = f.with("session", json!(r.session));
+    if r.code == SESSION_ELSEWHERE {
+        let machine = r.machine.as_deref().filter(|m| !m.trim().is_empty());
+        let machine = machine.map(untrusted::name);
+        let place = match &machine {
+            Some(m) => format!("on machine '{m}', where the asking session runs."),
+            None => "on the machine where the asking session runs; koto doesn't know its name."
+                .to_string(),
+        };
+        f.extra.extend(choice);
+        return f
+            .with("machine", json!(machine))
+            .with("next", json!(format!("{told} Give that answer {place}")))
+            .cause_kind(CauseKind::Refused);
+    }
+    let passing = r.reason.as_deref().filter(|w| PLACE_MAY_PASS.contains(w));
+    f = f.with("reason", json!(r.reason));
+    let Some(reason) = passing else {
+        f.extra.extend(choice);
+        return f
+            .with("next", json!(format!("{told} koto says: {}", r.error)))
+            .cause_kind(CauseKind::Refused);
+    };
+    let turn = known.typed.as_ref().map(|t| t.0.as_str());
+    let through = a.unrelated_through.as_deref();
+    let limit = koto::call_timeout();
+    let (retry, _, whole) = answer_retry(a, known.call.as_ref(), turn, through, limit, None);
+    let line: Vec<String> = retry.iter().map(|w| shell_word(w)).collect();
+    let line = line.join(" ");
+    f.extra.extend(choice);
+    f = f
+        .with(
+            "next",
+            json!(format!("{told} koto couldn't tell where the asking session runs ({reason}). Run this command once more in this turn: {line}. Allow it {whole} seconds.")),
+        )
+        .with("identity", json!(a.identity))
+        .with("retry", json!(retry))
+        .with("retry_command", json!(line))
+        .with("retry_from", json!("harness_session"))
+        .with(
+            "harness_session",
+            json!(std::env::var("CLAUDE_CODE_SESSION_ID").unwrap_or_default()),
+        );
+    // A typed reply can be recorded only in the turn it was given in, so its
+    // refusal never says that a later run may record it.
+    if a.typed {
+        f
+    } else {
+        f.cause_kind(CauseKind::Unread)
+    }
+}
+
 fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
     let AnswerReady {
         raiser,
@@ -6569,6 +6656,15 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
         .map(|t| t.text.as_bytes());
     let rec = koto::run_input(&args, words);
     if let Err(r) = &rec {
+        // Before every other refusal: nothing below may keep this answer.
+        if r.code == SESSION_ELSEWHERE || r.code == SESSION_PLACE_UNREAD {
+            let known = AnswerKnown {
+                call: typed.is_none().then(|| (call.clone(), position)),
+                typed: typed.as_ref().map(|t| (t.turn.clone(), t.at)),
+                ..AnswerKnown::default()
+            };
+            return Err(discarded(place_refused(a, r, &known), &resolved));
+        }
         if let Some(hint) = asked_here_hint(r, &resolved, &raiser, &a.identity) {
             let mut f = Failure::koto(r);
             f.message = format!("{}. {hint}", f.message);

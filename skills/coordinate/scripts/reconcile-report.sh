@@ -59,6 +59,8 @@
 #                   source_workspace, template_hash} for a run imported
 #                   from another host (record/host)}
 #   reconciled_at  <ISO time the pass finished>
+#   record_read_at optional: <ISO time the visit read the record>, kept in the
+#                  header for the next visit's parent-word rows
 #   plugin_root    optional: inside|outside|unknown, where the scripts that
 #                  ran sit relative to the repository being worked on
 #   chain          optional: {start, back_to}, the chain start the pass
@@ -175,11 +177,13 @@
 #                  {kind: owed, status: ok|not_verified, state:
 #                  recorded|already_answered|owed|unconfirmed|
 #                  waiting_session|withdrawn|closed|needs_reading|ask_again|kept|
-#                  no_retry,
+#                  elsewhere|place_unread|ended|no_retry,
 #                  tries (null once no retry is stored), cause, reason, next (optional, the row's Next line
-#                  as this attempt left it), read_at}. ask_again's question
-#                  is listed under Blocked on you until koto shows it closed;
-#                  every other state but the first two stays Ongoing
+#                  as this attempt left it), read_at}. The question of
+#                  ask_again, elsewhere and place_unread is listed under
+#                  Blocked on you until koto shows it closed; ended, whose row
+#                  left without the answer, is told with the first two under
+#                  Owner answers; every other state stays Ongoing
 #   answers[]      optional: Standing answer rows citing a question,
 #                  {identity, what, owed (an owed-answer row covers it),
 #                  koto: the question read, as for decisions}
@@ -188,6 +192,12 @@
 #   inferred_review[] optional: the inferred rule rows no person has
 #                  reviewed (state-schema.jq's rule_awaits_review),
 #                  {standing, what, rule_kind}
+#   parent         optional: {line, relation, source}, the start read's
+#                  parent as parent-read.sh reads it from the sealed
+#                  coord/posture.json; absent, no Parent line
+#   parent_words[] optional: the parent-word rows set since the last start
+#                  report (every one on the first), {standing, on, what,
+#                  source, set}
 #   findings       optional: the pass's read of the misbehavior findings
 #                  open in the scope's repository (misbehavior.sh read
 #                  --open): {kind: "findings", status: ok|not_verified,
@@ -199,7 +209,8 @@
 #
 #   header         {scope, written, reconciled_at, source, handoff_date,
 #                   import (null, or the import facts; the text gives them one
-#                   sentence), repo, plugin_root}
+#                   sentence), repo, plugin_root, record_read_at (when the
+#                   facts carry it; the next visit's pass reads it)}
 #   changes[]      {topic, what, recorded, live, written, grade}
 #   holdings[]     {topic, unit, phase, phase_flag, state, merge_state,
 #                   board, leg, next, next_code, source, read_at,
@@ -265,6 +276,11 @@
 #                  report; the text prints it after the Scope line and any
 #                  successor line. Optional, so the schema stays
 #                  coordinate-reconcile-report/v1
+#   parent         optional: {line, relation, source}; the text prints
+#                  `Parent: <line>` after the Scope line
+#   parent_words[] optional: {standing, on, what, source, set}; the text
+#                  lists them, quoted, under "Parent's word since the last
+#                  start"
 #   findings       optional: {repo, lines, grade, reason}, present only when
 #                  the facts hold the findings read. lines are the reader's
 #                  (`#<n> open|traced|fix-named`, `#<n> closed-product
@@ -546,7 +562,7 @@ def changes_of($written):
    + " you pinned, holds it.") as $grant_first_line
 | {
     schema: "coordinate-reconcile-report/v1",
-    header: {scope: (($in.scope.kind // "") + " " + ($in.scope.name // "")), written: $w,
+    header: ({scope: (($in.scope.kind // "") + " " + ($in.scope.name // "")), written: $w,
              reconciled_at: $in.reconciled_at, source: ($in.record.source // "record"),
              handoff_date: ($in.record.handoff_date // null),
              import: ($in.record.import // null
@@ -555,7 +571,8 @@ def changes_of($written):
                               template_hash: (.template_hash // "" | tostring)}
                         else null end),
              repo: ($in.scope.repo // null),
-             plugin_root: (if ($in.plugin_root == "inside" or $in.plugin_root == "outside") then $in.plugin_root else null end)},
+             plugin_root: (if ($in.plugin_root == "inside" or $in.plugin_root == "outside") then $in.plugin_root else null end)}
+             + (if ($in.record_read_at // null) == null then {} else {record_read_at: $in.record_read_at} end)),
     changes: ([$in.holdings[]? | select(.refused == null) | changes_of($w)[]]
       + [($in.owe // null) | select(ok(.)) | (.owed // [])[] | strings
          | {topic: ., what: "verdict owed", recorded: "Completed, no verdict owed", live: "verdict owed", written: $w, grade: "measured"}]
@@ -689,6 +706,13 @@ def changes_of($written):
   + (if $in.grant_first_notice == true then {grant_first_notice: $grant_first_line} else {} end)
   # What a takeover set aside and nobody has settled.
   + ([$in.set_aside[]? | strings] | if length == 0 then {} else {set_aside: .} end)
+  # The parent, as the start read found it. None, no key.
+  + ($in.parent // null
+     | if type == "object" and (.line | type) == "string" and .line != ""
+       then {parent: {line: (.line | gsub("[[:cntrl:]]"; " ")), relation: (.relation // null), source: (.source // null)}}
+       else {} end)
+  # The parent-word rows set since the last start report. None, no key.
+  + ($in.parent_words // [] | if length == 0 then {} else {parent_words: .} end)
   # The inferred rule rows no person has reviewed, each until a confirm,
   # change or retire marks it. None, no key, so the report reads as before.
   + ([$in.inferred_review[]? | select(type == "object" and (.standing | type) == "string" and (.standing | test("^s[1-9][0-9]*$")))
@@ -730,15 +754,21 @@ def changes_of($written):
       elif .identity != null then "options and recommendation in question `" + .identity + "`" + $why
       else "no recommendation recorded" + $why end;
   def answer_unit: "answer to `" + .identity + "`";
-  def owed_done: .fact != null and (.fact.status // "") == "ok" and (.fact.state == "recorded" or .fact.state == "already_answered");
+  def owed_done: .fact != null and (.fact.status // "") == "ok" and (.fact.state == "recorded" or .fact.state == "already_answered" or .fact.state == "ended");
   .owner_answers = [.owed_answers[] | select(owed_done)
-      | answer_unit + ": " + (if .fact.state == "recorded" then "recorded in koto by this pass" else "koto already held it" end) + "; its Work row left"]
+      | answer_unit + ": " + (if .fact.state == "recorded" then "recorded in koto by this pass"
+          elif .fact.state == "ended" then "not recorded from here, and the question closed since: " + (.fact.cause // "") else "koto already held it" end) + "; its Work row left"]
   # An answer that has to be given again waits on the person. Its state comes
   # from the attempt of this pass or, when that did not read it, from the
   # Next line of the row, in the words owed-answer.sh writes for that state. A
   # fact of owed can stand beside that line when another attempt held the lock.
-  | def asks_again: (.fact.state // "") as $s
-      | $s == "ask_again" or (($s == "" or $s == "owed") and ((.next // "") | startswith("answer it again: ")));
+  # The status it gets there, or null for one that waits on nobody.
+  | def asks: (.fact.state // "") as $s
+      | (if $s == "" or $s == "owed" then .next // "" else "" end) as $n
+      | if $s == "ask_again" or ($n | startswith("answer it again: ")) then "decide again"
+        elif $s == "elsewhere" or ($n | startswith("answer this on ")) then "answer on another machine"
+        elif $s == "place_unread" or ($n | test("^your answer \\(.*\\) (can\u0027t be recorded here: |couldn\u0027t be recorded after )")) then "answer not recorded"
+        else null end;
   # The question in the words its decision entry has, else by identity.
   def asked_unit($ds): .identity as $i
       | ([$ds[] | select(.identity == $i) | .question | strings | select(. != "")][0]) // ("question `" + $i + "`");
@@ -773,12 +803,12 @@ def changes_of($written):
        | {kind: "Ongoing", unit: .question, session: null, pr: null,
           status: ("closed in koto" + (if (.koto.outcome // "") != "" then " (" + .koto.outcome + ")" else "" end)),
           next: "the record settles it at its next decision step"}]
-    + [.owed_answers[] | select((owed_done | not) and asks_again)
+    + [.owed_answers[] | select((owed_done | not) and asks != null)
        | {kind: "Blocked on you", unit: asked_unit($ds), session: null, pr: null,
-          status: ("decide again" + (if .fact != null and (.fact.status // "") != "ok" then "; " + unread_note(.fact) else "" end)),
+          status: (asks + (if .fact != null and (.fact.status // "") != "ok" then "; " + unread_note(.fact) else "" end)),
           next: (.fact.next // .next)}]
     # An owner answer koto has not recorded yet: owed, never dropped.
-    + [.owed_answers[] | select((owed_done or asks_again) | not)
+    + [.owed_answers[] | select((owed_done or asks != null) | not)
        | {kind: "Ongoing", unit: answer_unit, session: null, pr: null,
           status: ("owner answered; "
                    # One statement for a write whose outcome is unknown; the
@@ -858,7 +888,13 @@ def code: "`" + . + "`";
      else "" end),
 (if (.successor.line // null) | type == "string" then .successor.line else empty end),
 (if (.grant_first_notice // null) | type == "string" then .grant_first_notice else empty end),
+(if (.parent.line // null) | type == "string" then "Parent: " + .parent.line else empty end),
 "",
+(if ((.parent_words // []) | length) > 0 then
+   section("Parent'"'"'s word since the last start";
+     ["Each row below is a message the parent, or a session named in its place, sent this session, or an answer in which the person named that session.", ""]
+     + [.parent_words[] | "- \(.standing | code) (\(.on | gsub("[\n\r]"; " "))), from \((.source | sub("^parent "; "")) | code), set \(.set): \"\(.what | gsub("[\n\r]"; " "))\""])
+ else empty end),
 section("Changed since then"; [.changes[] | "- \(.topic | code): "
     + (if .what == "head moved" then "head moved past the verified head"
        elif .what == "branch tip differs" then "branch tip differs from the pull request head"

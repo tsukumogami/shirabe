@@ -1640,8 +1640,8 @@ refused "a dismissal from the re-verifier" scrutiny \
     "[{\"seat\":\"reverifier\",\"run\":\"m2-reverifier\",\"answers\":[{\"id\":\"$F1\",\"record\":\"dismissed\",\"reason\":\"not a defect\"}]}]"
 refused "a reverified from the re-verifier without a reason" scrutiny \
     "[{\"seat\":\"reverifier\",\"run\":\"m2-reverifier\",\"answers\":[{\"id\":\"$F1\",\"record\":\"reverified\"}]}]"
-refused "findings from a re-verifier with no fix-diff review planned" scrutiny \
-    '[{"seat":"reverifier","run":"m2-reverifier","findings":[{"severity":"blocking","summary":"new"}]}]'
+refused "a finding with no severity from a re-verifier with no fix-diff review planned" scrutiny \
+    '[{"seat":"reverifier","run":"m2-reverifier","findings":[{"summary":"new"}]}]'
 
 echo "--- script: --mark-fixed asks for re-verification and closes nothing"
 
@@ -2149,12 +2149,12 @@ run --record scrutiny "$SESSION" "$WORKDIR/round.json"
     && pass "a re-verifier entry that omits the due test is refused: exit 65" \
     || fail "omitted due test: exit $RC ($(cat "$WORKDIR/stderr"))"
 unchanged "an omitted due test"
-printf '[{"seat":"reverifier","findings":[],"answers":[],"test_edits":[%s,{"path":"tests/u_test.sh","judgment":"corrects"}]}]\n' "$T3" > "$WORKDIR/round.json"
+printf '[{"seat":"reverifier","findings":[],"answers":[],"test_edits":[%s,{"path":"../u_test.sh","judgment":"corrects"}]}]\n' "$T3" > "$WORKDIR/round.json"
 run --record scrutiny "$SESSION" "$WORKDIR/round.json"
-[ "$RC" -eq 65 ] && grep -q 'judged \[tests/u_test.sh\], which its decision did not list as due' "$WORKDIR/stderr" \
-    && pass "a re-verifier that judges a test not in its due list is refused: exit 65" \
-    || fail "extra judged test: exit $RC ($(cat "$WORKDIR/stderr"))"
-unchanged "a test outside the due list"
+[ "$RC" -eq 65 ] && grep -q 'a test_edits entry has an unsafe path' "$WORKDIR/stderr" \
+    && pass "a re-verifier that judges an unsafe path is refused: exit 65" \
+    || fail "unsafe judged path: exit $RC ($(cat "$WORKDIR/stderr"))"
+unchanged "an unsafe path beside the due test"
 run --due-items "$SESSION"
 [ "$RC" -eq 1 ] && pass "after the refused rounds the test is still due" || fail "after refusals: --due-items exit $RC [$OUT]"
 printf '[{"seat":"reverifier","findings":[],"answers":[],"test_edits":[%s]}]\n' "$T3" > "$WORKDIR/round.json"
@@ -2405,8 +2405,8 @@ run --plan scrutiny "$SESSION"
 [ "$(jq -r '[.decisions[] | select(.seat == "reverifier") | .due_items[]?.item] | join(",")' "$SHIM_STORE/$SESSION/scrutiny_scope.json")" = tests/t_test.sh ] \
     && pass "a changed test with the pair unchanged: only the test is due" || fail "due list: $(jq -c '.decisions' "$SHIM_STORE/$SESSION/scrutiny_scope.json")"
 record_fail "[{\"seat\":\"reverifier\",\"findings\":[],\"answers\":[],\"test_edits\":[$T3],$OBS_SHOWN}]"
-[ "$RC" -eq 65 ] && grep -q 'judged the observation pair, which its decision did not list as due' "$WORKDIR/stderr" \
-    && pass "a re-verifier judging a pair its decision did not list is refused: exit 65" || fail "unlisted pair: exit $RC ($(cat "$WORKDIR/stderr"))"
+[ "$RC" -eq 0 ] && [ "$(jq -c '.runs["scrutiny-r2-reverifier"].not_due_judgments' "$SHIM_STORE/$SESSION/verdict_ledger.json")" = '[{"item":"observation","judgment":"shown"}]' ] \
+    && pass "a re-verifier judging a pair its decision did not list is recorded, the judgment kept on its run" || fail "unlisted pair: exit $RC ($(cat "$WORKDIR/stderr"))"
 
 # --- --promote: reopening a round that stands at an unchanged HEAD -------------
 #
@@ -2699,7 +2699,7 @@ engine_to_scrutiny() {
     # A raise to full, which the level check keeps: all three panels on the path.
     "$PLUGIN_ROOT/skills/work-on/scripts/review-level.sh" set "$s" full >/dev/null 2>&1 \
         || { fail "$s: review-level.sh set full failed"; return 1; }
-    submit "$s" '{"implementation_status":"complete"}'
+    submit "$s" '{"implementation_status":"complete","local_suites":"left_to_verification"}'
     [ "$NEXT_STATE" = issue_type_routing ] && submit "$s" '{"issue_type":"code"}'
     [ "$NEXT_STATE" = scrutiny ] || { fail "$s: walk stopped at [$NEXT_STATE] before scrutiny"; return 1; }
     return 0
@@ -2754,7 +2754,7 @@ echo "--- engine: a QA retry runs one fix-diff review, carries review, and re-ve
 S=qa-narrow
 if engine_to_qa_retry "$S"; then
     mkdir -p tests && printf 'test\n' > tests/a_test.sh && git add tests && git commit -q -m "test: cover a.sh"
-    submit "$S" '{"implementation_status":"complete"}'
+    submit "$S" '{"implementation_status":"complete","local_suites":"left_to_verification"}'
     [ "$NEXT_STATE" = issue_type_routing ] && submit "$S" '{"issue_type":"code"}'
     [ "$NEXT_STATE" = scrutiny ] && pass "the run stops at scrutiny, the first panel the retry enters" \
         || fail "the run stopped at [$NEXT_STATE], expected scrutiny"
@@ -2813,7 +2813,7 @@ echo "--- engine: a fix on cited lines stops at scrutiny for one run, not three"
 S=qa-wide
 if engine_to_qa_retry "$S"; then
     awk 'NR == 45 { print "forty-five"; next } { print }' src/a.sh > x && mv x src/a.sh && git commit -q -am "fix: a.sh"
-    submit "$S" '{"implementation_status":"complete"}'
+    submit "$S" '{"implementation_status":"complete","local_suites":"left_to_verification"}'
     [ "$NEXT_STATE" = issue_type_routing ] && submit "$S" '{"issue_type":"code"}'
     [ "$NEXT_STATE" = scrutiny ] && pass "the run stops at scrutiny" || fail "the run went to [$NEXT_STATE], expected scrutiny"
     GOT=$(koto context get "$S" scrutiny_scope.json 2>/dev/null | jq -r '[.decisions[] | select(.decision != "keep") | .seat] | join(",")')

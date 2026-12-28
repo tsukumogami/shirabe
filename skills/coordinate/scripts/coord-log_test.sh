@@ -562,6 +562,63 @@ wn_wake 50 '{"event":"quiet","wake":"bound"}' resume_read quiet_check status_mes
 wn_wake 55 '{"event":"resume","wake":"message"}' resume_read pick_facts
 eq "through resume_read: a ring, a checks finish, a bound and a refused failure that found nothing didn't act; the ones that went on did" \
     "false false false false true true true" "$(bash "$CL" wake-record --session "$WN" | jq -r .acted | tr '\n' ' ' | sed 's/ $//')"
+# A look at a leg that is still open is no act: leg_pick opens it, and
+# wait_leg's rescan and back both need it open. Anything that isn't open
+# leaves wait_leg another way (a result by take_report or origin_hold; a
+# refused, abandoned or missing leg by leg_spent; a question by take_report)
+# and keeps the wake acted, a rescan before it included.
+WN=coordinate-roadmap-wakeopen-20260926T080000Z
+log_new "$WN" "$(roadmap_vars wakeopen)"
+RING='{"event":"leg","wake":"ring"}'
+wn_wake 10 "$RING" resume_read leg_pick wait_leg wait
+log_capture "$WN" WAIT_REQ req_a 2026-09-26T08:10:00.000Z
+wn_wake 15 "$RING" resume_read leg_pick wait_leg leg_pick wait_leg wait
+wn_wake 20 "$RING" leg_pick wait_leg leg_pick wait
+wn_wake 25 "$RING" resume_read leg_pick wait_leg take_report report_facts report_questions classify_report wait
+log_capture "$WN" WAIT_REQ req_a 2026-09-26T08:25:00.000Z
+wn_wake 30 "$RING" resume_read leg_pick wait_leg leg_pick wait_leg take_report report_facts wait
+wn_wake 35 "$RING" resume_read leg_pick wait_leg leg_spent wait
+wn_wake 40 "$RING" resume_read leg_pick wait_leg leg_pick wait_leg leg_spent record
+wn_wake 45 "$RING" resume_read leg_pick wait_leg origin_hold
+wn_wake 50 "$RING" resume_read leg_pick wait_leg take_report report_facts report_questions
+log_capture "$WN" QUESTIONS "questions 1 keyseal:50:abc sealed:50:abc" 2026-09-26T08:50:00.000Z
+for s in decision_open wait; do log_to "$WN" report_questions "$s" 2026-09-26T08:50:01.000Z; done
+WO=$(bash "$CL" wake-record --session "$WN" | jq -r '"\(.time[14:16]) \(.cause) [\(.unit)] \(.acted)"')
+wo_line() { grep "^$1 " <<<"$WO"; }
+eq "a ring that opened an open leg and went back brought nothing: report, no unit, not acted" "10 report [] false" "$(wo_line 10)"
+eq "  ... a rescan before the way back included" "15 report [] false" "$(wo_line 15)"
+eq "  ... and a rescan that found nothing to open" "20 report [] false" "$(wo_line 20)"
+eq "a ring that took in a result acted, and keeps its unit" "25 report [leg req_a] true" "$(wo_line 25)"
+eq "  ... one found by a rescan too" "30 report [] true" "$(wo_line 30)"
+eq "a ring that found a refused, abandoned or missing leg acted" "35 report [] true" "$(wo_line 35)"
+eq "  ... one found by a rescan too" "40 report [] true" "$(wo_line 40)"
+eq "a ring whose result went to origin_hold acted" "45 report [] true" "$(wo_line 45)"
+eq "a ring that took in a question is a question, and acted" "50 question [] true" "$(wo_line 50)"
+
+echo "== ring-tick =="
+RT=coordinate-roadmap-ringtick-20260926T080000Z
+log_new "$RT" "$(roadmap_vars ringtick)"
+rt() { bash "$CL" ring-tick --session "$RT" > "$T/out" 2> "$T/err"; echo $?; }
+eq "no wait evidence: not a ring's" 1 "$(rt)"
+log_evidence "$RT" wait "$RING" 2026-09-26T08:10:00.000Z
+eq "a leg tick with wake ring is a ring's" 0 "$(rt)"
+log_to "$RT" wait_leg take_report 2026-09-26T08:10:01.000Z
+log_to "$RT" classify_report wait 2026-09-26T08:10:02.000Z
+log_evidence "$RT" wait '{"event":"leg"}' 2026-09-26T08:11:00.000Z
+eq "  ... and so is the leg tick that follows it" 0 "$(rt)"
+eq "  ... which prints nothing" "" "$(cat "$T/out" "$T/err")"
+log_to "$RT" leg_pick wait 2026-09-26T08:11:01.000Z
+log_evidence "$RT" wait '{"event":"leg"}' 2026-09-26T08:12:00.000Z
+eq "once leg_pick has offered none, the next leg tick isn't" 1 "$(rt)"
+log_evidence "$RT" wait "$RING" 2026-09-26T08:20:00.000Z
+log_evidence "$RT" wait '{"event":"quiet"}' 2026-09-26T08:21:00.000Z
+eq "a quiet tick isn't" 1 "$(rt)"
+log_evidence "$RT" wait '{"event":"leg"}' 2026-09-26T08:22:00.000Z
+eq "  ... nor the leg tick after it, a ring before it or not" 1 "$(rt)"
+log_evidence "$RT" wait '{"event":"leg","wake":"message"}' 2026-09-26T08:23:00.000Z
+eq "a leg tick with another wake isn't" 1 "$(rt)"
+bash "$CL" ring-tick --session coordinate-roadmap-absent-20260926T080000Z > /dev/null 2>&1; eq "a log that can't be read: 2" 2 $?
+bash "$CL" ring-tick > /dev/null 2>&1; eq "ring-tick with no --session: usage" 64 $?
 # The holdings can't be read: a ring's unit falls back to leg <request>.
 mv "$KOTO_STORE/context/$WR/record" "$T/wr-record"
 eq "with no readable holdings a ring's unit is leg <request>" "leg req_a" \
