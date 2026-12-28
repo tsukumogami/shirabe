@@ -71,26 +71,28 @@
 #   - it arrived as the wait state's `progress` event, as the session log has
 #     it (a report take_report demoted, which reads as progress too, isn't
 #     plain), and report_facts found its holding and refused no pull request;
-#   - its text holds no question mark, no line reading `Questions:`, no decision
-#     phrasing, no question identity and no coordinator's fixed line, wherever
-#     they stand. That is wider than what is extracted below, which passes over
-#     a question inside a line and a quoted or fenced one;
+#   - its text holds no line that seems to ask something (`unplaced`, below), no
+#     question identity and no coordinator's fixed line, wherever they stand.
+#     That is wider than what is extracted below, which passes over a question
+#     inside a line and a quoted or fenced one;
 #   - this visit's tries aren't spent (see "the reads that failed");
 #   - wait_target is there (each `leg` tick writes it, a ring's included) and
 #     lists no question here without an entry (`unentered`);
-#   - this run dispatched the reporting worker itself. `unentered` holds what is
-#     addressed to this session by name, and a worker taken over from an earlier
-#     run may still address that one, so its message has the list read. On a run
-#     that continues another, a worker counts as this run's own from the day
-#     after the run opened: a holding's `dispatched` is a date.
+#   - this run continues no other (no `koto/links/continues/` key, none that
+#     starts `coord/predecessor`). `unentered` holds what is addressed to this
+#     session by name, and a worker taken over from an earlier run may still
+#     address that one. Nothing in the record tells such a worker for good: a
+#     re-brief moves its holding's `dispatched`.
 # A question raised in koto beside a plain message isn't lost: it stays open
 # there, the next `leg` tick lists it in `unentered`, and from then on any
 # progress message has the list read, so its raiser's opens the entry.
 #
-# A checkpoint message whose text seems to ask something, though no question
-# could be taken from it, opens no entry from its text and is never passed over
-# without a word: the verdict ends `unplaced:<n>`, n the lines with a question
-# mark, a `Questions:` or a decision phrasing.
+# A line of a checkpoint message that seems to ask something, though no question
+# was taken from it, opens no entry, beside a taken one too, and the verdict
+# ends `unplaced:<n>`, n the number of such lines: one with a question mark or a
+# decision phrasing, an item under a questions heading, and a heading with its
+# question on its own line or with no item under it. A question written with
+# none of these can't be told from a plain sentence.
 #
 # The reads that failed. koto runs this in the background with a limit of 300
 # seconds, and starts it again on the tick after a run that ended badly. Such
@@ -198,8 +200,8 @@ rs_once_begin "$T/once" "holdings decisions" || lib_die2 "cannot make a temporar
 # in every verdict as `dropped:<n>` when there are any, so no line goes
 # unaccounted for.
 DROPPED=0
-# UNPLACED: a checkpoint message's lines that seem to ask something, when no
-# question could be taken from its text (see the header).
+# UNPLACED: a checkpoint message's lines that seem to ask something and from
+# which no question was taken (see the header).
 UNPLACED=0
 # UNKNOWN: the machines whose part of this session's tree koto couldn't read.
 UNKNOWN=
@@ -225,8 +227,6 @@ fail() {
 # its own: not inside a longer path such as a link to a CI run
 # (.../actions/runs/<id>), whose last two parts have the same shape.
 RE_IDENT='(^|[^A-Za-z0-9._/-])[A-Za-z0-9][A-Za-z0-9._-]*/[0-9]{1,20}([^A-Za-z0-9/]|$)'
-# A line the plain-message check stops at (see the header).
-RE_ASKS='[?]|^[[:space:]]*Questions:'
 RE_IDENT_LINE='^[A-Za-z0-9][A-Za-z0-9._-]*/[0-9]{1,20}$'
 sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum | cut -d' ' -f1; else shasum -a 256 | cut -d' ' -f1; fi; }
 
@@ -349,26 +349,45 @@ RE_ESC_LINES="$PFX(Digest: [0-9a-f]{64}|Answer naming decision [1-9][0-9]* round
 RE_WDR_LINES="${PFX}Withdrawn: decision [1-9][0-9]* round [1-9][0-9]*\\."
 FIXED=0
 if [[ $FIRST =~ $RE_ESC ]] || [[ $FIRST =~ $RE_WDR ]] || grep -qaE "$RE_ESC_LINES|$RE_WDR_LINES" "$T/report"; then FIXED=1; fi
-if [ "${REPORT%% *}" = progress ] && [ "$FIXED" = 0 ] && [ ! -s "$T/all.raw" ]; then
+# The lines of a checkpoint message that seem to ask something and weren't taken
+# above (see the header): one with a question mark or a decision phrasing, an
+# item under a questions heading, and a heading with its question on its own
+# line or with no item under it. The heading may be in any case, in markdown
+# marks, singular, numbered, and up to three words longer.
+if [ "${REPORT%% *}" = progress ] && [ "$FIXED" = 0 ]; then
     phrase_lines decision "$T/report" > "$T/asks" || fail "the phrasing list can't be read"
-    grep -naE "$RE_ASKS" "$T/report" > "$T/asks.marks"
-    case $? in 0|1) ;; *) fail "cannot read the report's lines" ;; esac
-    UNPLACED=$(cut -d: -f1 "$T/asks.marks" | cat "$T/asks" - | sort -un | wc -l | tr -d ' ')
+    cut -f1 "$T/all.raw" > "$T/taken" || fail "cannot read the report's lines"
+    UNPLACED=$(LC_ALL=C awk '
+        function count(l) { if (!(l in taken) && !(l in seen)) { seen[l] = 1; n++ } }
+        function close_part() { if (head && !items) count(head); head = 0 }
+        FILENAME == ARGV[1] { taken[$1 + 0] = 1; next }
+        FILENAME == ARGV[2] { count($1 + 0); next }
+        {
+            sub(/\r$/, "")
+            if (index($0, "?")) count(FNR)
+            t = tolower($0)
+            gsub(/[*_#>`~]/, "", t)
+            sub(/^[ \t]+/, "", t); sub(/[ \t]+$/, "", t)
+            sub(/^([-+]|[0-9]+[.)])[ \t]+/, "", t)
+            if (t == "") { gap = 1; next }
+            if (t ~ /^([a-z]+ )?([a-z]+ )?([a-z]+ )?questions?( ?[0-9]+)?[ \t]*(:|$)/) {
+                close_part(); head = FNR; items = 0; gap = 0
+                if (t ~ /:[ \t]*[^ \t]/) { count(FNR); items = 1 }
+                next
+            }
+            if (!head) next
+            if ($0 ~ /^[ \t>]*([-*+]|[0-9]+[.)])[ \t]/) { items = 1; gap = 0; count(FNR) }
+            else if (!items || gap) close_part()
+        }
+        END { close_part(); print n + 0 }' "$T/taken" "$T/asks" "$T/report") || fail "cannot read the report's lines"
 fi
-# own_worker: whether this run itself dispatched the reporting worker (see the
-# header). A failed read is no.
-own_worker() {
-    local p keys born day
+# own_dispatches: whether this run continues no other, so every worker it has
+# is one it dispatched (see the header). A failed read is no.
+own_dispatches() {
+    local p keys
     for p in koto/links/continues/ coord/predecessor; do
         keys=$("$KOTO" context list "$SESSION" --prefix "$p" < /dev/null 2> /dev/null) || return 1
-        case "$(printf '%s' "$keys" | jq -r 'if type == "array" then length else "bad" end' 2> /dev/null)" in
-            0) ;;
-            [1-9]*) born=$(bash "$HERE/coord-log.sh" run-start --session "$SESSION" 2> /dev/null) || return 1
-                    day=$(bash "$HERE/state-holding.sh" --session "$SESSION" --topic "$TOPIC" --read 2> /dev/null | jq -r '.dispatched // ""') || return 1
-                    [[ $day =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ && $born =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T && $day > ${born:0:10} ]]
-                    return ;;
-            *) return 1 ;;
-        esac
+        printf '%s' "$keys" | jq -e 'type == "array" and length == 0' > /dev/null 2>&1 || return 1
     done
 }
 # plain_progress: whether this is a plain checkpoint message (see the header).
@@ -382,7 +401,7 @@ plain_progress() {
     # Missing (no `leg` tick yet) or unreadable: what is listed isn't known.
     "$KOTO" context get "$SESSION" wait_target 2> /dev/null > "$T/target" || return 1
     jq -e 'type == "object" and .unentered == []' "$T/target" > /dev/null 2>&1 || return 1
-    own_worker
+    own_dispatches
 }
 ! plain_progress || verdict none
 if [ "$SPENT" = 1 ]; then

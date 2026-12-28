@@ -457,17 +457,14 @@ TARGET='not json'
 VIA=progress run "progress none w1" "$PLAIN" "$WORKER"
 eq "plain progress with a wait_target that can't be read: koto's list is read" "0 questions 1, list read 1" "$(crossed)"
 TARGET=$NONE_LISTED
-# A run that continues another (its log's created_at is 2026-09-26): the
-# worker is its own from the day after it opened.
-for LINK in koto/links/continues/coordinate-roadmap-feat-before coord/predecessor; do
-    for day in 2026-09-25 2026-09-26; do
+# A run that continues another reads the list whatever its holding says: a
+# re-brief moves a taken-over worker's `dispatched` past the run's start.
+for LINK in koto/links/continues/coordinate-roadmap-feat-before coord/predecessor coord/predecessor_carry.json; do
+    for day in 2026-09-25 2026-09-27; do
         ROW=$(holding w1 "{\"entry_point\":\"/shirabe:work-on\",\"dispatched\":\"$day\"}")
         VIA=progress run "progress none w1" "$PLAIN" "$ROW"
-        eq "plain progress on a run with $LINK, its worker dispatched on $day: koto's list is read" "0 questions 1, list read 1" "$(crossed)"
+        eq "plain progress on a run with $LINK, its worker's date $day: koto's list is read" "0 questions 1, list read 1" "$(crossed)"
     done
-    ROW=$(holding w1 '{"entry_point":"/shirabe:work-on","dispatched":"2026-09-27"}')
-    VIA=progress run "progress none w1" "$PLAIN" "$ROW"
-    eq "plain progress on a run with $LINK, its worker dispatched the day after it opened: without koto's list" "0 none, list read 0" "$(crossed)"
 done
 LINK=
 # reads <label> <text>: a progress message with this text has koto's list read.
@@ -493,7 +490,23 @@ opens_none "a question inside a line" "Should the loader pin v2? I go on with v1
 opens_none "a question in a quoted line" "$(printf 'Checkpoint 1.\n> Should the loader pin v2?\n')" 1
 opens_none "a question in fenced code" "$(printf 'Checkpoint 1.\n```\nPin v2?\n```\n')" 1
 opens_none "a decision phrasing in a quoted line" "$(printf 'Checkpoint 1.\n> Please decide whether to ship.\n')" 1
+for head in '**Questions:**' '## Questions' 'questions:' '**Open questions**' 'Question 1:'; do
+    opens_none "a numbered item under $head" "$(printf 'Checkpoint 1.\n%s\n1. Pin v2 or v1\n' "$head")" 1
+done
+opens_none "a question after Question:" "$(printf 'Checkpoint 1.\nQuestion: pin v2 or v1\n')" 1
+opens_none "two items under a heading in another form" "$(printf 'Checkpoint 1.\n## Questions\n\n- Pin v2 or v1,\nfor the loader\n- Drop v1 or keep it\n\nNext: tests.\n')" 2
+# beside <label> <text> <taken> <n>: the questions taken, and the rest counted.
+beside() {
+    reads "$1" "$2"
+    eq "  ... the one in the right shape is an item, the other is counted" "$3, unplaced $4" "$(list | jq -r '[.[] | .text] | join("|")'), unplaced $(unplaced)"
+}
+beside "an unnumbered item after a numbered one" "$(printf 'Questions:\n1. Pin v2 or v1\n- Drop v1 or keep it\n')" "Pin v2 or v1" 1
+beside "a quoted question above one on a line of its own" "$(printf '> Drop v1?\nPin v2?\n')" "Pin v2?" 1
+beside "a question inside a line above one on a line of its own" "$(printf 'Pin v2? I go on with v1.\nWhich store?\n')" "Which store?" 1
+# A sentence that only speaks of questions is plain.
 OPEN="$QA:w1"
+VIA=progress run "progress none w1" "Checkpoint 1 reached: the questions view is written and its tests pass." "$WORKER"
+eq "progress with the word questions in a sentence: without koto's list" "0 none, list read 0" "$(crossed)"
 reads "a decision phrasing" "$(printf 'Checkpoint 1.\nPlease decide whether to ship.\n')"
 reads "the identity of a question" "Checkpoint 1. I raised $QA about the loader."
 reads "a coordinator's fixed line" "$(printf 'Checkpoint 1.\nWithdrawn: decision 4 round 1.\n')"
