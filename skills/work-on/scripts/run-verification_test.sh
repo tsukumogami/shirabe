@@ -2302,6 +2302,179 @@ settle s-anc-fix-old
 expect_rc "a fix round with no ancestor result" 0
 ran "a fix round with no ancestor result runs everything" "chk a base= chk b base= flaky base= plain base= "
 
+echo "--- fix round: a check that did not pass at this commit is not carried"
+# s-again passed everything at AGAIN_BASE, and the rounds below touch skills/a
+# alone, so their diff carries chk:b, plain and flaky. The full run by hand at
+# the round's head is what finds flaky failing there.
+echo pass > "$FLAKY"
+carry_repo again
+change skills/a/f.txt skills/b/f.txt top.txt
+start s-again
+settle s-again
+expect_rc "the run the next rounds follow" 0
+AGAIN_BASE=$(git rev-parse HEAD)
+change skills/a/f.txt
+RAN_CARRY="chk a base=$AGAIN_BASE flaky base= "
+RAN_FULL="chk a base= chk b base= flaky base= plain base= "
+
+# by_hand <session>: a round of s-again whose first run at this head is a full
+# one started by hand, flaky failing.
+by_hand() {
+    echo fail > "$FLAKY"
+    rm -f "$CR"
+    fix_round "$1" s-again 1 "$AGAIN_BASE"
+    SHIRABE_VERIFY_FULL=1 start "$1"
+    settle "$1"
+    expect_rc "$1: the full run by hand" 1
+    rm -f "$CR"
+}
+# again_start <session> <mode>: the next start, flaky in <mode>, settled.
+again_start() {
+    echo "$2" > "$FLAKY"
+    rm -f "$CR"
+    start "$1"
+    settle "$1"
+}
+# rerun_asked <session>: the request that archives the result on that start.
+rerun_asked() { printf 'a flake' > "$KOTO_STUB_STORE/$1/verification_rerun_request"; }
+# ag_dir <session>: the head directory of its result.
+ag_dir() { dirname "$(result_of "$1")"; }
+# says <label> <text>: the last --start's stderr holds <text>.
+says() {
+    if grep -qF -- "$2" "$WORKDIR/start.out"; then pass "$1: --start says [$2]"
+    else fail "$1: --start doesn't say [$2]: $(head -c 800 "$WORKDIR/start.out")"; fi
+}
+
+by_hand s-ag-fail
+rerun_asked s-ag-fail
+again_start s-ag-fail fail
+expect_rc "failed at this commit, still failing" 1
+expect_rule "failed at this commit, still failing" verification/command-failed
+ran "failed at this commit" "$RAN_CARRY"
+says "failed at this commit" "not carried: flaky (it failed in attempt 1 at this commit)"
+expect_check "failed at this commit" s-ag-fail flaky '.outcome == "failed"'
+expect_check "a check that passed in the failed attempt" s-ag-fail plain '.outcome == "carried"'
+rerun_asked s-ag-fail
+again_start s-ag-fail pass
+expect_rc "failed twice at this commit, now passing" 0
+ran "failed twice at this commit" "$RAN_CARRY"
+says "failed twice at this commit" "it failed in attempt 2 at this commit"
+expect_check "failed twice at this commit, now passing" s-ag-fail flaky '.outcome == "passed"'
+
+echo "--- fix round: a newer attempt that carried the check, or passed it"
+# Attempt 3 passed flaky, so once its result is archived too the round carries
+# it again. The archive takes only a result that isn't a pass, so chk:a's
+# record is made one.
+jq '.commands |= map(if .check == "chk:a" then .outcome = "failed" | .exit_status = 3 else . end)' \
+    "$(result_of s-ag-fail)" > "$WORKDIR/again.json"
+AG_HD=$(ag_dir s-ag-fail)
+mv "$WORKDIR/again.json" "$AG_HD/attempts/3/result.json"
+rm -f "$AG_HD/result.json"
+jq -c '{attempt: 3, folder: 3, head, merge_base, status, reason: "again", exit: 1, archived_at: "2026-01-01T00:00:00Z",
+        commands: [.commands[] | {id, exit_status, timed_out, duration_secs, log: null}]}' \
+    "$AG_HD/attempts/3/result.json" >> "$KOTO_STUB_STORE/s-ag-fail/verification_attempts"
+again_start s-ag-fail fail
+expect_check "failed, then passed at this commit" s-ag-fail flaky '.outcome == "carried"'
+ran "failed, then passed at this commit" "chk a base=$AGAIN_BASE "
+
+echo "--- fix round: the failed result moved aside"
+by_hand s-ag-moved
+mv "$(result_of s-ag-moved)" "$WORKDIR/aside.json"
+again_start s-ag-moved fail
+expect_rc "the failed result moved aside" 1
+ran "the failed result moved aside: nothing says what passed, so everything runs" "$RAN_FULL"
+says "the failed result moved aside" "attempt 1 at this commit was to run it and has no result: it was stopped, or its result was moved"
+
+echo "--- fix round: a check no attempt at this commit ran is carried"
+# The first attempt is the round's own, so it carried plain and flaky. Its
+# result moved aside says nothing against them, and neither does an attempt
+# stopped before its first command.
+echo pass > "$FLAKY"
+rm -f "$CR"
+fix_round s-ag-own s-again 1 "$AGAIN_BASE"
+start s-ag-own
+settle s-ag-own
+expect_rc "the round's own first run" 0
+ran "the round's own first run" "chk a base=$AGAIN_BASE "
+rm -f "$(result_of s-ag-own)"
+again_start s-ag-own fail
+expect_rc "an attempt that only carried the check" 0
+ran "an attempt that only carried the check: chk:a alone, on the round's base" "chk a base=$AGAIN_BASE "
+expect_check "an attempt that only carried the check" s-ag-own flaky '.outcome == "carried"'
+
+echo "--- fix round: an attempt from before each kept its own run.json"
+# Attempts made by an earlier version have no copy of run.json in their folder.
+# The start goes on: what the attempt ran can't be told, so each check runs.
+by_hand s-ag-old
+AG_HD=$(ag_dir s-ag-old)
+rm -f "$AG_HD/attempts/1/run.json" "$AG_HD/run.json" "$(result_of s-ag-old)"
+again_start s-ag-old fail
+expect_rc "an older attempt with no result" 1
+ran "an older attempt with no result" "$RAN_FULL"
+says "an older attempt with no result" "nothing left of it says which checks it ran"
+# One that was archived is read from its result and ledger line.
+by_hand s-ag-oldarc
+rerun_asked s-ag-oldarc
+rm -f "$(ag_dir s-ag-oldarc)/attempts/1/run.json"
+again_start s-ag-oldarc fail
+expect_rc "an older attempt that was archived" 1
+ran "an older attempt that was archived" "$RAN_CARRY"
+
+echo "--- fix round: a history that can't be read runs the checks"
+# hist_bad <session> <text>: the next start runs everything, says <text>, and
+# the verdict is flaky's failure.
+hist_bad() {
+    again_start "$1" fail
+    expect_rc "$1" 1
+    ran "$1" "$RAN_FULL"
+    says "$1" "$2"
+}
+# archived_by_hand <session>: by_hand, then its result archived.
+archived_by_hand() {
+    by_hand "$1"
+    "$START" --archive --session "$1" --reason "a flake" >"$WORKDIR/archive.out" 2>&1 \
+        || fail "$1: the attempt did not archive: $(cat "$WORKDIR/archive.out")"
+}
+archived_by_hand s-ag-cut
+printf '{"commands": [' > "$(ag_dir s-ag-cut)/attempts/1/result.json"
+hist_bad s-ag-cut "the result of attempt 1 at this commit can not be read"
+archived_by_hand s-ag-differs
+AG_HD=$(ag_dir s-ag-differs)
+jq '.commands |= map(.exit_status = 0 | .outcome = "passed")' "$AG_HD/attempts/1/result.json" > "$WORKDIR/again.json"
+mv "$WORKDIR/again.json" "$AG_HD/attempts/1/result.json"
+hist_bad s-ag-differs "the ledger and the result of attempt 1 at this commit disagree"
+archived_by_hand s-ag-gone
+AG_HD=$(ag_dir s-ag-gone)
+rm -rf "${AG_HD:?}/attempts/1"
+hist_bad s-ag-gone "nothing left of it says which checks it ran"
+
+echo "--- fix round: a failure, then an attempt cut off"
+# Attempt 2 was stopped before its first command, so attempt 1's failure is
+# still flaky's newest result.
+archived_by_hand s-ag-stop
+start s-ag-stop
+settle s-ag-stop
+AG_HD=$(ag_dir s-ag-stop)
+rm -f "$AG_HD/result.json"
+jq -c '.state = "waiting" | .commands = []' "$AG_HD/attempts/2/units.json" > "$WORKDIR/again.json"
+mv "$WORKDIR/again.json" "$AG_HD/attempts/2/units.json"
+again_start s-ag-stop fail
+expect_rc "failed, then cut off before anything ran" 1
+ran "failed, then cut off before anything ran" "$RAN_CARRY"
+says "failed, then cut off before anything ran" "it failed in attempt 1 at this commit"
+
+echo "--- fix round: a plan that took the check for carried"
+# The plan was made before the full run by hand, so it places chk:a alone. No
+# hosted job was asked for flaky, and it still runs here.
+by_hand s-ag-plan
+rerun_asked s-ag-plan
+jq -cn --arg h "$(git rev-parse HEAD)" --arg mb "$(git merge-base main HEAD)" \
+    '{resolution: "hosted-ci", head: $h, merge_base: $mb, placements: [{check: "chk:a", place: "local_only"}]}' \
+    > "$KOTO_STUB_STORE/s-ag-plan/verification_plan"
+again_start s-ag-plan fail
+expect_rc "a plan that took the check for carried" 1
+ran "a plan that took the check for carried" "$RAN_CARRY"
+
 # --- the lock, the state directories ------------------------------------------------------
 
 echo "--- a stale lock"
@@ -4793,6 +4966,64 @@ jq -e '[.commands[] | select(.id == "sig")] | length == 1' "$(result_of s-stop-o
     && pass "TERM after the loop took the record: it is there once" \
     || fail "TERM after the loop took the record: $(jq -c '[.commands[].id]' "$(result_of s-stop-once)" 2>&1)"
 rm -f "$SLOW_PID" "$SLOW_PID.go"
+
+echo "--- a fix round and a check skipped for want of a sign-off"
+# The run the round follows passed sig, and the round touches skills/a alone,
+# so sig would be carried. A full run by hand at the round's head skips it.
+SIGFR_MODE="$WORKDIR/sigfr.mode"
+mkrepo lcisigfr "$(jq -c --arg f "$SIGFR_MODE" --arg r "$WORKDIR/sigfr.rec" '
+    .commands.fl = {run: ["bin/flaky.sh", $f, $r]} | .default = []
+    | .entries = [{paths: ["skills/**"], commands: ["other"]}, {paths: ["top.txt"], commands: ["sig", "cov", "fl"]}]' <<<"$SIG_MAP")"
+printf '#!/bin/sh\necho flaky >> "$2"\n[ "$(cat "$1")" = pass ]\n' > bin/flaky.sh
+chmod +x bin/flaky.sh
+echo pass > "$SIGFR_MODE"
+SIG_SIGNED='[{"id":"sig","outcome":"passed","reason":null},{"id":"cov","outcome":"passed","reason":null}]'
+lci_case s-sfr 0 "$SIG_SIGNED"
+expect_rc "the run the round follows, sig signed off" 0
+SFR_BASE=$(git rev-parse HEAD)
+change skills/a/f.txt
+# sfr_round <session> <exit> <units json> <mode>: a full run by hand in a new
+# round, then its result archived.
+sfr_round() {
+    echo "$4" > "$SIGFR_MODE"
+    export LCI_STUB_CALLS="$WORKDIR/lci-$1.calls"
+    : > "$LCI_STUB_CALLS"
+    fix_round "$1" s-sfr 1 "$SFR_BASE"
+    SHIRABE_VERIFY_FULL=1 lci_again "$1" "$2" "$3"
+    expect_rc "$1: the full run by hand" 1
+    "$START" --archive --session "$1" --reason "a flake" >"$WORKDIR/archive.out" 2>&1 \
+        || fail "$1: the attempt did not archive: $(cat "$WORKDIR/archive.out")"
+    echo pass > "$SIGFR_MODE"
+}
+SFR_SAYS="not carried: sig (attempt 1 at this commit skipped it for want of a sign-off)"
+sfr_round s-sfr-on 13 "$SIG_OFF" fail
+lci_again s-sfr-on 0 "$SIG_SIGNED"
+grep -qF "$SFR_SAYS" "$WORKDIR/start.out" && pass "skipped, then signed off: --start says why sig runs" \
+    || fail "skipped, then signed off: --start's stderr: $(head -c 800 "$WORKDIR/start.out")"
+expect_rc "skipped, then signed off" 0
+expect_record "skipped, then signed off" s-sfr-on sig '.outcome == "passed" and .local_ci.exit == 0'
+expect_record "skipped, then signed off: a unit that passed there" s-sfr-on cov '.outcome == "carried"'
+
+sfr_round s-sfr-off 13 "$SIG_OFF" fail
+rm -f "$(head_dir s-sfr-off)/supervisor.log"
+lci_again s-sfr-off 13 "$SIG_OFF"
+expect_rc "skipped, and skipped again" 0
+sig_skipped "skipped, and skipped again" s-sfr-off "pinned 1.7"
+
+# A failure is not lifted by a skip: the verdict names it and the ways out, the
+# next start repeats nothing, and a sign-off gets the run past it.
+sfr_round s-sfr-fail 1 "$SIG_FAILS" pass
+lci_again s-sfr-fail 13 "$SIG_OFF"
+expect_rc "failed, then skipped in a fix round" 1
+finding_says "failed, then skipped in a fix round" verification/command-failed "command sig" "attempt 1"
+err_has "failed, then skipped in a fix round" "a real fix, committed as a new head, or implementation_status: blocked"
+lci_again s-sfr-fail 13 "$SIG_OFF"
+[ "$(grep -c . "$LCI_STUB_CALLS")" = 2 ] && pass "failed, then skipped: another start runs nothing more" \
+    || fail "failed, then skipped: the runner was called $(grep -c . "$LCI_STUB_CALLS") times, want 2"
+rm -f "$(result_of s-sfr-fail)"
+lci_again s-sfr-fail 0 "$SIG_SIGNED"
+expect_rc "failed, skipped, then signed off" 0
+expect_record "failed, skipped, then signed off" s-sfr-fail sig '.outcome == "passed"'
 
 echo "--- the way out: the held check's row declares a hosted job"
 mkrepo lcisighosted "$(jq -c --argjson h "$HOSTED" '.commands.sig.hosted = $h' <<<"$SIG_MAP")"
