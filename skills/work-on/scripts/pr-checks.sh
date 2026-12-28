@@ -364,7 +364,8 @@ read_api_retry() {
 # its re-run only under the expanded ones, so a job no attempt ever ran (red
 # with no step wherever it is listed) and the latest doesn't list is dropped
 # once the latest passed (shirabe#3103). board-verdict.sh in coordinate has the
-# rule in full; keep the two in step.
+# rule in full, and coordinate's checks-read.sh makes the cut too; keep the
+# three in step.
 echo '[]' >"$TMP/jobs.json"
 for id in $(jq -r '.[].id' "$TMP/runs.json"); do
     read_api_retry "$TMP/jobs-$id.raw" "repos/$REPO/actions/runs/$id/jobs?filter=all&per_page=100" --paginate
@@ -418,7 +419,8 @@ jq -c '
 # Any other failure still ends the read. A `workflows` or `code_scanning` rule
 # requires checks it doesn't name; each becomes one required entry pinned to
 # app -1, an id no check carries, so it always lists unreadable.
-# coordinate's board-verdict.sh makes the same fallback; keep the two in step.
+# coordinate's board-verdict.sh and checks-read.sh make the same fallback; keep
+# the three in step.
 if ! gh api --method GET "repos/$REPO/rules/branches/$BASE" --hostname "$HOST" --paginate </dev/null >"$TMP/rules.raw" 2>"$TMP/rules.raw.err"; then
     grep -q 'Upgrade to GitHub Pro or make this repository public to enable this feature' "$TMP/rules.raw.err" \
         || no "could not read repos/$REPO/rules/branches/$BASE: $(head -n 1 "$TMP/rules.raw.err")"

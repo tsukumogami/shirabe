@@ -134,7 +134,8 @@
 # checks-superseded.sh is stricter when no check of the same name is pending or
 # started later: it compares two runs, and a cancelled job may be one that
 # hung, so a finished newer run answers only if the job itself passed in it.
-# pr-checks.sh in work-on makes the same cut as here; keep the two in step.
+# pr-checks.sh in work-on and checks-read.sh make the same cut as here; keep
+# the three in step.
 # A job that ran needs a step that succeeded (job-no-succeeded-step), with one
 # exception: a job that concluded success and for which GitHub lists no steps
 # at all (shirabe#2528). GitHub says it passed and shows nothing against it,
@@ -734,7 +735,8 @@ if [ "$MODE" = pr ] && [ "$SOURCE" = actions ]; then
     # refusal adds none, so a required status reads unreadable, never a pass.
     # work-on's pr-checks.sh makes the same fallback for the CI gates, which
     # count every check rather than the required set, so there a refused
-    # statuses read fails the whole read instead; keep the two in step.
+    # statuses read fails the whole read instead. checks-read.sh makes it
+    # too; keep the three in step.
     echo '[]' > "$TMPD/st.ctx"
     if bl_gh "$TMPD/st.raw" api --method GET "repos/$REPO/commits/$H/status?per_page=100" --paginate; then
         jq -sc '(.[0].total_count) as $t | [ .[].statuses[]? ] as $s
