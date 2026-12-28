@@ -389,8 +389,9 @@
 #       does, never in a caller's shell.
 #       What bash prints itself before the command has its own stderr, such as
 #       a line about its job control or a failed fork, goes nowhere. What the
-#       command prints arrives whole, and so do bash's "command not found" and
-#       its notice that a signal killed the command.
+#       command prints arrives whole. bash's "command not found" arrives too,
+#       and so does its notice that a signal killed the command, unless that
+#       happened as the command started.
 #
 #   dc_job_finished <claude-home> <job-id> <listing-row-json>
 #       0 when the Claude Code background job is finished, by evidence that
@@ -1273,8 +1274,8 @@ dc_with_deadline() {
 # gets the caller's from a spare descriptor, which `2>&N-` also closes. No
 # { } group here takes a redirection: bash keeps a copy of the caller's stderr
 # for one, which a process the command leaves behind then holds open, and after
-# one the command loses its stdin. A function sees these locals, so the new one
-# has a name of its own.
+# one the command loses its stdin. A function run as the command sees these
+# locals, so dc_tree_err has a name one is unlikely to use.
 # shellcheck disable=SC2329 # run through dc_with_deadline's "$@"
 dc_tree() {
     local p dc_tree_err=3

@@ -448,13 +448,17 @@ fi
 # when it can't set its process group, before it applies the command's
 # redirections, and that can't be brought about here. So bash prints another
 # message of its own there: its trace, with the line as PS4. The `set` below
-# turns the trace on for just the time that dc_tree has `set -m` on.
+# turns the trace on for just the time that dc_tree has `set -m` on, and marks
+# that it did. What this can't show: the shell that starts the command traces
+# too, so a line here needn't be the child's, and for a { } group bash traces
+# after the group's redirections, where the real line comes before them.
+# teardown-questions_engine_test.sh has a copy of this `set`.
 BASH_LINE="dispatch-common.sh: child setpgid (52793 to 52793): Operation not permitted"
 traced() { # traced <command...>: runs it with bash's line in place; in a subshell
     PS4="$BASH_LINE "
     set() {
         case "$1" in
-            -m) builtin set -m; builtin set -x ;;
+            -m) : >"$T/traced"; builtin set -m; builtin set -x ;;
             +m) builtin set +x; builtin set +m ;;
             *) builtin set "$@" ;;
         esac
@@ -475,7 +479,8 @@ speaks() { { builtin set +x; } 2>/dev/null; "$T/speaks.sh" "$@"; }
 OWN="$BASH_LINE
 a word of its own"
 echo in >"$T/tree.in"
-# The check itself: started without dc_tree, the command gets bash's line too.
+# The check itself: started without dc_tree, the command gets bash's line too,
+# so it's there more often than the once that speaks.sh prints it.
 plain_start() { set -m 2>/dev/null; "$@" & set +m 2>/dev/null; wait "$!"; }
 ( traced plain_start "$T/speaks.sh" a "b c" ) <"$T/tree.in" >"$T/tree.out" 2>"$T/tree.err"
 if [ "$(grep -cF "$BASH_LINE" "$T/tree.err")" -gt 1 ]; then
@@ -484,8 +489,10 @@ else
     bad "bash's own line: a plain start lets it through" "$(cat "$T/tree.err")"
 fi
 for how in "$T/speaks.sh" speaks; do
+    rm -f "$T/traced"
     ( traced dc_tree "$how" a "b c" ) <"$T/tree.in" >"$T/tree.out" 2>"$T/tree.err"
     eq "dc_tree, ${how##*/}: the status, with bash's own line in place" 3 "$?"
+    [ -e "$T/traced" ] && ok "dc_tree, ${how##*/}: bash's own line was in place" || bad "dc_tree, ${how##*/}: bash's own line was in place" "dc_tree never called the set above with -m"
     eq "dc_tree, ${how##*/}: no job-control line from bash, and all of the command's own" "$OWN" "$(cat "$T/tree.err")"
     eq "dc_tree, ${how##*/}: stdin and stdout are the command's own" "read in, given a b c" "$(cat "$T/tree.out")"
 done
@@ -497,6 +504,12 @@ EOF
 chmod +x "$T/fds.sh"
 eq "dc_tree: the command sees its caller's descriptors alone" "$("$T/fds.sh" 3</dev/null 5>/dev/null)" "$(dc_tree "$T/fds.sh" 3</dev/null 5>/dev/null)"
 eq "dc_tree: a closed stderr stays closed, and the command runs" closed "$(dc_tree bash -c 'if : >&2; then echo open; else echo closed; fi' 2>&-)"
+# The shell gets its stderr back: bash's notice that a signal killed the
+# command still arrives. The command waits a second, since a notice that comes
+# before then is lost.
+# shellcheck disable=SC2016 # the inner sh expands $1 and $$
+OUT=$( ( dc_tree sh -c '"$1" 1; kill -KILL $$' _ "$SLEEP" ) 2>&1 )
+if [ -n "$OUT" ]; then ok "dc_tree: bash's notice of a killed command arrives"; else bad "dc_tree: bash's notice of a killed command arrives" "nothing on stderr"; fi
 # In POSIX mode a failed redirection on a special builtin ends the shell, so
 # looking for a free descriptor mustn't be one.
 # shellcheck disable=SC2016 # the inner bash expands $1

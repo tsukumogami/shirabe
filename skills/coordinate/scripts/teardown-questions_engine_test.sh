@@ -1133,18 +1133,19 @@ done
     # shellcheck disable=SC2329 # called by the script, through dc_tree
     set() {
         case "$1" in
-            -m) builtin set -m; builtin set -x ;;
+            -m) : >"$TRACED"; builtin set -m; builtin set -x ;;
             +m) builtin set +x; builtin set +m ;;
             *) builtin set "$@" ;;
         esac
     }
     export -f set
+    export TRACED="$T/traced"
     export PS4="dispatch-common.sh: child setpgid (52793 to 52793): Operation not permitted "
     tl plain hurt
     exit "$RC"
 )
 RC=$?
-[ "$RC" -eq 0 ] && grep -qxF "left $QP waiting on person:owner: $STAYS" "$T/tq.out" \
+[ "$RC" -eq 0 ] && [ -e "$T/traced" ] && grep -qxF "left $QP waiting on person:owner: $STAYS" "$T/tq.out" \
     && pass "a line of bash's own as koto starts doesn't refuse a whole listing" || fail "bash's own line, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
 carried_to "$QS" coord || fail "$QS after a whole listing: $(cat "$T/history.json")"
 jq -c 'del(.written_by, .basis, .evidence, .authority.level, .subject.need, .subject.need_kind, .subject.packet, .subject.label)' "$T/hurt.saved" >"$HF"
