@@ -6,7 +6,8 @@
 # gone, which holds nothing and is named by panel-scope.sh --late-gone.
 #
 # The lines a merge brings into a judged test are late-test-edit-merge_test.sh's.
-# In every case the panel retry budget is spent, so a due test exits 3.
+# In every case the panel retry budget is spent, so a due test exits 3 when only the
+# panels can settle it, and 1 with the commands when one reader may.
 #
 # Usage: bash skills/work-on/scripts/late-test-edit-undone_test.sh
 set -uo pipefail
@@ -326,7 +327,8 @@ cp "$STORE/$S/verdict_ledger.json" "$W/ledger.kept"
 at_both one_reader "side_beside_main: main's line came in with a merge of its own" "$T"
 main_at "$BASE"
 
-# The two had merged each other when the panels judged, so they have two merge bases.
+# The branch had merged the side when the panels judged, and the side then merged a
+# commit of the branch's from before that, so the two have two merge bases.
 case_of side_crossed
 side_start
 cp greet.sh side.md

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # default-merge_test.sh: tests for scripts/lib/default-merge.sh's
 # fold_default_merge, the base a diff measures a branch's own change from
-# when the branch merged the default branch after it, and own_difference, which
-# says whether that change to one file is the same at two commits.
+# when the branch merged the default branch after it, default_branch_tip, the commit
+# that branch is at, and own_difference, which says whether that change to one file
+# is the same at two commits.
 #
 # Usage: bash scripts/lib/default-merge_test.sh
 #
@@ -53,6 +54,32 @@ own_paths() {
 fold() {
     (cd "$R" && fold_default_merge "$1" && printf '%s %s\n' "$FOLDED_BASE" "$FOLDED_DEFAULT")
 }
+
+# default_branch_tip and default_merge_base read the same ref, whichever that is. Each
+# ref here is at a commit of its own that HEAD's history holds, so both print it.
+# tip_is <name> <commit>
+tip_is() {
+    local tip mb
+    tip=$(cd "$R" && default_branch_tip)
+    mb=$(cd "$R" && default_merge_base)
+    if [ "$tip" = "$2" ] && [ "$mb" = "$2" ]; then
+        ok "default_branch_tip: $1"
+    else
+        bad "default_branch_tip: $1: tip [$tip] merge base [$mb] expected [$2]"
+    fi
+}
+repo tips
+(cd "$R" && git commit -q --allow-empty -m two && git commit -q --allow-empty -m three) || exit 1
+tip_is "local main when the clone has nothing from origin" "$BASE"
+git -C "$R" update-ref refs/remotes/origin/main HEAD~2
+tip_is "origin/main before local main" "$(git -C "$R" rev-parse HEAD~2)"
+git -C "$R" update-ref refs/remotes/origin/trunk HEAD~1
+git -C "$R" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk
+tip_is "what origin/HEAD names before origin/main" "$(git -C "$R" rev-parse HEAD~1)"
+git -C "$R" update-ref refs/remotes/origin/trunk "$(git -C "$R" commit-tree -m unrelated "HEAD^{tree}")"
+tip_is "local main when origin's branch shares no history" "$BASE"
+git -C "$R" branch -q -D main
+tip_is "nothing when no ref is left to read" ""
 
 # No merge of main: the base stands.
 repo plain

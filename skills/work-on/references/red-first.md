@@ -332,9 +332,11 @@ answer that the branch's own change is the same. The panels then judge the test 
 A judgment made at or after the merge counts as before, for the same text too. When
 this clone's default branch is behind what was merged, or already has HEAD, it can't
 answer for what came in, and `own_difference` is asked about each merged commit
-instead. A test only the merge changed is still due then, since nobody can tell whose
+instead, but for one that left the test alone: it has the test as at the merge base.
+Two branches that merged each other have more than one, and then it has to be as at
+every one, or as it was judged. A test only the merge changed is still due then, since nobody can tell whose
 lines those are. One reader settles it, from a packet that names the merged commit.
-After two merges that each changed the test, the panels do. When the default branch
+After several merges the panels do, when an earlier one didn't have that text yet. When the default branch
 has one merge but not a later one that changed the test, the later commit is asked
 about as well.
 With a default branch that is behind, `git fetch` and another look clear it as well.

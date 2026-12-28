@@ -650,7 +650,7 @@ late_left_alone() {
 # when the default branch can't answer: this clone's copy is behind what was merged,
 # or has HEAD already. With <tip>, the commits the default branch holds are left out
 # too, since it answered for them. With `all`, no commit is left out: the answer then
-# also says that the branch's own change to the test is still there. Otherwise
+# also says that the branch's own change to the test is still there. When it returns 1,
 # OWN_DIFF_WHY says what differs.
 late_kept() {
     local c
@@ -669,6 +669,7 @@ late_kept() {
 # test's very text, or to nothing. Returns 0 when there is one and the branch had no
 # change of its own in the test at either commit, so that one reader may judge what
 # came in. Compared with a default branch that is behind, it would read as the branch's.
+# With such a commit it also sets OWN_DIFF_WHY, which late_merged prints on a 1.
 late_came_in() {
     local c now rc=0
     LATE_CAME_IN=""
@@ -753,12 +754,12 @@ late_touched() {
             || { printf '%s\tall\t\n' "$at"; continue; }
         # With more than one base before, a file counts when it differs from any, and
         # late_merged decides. Two after are two lines, which diff-tree refuses.
-        : > "$WORK/late.paths"
+        : > "$WORK/late.names"
         for base in $from; do
-            git diff-tree -r -z --no-renames --name-only "$base" "$to" >> "$WORK/late.paths" 2>"$WORK/late.git" \
+            git diff-tree -r -z --no-renames --name-only "$base" "$to" >> "$WORK/late.names" 2>"$WORK/late.git" \
                 || { printf '%s\tall\t\n' "$at"; continue 2; }
         done
-        tr '\0' '\n' < "$WORK/late.paths" | LC_ALL=C awk -v at="$at" '!seen[$0]++ { print at "\tfile\t" $0 }'
+        tr '\0' '\n' < "$WORK/late.names" | LC_ALL=C awk -v at="$at" '!seen[$0]++ { print at "\tfile\t" $0 }'
     done < "$WORK/late.tips"
 }
 

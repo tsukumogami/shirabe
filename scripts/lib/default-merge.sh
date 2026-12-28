@@ -73,7 +73,8 @@ fold_default_merge() {
 }
 
 # default_branch_tip: prints the commit the default branch is at, read from the
-# same ref default_merge_base reads, or nothing.
+# same ref default_merge_base reads, or nothing. The two choose that ref alike and
+# have to change together.
 default_branch_tip() {
     local ref="" tip=""
     ref=$(git symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null) || ref=""
