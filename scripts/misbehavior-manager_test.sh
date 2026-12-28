@@ -58,6 +58,15 @@ esac
 echo "stand-in koto: unexpected call: $*" >&2
 exit 2
 EOF
+# mktemp: the real one, except that misbehavior.sh's own scratch folder gets a
+# folder of the name in $IN_THE_WAY, so the list of that name can't be written.
+cat >"$BIN/mktemp" <<'EOF'
+#!/bin/sh
+# Stand-in mktemp; see scripts/misbehavior-manager_test.sh.
+d=$(/usr/bin/env PATH=/usr/bin:/bin mktemp "$@") || exit
+case "$d" in */misbehavior.??????) [ -z "${IN_THE_WAY:-}" ] || mkdir "$d/$IN_THE_WAY" || exit ;; esac
+printf '%s\n' "$d"
+EOF
 # shirabe: a withdrawal, which koto stores as an answer whose outcome is
 # `withdrawn`, unless the case says that it fails or that an answer arrived
 # first.
@@ -76,7 +85,7 @@ jq --arg s "$5" --slurpfile w "$WAYS" '$w[0].withdraw as $w | .open = $w.open | 
     "$h" >"$h.new" && mv "$h.new" "$h"
 echo '{"outcome":"withdrawn"}'
 EOF
-chmod +x "$BIN/koto" "$BIN/shirabe" || exit 2
+chmod +x "$BIN/koto" "$BIN/mktemp" "$BIN/shirabe" || exit 2
 
 R=acme/widgets
 RUN=coord-one RUN_ID=11111111-2222-4333-8444-555555555555
@@ -234,6 +243,9 @@ touch "$KFX/unreadable.$NEXT"
 is "a failed read of what a run continues ends the read" "exit 2" "$(owed "$N" "$NEXT")"
 exits "a failed read of what a run continues ends the judgment" 2 judge "$N" none "$NEXT"
 rm "$KFX/unreadable.$NEXT"
+for list in lineage.tmp queue.txt more.txt lineage.tsv; do
+    is "a list that can't be written counts as a failed read: $list" "exit 2" "$(IN_THE_WAY=$list owed "$N" "$NEXT")"
+done
 
 N=$(finding "Reported green on a red check." --subject "$RUN" --subject-opens)
 is "a finding about the run itself waits for a person" person-owed "$(owed "$N")"
@@ -364,6 +376,10 @@ question 000000000004 open '.unread = ["one"]'
 kept_open "a history with a part koto couldn't read" 2 "$N"
 question 000000000004 open 'del(.open)'
 kept_open "a history that doesn't say whether the question is open" 2 "$N"
+question 000000000004 open
+for list in questions.json runs.txt unlisted.txt deny.txt; do
+    IN_THE_WAY=$list kept_open "a list that can't be written counts as a failed read: $list" 2 "$N"
+done
 
 # What would refuse the close refuses the withdrawal, before it takes anything back.
 N=$(waiting "Asked, with a correction on record." 000000000015)
