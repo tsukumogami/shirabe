@@ -33,7 +33,7 @@ TSV="$HERE/testdata/rule-coverage.tsv"
 TEMPLATE=skills/coordinate/koto-templates/coordinate.md
 TOTAL=197
 # The decision flow's rules, added after the inventory: D1..D$DTOTAL.
-DTOTAL=22
+DTOTAL=23
 # The milestone verdict rules (docs/designs/DESIGN-milestone-verdicts.md): M1..M$MTOTAL.
 MTOTAL=20
 # The record's store and its one reader

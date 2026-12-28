@@ -5229,9 +5229,11 @@ passed up: return it as step 3 of `references/question-procedure.md` says
 ("Returning one of the six decisions"), then hold the entry (`--hold --reason
 <returned to its manager; waits on the withdrawal>`). It settles once koto
 shows the question withdrawn; one with no identity you settle, outcome
-`returned to its manager`. A person's matter is never returned: a credential,
-a scope change or a step a gate refuses goes up as below, and so does a step
-the manager decided on but may not take.
+`returned to its manager`. A person's matter, such as a credential, a change of
+scope outside the lane or a step a gate refuses, is never returned: it goes up
+as below. When you're unsure whether it is one, don't return it. A step the
+manager decided on but may not take is yours when you may take it, and
+otherwise goes up too.
 
 - `settle`: the call is yours to make. `--settle --outcome <outcome> --reason
   <reason>`. An entry held by a question (Source `question <identity>`) is
