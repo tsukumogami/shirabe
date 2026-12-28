@@ -856,7 +856,10 @@ end_container() {
         kill -KILL "$client" 2>/dev/null || true
     fi
     for try in 1 2 3; do
-        [ "$try" -eq 1 ] || sleep "$try"
+        if [ "$try" -gt 1 ]; then
+            [ "$((SECONDS + try))" -lt "$deadline" ] || break
+            sleep "$try"
+        fi
         docker rm -f "$name" </dev/null >"$reply" 2>&1 &
         pid=$!
         while kill -0 "$pid" 2>/dev/null; do
@@ -903,7 +906,7 @@ on_stop() {
 # with a fifo to tee rather than a pipeline, so that `$!` is the docker client.
 # The traps are set only here, so that a signal does elsewhere what it always
 # did. HUP is one of them for a run whose terminal is closed; QUIT isn't, since
-# bash and a client in the background both ignore it.
+# bash ignores it and the run goes on.
 run_in_container() {
     local log="$1" n="$2" dir="${1%/*}" rc=0 tee_pid docker_pid
     shift 2
@@ -920,9 +923,10 @@ run_in_container() {
     docker run --name "$FLOOR_CONTAINER" "$@" </dev/null 3<&- >"$dir/output" 2>&1 &
     docker_pid=$!
     wait "$docker_pid" || rc=$?
-    # Over 128 is a container that ended by a signal, or a client that did and
-    # left its container behind.
-    if [ "$rc" -gt 128 ]; then
+    # 125 is docker's own failure, a lost daemon connection among them, and over
+    # 128 is an end by a signal, the container's or the client's. The client may
+    # have left its container behind in either case.
+    if [ "$rc" -eq 125 ] || [ "$rc" -gt 128 ]; then
         end_container ""
     fi
     FLOOR_CONTAINER=""
