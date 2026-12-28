@@ -1021,7 +1021,7 @@ expect_list "a check whose link names no run, and the only run is from before re
 before; edit files '.data.repository.merge = null'
 expect_list "no merge commit: the triggers are read at the head" "$HELD"
 before; edit files '.data.repository.merge.entries = [] | .data.repository.head.entries = []'
-expect_list "pull_request triggers aren't read on the default branch" "$GREEN"
+expect_list "pull_request triggers aren't read on the default branch" "$STUCK"
 
 # absent: gate.yml starts on ready and has no run at the head; lint.yml has one.
 absent() { fixture "${1:-300}"; quiet; workflow gate.yml "${2:-$LISTENS}"; }

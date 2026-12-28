@@ -235,7 +235,7 @@ jq -sc --arg h "$HEAD" --argjson pr "$N" '
       then error("a run outside its pattern")
       else [ $all[] | select(.head_sha == $h)
              | {id, name, workflow_id, event, status, conclusion, run_attempt, created_at, run_started_at, updated_at, html_url,
-                path: ((.path // "") | split("@")[0]),
+                path: ((.path // "") | split("@")[0] // ""),
                 ours: (((.pull_requests // []) | length) == 0 or any(.pull_requests[]; .number == $pr))} ] end' \
     "$T/runs.raw" >"$T/runs.json" 2>"$T/err" || no "the runs at $HEAD could not be read: $(why)"
 
