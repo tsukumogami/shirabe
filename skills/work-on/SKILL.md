@@ -48,7 +48,9 @@ the `next=` line, and stop: don't assign the issue or start it anyway.
 A fault report starts no work until it is accepted: the open stops the same
 way (`refused=not-accepted`, `issue=`, `next=`), `take_issue` reads it again,
 and `fault-report.sh issue --for-work` prints the refusal in place of the
-report (exit 1). Pass the report to the role the message names, and stop.
+report (exit 1). Pass the report to the role the message names, and stop. When
+that can't be told, the open prints `refused=unreadable` with `reason=` and
+`next=`: do what `next=` says.
 
 A free issue is taken before its branch exists, and handed back if the run
 stops without a pull request. After `context_injection` the run reads the

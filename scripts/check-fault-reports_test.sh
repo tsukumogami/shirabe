@@ -25,6 +25,7 @@
 # bash 3.2 floor.
 
 set -uo pipefail
+. "$(dirname "$0")/lib/koto-test-guard.sh" || exit 1
 
 HERE=$(CDPATH='' cd "$(dirname "$0")" && pwd -P)
 CHECK="$HERE/check-fault-reports.sh"
@@ -40,7 +41,7 @@ finish() {
 
 command -v python3 >/dev/null || { bad "python3 is missing"; finish; }
 T=$(mktemp -d "${TMPDIR:-/tmp}/check-fault-reports-test.XXXXXX") || { bad "mktemp failed"; finish; }
-trap 'rm -rf "$T"' EXIT
+ktg_on_exit 'rm -rf "$T"'
 
 # tree: a new, empty tree in $R, with a list that has no row.
 N=0
