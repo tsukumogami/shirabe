@@ -1,0 +1,439 @@
+#!/usr/bin/env bash
+# panel-scope-findings_test.sh -- what a re-verifier says is kept
+# Part of the work-on skill
+#
+# panel-scope.sh --record used to refuse a whole round when the re-verifier
+# returned a finding and the scope had planned no fix-diff review, or judged a
+# test or an observation pair its decision hadn't listed as due (shirabe#2400).
+# The defect it had seen was then lost, or reworded until the round fit. This
+# suite pins that a re-verifier's findings and judgments are recorded in any
+# round, and that a round which is still refused says so and names what to do.
+#
+# Script cases only: panel-scope.sh against git fixtures, writing through a
+# koto stand-in on PATH that stores each key as a file. They need git and jq
+# and no engine. panel-scope_test.sh covers the rest of the script.
+#
+# Usage: panel-scope-findings_test.sh
+#
+# Exit codes:
+#   0 -- all cases pass
+#   1 -- one or more cases failed
+
+set -uo pipefail
+. "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+SCRIPT="$SCRIPT_DIR/panel-scope.sh"
+
+PASS_COUNT=0
+FAIL_COUNT=0
+pass() { echo "PASS: $*"; PASS_COUNT=$((PASS_COUNT + 1)); }
+fail() { echo "FAIL: $*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
+
+command -v git >/dev/null 2>&1 || suite_skip "git not on PATH -- no case ran"
+command -v jq  >/dev/null 2>&1 || suite_skip "jq not on PATH -- no case ran"
+[ -x "$SCRIPT" ] || { echo "FAIL: $SCRIPT is missing or not executable" >&2; exit 1; }
+
+WORKDIR=$(mktemp -d) || exit 1
+cleanup() { [ -n "${WORKDIR:-}" ] && rm -rf "$WORKDIR"; return 0; }
+ktg_on_exit cleanup
+
+# shellcheck source=../../../scripts/lib/panel-round-testlib.sh
+. "$SCRIPT_DIR/../../../scripts/lib/panel-round-testlib.sh"
+
+export HOME="$WORKDIR/home"
+mkdir -p "$HOME"
+export GIT_CONFIG_NOSYSTEM=1
+git config --global user.email t@example.com
+git config --global user.name t
+git config --global init.defaultBranch main
+
+# --- the koto stand-in ---------------------------------------------------------
+#
+# `koto context add|get|exists|remove <session> <key>` against
+# $SHIM_STORE/<session>/<key>. `get` and `exists` exit 1 for an absent key, as
+# koto does.
+
+SHIM_BIN="$WORKDIR/shim-bin"
+export SHIM_STORE="$WORKDIR/shim-store"
+mkdir -p "$SHIM_BIN" "$SHIM_STORE"
+cat > "$SHIM_BIN/koto" <<'SHIM'
+#!/usr/bin/env bash
+if [ "$1" = session ] && [ "$2" = dir ]; then echo "$SHIM_STORE/$3/sessiondir"; exit 0; fi
+if [ "$1" = overrides ] && [ "$2" = list ]; then echo '{}'; exit 0; fi
+[ "$1" = context ] || { echo "koto shim: unsupported: $*" >&2; exit 2; }
+f="$SHIM_STORE/$3/$4"
+case "$2" in
+    add)    mkdir -p "$SHIM_STORE/$3"; cat > "$f" ;;
+    get)    [ -f "$f" ] || { echo "koto shim: no key $4" >&2; exit 1; }; cat "$f" ;;
+    exists) [ -f "$f" ] ;;
+    remove) rm -f "$f" ;;
+    *) echo "koto shim: unsupported: $*" >&2; exit 2 ;;
+esac
+SHIM
+chmod +x "$SHIM_BIN/koto"
+
+# --- fixtures -----------------------------------------------------------------
+#
+# fixture <name> [tests-only]: a repository whose impl_base holds src/a.sh
+# (lines 1-40), tests/t_test.sh (1-10) and tests/u_test.sh (1-3), with one
+# implementation commit on top. It drops line 2 of t_test.sh, which makes it
+# an edited test, and, unless tests-only, appends to src/a.sh and u_test.sh:
+# u_test.sh then has added lines and no edited ones. The session is the
+# fixture's name.
+
+REPO=""
+SESSION=""
+KEYS=""
+LEDGER=""
+fixture() {
+    SESSION="$1"
+    REPO="$WORKDIR/fx-$1"
+    KEYS="$SHIM_STORE/$1"
+    LEDGER="$KEYS/verdict_ledger.json"
+    mkdir -p "$REPO" "$KEYS"
+    (
+        cd "$REPO" || exit 1
+        git init -q -b main .
+        mkdir -p src tests
+        seq 1 40 > src/a.sh
+        seq 1 10 > tests/t_test.sh
+        seq 1 3 > tests/u_test.sh
+        git add -A && git commit -q -m init
+        git checkout -q -b "impl/$1"
+        { echo 1; seq 3 10; } > tests/t_test.sh
+        if [ "${2:-}" != tests-only ]; then
+            seq 1 50 > src/a.sh
+            seq 1 4 > tests/u_test.sh
+        fi
+        git commit -q -am "feat: impl"
+    ) >/dev/null 2>&1
+    head_of main > "$KEYS/impl_base"
+    printf 'AC: the issue body\n' > "$KEYS/context.md"
+}
+head_of() { (cd "$REPO" && git rev-parse "${1:-HEAD}"); }
+
+# edit <path> <line> <text>: replaces one line of a file and commits.
+edit() {
+    (cd "$REPO" && awk -v n="$2" -v t="$3" 'NR == n { print t; next } { print }' "$1" > "$1.new" \
+        && mv "$1.new" "$1" && git commit -q -am "fix: $1:$2") >/dev/null 2>&1
+}
+
+RC=0
+OUT=""
+ERR=""
+run() {
+    OUT=$(cd "$REPO" && PATH="$SHIM_BIN:$PATH" "$SCRIPT" "$@" 2>"$WORKDIR/stderr")
+    RC=$?
+    ERR=$(cat "$WORKDIR/stderr")
+}
+# record <panel> <json>: --record, each entry naming the run its decision minted.
+record() {
+    printf '%s\n' "$2" > "$WORKDIR/round.json"
+    PATH="$SHIM_BIN:$PATH" panel_round_runs "$SESSION" "$1" "$WORKDIR/round.json"
+    run --record "$1" "$SESSION" "$WORKDIR/round.json"
+}
+plan() {
+    run --plan "$1" "$SESSION"
+    [ "$RC" -eq 0 ] || fail "setup: --plan $1 exit $RC: $ERR"
+}
+# seats_round <panel> <json>: a planned round of the panel's seats, recorded.
+seats_round() {
+    plan "$1"
+    record "$1" "$2"
+    [ "$RC" -eq 0 ] || fail "setup: --record $1 exit $RC: $ERR"
+}
+
+expect_recorded() { # <label>: the last record was accepted, or what it said
+    if [ "$RC" -eq 0 ]; then pass "$1: the round is recorded"; else fail "$1: --record exit $RC, expected 0: $ERR"; fi
+}
+expect_verdict() { # <label> <expected exit> [<text the output holds>]
+    run --verdict scrutiny "$SESSION"
+    if [ "$RC" -ne "$2" ]; then
+        fail "$1: --verdict exit $RC, expected $2, printed [$OUT] ($ERR)"
+    elif [ -n "${3:-}" ] && ! grep -qF -- "$3" <<<"$OUT"; then
+        fail "$1: --verdict exit $RC, but [$3] is not in [$OUT]"
+    else
+        pass "$1: --verdict exits $2${3:+ and prints the finding}"
+    fi
+}
+expect_due() { # <label> <expected exit> <expected output>
+    run --due-items "$SESSION"
+    if [ "$RC" -eq "$2" ] && [ "$OUT" = "$3" ]; then
+        pass "$1: --due-items exits $2, printing [$3]"
+    else
+        fail "$1: --due-items exit $RC [$OUT], expected $2 [$3] ($ERR)"
+    fi
+}
+expect_eq() { # <label> <got> <expected>
+    if [ "$2" = "$3" ]; then pass "$1"; else fail "$1: got [$2], expected [$3]"; fi
+}
+# expect_shape <label> <fix_review> <findings> <due items>: the round planned
+# one run, the re-verifier's, with these.
+expect_shape() {
+    local got
+    got=$(jq -r '[.decisions[] | select(.decision != "keep")
+        | "\(.seat) \(.fix_review) \(.findings | length) \([.due_items[]?.item] | join(","))"] | join(";")' "$KEYS/scrutiny_scope.json")
+    expect_eq "$1: the plan is one re-verifier (fix review $2, $3 finding(s), due [$4])" "$got" "reverifier $2 $3 $4"
+}
+
+# finding <summary> <jq filter>: the filter on the ledger's finding with it.
+finding() { jq -r --arg s "$1" "[.findings[] | select(.summary == \$s)][0] | $2" "$LEDGER"; }
+WHO='"\(.panel)|\(.severity)|\(.round)|\(.run)|\(.raiser.kind)/\(.raiser.name)|\(.location.path)|\(.rule_id)"'
+# last_run <filter>: the filter on the run entry of the panel's last re-verifier.
+last_run() { jq -c ".runs[.reverified.scrutiny.run // \"none\"] | $1" "$LEDGER"; }
+
+T_OK='{"path":"tests/t_test.sh","judgment":"corrects"}'
+seats3() { # <fields every seat has> [<fields only completeness has>]
+    printf '[{"seat":"completeness",%s%s},{"seat":"justification",%s},{"seat":"intent",%s}]' "$1" "${2:+,$2}" "$1" "$1"
+}
+SCRUTINY_OK=$(seats3 "\"test_edits\":[$T_OK]")
+REVIEW_OK="[{\"seat\":\"architect\",\"test_edits\":[$T_OK]},{\"seat\":\"maintainer\",\"test_edits\":[$T_OK]}]"
+# reverifier <fields>: a round of the re-verifier alone. Fields that need a
+# variable's value are built in FIELDS first: bash 3.2 splits a brace list
+# written inside "$(...)" (scripts/check-bash32-quotes.sh).
+reverifier() { printf '[{"seat":"reverifier"%s}]' "${1:+,$1}"; }
+
+echo "--- 1: back to scrutiny at the same head, only to have an edited test judged"
+
+fixture same-head
+seats_round scrutiny "$(seats3 "\"test_edits\":[$T_OK]" '"findings":[{"severity":"advisory","summary":"a seat advisory","path":"src/a.sh","lines":"41-42"}]')"
+edit tests/t_test.sh 3 three
+seats_round review "$REVIEW_OK"
+HEAD_BEFORE=$(head_of)
+plan scrutiny
+expect_shape "same head" false 0 tests/t_test.sh
+FIELDS="\"test_edits\":[$T_OK],\"findings\":[{\"severity\":\"advisory\",\"summary\":\"a late advisory\",\"path\":\"src/a.sh\",\"lines\":\"44-45\"}]"
+record scrutiny "$(reverifier "$FIELDS")"
+expect_recorded "an advisory finding in a round that only judges a test"
+expect_eq "the advisory names its round, run and raiser" "$(finding "a late advisory" "$WHO")" \
+    "scrutiny|advisory|2|scrutiny-r2-reverifier|reviewer/fix-review|src/a.sh|null"
+SHAPE='[keys, (.raiser | keys), (.location | keys), [.records[] | [.kind, keys, (.writer | keys)]]] | tojson'
+expect_eq "it is in .findings in the shape a seat's advisory has" \
+    "$(finding "a late advisory" "$SHAPE")" "$(finding "a seat advisory" "$SHAPE")"
+expect_verdict "an advisory never blocks" 0
+expect_eq "no new commit was needed" "$(head_of)" "$HEAD_BEFORE"
+expect_due "the edited test was judged" 0 ""
+
+echo "--- 2: a round that only answers due findings"
+
+fixture answers
+seats_round scrutiny "$(seats3 "\"test_edits\":[$T_OK]" '"findings":[{"severity":"blocking","summary":"defect one","path":"src/a.sh","lines":"41"},{"severity":"blocking","summary":"defect two","path":"src/a.sh","lines":"45"}]')"
+ONE=$(finding "defect one" .id)
+TWO=$(finding "defect two" .id)
+run --mark-fixed scrutiny "$SESSION" "$ONE" "$TWO"
+[ "$RC" -eq 0 ] || fail "setup: --mark-fixed exit $RC: $ERR"
+plan scrutiny
+expect_shape "answers only" false 2 ""
+FIELDS="\"answers\":[{\"id\":\"$ONE\",\"record\":\"reverified\",\"reason\":\"line 41 is right now\"},{\"id\":\"$TWO\",\"record\":\"holds\"}],\"findings\":[{\"severity\":\"advisory\",\"summary\":\"seen while answering\",\"path\":\"src/a.sh\"}]"
+record scrutiny "$(reverifier "$FIELDS")"
+expect_recorded "an advisory finding beside answers"
+expect_eq "the advisory names its round, run and raiser" "$(finding "seen while answering" "$WHO")" \
+    "scrutiny|advisory|2|scrutiny-r2-reverifier|reviewer/fix-review|src/a.sh|null"
+expect_eq "both answers are applied" "$(finding "defect one" '.records[-1].kind') $(finding "defect two" '.records[-1].kind')" "reverified holds"
+run --open-ids scrutiny "$SESSION"
+expect_eq "only the finding that holds is open" "$OUT" "$TWO"
+
+echo "--- 3: a change that only touches tests"
+
+fixture tests-only tests-only
+seats_round scrutiny "$SCRUTINY_OK"
+edit tests/t_test.sh 3 three
+plan scrutiny
+expect_shape "tests only" false 0 tests/t_test.sh
+FIELDS="\"test_edits\":[$T_OK],\"findings\":[{\"severity\":\"blocking\",\"summary\":\"the test never runs its check\",\"path\":\"tests/t_test.sh\",\"lines\":\"3\"}]"
+record scrutiny "$(reverifier "$FIELDS")"
+expect_recorded "a blocking finding in a round with no fix-diff review"
+expect_verdict "the blocking finding blocks" 1 "the test never runs its check"
+BLOCK=$(finding "the test never runs its check" '.id // empty')
+edit tests/t_test.sh 3 checked
+plan scrutiny
+expect_shape "after the fix" false 1 tests/t_test.sh
+expect_eq "the plan lists the finding as due" \
+    "$(jq -r '[.decisions[] | select(.seat == "reverifier") | .findings[].id] | join(" ")' "$KEYS/scrutiny_scope.json")" "${BLOCK:-the id of the recorded finding}"
+FIELDS="\"test_edits\":[$T_OK],\"answers\":[{\"id\":\"$BLOCK\",\"record\":\"reverified\",\"reason\":\"line 3 runs the check\"}]"
+record scrutiny "$(reverifier "$FIELDS")"
+expect_recorded "the round that answers it"
+expect_eq "reverified is the finding's last record" "$(finding "the test never runs its check" '.records[-1].kind')" reverified
+expect_verdict "the answered finding is closed" 0
+
+echo "--- 4: a round with no findings"
+
+fixture no-findings
+seats_round scrutiny "$SCRUTINY_OK"
+edit tests/t_test.sh 3 three
+seats_round review "$REVIEW_OK"
+plan scrutiny
+FIELDS="\"test_edits\":[$T_OK],\"findings\":[],\"answers\":[]"
+record scrutiny "$(reverifier "$FIELDS")"
+expect_recorded "a re-verifier with nothing to report"
+expect_eq "the ledger holds no finding" "$(jq '.findings | length' "$LEDGER")" 0
+expect_eq "the run's entry is what it was" "$(last_run '[.panel, .recorded, (keys | length)]')" '["scrutiny",true,3]'
+expect_verdict "nothing to report" 0
+expect_due "nothing to report" 0 ""
+
+echo "--- 5: a judgment the decision didn't list as due"
+
+WEAK_SUM="the edit to tests/t_test.sh weakens the test: drops the check on line 3"
+fixture weakens
+seats_round scrutiny "$SCRUTINY_OK"
+edit src/a.sh 41 fixed
+plan scrutiny
+expect_shape "a not-due weakens" true 0 ""
+record scrutiny "$(reverifier '"test_edits":[{"path":"tests/t_test.sh","judgment":"weakens","reason":"drops the check on line 3"}]')"
+expect_recorded "weakens on a test three seats judged corrects"
+expect_eq "it is a blocking finding with the test's path" "$(finding "$WEAK_SUM" "$WHO")" \
+    "scrutiny|blocking|2|scrutiny-r2-reverifier|reviewer/fix-review|tests/t_test.sh|review/test-edit-weakens"
+expect_verdict "a not-due weakens blocks" 1 "$WEAK_SUM"
+expect_due "a not-due weakens" 1 "$(printf 'tests/t_test.sh\tweakens\tscrutiny')"
+WEAK=$(finding "$WEAK_SUM" '.id // empty')
+edit tests/t_test.sh 3 restored
+plan scrutiny
+expect_shape "after the test is put right" false 1 tests/t_test.sh
+FIELDS="\"test_edits\":[$T_OK],\"answers\":[{\"id\":\"$WEAK\",\"record\":\"reverified\",\"reason\":\"the check is back\"}]"
+record scrutiny "$(reverifier "$FIELDS")"
+expect_recorded "the round that clears it"
+expect_due "the test put right" 0 ""
+expect_verdict "the test put right" 0
+
+# A corrects changes nothing that is due: review still owes its own judgment
+# of the test, before and after.
+fixture corrects
+seats_round scrutiny "$SCRUTINY_OK"
+seats_round review "$REVIEW_OK"
+edit tests/t_test.sh 3 three
+plan scrutiny
+FIELDS="\"test_edits\":[$T_OK]"
+record scrutiny "$(reverifier "$FIELDS")"
+[ "$RC" -eq 0 ] || fail "setup: the due test's judgment: exit $RC: $ERR"
+edit src/a.sh 41 fixed
+plan scrutiny
+expect_shape "a not-due corrects" true 0 ""
+JUDGMENTS=$(jq -cS .judgments "$LEDGER")
+expect_due "before a not-due corrects" 1 "$(printf 'tests/t_test.sh\tdue\treview')"
+FIELDS="\"test_edits\":[{\"path\":\"tests/t_test.sh\",\"judgment\":\"corrects\",\"reason\":\"read again\"},{\"path\":\"tests/u_test.sh\",\"judgment\":\"corrects\"}]"
+record scrutiny "$(reverifier "$FIELDS")"
+expect_recorded "corrects on tests that aren't due"
+expect_eq "both judgments are kept on the run" "$(last_run '.not_due_judgments' | jq -cS 'sort_by(.path)?')" \
+    '[{"judgment":"corrects","path":"tests/t_test.sh","reason":"read again"},{"judgment":"corrects","path":"tests/u_test.sh"}]'
+expect_eq ".judgments is untouched" "$(jq -cS .judgments "$LEDGER")" "$JUDGMENTS"
+expect_due "after a not-due corrects" 1 "$(printf 'tests/t_test.sh\tdue\treview')"
+expect_verdict "a not-due corrects" 0
+# u_test.sh only gained lines, so it is no edited test, and is never due.
+edit src/a.sh 42 fixed
+plan scrutiny
+record scrutiny "$(reverifier '"test_edits":[{"path":"tests/u_test.sh","judgment":"weakens","reason":"line 4 hides a failure"}]')"
+expect_recorded "weakens on a test with only added lines"
+expect_verdict "weakens on a test with only added lines" 1 "the edit to tests/u_test.sh weakens the test: line 4 hides a failure"
+
+# The observation pair, the same two ways.
+fixture pair
+printf '%s\n' '{"schema":"shirabe-red-first/v1","red":null,"green":null,"observations":{"before":{"digest":"b1b1b1","text":"b"},"after":{"digest":"a2a2a2","text":"a"}}}' > "$KEYS/red_first.json"
+seats_round scrutiny "$(seats3 "\"test_edits\":[$T_OK],\"observations\":{\"judgment\":\"shown\"}")"
+edit src/a.sh 41 fixed
+plan scrutiny
+expect_shape "a not-due pair" true 0 ""
+JUDGMENTS=$(jq -cS .judgments "$LEDGER")
+record scrutiny "$(reverifier '"observations":{"judgment":"shown","reason":"same command"}')"
+expect_recorded "shown on a pair that isn't due"
+expect_eq "the judgment is kept on the run" "$(last_run '.not_due_judgments' | jq -cS .)" \
+    '[{"item":"observation","judgment":"shown","reason":"same command"}]'
+expect_eq ".judgments is untouched by shown" "$(jq -cS .judgments "$LEDGER")" "$JUDGMENTS"
+edit src/a.sh 42 fixed
+plan scrutiny
+record scrutiny "$(reverifier '"observations":{"judgment":"not_shown","reason":"another command ran"}')"
+expect_recorded "not_shown on a pair that isn't due"
+PAIR_SUM="the observation pair does not show the fix: another command ran"
+expect_eq "it is a blocking finding" "$(finding "$PAIR_SUM" '"\(.severity)|\(.raiser.name)|\(.rule_id)"')" \
+    "blocking|fix-review|review/observation-not-shown"
+expect_verdict "a not-due not_shown blocks" 1 "$PAIR_SUM"
+expect_due "a not-due not_shown" 1 "$(printf 'observation\tnot shown\tscrutiny')"
+
+echo "--- 6: a scope written before findings were accepted in any round"
+
+# The scope of an items-due round, every field as --plan wrote it then. Only
+# the ids git and the fixture decide are filled in.
+OLD_SCOPE='{
+  "panel": "scrutiny",
+  "head": "@HEAD@",
+  "rev": 1,
+  "ac_sha": "@AC@",
+  "round": 2,
+  "full": false,
+  "reason": "a retry: nothing re-runs but what is due",
+  "decisions": [
+    {"seat": "completeness", "decision": "keep", "judged_at": "@FIRST@",
+     "reason": "passed at @FIRST12@; outside a full round a passed seat is not re-run, and the fix-diff review sees new defects"},
+    {"seat": "justification", "decision": "keep", "judged_at": "@FIRST@",
+     "reason": "passed at @FIRST12@; outside a full round a passed seat is not re-run, and the fix-diff review sees new defects"},
+    {"seat": "intent", "decision": "keep", "judged_at": "@FIRST@",
+     "reason": "passed at @FIRST12@; outside a full round a passed seat is not re-run, and the fix-diff review sees new defects"},
+    {"seat": "reverifier", "decision": "recheck", "run": "scrutiny-r2-reverifier",
+     "reason": "items-due: judge 1 edited test(s) changed since the panel judged them",
+     "findings": [], "fix_diff_from": "@FIRST@", "fix_review": false,
+     "due_items": [{"item": "tests/t_test.sh", "content": "@BLOB@"}]}
+  ]
+}'
+fixture old-scope
+seats_round scrutiny "$SCRUTINY_OK"
+FIRST=$(head_of)
+edit tests/t_test.sh 3 three
+plan scrutiny
+printf '%s\n' "$OLD_SCOPE" | sed -e "s/@HEAD@/$(head_of)/" -e "s/@FIRST@/$FIRST/" \
+    -e "s/@FIRST12@/$(printf '%.12s' "$FIRST")/" -e "s/@BLOB@/$(head_of HEAD:tests/t_test.sh)/" \
+    -e "s/@AC@/$(jq -r .ac_sha "$KEYS/scrutiny_scope.json")/" > "$WORKDIR/old-scope.json"
+cp "$WORKDIR/old-scope.json" "$KEYS/scrutiny_scope.json"
+FIELDS="\"test_edits\":[$T_OK],\"findings\":[{\"severity\":\"blocking\",\"summary\":\"seen under an old scope\",\"path\":\"src/a.sh\",\"lines\":\"43\"}]"
+record scrutiny "$(reverifier "$FIELDS")"
+expect_recorded "a finding under a scope the old script wrote"
+expect_eq "the finding names its round, run and raiser" "$(finding "seen under an old scope" "$WHO")" \
+    "scrutiny|blocking|2|scrutiny-r2-reverifier|reviewer/fix-review|src/a.sh|null"
+expect_verdict "a finding under an old scope" 1 "seen under an old scope"
+
+echo "--- 7: a round that is still refused says what keeps its findings"
+
+# refused <label> <json> <text>...: exit 65, the ledger byte-identical, and a
+# message that says nothing was recorded and holds each text, in any case.
+refused() {
+    local label="$1" want missing=""
+    cp "$LEDGER" "$WORKDIR/ledger.before"
+    record scrutiny "$2"
+    shift 2
+    if [ "$RC" -eq 65 ]; then pass "$label: exit 65"; else fail "$label: exit $RC, expected 65 ($ERR)"; fi
+    if cmp -s "$WORKDIR/ledger.before" "$LEDGER"; then pass "$label: the ledger is byte-identical"; else fail "$label: the ledger changed"; fi
+    for want in "nothing was recorded" "$@"; do
+        grep -qiF -- "$want" <<<"$ERR" || missing="$missing [$want]"
+    done
+    if [ -z "$missing" ]; then pass "$label: the message names the next step"; else fail "$label: the message lacks$missing: $ERR"; fi
+}
+
+fixture refusals
+plan scrutiny
+LONG=$(head -c 1001 /dev/zero | tr '\0' 'a')
+FIELDS="\"findings\":[{\"severity\":\"blocking\",\"summary\":\"$LONG\"}]"
+refused "a summary over 1000 bytes" "$(seats3 "\"test_edits\":[$T_OK]" "$FIELDS")" \
+    "1000 bytes" "split" "nothing cut"
+refused "two ranges in one lines field" \
+    "$(seats3 "\"test_edits\":[$T_OK]" '"findings":[{"severity":"blocking","summary":"both loops skip the last row","path":"src/a.sh","lines":"3-5, 9-12"}]')" \
+    "split" "one range per finding" "nothing cut"
+refused "two findings with one id" \
+    "$(seats3 "\"test_edits\":[$T_OK]" '"findings":[{"severity":"blocking","summary":"twin","path":"src/a.sh","lines":"3-5"},{"severity":"blocking","summary":"twin","path":"src/a.sh","lines":"9-12"}]')" \
+    "word their summaries apart" "--record"
+refused "a re-verifier the round didn't plan" \
+    "$(reverifier '"findings":[{"severity":"blocking","summary":"from nobody"}]')" "--record"
+record scrutiny "$(seats3 "\"test_edits\":[$T_OK]" '"findings":[{"severity":"blocking","summary":"the first loop skips the last row","path":"src/a.sh","lines":"3-5"},{"severity":"blocking","summary":"the second loop skips the last row","path":"src/a.sh","lines":"9-12"}]')"
+expect_recorded "the two-range finding split in two"
+expect_eq "both halves are kept, each with its range" \
+    "$(jq -r '[.findings[] | "\(.location.lines) \(.summary)"] | sort | join("; ")' "$LEDGER")" \
+    "3-5 the first loop skips the last row; 9-12 the second loop skips the last row"
+
+edit tests/t_test.sh 3 three
+plan scrutiny
+refused "a seat the round kept" \
+    '[{"seat":"intent","run":"scrutiny-r2-intent","findings":[{"severity":"blocking","summary":"from a kept seat"}]}]' "--record"
+refused "an observation judgment with no pair" \
+    "$(reverifier "\"test_edits\":[$T_OK],\"observations\":{\"judgment\":\"not_shown\"}")" "no complete pair" "--record"
+
+echo
+echo "Results: $PASS_COUNT passed, $FAIL_COUNT failed"
+[ "$FAIL_COUNT" -eq 0 ]
