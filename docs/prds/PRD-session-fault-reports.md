@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Accepted
+status: In Progress
 problem: |
   Someone whose session runs into a fault in shirabe has no way to pass it on
   from that session. shirabe's tracker is public, so a report needs rules and
@@ -18,7 +18,7 @@ absorbed:
 
 ## Status
 
-Accepted
+In Progress
 
 Absorbed [BRIEF-session-fault-reports](docs/briefs/BRIEF-session-fault-reports.md); carried in Absorbed Brief.
 
