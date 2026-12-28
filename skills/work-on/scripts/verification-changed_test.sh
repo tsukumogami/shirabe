@@ -58,7 +58,9 @@ case "$1 ${2-}" in
         mkdir -p "$KOTO_STUB_STORE/$3"
         if [ "${5-}" = --from-file ]; then cp "$6" "$KOTO_STUB_STORE/$3/$4"; else cat > "$KOTO_STUB_STORE/$3/$4"; fi ;;
     "context exists") [ -f "$KOTO_STUB_STORE/$3/$4" ] ;;
-    "context get") [ -f "$KOTO_STUB_STORE/$3/$4" ] || exit 1; cat "$KOTO_STUB_STORE/$3/$4" ;;
+    "context get")
+        [ -f "$KOTO_STUB_STORE/$3/$4" ] && [ "$4" != "${UNREADABLE_KEY:-}" ] || exit 1
+        cat "$KOTO_STUB_STORE/$3/$4" ;;
     "context remove") rm -f "$KOTO_STUB_STORE/$3/$4" ;;
     "session list") echo '[]' ;;
     *) exit 9 ;;
@@ -97,10 +99,12 @@ mkfix() {
     # same text as the runner beside it.
     mkdir -p scripts/lib
     cp "$SCRIPT_DIR/../../../scripts/lib/suite-run.sh" scripts/lib/
-    # In the working tree a unit only says that it ran there.
+    # In the working tree a unit says that it ran there, and fails when
+    # $FAIL_HERE names it.
     cat > scripts/run-suites.sh <<'EOF'
 #!/bin/sh
 echo "$4" >> "$REC"
+[ "$4" != "${FAIL_HERE:-}" ]
 EOF
     for u in alpha beta gamma; do printf '#!/bin/sh\nexit 0\n' > "scripts/$u.sh"; done
     chmod +x scripts/*.sh
@@ -156,8 +160,8 @@ EOF
     git checkout -q -b work
 }
 
-# map_edit <jq filter>: edit the map in the working tree.
-map_edit() { jq "$1" "$MAP" > "$WORKDIR/map.new" && cat "$WORKDIR/map.new" > "$MAP"; }
+# map_edit <jq argument>...: edit the map in the working tree.
+map_edit() { jq "$@" "$MAP" > "$WORKDIR/map.new" && cat "$WORKDIR/map.new" > "$MAP"; }
 
 # list_edit <sed expression>: edit the suite list in the working tree.
 list_edit() { sed "$1" "$LIST" > "$WORKDIR/list.new" && cat "$WORKDIR/list.new" > "$LIST"; }
@@ -307,6 +311,319 @@ rc_is "a drift finding beside the changed unit" 1
 is "a drift finding beside the changed unit: every unit failed, as with exit 17" 'all($r[]; .outcome == "failed")'
 nothing_ran_here "a drift finding beside the changed unit"
 
+# --- a second attempt at the same head --------------------------------------------------
+
+# no_answer: the runner refuses the call without a record, so it says nothing
+# of any unit.
+no_answer() { export STUB_EXIT=2 STUB_RECORD=""; }
+
+# again <session>: ask for a re-run at the same head, then run it.
+again() {
+    printf 'a flake' > "$KOTO_STUB_STORE/$1/verification_rerun_request"
+    verify "$1"
+}
+
+# failed_beside <session> <line of alpha>: a first attempt in which beta
+# failed, so it can be run again, with alpha as its line says.
+failed_beside() {
+    mkdir -p "$KOTO_STUB_STORE/$1"
+    record 1 agree "$2" "$(unit beta failed '{"reason": "exit status 1"}')" "$GAMMA_OK"
+    verify "$1"
+}
+
+echo "--- a second attempt: the runner reported the unit changed in the first, and gives no answer in the second"
+mkfix again
+map_edit '(.coverage[] | select(.id == "alpha")) += {env: {MODE: "lenient"}}'
+commit
+failed_beside s-again "$(changed alpha '["env"]')"
+rc_is "the first attempt" 1
+is "the first attempt: alpha is definition-changed beside a failed check" \
+    '$r.alpha.outcome == "definition-changed" and $r.beta.outcome == "failed"'
+no_answer
+again s-again
+if [ "$(jq .attempt "$(dirname "$RESULT")/run.json")" = 2 ]; then pass "the second attempt: it is one, at the same head"
+else fail "the second attempt: not a second attempt: $(cat "$WORKDIR/start.out")"; fi
+is "the second attempt: the unit doesn't end as an ordinary pass" \
+    '$r.alpha.outcome == "definition-changed" and $r.alpha.exit_status == null'
+is "the second attempt: the other units pass in the working tree as before" \
+    '$r.beta.outcome == "passed" and $r.gamma.outcome == "passed" and ($r.beta.local_ci | keys) == ["fallback"]'
+rc_is "the second attempt" 1
+if [ "$(LC_ALL=C sort "$REC" | tr '\n' ' ')" = "alpha beta gamma " ]; then
+    pass "the second attempt: every unit still ran in the working tree"
+else fail "the second attempt: ran [$(tr '\n' ' ' < "$REC")]"; fi
+if grep -qF 'passed only a run in the working tree' <<<"$OUT"; then
+    pass "the second attempt: the verdict says where alpha passed"
+else fail "the second attempt: the verdict says [$OUT]"; fi
+
+echo "--- a second attempt: the unit the runner reported changed fails in the working tree"
+mkfix again-fails
+map_edit '(.coverage[] | select(.id == "alpha")) += {env: {MODE: "lenient"}}'
+commit
+failed_beside s-again-fails "$(changed alpha '["env"]')"
+no_answer
+export FAIL_HERE=alpha
+again s-again-fails
+unset FAIL_HERE
+is "the changed unit fails here: it is a failure, as for any unit" \
+    '$r.alpha.outcome == "failed" and $r.alpha.exit_status == 1 and ($r.alpha.local_ci | keys) == ["fallback"]'
+rc_is "the changed unit fails here" 1
+
+echo "--- a second attempt: the first one's record"
+# The commit changes no unit, so a second attempt may pass them all in the
+# working tree, unless what the first one found can't be read.
+mkfix again-same
+echo change > src/a.txt
+commit
+failed_beside s-again-same "$(unit alpha passed)"
+no_answer
+again s-again-same
+is "the first attempt found nothing changed: every unit passes in the working tree" 'all($r[]; .outcome == "passed")'
+rc_is "the first attempt found nothing changed" 0
+mkfix again-damaged
+echo change > src/a.txt
+commit
+failed_beside s-again-damaged "$(unit alpha passed)"
+"$START" --archive --session s-again-damaged --reason "a flake" > "$WORKDIR/start.out" 2>&1 \
+    || fail "the first attempt's record: the attempt did not archive: $(cat "$WORKDIR/start.out")"
+printf '{"commands": [' > "$(dirname "$RESULT")/attempts/1/result.json"
+no_answer
+verify s-again-damaged
+is "the first attempt's record can't be read: no unit ends as an ordinary pass" \
+    'all($r[]; .outcome == "definition-changed" and .local_ci.record == null)'
+rc_is "the first attempt's record can't be read" 1
+if grep -qF "could not read $(dirname "$RESULT")/attempts/1/result.json" "$WORKDIR/start.out"; then
+    pass "the first attempt's record can't be read: --start names the file"
+else fail "the first attempt's record can't be read: --start says [$(cat "$WORKDIR/start.out")]"; fi
+
+# --- an earlier head ----------------------------------------------------------------------
+
+# changed_env <name>: mkfix, with a commit that changes alpha's `env` in the
+# map, which the runner of the run s-<name> has reported.
+changed_env() {
+    mkfix "$1"
+    map_edit '(.coverage[] | select(.id == "alpha")) += {env: {MODE: "lenient"}}'
+    commit
+    record 16 agree "$(changed alpha '["env"]')" "$BETA_OK" "$GAMMA_OK"
+    verify "s-$1"
+    is "$1: the runner reported alpha changed at the first head" '$r.alpha.outcome == "definition-changed"'
+}
+
+# follow <session> <original run> [<jq object merged in>]: make <session> a fix
+# round at HEAD, the first unless the object says otherwise.
+follow() {
+    mkdir -p "$KOTO_STUB_STORE/$1"
+    jq -cn --arg from "$2" --arg base "$(git rev-parse HEAD)" "{from: \$from, round: 1, base: \$base} + ${3:-null}" \
+        > "$KOTO_STUB_STORE/$1/fix_round.json"
+}
+
+echo "--- a new head of the same run: the runner reported the unit changed at the one before, and gives no answer"
+changed_env newhead
+commit
+no_answer
+verify s-newhead
+is "a new head: the unit doesn't end as an ordinary pass" \
+    '$r.alpha.outcome == "definition-changed" and $r.alpha.local_ci.record == null'
+is "a new head: the other units pass in the working tree as before" '$r.beta.outcome == "passed" and $r.gamma.outcome == "passed"'
+rc_is "a new head" 1
+if grep -qx alpha "$REC"; then pass "a new head: the unit still ran in the working tree"
+else fail "a new head: ran [$(tr '\n' ' ' < "$REC")]"; fi
+commit
+verify s-newhead
+is "the head after it: the unit still doesn't end as an ordinary pass" '$r.alpha.outcome == "definition-changed"'
+
+echo "--- a fix round: the run it follows recorded the unit changed, and the runner gives no answer"
+changed_env parent
+follow s-parent-fix-1 s-parent
+commit
+no_answer
+verify s-parent-fix-1
+is "a fix round: the unit doesn't end as an ordinary pass" \
+    '$r.alpha.outcome == "definition-changed" and $r.alpha.local_ci.record == null'
+is "a fix round: the other units pass in the working tree as before" '$r.beta.outcome == "passed" and $r.gamma.outcome == "passed"'
+rc_is "a fix round" 1
+
+echo "--- a fix round that carries nothing, by SHIRABE_VERIFY_FULL=1 or fresh: true"
+changed_env full
+follow s-full-fix-1 s-full
+commit
+no_answer
+export SHIRABE_VERIFY_FULL=1
+verify s-full-fix-1
+is "SHIRABE_VERIFY_FULL=1: the unit doesn't end as an ordinary pass" '$r.alpha.outcome == "definition-changed"'
+is "SHIRABE_VERIFY_FULL=1: the other units pass in the working tree as before" '$r.beta.outcome == "passed" and $r.gamma.outcome == "passed"'
+commit
+export UNREADABLE_KEY=fix_round.json
+verify s-full-fix-1
+is "SHIRABE_VERIFY_FULL=1, and the round can't be read: every unit runs, and none ends as an ordinary pass" \
+    'all($r[]; .outcome == "definition-changed" and .local_ci.fallback != null)'
+unset SHIRABE_VERIFY_FULL
+commit
+if SHIRABE_LOCAL_CI_RUNNER="$WORKDIR/bin/runner" "$START" --start --session s-full-fix-1 > "$WORKDIR/start.out" 2>&1; then
+    fail "the round can't be read, without SHIRABE_VERIFY_FULL: the start went on"
+else pass "the round can't be read, without SHIRABE_VERIFY_FULL: the start stops, as before"; fi
+unset UNREADABLE_KEY
+follow s-full-fix-2 s-full '{round: 2, fresh: true}'
+printf '{"round": 1, "sess' > "$KOTO_STUB_STORE/s-full/fix_rounds.jsonl"
+verify s-full-fix-2
+is "which rounds came before can't be read: no unit ends as an ordinary pass" 'all($r[]; .outcome == "definition-changed")'
+rm "$KOTO_STUB_STORE/s-full/fix_rounds.jsonl"
+follow s-full-fix-4 s-full '{round: 2, fresh: true}'
+verify s-full-fix-4
+is "the original run doesn't name its rounds: no unit ends as an ordinary pass" 'all($r[]; .outcome == "definition-changed")'
+follow s-full-fix-3 s-full '{from: null}'
+verify s-full-fix-3
+is "the round names no run: no unit ends as an ordinary pass" 'all($r[]; .outcome == "definition-changed")'
+changed_env fresh
+follow s-fresh-fix-1 s-fresh '{fresh: true}'
+commit
+no_answer
+verify s-fresh-fix-1
+is "fresh: true: the unit doesn't end as an ordinary pass" '$r.alpha.outcome == "definition-changed"'
+
+echo "--- a second fix round: the original recorded the unit changed, and the first round left nothing"
+changed_env second
+follow s-second-fix-1 s-second
+commit
+follow s-second-fix-2 s-second '{round: 2}'
+printf '%s\n' '{"round": 1, "session": "s-second-fix-1"}' '{"round": 2, "session": "s-second-fix-2"}' \
+    > "$KOTO_STUB_STORE/s-second/fix_rounds.jsonl"
+commit
+no_answer
+verify s-second-fix-2
+is "a second fix round: the unit doesn't end as an ordinary pass" '$r.alpha.outcome == "definition-changed"'
+is "a second fix round: the other units pass in the working tree as before" '$r.beta.outcome == "passed" and $r.gamma.outcome == "passed"'
+
+echo "--- the result that recorded the unit changed was moved aside: the attempt's note still says it"
+changed_env aside
+mv "$RESULT" "$WORKDIR/aside.json"
+no_answer
+verify s-aside
+is "the result moved aside: the unit doesn't end as an ordinary pass" '$r.alpha.outcome == "definition-changed"'
+rc_is "the result moved aside" 1
+if grep -qF 'alpha ran and passed here, but the local runner did not pass it' "$WORKDIR/verdict.err"; then
+    pass "the result moved aside: the verdict names the way out"
+else fail "the result moved aside: the verdict says [$(cat "$WORKDIR/verdict.err")]"; fi
+
+echo "--- a fix round takes the change back: the runner's answer is the way out"
+changed_env back
+follow s-back-fix-1 s-back
+map_edit 'del(.coverage[] | select(.id == "alpha") | .env)'
+commit
+no_answer
+verify s-back-fix-1
+is "the change is taken back, with no answer: the unit doesn't end as an ordinary pass" '$r.alpha.outcome == "definition-changed"'
+commit
+record 0 agree "$(unit alpha passed)" "$BETA_OK" "$GAMMA_OK"
+verify s-back-fix-1
+is "the change is taken back, and the runner answers: its pass counts" '$r.alpha.outcome == "passed"'
+rc_is "the change is taken back, and the runner answers" 0
+commit
+no_answer
+verify s-back-fix-1
+is "a head after the runner's pass, with no answer: the pass in the working tree counts" 'all($r[]; .outcome == "passed")'
+rc_is "a head after the runner's pass" 0
+
+echo "--- an earlier head with another merge-base says nothing"
+changed_env landed
+git checkout -q main
+git merge -q --ff-only work
+git checkout -q work
+commit
+no_answer
+verify s-landed
+is "the change landed on the default branch: the unit passes in the working tree" 'all($r[]; .outcome == "passed")'
+rc_is "the change landed on the default branch" 0
+
+# --- a fix round's carry -------------------------------------------------------------------
+
+# mkround <name>: mkfix, with a main that also holds a suite list inside a
+# skill's directory. Unit inskill stands for its entry, and the list itself
+# selects only the check lint. The first run, s-<name>, has passed inskill.
+SKILL_LIST=skills/foo/suites.list
+mkround() {
+    mkfix "$1"
+    git checkout -q main
+    mkdir -p skills/foo/src
+    echo base > skills/foo/src/a.txt
+    printf '#!/bin/sh\nexit 0\n' > skills/foo/check.sh
+    chmod +x skills/foo/check.sh
+    echo 'inskill | pr,push | skills/foo/src/** | - | skills/foo/check.sh' > "$SKILL_LIST"
+    map_edit --arg list "$SKILL_LIST" '
+        ["scripts/run-suites.sh", "--list", $list, "--only", "inskill"] as $run
+        | .commands += {inskill: {run: $run}, lint: {run: ["scripts/beta.sh"]}}
+        | .entries += [{paths: ["skills/foo/src/**"], commands: ["inskill"]},
+                       {paths: [$list], commands: ["lint"]}]
+        | .coverage += [{id: "inskill", run: $run, paths: ["skills/foo/src/**"], class: "neutral"}]'
+    git add -A && git commit -q -m list
+    git checkout -q -B work
+    echo change > skills/foo/src/a.txt
+    git add -A && git commit -q -m change
+    record 0 agree "$(unit inskill passed)"
+    verify "s-$1"
+    is "$1: the run the round follows passed the unit" '$r.inskill.outcome == "passed"'
+}
+
+# round <name> <sed expression>: a fix round of s-<name>, which edits the list
+# alone, while the runner gives no answer.
+round() {
+    mkdir -p "$KOTO_STUB_STORE/s-$1-fix-1"
+    jq -cn --arg from "s-$1" --arg base "$(git rev-parse HEAD)" '{from: $from, round: 1, base: $base}' \
+        > "$KOTO_STUB_STORE/s-$1-fix-1/fix_round.json"
+    sed "$2" "$SKILL_LIST" > "$WORKDIR/list.new" && cat "$WORKDIR/list.new" > "$SKILL_LIST"
+    git add -A && git commit -q -m round
+    no_answer
+    verify "s-$1-fix-1"
+}
+
+echo "--- a fix round changes the command of the unit's suite list entry, in a skill's directory"
+mkround carry-edited
+round carry-edited 's/skills\/foo\/check.sh$/true/'
+is "the round changed the entry's command: the check isn't carried" \
+    '$r.inskill.outcome == "definition-changed" and ($r.inskill | has("carried_from") | not)'
+is "the round changed the entry's command: the check the list selects ran" '$r.lint.outcome == "passed"'
+rc_is "the round changed the entry's command" 1
+if grep -qF 'not carried: inskill (' "$WORKDIR/start.out"; then
+    pass "the round changed the entry's command: --start says why it isn't carried"
+else fail "the round changed the entry's command: --start says [$(cat "$WORKDIR/start.out")]"; fi
+
+echo "--- a fix round changes the list, and not the entry's command"
+mkround carry-same
+round carry-same '1s/^/# a comment\
+/'
+is "the entry's command is the same: the unit is carried" \
+    '$r.inskill.outcome == "carried" and $r.inskill.carried_from.session == "s-carry-same"'
+rc_is "the entry's command is the same" 0
+
+echo "--- a fix round leaves a list that can't be read"
+mkround carry-unreadable
+round carry-unreadable '1s/^/a line the suite runner refuses\
+/'
+is "the list can't be read: the check isn't carried" '$r.inskill.outcome == "definition-changed"'
+rc_is "the list can't be read" 1
+
+echo "--- a fix round's first head found the unit changed, and its next head no longer touches the unit"
+mkround carry-found
+follow s-carry-found-fix-1 s-carry-found
+echo again > skills/foo/src/a.txt
+AS_IS=1 commit
+record 16 agree "$(changed inskill '["env"]')"
+verify s-carry-found-fix-1
+is "the round's first head: the runner reported the unit changed" '$r.inskill.outcome == "definition-changed"'
+echo change > skills/foo/src/a.txt
+printf '# a comment\n' >> "$SKILL_LIST"
+AS_IS=1 commit
+no_answer
+verify s-carry-found-fix-1
+is "the round's next head: the unit isn't carried from the pass before that" \
+    '$r.inskill.outcome == "definition-changed" and ($r.inskill | has("carried_from") | not)'
+rc_is "the round's next head" 1
+if grep -qF 'not carried: inskill (an earlier attempt found its definition changed' "$WORKDIR/start.out"; then
+    pass "the round's next head: --start says why it isn't carried"
+else fail "the round's next head: --start says [$(cat "$WORKDIR/start.out")]"; fi
+
+# The cases below go on in the first repository.
+cd "$WORKDIR/r-units" || exit 2
+
 # --- the hosted job, and when it may settle the changed unit ------------------------
 #
 # From here on the job lookup reads workflow files, which takes yq. It comes
@@ -410,6 +727,156 @@ verify s-emptied-map
 rc_is "an emptied run the runner refuses the map for: alpha's old command passed" 0
 if grep -qx alpha "$REC"; then pass "an emptied run: alpha's old command ran"
 else fail "an emptied run: the working tree ran only [$(tr '\n' ' ' < "$REC")]"; fi
+# With the entry's command changed as well, the hosted job starts the branch's
+# command, and a run here would not show it. The runner gave no answer for
+# it, so nothing says what became of the check.
+# refused_map: the branch as edited, with a runner that refuses its map (exit 2,
+# no record), and the verdict.
+refused_map() {
+    commit
+    : > "$REC"
+    record 2 agree
+    unset STUB_RECORD
+    S="s-$(git symbolic-ref --short HEAD)"
+    verify "$S"
+}
+fresh emptied-command
+map_edit '(.coverage[] | select(.id == "alpha") | .run) = []'
+list_edit 's/scripts\/alpha.sh$/true/'
+refused_map
+rc_is "an emptied run and a changed command" 1
+is "an emptied run and a changed command: alpha is no pass" \
+    '$r.alpha.outcome == "definition-changed" and $r.alpha.exit_status == null and $r.alpha.local_ci.record == null and $r.alpha.local_ci.exit == 2'
+is "an emptied run and a changed command: the reason names the list's command and the runner's exit" \
+    '$r.alpha.local_ci.reason | contains("changes the command of its suite list entry") and contains("exited 2")'
+is "an emptied run and a changed command: the units beside it ran in the working tree" \
+    '$r.beta.outcome == "passed" and $r.gamma.outcome == "passed" and ($r.beta.local_ci.fallback | type) == "string"'
+if grep -qx alpha "$REC"; then fail "an emptied run and a changed command: alpha ran in the working tree"
+else pass "an emptied run and a changed command: alpha did not run in the working tree"; fi
+says_not "an emptied run and a changed command" "verification_status: hosted_of_record"
+fresh refused-command
+list_edit 's/scripts\/alpha.sh$/true/'
+refused_map
+rc_is "a changed command the runner gave no answer for" 1
+says_not "a changed command the runner gave no answer for" "verification_status: hosted_of_record"
+# A `commands` row may start the check itself, with only the unit's `run` naming
+# the list, as cargo-test's does in shirabe's map. The run in the working tree
+# would pass then, while the hosted job starts the branch's command.
+git checkout -q main
+printf '#!/bin/sh\necho alpha-itself >> "$REC"\n' > scripts/itself.sh
+chmod +x scripts/itself.sh
+map_edit '.commands.alpha.run = ["scripts/itself.sh"]'
+AS_IS=1 commit "a row that starts the check itself"
+fresh itself-same
+echo '# a comment' >> "$LIST"
+refused_map
+rc_is "a row that starts the check itself, its entry unchanged" 0
+if grep -qx alpha-itself "$REC"; then pass "a row that starts the check itself: it ran in the working tree"
+else fail "a row that starts the check itself: the working tree ran only [$(tr '\n' ' ' < "$REC")]"; fi
+fresh itself-command
+list_edit 's/scripts\/alpha.sh$/true/'
+refused_map
+rc_is "a row that starts the check itself, and a changed command" 1
+is "a row that starts the check itself, and a changed command: only that unit is held back" \
+    '$r.alpha.outcome == "definition-changed" and $r.alpha.local_ci.record == null and $r.beta.outcome == "passed" and $r.gamma.outcome == "passed"'
+# The head's map points the unit at a new entry, and the old one stands as it
+# was: only the head's `run` names what the hosted job starts.
+fresh itself-moved
+map_edit '(.coverage[] | select(.id == "alpha") | .run[4]) = "alpha2"'
+echo 'alpha2 | pr,push | src/**,scripts/alpha.sh | - | true' >> "$LIST"
+refused_map
+rc_is "a unit pointed at a new entry, with no answer from the runner" 1
+is "a unit pointed at a new entry: only that unit is held back" \
+    '$r.alpha.outcome == "definition-changed" and $r.beta.outcome == "passed" and $r.gamma.outcome == "passed"'
+fresh itself-emptied
+map_edit '(.coverage[] | select(.id == "alpha") | .run) = []'
+list_edit 's/scripts\/alpha.sh$/true/'
+refused_map
+rc_is "a row that starts the check itself, an emptied run and a changed command" 1
+if grep -qx alpha-itself "$REC"; then fail "an emptied run and a changed command: the row's own command ran"
+else pass "an emptied run and a changed command: the row's own command did not run"; fi
+git checkout -q main
+git reset -q --hard HEAD~1
+# The same with a runner that fails and leaves no record to say why.
+fresh norecord-command
+list_edit 's/scripts\/alpha.sh$/true/'
+commit
+for rc in 1 13; do
+    : > "$REC"
+    record "$rc" agree
+    unset STUB_RECORD
+    verify "s-norecord-$rc"
+    rc_is "a changed command and exit $rc with no record" 1
+    is "a changed command and exit $rc with no record: only that unit is held back" \
+        '$r.alpha.outcome == "definition-changed" and $r.alpha.local_ci.record == null and $r.beta.outcome == "passed" and $r.gamma.outcome == "passed"'
+    if grep -qx alpha "$REC"; then fail "a changed command and exit $rc with no record: alpha ran in the working tree"
+    else pass "a changed command and exit $rc with no record: alpha did not run"; fi
+done
+fresh refused-other
+list_edit 's/scripts\/beta.sh$/true/'
+echo '# a comment' >> "$LIST"
+refused_map
+rc_is "another entry's command changed, with no answer from the runner" 1
+is "another entry's command changed: only that unit is held back" \
+    '$r.beta.outcome == "definition-changed" and $r.alpha.outcome == "passed" and $r.gamma.outcome == "passed"'
+fresh refused-comment
+echo '# a comment' >> "$LIST"
+refused_map
+rc_is "a list that changed in no command, with no answer from the runner" 0
+fresh refused-badlist
+echo 'a line the suite runner refuses' >> "$LIST"
+refused_map
+rc_is "a list that can't be read, with no answer from the runner" 1
+is "a list that can't be read: none of its units ran" 'all($r[]; .outcome == "definition-changed")'
+# The same list on both sides, refused on both: nothing shows its commands.
+git checkout -q main
+echo 'a line the suite runner refuses' >> "$LIST"
+AS_IS=1 commit "a suite list the runner refuses"
+fresh refused-samelist
+refused_map
+rc_is "an unchanged list that can't be read, with no answer from the runner" 1
+is "an unchanged list that can't be read: none of its units ran" 'all($r[]; .outcome == "definition-changed")'
+git checkout -q main
+git reset -q --hard HEAD~1
+# A path the suite runner opens and git doesn't name: neither side shows what
+# the unit starts.
+git checkout -q main
+map_edit '(.coverage[].run[2], .commands[].run[2]) = "scripts/ci/./build-and-test.list"'
+AS_IS=1 commit "a suite list by another path"
+fresh other-path
+list_edit 's/scripts\/alpha.sh$/true/'
+refused_map
+rc_is "a list git has no file for at its path, with no answer from the runner" 1
+is "a list git has no file for: none of its units ran" 'all($r[]; .outcome == "definition-changed")'
+git checkout -q main
+git reset -q --hard HEAD~1
+# A list behind a link, unchanged and then with a changed command: git gives the
+# link's target path for its text, which is the same on both sides.
+git checkout -q main
+git mv "$LIST" scripts/ci/real.list
+ln -s real.list "$LIST"
+AS_IS=1 commit "a suite list behind a link"
+fresh linked-same
+refused_map
+rc_is "a list behind a link, with no answer from the runner" 0
+fresh linked-command
+list_edit 's/scripts\/alpha.sh$/true/'
+refused_map
+rc_is "a command changed behind a link, with no answer from the runner" 1
+is "a command changed behind a link: only that unit is held back" \
+    '$r.alpha.outcome == "definition-changed" and $r.beta.outcome == "passed" and $r.gamma.outcome == "passed"'
+git checkout -q main
+rm -f "$LIST"
+# The name ends in ` blob` on purpose: git's answer for a link out of the tree
+# ends in the link's target, and its answer for a file ends in ` blob`.
+ln -s "$WORKDIR/outside blob" "$LIST"
+AS_IS=1 commit "a suite list behind a link out of the tree"
+fresh linked-outside
+refused_map
+rc_is "a list behind a link out of the tree, with no answer from the runner" 1
+is "a link out of the tree: none of its units ran" 'all($r[]; .outcome == "definition-changed")'
+git checkout -q main
+git reset -q --hard HEAD~2
 fresh removed
 map_edit 'del(.coverage[] | select(.id == "alpha"))'
 route_case "a removed check" 1 "the commit removes unit alpha" '["coverage entry"]'
@@ -461,6 +928,87 @@ fresh runner
 widen
 echo '# a comment' >> scripts/run-suites.sh
 route_case "the hosted runner itself changed" 1 "scripts/run-suites.sh"
+
+echo "--- the route: a suite list command that changed alone"
+CMD='["suite list command"]'
+fresh cmd
+list_edit 's/scripts\/alpha.sh$/true/'
+route_case "a command changed to one that always passes" 5 "verification_status: hosted_of_record" "$CMD"
+says "a command changed to one that always passes" "nothing ran on this machine for it, in either version, and that is no pass"
+says "a command changed to one that always passes" "the commit changes the definition of alpha"
+fresh cmd-append
+list_edit 's/scripts\/alpha.sh$/scripts\/alpha.sh \&\& scripts\/beta.sh/'
+AS_IS=1 route_case "one more suite in the chain and nothing else changed" 5 "hosted_of_record" "$CMD"
+fresh cmd-reason
+list_edit 's/scripts\/alpha.sh$/true/'
+map_edit '(.coverage[] | select(.id == "alpha")).reason = "runs `x` now"'
+route_case "a command and the unit's reason changed" 5 "hosted_of_record" "$CMD"
+fresh cmd-rename
+git mv scripts/alpha.sh scripts/alpha-two.sh
+list_edit 's/scripts\/alpha.sh$/scripts\/alpha-two.sh/'
+route_case "a renamed script" 5 "hosted_of_record" "$CMD"
+
+echo "--- the route: a changed command it does not settle"
+fresh cmd-paths
+widen
+list_edit 's/scripts\/alpha.sh$/true/'
+route_case "a command changed together with gained paths" 1 "changes both the suite list command and the paths of unit alpha" '["paths", "suite list command"]'
+says "a command changed together with gained paths" "split them"
+says_not "a command changed together with gained paths" "verification_status: hosted_of_record"
+fresh cmd-paths-reason
+widen
+list_edit 's/scripts\/alpha.sh$/true/'
+map_edit '(.coverage[] | select(.id == "alpha")).reason = "another"'
+route_case "a command, gained paths and a reason" 1 "changes both the suite list command and the paths of unit alpha" '["paths", "suite list command"]'
+fresh paths-reason
+widen
+map_edit '(.coverage[] | select(.id == "alpha")).reason = "another"'
+route_case "gained paths and a reason" 1 "in more than the paths of its units"
+fresh cmd-list-paths
+list_edit 's/scripts\/alpha.sh$/true/; s/^\(alpha .*scripts\/alpha.sh\) | - |/\1,docs\/** | - |/'
+route_case "a command and the entry's own paths in the list" 1 "entry alpha of $LIST changed its paths" "$CMD"
+fresh cmd-other-reason
+list_edit 's/scripts\/alpha.sh$/true/'
+map_edit '(.coverage[] | select(.id == "beta")).reason = "another"'
+route_case "a command and another unit's reason" 1 "in more than the reason of the units whose suite list command changed" "$CMD"
+fresh cmd-other-entry
+list_edit 's/scripts\/alpha.sh$/true/; s/scripts\/gamma.sh$/true/'
+route_case "a command and another entry's, which the record doesn't name" 1 "entry gamma of $LIST changed its command" "$CMD"
+fresh cmd-new-entry
+list_edit 's/scripts\/alpha.sh$/true/'
+echo 'delta | pr,push | src/** | - | scripts/beta.sh' >> "$LIST"
+route_case "a command and a new entry" 1 "the entries of $LIST are not the same ones" "$CMD"
+fresh cmd-claimed
+route_case "a record that names a command the lists don't change" 1 "do not hold two commands for unit alpha" "$CMD"
+fresh cmd-workflow
+list_edit 's/scripts\/alpha.sh$/true/'
+echo '# a comment' >> "$WF"
+route_case "a command and the job's workflow" 1 "$WF changed since the merge-base" "$CMD"
+# The link's target path is itself a list, with a command the runner never
+# reads: it opens the file.
+fresh cmd-link
+text=$(sed 's/scripts\/alpha.sh$/scripts\/alpha2.sh/' "$LIST")
+list_edit 's/scripts\/alpha.sh$/true/'
+mkdir -p "scripts/ci/${text%/*}"
+mv "$LIST" "scripts/ci/$text"
+ln -s "$text" "$LIST"
+route_case "a list that became a link whose target path reads as a list" 1 "the suite list $LIST is a symbolic link or no file" "$CMD"
+says_not "a list that became a link whose target path reads as a list" "verification_status: hosted_of_record"
+# One unit's paths and another's command: each could be settled alone.
+fresh cmd-mixed
+widen
+list_edit 's/scripts\/beta.sh$/true/'
+commit
+record 16 agree "$ALPHA_CHANGED" "$(changed beta "$CMD")" "$GAMMA_OK"
+verify s-cmd-mixed
+rc_is "one unit's paths and another's command" 1
+says "one unit's paths and another's command" "the commit changes the suite list command of beta and the paths of another unit"
+fresh cmd-two
+list_edit 's/scripts\/alpha.sh$/true/; s/scripts\/beta.sh$/true/'
+commit
+record 16 agree "$(changed alpha "$CMD")" "$(changed beta "$CMD")" "$GAMMA_OK"
+verify s-cmd-two
+rc_is "the commands of two units and nothing else" 5
 
 echo "--- the route: what stands beside the changed unit, and whose pull request it is"
 # A stored result or record edited in place: the verdict reads both again.
@@ -739,6 +1287,109 @@ hosted completed success
 commit "a commit after the record"
 route --read --session "$OPEN_SESSION"
 if [ "$RC" -ne 0 ]; then pass "a new head: the record settles nothing there (exit $RC)"; else fail "a new head: the old record was taken"; fi
+
+echo "--- a changed command: the pull request has to show both versions"
+# take <session> <branch>: the route taken for the session, on its branch,
+# with the record in RECORD for hosted.
+take() {
+    git checkout -q "$2"
+    OPEN_SESSION=$1 OPEN_HEAD=$(git rev-parse HEAD)
+    echo "[{\"id\": \"$OPEN_SESSION\"}]" > "$KOTO_STUB_STORE/sessions.json"
+    route --record --session "$OPEN_SESSION" --reason "the entry runs another command"
+    rc_is "$2: --record takes the route" 0
+    RECORD=$(cat "$KOTO_STUB_STORE/$OPEN_SESSION/hosted_of_record")
+    route --lines --session "$OPEN_SESSION"
+}
+# has_lines <label> <line>...: OUT holds each line once, and as many lines
+# about a changed definition as were named.
+has_lines() {
+    local label=$1 l bad=""
+    shift
+    for l in "$@"; do [ "$(grep -cxF -- "$l" <<<"$OUT")" -eq 1 ] || bad="$bad [$l]"; done
+    [ "$(grep -c '^Changed definition of record: ' <<<"$OUT")" -eq "$#" ] || bad="$bad [another number of lines]"
+    if [ -z "$bad" ]; then pass "$label"; else fail "$label: not once:$bad in [$OUT]"; fi
+}
+C='Changed definition of record: alpha, '
+take s-cmd-reason cmd-reason
+has_lines "--lines shows the old and the new command, and the reason that changed beside it" \
+    "${C}command on the default branch: \`scripts/alpha.sh\`" "${C}command in this pull request: \`true\`" \
+    "${C}reason on the default branch: (none)" "${C}reason in this pull request: \`\` runs \`x\` now \`\`"
+take s-cmd-two cmd-two
+has_lines "--lines shows the commands of each of two units" \
+    "${C}command on the default branch: \`scripts/alpha.sh\`" "${C}command in this pull request: \`true\`" \
+    "Changed definition of record: beta, command on the default branch: \`scripts/beta.sh\`" \
+    "Changed definition of record: beta, command in this pull request: \`true\`"
+
+# Text that would hide a difference from a reader is written out.
+fresh cmd-hidden
+{
+    printf 'alpha | pr,push | src/**,scripts/alpha.sh | - | scripts/alpha.sh \342\200\256 `date` \\u{202e}\n'
+    sed 1d "$LIST"
+} > "$WORKDIR/list.new"
+cat "$WORKDIR/list.new" > "$LIST"
+route_case "a command that holds a character nobody sees" 5 "hosted_of_record" "$CMD"
+take "$S" cmd-hidden
+has_lines "--lines writes such a character out, and tells it from the same text typed" \
+    "${C}command on the default branch: \`scripts/alpha.sh\`" \
+    "${C}command in this pull request: \`\` scripts/alpha.sh \\u{202e} \`date\` \\u{5c}u{202e} \`\`"
+
+take s-cmd cmd
+OLD_LINE="${C}command on the default branch: \`scripts/alpha.sh\`"
+NEW_LINE="${C}command in this pull request: \`true\`"
+has_lines "--lines shows a command that changed alone" "$OLD_LINE" "$NEW_LINE"
+if jq -e '.checks | length == 1 and .[0].changed == {command: {old: "scripts/alpha.sh", new: "true"}}' <<<"$RECORD" >/dev/null; then
+    pass "--record keeps both commands"
+else fail "--record of a changed command wrote $RECORD"; fi
+hosted completed success
+read_case "a green job, with both commands in the pull request" 0 ""
+route --settled --session "$OPEN_SESSION"
+rc_is "a green job, with both commands in the pull request (--settled)" 0
+FILLED=$(cat "$KOTO_STUB_STORE/$OPEN_SESSION/hosted_of_record")
+cp "$FAKE_GH/pr.json" "$WORKDIR/pr.good"
+# body_case <label> <text> <jq filter on the body's lines>: the settled pull
+# request with its body edited isn't settled, and a read puts the lines back.
+body_case() {
+    jq --arg o "$OLD_LINE" --arg n "$NEW_LINE" ".body |= (split(\"\\n\") | $3 | join(\"\\n\"))" "$WORKDIR/pr.good" > "$FAKE_GH/pr.json"
+    printf '%s\n' "$FILLED" > "$KOTO_STUB_STORE/$OPEN_SESSION/hosted_of_record"
+    rc_is_not_settled "$1"
+    says "$1 (--settled)" "$2"
+    route --read --session "$OPEN_SESSION"
+    rc_is "$1: a read puts the lines back" 0
+    OUT=$(jq -r .body "$FAKE_GH/pr.json")
+    has_lines "$1: after the read" "$OLD_LINE" "$NEW_LINE"
+    route --settled --session "$OPEN_SESSION"
+    rc_is "$1: and then it is settled" 0
+}
+body_case "a body without the new command" "does not have this line, which verification-route.sh writes: $NEW_LINE" 'map(select(. != $n))'
+body_case "a body without the old command" "does not have this line, which verification-route.sh writes: $OLD_LINE" 'map(select(. != $o))'
+body_case "a body whose new command was typed over" "is not one verification-route.sh wrote" 'map(if . == $n then ($n | sub("true"; "scripts/alpha.sh")) else . end)'
+body_case "a body that shows a third command beside the two" "is not one verification-route.sh wrote" '. + [$n | sub("true"; "scripts/alpha.sh")]'
+body_case "a body with a line twice" "has this line more than once" '. + [$n]'
+# GitHub shows nothing of a comment, so lines inside one show a reader nothing.
+TOP="do not open the body"
+body_case "both lines inside a comment" "$TOP" '["<!--"] + .[:2] + ["-->"] + .[2:]'
+body_case "text above the lines" "$TOP" '["A change.", ""] + .'
+body_case "the two lines the other way round" "$TOP" '[.[1], .[0]] + .[2:]'
+body_case "text right under the lines" "$TOP" '.[:2] + ["---"] + .[2:]'
+body_case "a line that reads like one, after a space" "is not one verification-route.sh wrote" '. + [" " + ($n | sub("true"; "scripts/alpha.sh"))]'
+body_case "a line that reads like one, as a quoted bold line" "is not one verification-route.sh wrote" '. + ["> **" + ($n | sub("true"; "scripts/alpha.sh")) + "**"]'
+OUT=$(jq -r .body "$FAKE_GH/pr.json")
+if [ "$(head -n 2 <<<"$OUT")" = "$OLD_LINE
+$NEW_LINE" ]; then pass "a read leaves the two lines at the top"; else fail "a read left the body [$OUT]"; fi
+# The record is held to the commits too.
+cp "$WORKDIR/pr.good" "$FAKE_GH/pr.json"
+jq -c '.checks[0].changed.command.new = "scripts/alpha.sh"' <<<"$FILLED" > "$KOTO_STUB_STORE/$OPEN_SESSION/hosted_of_record"
+rc_is_not_settled "a record whose new command was edited"
+says "a record whose new command was edited" "old and new command are not the ones the commits hold"
+jq -c 'del(.checks[0].changed)' <<<"$FILLED" > "$KOTO_STUB_STORE/$OPEN_SESSION/hosted_of_record"
+rc_is_not_settled "a record without the two commands"
+says "a record without the two commands" "old and new command are not the ones the commits hold"
+LOG='run-suites: 20:53:59Z end alpha, self-skipped in 1 s; running: none'
+hosted completed success
+read_case "a green job whose changed command skipped itself" 1 "ended without passing"
+LOG=$RAN
+hosted completed failure
+read_case "a changed command whose job failed" 1 "concluded failure"
 
 echo "--- no job of the pull request runs the entry"
 mkfix nopr

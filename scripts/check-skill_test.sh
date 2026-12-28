@@ -1803,6 +1803,24 @@ else
     printf '%s\n' "$OUT" | sed 's/^/    /'
 fi
 
+# The same case with a name and no number.
+case_repo
+printf '%s\n' '{"evals": [{"name": "handoff-demo", "grader": "script", "handoff": "demo", "run": "scripts/cases/broken.sh"}]}' \
+    > "$ROOT/skills/caller/evals/evals.json"
+run_check
+expect "a failing case with no number fails the check by its name" 1 \
+    "FAIL: script case: caller handoff-demo" "script cases: 1 of 2 passed"
+case "$OUT" in
+    *$'\nFAIL: script case: caller handoff-demo\n    exited 1\n'*"$REASON"*$'\n  script case: caller handoff-demo') named=1 ;;
+    *) named=0 ;;
+esac
+if [ "$named" = 1 ]; then
+    pass "  ... with its reason under it and only its name in the closing list"
+else
+    fail "  ... the name, the reason or the closing list is wrong"
+    printf '%s\n' "$OUT" | sed 's/^/    /'
+fi
+
 case_repo
 SKILL_ARG=caller run_check
 expect "a case that targets the skill fails its check" 1 \
@@ -2203,11 +2221,13 @@ for s in quiet-check; do
         "selects 4 of"
 done
 # need-check.sh is also driven by report-item_test.sh, which checks the items
-# need-check adds, so a change to it selects that suite as well.
+# need-check adds, and by parent-word_test.sh, which adds direction and
+# gate-refusal items through report-item.sh, so a change to it selects those
+# suites as well.
 run_coord_list $CS/scripts/need-check.sh
-expect_listed "coordinate: a change to need-check.sh selects need-check_test.sh, report-item_test.sh and the suites that walk to it" \
-    "$CW $CS/scripts/need-check_test.sh $CS/scripts/report-item_test.sh $CS/scripts/skill-hygiene_test.sh $CS/scripts/state-structure_test.sh" \
-    "selects 5 of"
+expect_listed "coordinate: a change to need-check.sh selects need-check_test.sh, report-item_test.sh, parent-word_test.sh and the suites that walk to it" \
+    "$CW $CS/scripts/need-check_test.sh $CS/scripts/parent-word_test.sh $CS/scripts/report-item_test.sh $CS/scripts/skill-hygiene_test.sh $CS/scripts/state-structure_test.sh" \
+    "selects 6 of"
 
 # The suites that walk the tree reach a file without naming it: skill-hygiene
 # greps every file git tracks under the skill but the suites, state-structure
@@ -2322,19 +2342,22 @@ fi
 # -- The real tree's script cases -------------------------------------------------
 # What check 6 runs for each skill, read from --changed --list on an evals-only
 # change, the way the coordinate cases read the real tree: a skill's own cases,
-# then every other skill's whose handoff names it.
-DELIVER_PARTS="coordinate 70 handoff-deliver-contract;coordinate 137 handoff-deliver-worker-1;coordinate 138 handoff-deliver-worker-2;coordinate 139 handoff-deliver-worker-3;coordinate 140 handoff-deliver-worker-4;coordinate 141 handoff-deliver-worker-5;coordinate 142 handoff-deliver-worker-6;coordinate 143 handoff-deliver-worker-7;coordinate 144 handoff-deliver-worker-8;coordinate 145 handoff-deliver-wait-target;coordinate 146 handoff-deliver-dispatch-path"
-SCOPE_PARTS="coordinate 72 handoff-scope-contract;coordinate 155 handoff-scope-worker-1;coordinate 160 handoff-scope-worker-2;coordinate 156 handoff-scope-wait-target;coordinate 157 handoff-scope-dispatch-path"
-WORK_ON_PARTS="coordinate 73 handoff-work-on-contract;coordinate 161 handoff-work-on-worker;coordinate 162 handoff-work-on-wait-target;coordinate 163 handoff-work-on-dispatch-path"
-TAKE_PARTS="coordinate 113 take-release;coordinate 158 take-release-held;coordinate 159 take-release-held-own"
+# then every other skill's whose handoff names it. Each row names a case by its
+# skill and name; by_name takes the number of a case that has one out of the
+# check's lines, so no row depends on it.
+by_name() { sed 's/\(script case[a-z ]*: [^ ]*\) [0-9][0-9]* \([^ ]\)/\1 \2/'; }
+DELIVER_PARTS="coordinate handoff-deliver-contract;coordinate handoff-deliver-worker-1;coordinate handoff-deliver-worker-2;coordinate handoff-deliver-worker-3;coordinate handoff-deliver-worker-4;coordinate handoff-deliver-worker-5;coordinate handoff-deliver-worker-6;coordinate handoff-deliver-worker-7;coordinate handoff-deliver-worker-8;coordinate handoff-deliver-wait-target;coordinate handoff-deliver-dispatch-path"
+SCOPE_PARTS="coordinate handoff-scope-contract;coordinate handoff-scope-worker-1;coordinate handoff-scope-worker-2;coordinate handoff-scope-wait-target;coordinate handoff-scope-dispatch-path"
+WORK_ON_PARTS="coordinate handoff-work-on-contract;coordinate handoff-work-on-worker;coordinate handoff-work-on-wait-target;coordinate handoff-work-on-dispatch-path"
+TAKE_PARTS="coordinate take-release;coordinate take-release-held;coordinate take-release-held-own"
 for c in \
-    "execute|execute 86 handoff-work-on-contract;execute 91 decide-first-routes;execute 95 decide-first-park-walk;execute 101 claim-check;execute 104 held-adopt;execute 105 held-plan-flow;execute 109 run-end-closing-step-and-brief;execute 110 run-end-coordinated;coordinate 71 handoff-execute-contract;coordinate 136 roadmap-held-pull-request;coordinate 151 roadmap-held-fleet;coordinate 152 roadmap-held-walk;deliver 34 handoff-execute-contract;work-on 121 run-end-shared-checks" \
-    "work-on|work-on 86 decide-first-gate;work-on 87 decide-first-routes;work-on 97 record-choice;work-on 101 review-level-local-rules;work-on 110 claim-decline;work-on 111 take-release;work-on 113 held-pr-push;work-on 120 run-end-closing-step-and-brief;work-on 121 run-end-shared-checks;$WORK_ON_PARTS;coordinate 109 blocked-rows-backed-by-needs;$TAKE_PARTS;execute 86 handoff-work-on-contract;execute 91 decide-first-routes;execute 95 decide-first-park-walk;execute 101 claim-check;execute 104 held-adopt;execute 105 held-plan-flow;execute 109 run-end-closing-step-and-brief;execute 110 run-end-coordinated;scope 72 decide-first-routes;scope 74 held-take;scope 75 held-publish" \
-    "scope|scope 72 decide-first-routes;scope 74 held-take;scope 75 held-publish;scope 77 scope-hands-to-brief;scope 78 scope-hands-to-prd;scope 79 scope-hands-to-design;scope 80 scope-hands-to-plan;brief 20 rejection-subject-read-by-scope;$SCOPE_PARTS;deliver 35 handoff-scope-contract;design 31 design-rejection-reaches-scope;explore 21 explore-hands-to-scope;prd 27 rejection-subject-read-by-scope" \
-    "deliver|deliver 34 handoff-execute-contract;deliver 35 handoff-scope-contract;$DELIVER_PARTS;coordinate 108 unpaired-unit-refused-at-dispatch" \
-    "coordinate|$DELIVER_PARTS;coordinate 71 handoff-execute-contract;$SCOPE_PARTS;$WORK_ON_PARTS;coordinate 116 handoff-coordinate-contract;coordinate 108 unpaired-unit-refused-at-dispatch;coordinate 109 blocked-rows-backed-by-needs;$TAKE_PARTS;coordinate 136 roadmap-held-pull-request;coordinate 151 roadmap-held-fleet;coordinate 152 roadmap-held-walk" \
-    "pending|pending 7 listing-five-sessions;pending 8 no-prompt-path;pending 9 bare-session-anchor;pending 45 run-and-anchor-children;pending 10 provisional-review;pending 11 thin-skill;pending 24 question-lifecycle-tree;pending 58 question-lifecycle-machines;pending 27 attending-turns;pending 29 kept-answer-relay;pending 30 need-options-and-answer;pending 63 needs-in-one-prompt-recorded-one-by-one;pending 35 need-met-recheck" \
-    "plan|plan 61 handoff-review-plan-inputs;review-plan 18 handoff-plan-verdict;scope 80 scope-hands-to-plan"; do
+    "execute|execute handoff-work-on-contract;execute decide-first-routes;execute decide-first-park-walk;execute claim-check;execute held-adopt;execute held-plan-flow;execute run-end-closing-step-and-brief;execute run-end-coordinated;coordinate handoff-execute-contract;coordinate roadmap-held-pull-request;coordinate roadmap-held-fleet;coordinate roadmap-held-walk;deliver handoff-execute-contract;work-on run-end-shared-checks" \
+    "work-on|work-on decide-first-gate;work-on decide-first-routes;work-on record-choice;work-on review-level-local-rules;work-on claim-decline;work-on take-release;work-on held-pr-push;work-on run-end-closing-step-and-brief;work-on run-end-shared-checks;$WORK_ON_PARTS;coordinate blocked-rows-backed-by-needs;$TAKE_PARTS;execute handoff-work-on-contract;execute decide-first-routes;execute decide-first-park-walk;execute claim-check;execute held-adopt;execute held-plan-flow;execute run-end-closing-step-and-brief;execute run-end-coordinated;scope decide-first-routes;scope held-take;scope held-publish" \
+    "scope|scope decide-first-routes;scope held-take;scope held-publish;scope scope-hands-to-brief;scope scope-hands-to-prd;scope scope-hands-to-design;scope scope-hands-to-plan;brief rejection-subject-read-by-scope;$SCOPE_PARTS;deliver handoff-scope-contract;design design-rejection-reaches-scope;explore explore-hands-to-scope;prd rejection-subject-read-by-scope" \
+    "deliver|deliver handoff-execute-contract;deliver handoff-scope-contract;$DELIVER_PARTS;coordinate unpaired-unit-refused-at-dispatch" \
+    "coordinate|$DELIVER_PARTS;coordinate handoff-execute-contract;$SCOPE_PARTS;$WORK_ON_PARTS;coordinate handoff-coordinate-contract;coordinate unpaired-unit-refused-at-dispatch;coordinate blocked-rows-backed-by-needs;$TAKE_PARTS;coordinate roadmap-held-pull-request;coordinate roadmap-held-fleet;coordinate roadmap-held-walk" \
+    "pending|pending listing-five-sessions;pending no-prompt-path;pending bare-session-anchor;pending run-and-anchor-children;pending provisional-review;pending thin-skill;pending question-lifecycle-tree;pending question-lifecycle-machines;pending attending-turns;pending kept-answer-relay;pending need-options-and-answer;pending needs-in-one-prompt-recorded-one-by-one;pending need-met-recheck" \
+    "plan|plan handoff-review-plan-inputs;review-plan handoff-plan-verdict;scope scope-hands-to-plan"; do
     skill=${c%%|*}
     want=${c#*|}
     # The real-tree copy below holds its runs to these two rows.
@@ -2342,7 +2365,7 @@ for c in \
     OUT=$(cd "$REPO_ROOT" && PATH="$STUBS:$PATH" CHECK_SKILL_CHANGED="skills/$skill/evals/evals.json" \
         "$BASH_BIN" "$CHECK_SH" --changed --list "$skill" 2>&1)
     RC=$?
-    got=$(printf '%s\n' "$OUT" | sed -n 's/^script case: //p' | tr '\n' ';' | sed 's/;$//')
+    got=$(printf '%s\n' "$OUT" | by_name | sed -n 's/^script case: //p' | tr '\n' ';' | sed 's/;$//')
     if [ "$RC" = 0 ] && [ "$got" = "$want" ]; then
         pass "real tree: $skill's check runs [${want:-no script case}]"
     else
@@ -2354,21 +2377,21 @@ done
 # The rename the step names: on a copy of the real tree that is its own
 # repository, the outcome word on the edges into execute.md's `merged` state
 # becomes `landed`, and the copy's own check-skill.sh, for execute and for
-# deliver, fails deliver's case 34 with `landed` in the reason. The unchanged
+# deliver, fails deliver's handoff-execute-contract with `landed` in the reason. The unchanged
 # copy passes first, so the failure is the rename's. Nothing heavy runs: the
 # two skills' suites (execute's held/ ones too) and every route suite
 # check-handoff.sh would run are stand-ins that pass (check-handoff_test.sh's
 # stub_suite), and SHIRABE_BIN is the stub so the copy builds no shirabe.
 #
-# Of the script cases only deliver's case 34 runs for real. The copy's
+# Of the script cases only deliver's handoff-execute-contract runs for real. The copy's
 # evals.json files stay as they are, so the check finds, starts and counts
 # every case as it does in the real tree, but the scripts the other cases run
 # are stand-ins that pass at once. Every script a case may run is one
 # (script-cases.py allows scripts/check-handoff.sh and scripts/cases/ only), so
 # a case added later is too, and adds no time of its own here; the skill gate
-# runs it for real. Case 34 needs the real koto (with --koto-leg) under the
+# runs it for real. That case needs the real koto (with --koto-leg) under the
 # guard's scratch HOME, so koto here is the one on PATH, not the stub.
-REAL_CASE="deliver 34 handoff-execute-contract"
+REAL_CASE="deliver handoff-execute-contract"
 REAL_ARGS="deliver execute"
 MERGED_CASE="script case: $REAL_CASE"
 STANDINS="$WORK/stand-in-cases"
@@ -2401,8 +2424,8 @@ $OUT
 EOF
 }
 # cases_ran <cases> [<failed case>]: the check ran exactly <cases>, a row of the
-# real tree's list above, and only <failed case> failed; and every one but case
-# 34 was a stand-in, so 34 is the only one that took a real case's time. WHY
+# real tree's list above, and only <failed case> failed; and every one but
+# REAL_CASE was a stand-in, so it's the only one that took a real case's time. WHY
 # says which of these doesn't hold.
 WHY=""
 cases_ran() {
@@ -2427,19 +2450,20 @@ reason_of() {
 $OUT
 EOF
 }
-# run_copy <skill>: the copy's own check-skill.sh on <skill>.
+# run_copy <skill>: the copy's own check-skill.sh on <skill>, its cases by_name.
 run_copy() {
     : > "$STANDINS"
     WHY=""
     OUT=$(cd "$WORK" && PATH="$NOKOTO:$PATH" SHIRABE_BIN="$STUBS/shirabe" \
         "$BASH_BIN" "$COPY/scripts/check-skill.sh" "$1" 2>&1)
     RC=$?
+    OUT=$(printf '%s\n' "$OUT" | by_name)
 }
 COPY="$WORK/real-copy"
 COPY_STEP="preparing the directory"
 EXEC_TPL="skills/execute/koto-templates/execute.md"
 if ! PATH="$NOKOTO:$PATH" command -v koto >/dev/null; then
-    fail "real-tree copy: merged renamed to landed: no koto on PATH, which case 34 needs"
+    fail "real-tree copy: merged renamed to landed: no koto on PATH, which deliver's handoff-execute-contract needs"
 elif ! { mkdir -p "$COPY" && copy_files "$COPY"; }; then
     fail "real-tree copy: merged renamed to landed: could not copy the tree${COPY_STEP:+: $COPY_STEP failed}"
 elif ! stand_in_cases; then
@@ -2458,7 +2482,7 @@ else
     run_copy execute
     n=$(printf '%s\n' "$EXECUTE_CASES" | tr ';' '\n' | grep -c .)
     if [ "$RC" = 0 ] && cases_ran "$EXECUTE_CASES" && out_has "ok: script cases ($n of $n passed)"; then
-        pass "real-tree copy, unchanged: execute's check passes deliver 34 among its $n script cases"
+        pass "real-tree copy, unchanged: execute's check passes deliver's handoff-execute-contract among its $n script cases"
     else
         fail "real-tree copy, unchanged: execute's check: exit $RC${WHY:+, $WHY}"
         printf '%s\n' "$OUT" | sed 's/^/    /'
@@ -2474,7 +2498,7 @@ else
             case "$reason" in *landed*) named=1 ;; *) named=0 ;; esac
             if [ "$RC" = 1 ] && closing_has "$MERGED_CASE" && [ "$named" = 1 ] \
                 && cases_ran "$want" "$REAL_CASE" && claude_untouched; then
-                pass "real-tree copy: merged renamed to landed fails deliver 34 for $skill's script-case check"
+                pass "real-tree copy: merged renamed to landed fails deliver's handoff-execute-contract for $skill's script-case check"
             else
                 fail "real-tree copy: merged renamed to landed: $skill's check: exit $RC, reason [$reason]${WHY:+, $WHY}"
                 printf '%s\n' "$OUT" | sed 's/^/    /'

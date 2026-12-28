@@ -1177,6 +1177,77 @@ eq "a second unit's merge is told beside one the key holds" "2 1 2" "$(told) $(e
 visit
 eq "  ... and then neither costs a read of the entries" "0 0" "$(entry_reads) $(entry_lists)"
 
+echo "== roadmap: the first visit after a merge outside the run, on a long record (shirabe#3587) =="
+# The entry that tells of a merge is never older than the merge, so the visit
+# reads what was written since, less an hour, however long the record is.
+# long_run <n> [holdings]: told_run on n entries the log shows are months
+# older than the pull requests, all created at 07:00.
+long_run() {
+    told_run 0 "${2:-$MT_HOLDINGS}"
+    db '.prs |= map(.createdAt = "2026-09-26T07:00:00Z" | if .state == "MERGED" then .mergedAt = "2026-09-26T07:30:00Z" else . end)'
+    old_entries "$S" "$1"
+}
+for n in 12 48; do
+    long_run "$n"
+    visit
+    eq "on $n older entries: the merge is told" "0 1 $MT_TOLD" "$RC $(told) $(MT_KEY)"
+    entry_reads > "$T/visit-reads-$n"
+done
+a=$(cat "$T/visit-reads-12") b=$(cat "$T/visit-reads-48")
+[ "$a" = "$b" ] && ok "the visit reads as many entries of 48 as of 12" \
+    || bad "the visit reads as many entries of 48 as of 12" "$a of 12, $b of 48: its time grows with the number of entries"
+# Merged at 07:30: of the day's entries, only those of the hour before are read.
+long_run 12
+entry_at "$S" 13 2026-09-26T06:20:00; entry_at "$S" 14 2026-09-26T06:40:00
+visit
+eq "of two entries 70 and 50 minutes older than the merge, the visit reads the second" "0 1 14" \
+    "$RC $(told) $(sed -n "s|^context get $S record/entries/0*||p" "$T/mt.calls" | grep -x '1[34]' | sort -u | tr '\n' ' ' | sed 's/ $//')"
+
+# A merge GitHub gives no time for: nothing says how far back its entry may be,
+# so every entry is read, and one that already tells of it isn't doubled.
+long_run 12
+db '.prs |= map(del(.mergedAt))'
+mt_entry 13 "$MT_ENTRY"; log_ev "$S" context_added '{"key":"record/entries/000013"}' 2026-01-01T00:00:00.000Z
+visit
+eq "a merge with no time: every entry is read, and the one there isn't written again" "0 13 1 $MT_TOLD" \
+    "$RC $(sed -n "s|^context get $S record/entries/||p" "$T/mt.calls" | sort -u | grep -c .) $(told) $(MT_KEY)"
+
+# A link or a replacement is bounded by the creation of the pull request it
+# names, which the open list alone gives.
+# drift_run <link|replace> <n>: a long run whose one holding drifts that way.
+drift_run() {
+    case "$1" in
+        link) long_run "$2" "$(jq -nc --argjson a "$(rh lnk 'Feature 2' feat/lnk '')" '[$a]')" ;;
+        replace) long_run "$2" "$(jq -nc --argjson a "$(rh lnk 'Feature 2' feat/lnk "$(link 42)")" '[$a]')" ;;
+    esac
+    pr_on 42 CLOSED feat/lnk
+    pr_on 41 OPEN feat/lnk '{"createdAt": "2026-09-26T07:00:00Z"}'
+}
+# read_of <first> <last>: how many of those entries the visit read.
+read_of() { sed -n "s|^context get $S record/entries/0*||p" "$T/mt.calls" | sort -un | awk -v a="$1" -v b="$2" '$1 >= a && $1 <= b' | grep -c .; }
+row_cell() { bash "$HERE/state-holding.sh" --session "$S" --topic lnk --read 2>/dev/null | jq -r .pull_request; }
+for kind in link replace; do
+    for n in 12 48; do
+        drift_run "$kind" "$n"
+        visit
+        eq "$kind: on $n older entries the row and one entry are written, and none of the $n is read" "0 $(link 41) 1 0" \
+            "$RC $(row_cell) $(entries_like "-> $(link 41); ") $(read_of 1 "$n")"
+    done
+    DRIFT_TEXT=$(bash "$HERE/state-entry.sh" --session "$S" --list 2>/dev/null | jq -r '.[] | select(.text | startswith("Holding lnk ")) | .text')
+    # A visit cut after its entry and before its row: the next finds the entry.
+    drift_run "$kind" 12
+    entry_at "$S" 13 2026-09-26T05:50:00
+    mt_entry 14 "$DRIFT_TEXT"; log_ev "$S" context_added '{"key":"record/entries/000014"}' 2026-09-26T07:05:00.000Z
+    visit
+    eq "$kind: the entry an earlier visit left is found, not repeated, and one 70 minutes older than the pull request isn't read" \
+        "0 $(link 41) 1 0 1" "$RC $(row_cell) $(entries_like "-> $(link 41); ") $(read_of 1 13) $(read_of 14 14)"
+    # With no creation time every entry is read.
+    drift_run "$kind" 12
+    db '.prs |= map(del(.createdAt))'
+    visit
+    eq "$kind: a pull request with no creation time: every entry is read" "0 $(link 41) 12" "$RC $(row_cell) $(read_of 1 12)"
+done
+
 echo "== roadmap: runs that ended badly (shirabe#3041) =="
 # bad_pick [stderr]: a background run of the state that ended badly, as koto logs it.
 bad_pick() { log_ev "$S" default_action_executed "$(jq -nc --arg e "${1-pick-facts: reading pull-requests-and-workers}" '{state: "pick_facts", exit_code: -1, stderr: $e, stdout: ""}')"; }

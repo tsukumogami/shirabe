@@ -59,7 +59,8 @@ and **fails closed** (never reads as "verified").
   that check the skill's hand-offs with the tree's `scripts/lib/script-cases.py --for
   <skill>`: the skill's own `grader: script` cases and every other skill's whose `handoff`
   names it, so a change to `/execute` fails the cases `/deliver` and `/coordinate` keep on
-  their hand-offs to it. Each failing case is named as `script case: <skill> <id> <name>`.
+  their hand-offs to it. Each failing case is named as `script case: <skill> <id> <name>`,
+  or `<skill> <name>` when it has no id.
   Last, it runs `scripts/check-pipe-readers.sh` and `scripts/check-mktemp-guards.sh` over
   the skill's directory. It needs `shirabe`, `koto`,
   `python3` and `git`, and fails closed (exit 2) when one is missing. It never starts
@@ -113,7 +114,7 @@ and **fails closed** (never reads as "verified").
 
 ### Suite-list entries whose koto cases need the hosted job
 
-Seven entries of `scripts/ci/build-and-test.list` have no unit in the map's `coverage`, so no
+Nine entries of `scripts/ci/build-and-test.list` have no unit in the map's `coverage`, so no
 sign-off can make the hosted job skip them: it runs each one whenever a change touches its
 paths. `scripts/check-ci-coverage.sh` lists them as entries no unit names. Five hold a suite
 that passes without koto and leaves out its koto cases. The first four had a unit and lost it;
@@ -135,6 +136,9 @@ against that version, not the one the hosted job installs.
 The seventh, `review-level-engine-class`, compiles the templates with koto to check that every
 file their gate digests cover is in the engine class. It skips itself without koto the same way,
 and it gets no unit for the same reason.
+
+The other two, `unit-ended` and `build-and-test@fault-report`, need koto as well: the second
+fails without it, so a unit would sign nothing off where koto is missing.
 
 A local unit's `PATH` holds the directories of the tools the map pins and the system's own.
 koto isn't one of those tools, so a unit finds one only where one of those directories
@@ -285,7 +289,7 @@ tail. Results still print in the glob's order. `scripts/check-skill.sh --changed
 branch whose only change is under an `evals/` selects few suites or none, and the cases
 still run, since a hand-off can break without any of the skill's suites changing.
 `--changed --list` prints them after the suites, one `script case: <skill> <id> <name>`
-line each.
+line each, without the id when a case has none.
 
 CI never uses `--changed`. Each skill's workflow runs every suite on every pull request
 that touches it, so whatever the selection misses, CI still catches before merge.

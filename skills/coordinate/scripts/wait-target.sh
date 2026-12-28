@@ -10,6 +10,31 @@
 # state, wait_leg, reads the leg name the same way, because a capture carries
 # one value.
 #
+# A ring doesn't open a leg that is still open. koto rings a run for more than
+# a leg's result, and a tick that opened the oldest open leg each time would
+# stop at wait_leg with nothing to take. So when no leg has a result, select
+# asks `coord-log.sh ring-tick` whether this `leg` tick is a ring's: its
+# evidence carries `wake: ring`, or it carries no `wake` and follows a ring's
+# that hasn't been answered with none yet. A ring's tick picks nothing, and
+# the run goes straight back to wait. Any other `leg` tick is the manager's
+# own, such as one made for a worker gone quiet, and opens the oldest open
+# leg. So a tick for a quiet worker comes after the ring's ticks have ended
+# with none; made before, it counts as the ring's and only ends it. When the
+# log can't be read, the leg is opened and stderr says so. No result rides on
+# it, since a leg that has one is picked before the log is asked: a needless
+# stop costs one turn, and a tick made for a quiet worker still gets its look.
+#
+# What a ring was about can't be said. A wake line in koto's wake file is an
+# opaque token that means only "look again", and `koto request watch` prints
+# the session, whether it woke and the cursor, never the source: a leg's
+# result, a question raised, answered or readdressed and a declared wait
+# ending, among others, all ring alike. One thing a ring can leave to act on
+# is in wait_target, written on every select, the ones that pick nothing
+# included: `unentered`, the questions addressed here with no entry yet. An
+# answer to a question this run raised, and a declared wait that ended, aren't
+# listed there: the question's own history and the wait's own record in koto
+# show those.
+#
 # Only holdings the record shows as dispatched, with a return path of the form
 # <request-id>:<leg>, are candidates. Message-path workers aren't watched here:
 # their reports arrive as messages the coordinator submits.
@@ -79,8 +104,10 @@
 # worker, or a session further down) can't be brought in this way. It is
 # listed in `unentered`, opens its entry when its raiser's report reaches
 # report_questions, and holds the handover gate (state-handover.sh --check)
-# until then. A failed koto read or record read fails select (exit 2): it is
-# never read as no question.
+# until then. While `unentered` holds any question, report-questions.sh reads
+# koto's list for a progress message that asks nothing too; with none it can
+# go without (its header says when). A failed koto read or record read fails
+# select (exit 2): it is never read as no question.
 #
 # A `question` that isn't identities is no question koto can read: the leg is
 # taken as any resolved one, and stderr says so.
@@ -97,9 +124,8 @@
 #       a token: an empty capture would fail the action instead of letting the
 #       state stop for evidence, which is the wait.
 #
-#       koto 0.14.0 records a wake on a resolved leg (koto#250), but this
-#       workflow doesn't watch for it yet; the
-#       coordinator ticks the workflow on each message or notification.
+#       The coordinator ticks the workflow on each ring, message or
+#       notification.
 #
 #   leg --session <s>
 #       Prints the leg name from wait_target and writes its topic to
@@ -113,8 +139,9 @@
 # run log), 64 usage.
 #
 # Reads the record, the request store and, for a waiting result, koto's
-# history of the question it names, koto's open listing at this session and
-# the record's Decisions section; writes only this session's wait_target,
+# history of the question it names, koto's open listing at this session, the
+# record's Decisions section and, when only open legs are left, the run's own
+# log; writes only this session's wait_target,
 # taken_legs, question_legs, leg_consumed, leg_children and report_topic
 # context keys and its legs/ keys. bash 3.2; needs jq.
 set -uo pipefail
@@ -450,6 +477,17 @@ record_child() {
         { printf '%s: cannot record the child of %s:%s\n' "$PROG" "$1" "$2" >&2; return 1; }
 }
 
+# ring_tick: whether this leg tick is a ring's (see the header). A log that
+# can't be read is not a ring's.
+ring_tick() {
+    bash "$HERE/coord-log.sh" ring-tick --session "$SESSION"
+    case "$?" in
+        0) return 0 ;;
+        1) return 1 ;;
+        *) printf '%s: cannot tell whether a ring brought this tick; the oldest open leg is opened\n' "$PROG" >&2; return 1 ;;
+    esac
+}
+
 pick() {
     local list
     list=$(candidates)
@@ -458,10 +496,11 @@ pick() {
     # A leg waiting on an open question is never picked; it is listed.
     printf '%s\n' "$list" | awk -F'\t' '$1 == "waiting" { print }' >"$WORK/waiting"
     # Anything not open first (its result, or its abandonment, is waiting),
-    # then the oldest open one.
+    # then the oldest open one, unless a ring brought the tick.
     printf '%s\n' "$list" | awk -F'\t' '$1 != "" && $1 != "open" && $1 != "waiting" { print; exit }' >"$WORK/pick"
     if [ ! -s "$WORK/pick" ]; then
         printf '%s\n' "$list" | awk -F'\t' '$1 == "open" { print; exit }' >"$WORK/pick"
+        if [ -s "$WORK/pick" ] && ring_tick; then : >"$WORK/pick"; fi
     fi
     cat "$WORK/pick"
 }

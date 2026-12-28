@@ -7,7 +7,8 @@
 # checks-read.sh has no steps to pass, so it makes them up: an empty list for a
 # check that was cancelled or is in a cancelled run, one step for any other. A
 # red one of the first kind then counts as not run, a green one as run. A change
-# to not_run or ran changes its answer too.
+# to not_run or ran changes its answer too. It also picks the runs whose jobs it
+# reads by the rule for a cancelled run below, in a filter of its own.
 #
 # not_run: a job that never ran, one that completed red with no step at all.
 def not_run: .status == "completed" and ((.conclusion // "") | IN("failure", "cancelled", "timed_out"))

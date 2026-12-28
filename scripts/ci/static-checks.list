@@ -47,6 +47,7 @@
 
 # -- one script each ----------------------------------------------------------
 check-status-words | pr,push | * | - | bash scripts/check-status-words_test.sh && bash scripts/check-status-words.sh
+check-install-source | pr | * | - | bash scripts/check-install-source_test.sh
 check-emit-event@sender-names | pr | * | - | bash scripts/check-event-sender-names_test.sh
 check-emit-event@emit-event | pr | * | - | bash scripts/emit-event_test.sh
 shipped-paths | pr | * | - | bash scripts/ablation/check-public-content_test.sh && scripts/ablation/check-public-content.sh --diff "${CI_BASE_SHA:-origin/main}" --head "${CI_HEAD_SHA:-HEAD}" -- docs skills references .claude .claude-plugin ':(glob)*.md'
@@ -81,7 +82,11 @@ test-check-evals-exist | pr | scripts/check-evals-exist.sh,scripts/check-evals-e
 # jq and no network. No workflow ran it before this entry (shirabe#2358), so
 # the record has no row for it; the paths are what the suite and the reader
 # load.
-misbehavior | pr | scripts/misbehavior.sh,scripts/misbehavior_test.sh,scripts/lib/misbehavior.jq,scripts/fixtures/app-answer/**,scripts/lib/koto-test-guard.sh,scripts/lib/suite-skip.sh,skills/coordinate/scripts/state-stored-set.sh,.claude-plugin/plugin.json | - | bash scripts/misbehavior_test.sh
+misbehavior | pr | scripts/misbehavior.sh,scripts/misbehavior_test.sh,scripts/lib/misbehavior.jq,scripts/lib/misbehavior-graphql-stub.sh,scripts/fixtures/app-answer/**,scripts/lib/koto-test-guard.sh,scripts/lib/suite-skip.sh,skills/coordinate/scripts/state-stored-set.sh,.claude-plugin/plugin.json | - | bash scripts/misbehavior_test.sh
+# Which findings the owed read fetches, over the finding suites' stubbed gh and
+# through /coordinate's bounded read. It needs jq and no network. A suite newer
+# than the record, so it has no row there; the paths are what it loads.
+misbehavior-owed | pr | scripts/misbehavior.sh,scripts/misbehavior-owed_test.sh,scripts/lib/misbehavior.jq,scripts/lib/misbehavior-testlib.sh,scripts/lib/misbehavior-graphql-stub.sh,scripts/fixtures/misbehavior-first-writer/**,scripts/lib/claim-state.sh,scripts/lib/koto-test-guard.sh,scripts/lib/suite-skip.sh,skills/coordinate/scripts/state-common.sh,skills/coordinate/scripts/state-read.sh,skills/coordinate/scripts/reconcile-deps.sh,skills/coordinate/scripts/worker-join.sh,skills/execute/scripts/coord-common.sh,skills/execute/scripts/run-record-lib.sh,.claude-plugin/plugin.json | - | bash scripts/misbehavior-owed_test.sh
 # Where a finding may be written from: the suite reads every script and
 # workflow file in the tree, so any path can change its result. It starts no
 # koto. The writer and session suites do, and are entries of

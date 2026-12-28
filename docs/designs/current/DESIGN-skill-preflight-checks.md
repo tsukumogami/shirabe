@@ -846,7 +846,7 @@ design does not build one.
 #### The four unsatisfied cases
 
 R13 requires four distinguishable unsatisfied outcomes and forbids collapsing
-either split. All four are rendered here, verbatim as a reader sees them, because
+either split. All four are rendered here, as a reader sees them, because
 a shape stated in prose and never shown is a shape an implementer invents.
 
 *Resolves-but-incomplete, missing subcommand:*
@@ -864,7 +864,7 @@ exiting 2 with an unrecognized-subcommand error.
 
 Update to the newest koto:
 
-  tsuku install koto@latest && . ~/.tsuku/env
+  tsuku install tsukumogami/koto && . "$HOME/.tsuku/env"
 
 This check reads the installed binary's advertised surface and nothing
 else. It cannot tell you whether any released koto has `context
@@ -888,7 +888,7 @@ will fail as written.
 
 Update to the newest shirabe:
 
-  tsuku install shirabe@latest && . ~/.tsuku/env
+  tsuku install tsukumogami/shirabe && . "$HOME/.tsuku/env"
 
 This check reads the installed binary's advertised surface and nothing
 else. It cannot tell you whether any released shirabe has --no-issues.
@@ -1027,18 +1027,20 @@ report is already emitting output.
 
 The closing sentence on surface-gap blocks is the part the requirements force and
 the obvious design gets wrong. R19 forbids emitting a command whose availability
-is unestablished, and the resolver can establish that `tsuku install koto@latest`
-runs. It cannot establish that any *released* koto has `context remove`, because
-it reads one installed binary's surface and there is no version-to-feature map.
+is unestablished, and the resolver can establish that
+`tsuku install tsukumogami/koto` runs. It cannot establish that any *released*
+koto has `context remove`, because it reads one installed binary's surface and
+there is no version-to-feature map.
 A report that says "upgrade koto" and stops is quietly lying about a subcommand
 that has never existed at any version. Naming the other possibility is the honest
 bound on what a surface probe knows, and it keeps the report complete on first
 emission. It reads weaker than a confident instruction. It should be held anyway.
 
 Route availability is probed, never assumed: a route counts as available only
-when its driver resolves *and* it knows the package. Measured on this host,
-`tsuku`, `brew`, and `cargo` resolve while `apt-get` does not, and `tsuku info`
-succeeds for `koto`, `shirabe`, and `gh`.
+when its driver resolves *and* it knows the package, or can resolve it from the
+source the command names. Measured on this host, `tsuku`, `brew`, and `cargo`
+resolve while `apt-get` does not, and `tsuku info` succeeds for `koto`,
+`shirabe`, and `gh`.
 
 ### The route table
 
@@ -1065,7 +1067,7 @@ required and its version is compared literally.
 | 1, tool | Tool name. `[A-Za-z0-9._-]+`. The union of this column is the closed tool set field one of every `requires.tsv` is checked against. |
 | 2, route | Route identifier, printed in the no-route enumeration: `tsuku`, `homebrew`, `apt-get`, `cargo`. `[a-z0-9-]+`. |
 | 3, os | `any`, `darwin`, or `linux`, matched against `uname -s`. This is how an exclusion binds to an OS. |
-| 4, probe | The availability test, as a `<driver>` or `<driver> <verb>` pair. `-` means the route is unconditional. A record whose route is excluded carries `never`. |
+| 4, probe | The availability test, as a `<driver>`, a `<driver> <verb>` pair, or `<driver> tsuku-source <owner>/<repo>`. `-` means the route is unconditional. A record whose route is excluded carries `never`. |
 | 5, command | The command emitted verbatim if this record wins. `-` when the route is excluded. |
 | 6, citation | An issue reference (`tsukumogami/tsuku#2245`) or `-`. Mandatory and non-`-` on any record whose probe is `never`. |
 
@@ -1073,21 +1075,25 @@ The probe field is what the earlier one-sentence description left unspecified, a
 it is the field the four routes differ in. It names a driver to resolve with
 `command -v` and, optionally, a package-knowledge verb the reader runs against the
 tool name. `tsuku tsuku-info` means "`tsuku` resolves *and* `tsuku info <tool>`
-succeeds"; `brew -` means "`brew` resolves", which is all the design can establish
+succeeds"; `tsuku tsuku-source <owner>/<repo>` means the same or, when `info`
+refuses, that `tsuku install --dry-run <owner>/<repo>` succeeds, for a tool from a
+source tsuku registers only on its first install; `brew -` means "`brew`
+resolves", which is all the design can establish
 for homebrew without a network call it will not make. The verb vocabulary is
 closed and lives in the reader, so the table cannot introduce a new command shape:
 adding a driver is a code change, not a data change. That is the property that
 lets the Security section call this file an emitted-command source with a bounded
 grammar.
 
-The seed, with `gh` showing all four route kinds:
+The koto, shirabe, niwa and `gh` records, with `gh` showing all four route kinds:
 
 ```
 #schema	tool-routes/v1
-koto	tsuku	any	tsuku tsuku-info	tsuku install koto@latest && . ~/.tsuku/env	-
-shirabe	tsuku	any	tsuku tsuku-info	tsuku install shirabe@latest && . ~/.tsuku/env	-
+koto	tsuku	any	tsuku tsuku-source tsukumogami/koto	tsuku install tsukumogami/koto && . "$HOME/.tsuku/env"	-
+shirabe	tsuku	any	tsuku tsuku-source tsukumogami/shirabe	tsuku install tsukumogami/shirabe && . "$HOME/.tsuku/env"	-
+niwa	tsuku	any	tsuku tsuku-source tsukumogami/niwa	tsuku install tsukumogami/niwa && . "$HOME/.tsuku/env"	-
 gh	tsuku	linux	never	-	tsukumogami/tsuku#2245
-gh	tsuku	darwin	tsuku tsuku-info	tsuku install gh@latest && . ~/.tsuku/env	-
+gh	tsuku	darwin	tsuku tsuku-info	tsuku install gh@latest && . "$HOME/.tsuku/env"	-
 gh	homebrew	darwin	brew -	brew install gh	-
 gh	apt-get	linux	apt-get -	sudo apt-get install -y gh	-
 ```
@@ -1731,7 +1737,10 @@ report prints exactly one command with no choice for the reader, so there is no
 path by which report text becomes an arbitrary command line. The `gh`-on-Linux
 exclusion is the first entry and the reason the table exists: emitting a command
 known to produce a segfaulting binary is a real harm, and leaving that knowledge
-in a TOML comment is what R20 exists to end.
+in a TOML comment is what R20 exists to end. The koto, shirabe and niwa commands
+name their source, and running one on a host that never registered it registers
+it in tsuku's user configuration. tsuku asks first on a terminal; without one it
+registers the source without asking, unless `strict_registries` is on.
 
 **The check never refuses a skill.** R17 is a security property as much as a
 usability one. A check that could refuse would give anyone who can influence the
@@ -1779,7 +1788,9 @@ Decision Drivers section argues at length. That residual is accepted, named here
 so a future reader does not have to rediscover it.
 
 **Not applicable.** The check writes no files, holds no state across runs, opens
-no network connection, and reads no credentials. It parses and compares one
+no network connection of its own, and reads no credentials. The tsuku commands its
+route probes run, `info` and the dry run, may each make a request, inside the
+budget every probe gets. The check parses and compares one
 version, koto's, against shirabe's koto minimum
 (`DECISION-preflight-koto-minimum-2026-09-27.md` supersedes the earlier "never"
 for koto only). That surface is one line of `koto version` output, read through
