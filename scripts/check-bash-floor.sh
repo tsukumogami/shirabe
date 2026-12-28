@@ -154,7 +154,8 @@ FLOOR_CONTAINER=""
 cleanup() {
     local d
     # `$!` is this container's docker client: run_in_container starts nothing
-    # after it but, once it has gone, the calls that end the container.
+    # after it but, once it has gone, the calls that end the container. Before
+    # docker starts it is tee, which on_stop would end anyway.
     [ -z "$FLOOR_CONTAINER" ] || end_container "$!"
     FLOOR_CONTAINER=""
     for d in $TMP_DIRS; do
@@ -840,9 +841,10 @@ END_CONTAINER_SECS=10
 # container: left alone, it could still start a container that didn't exist yet
 # when docker was asked to end it. The daemon may be making one even so, which
 # is why a first "no such container" is asked again a second later. A
-# container made later than that never starts, since only the client starts it.
+# container made later than that stays behind, but never starts, since only the
+# client starts it.
 end_container() {
-    local name="$FLOOR_CONTAINER" client="$1" pid said="" absent=0 try
+    local name="$FLOOR_CONTAINER" client="$1" pid said="" try
     local deadline=$((SECONDS + END_CONTAINER_SECS))
     local reply="$MKTEMP_RESULT/end-container"
 
@@ -867,8 +869,7 @@ end_container() {
         # The words come before the status: docker exits 0 or 1 when there is
         # no such container, depending on its version.
         if grep -qi 'no such container' "$reply"; then
-            absent=$((absent + 1))
-            [ "$absent" -lt 2 ] || return 0
+            [ "$try" -eq 1 ] || return 0
         elif wait "$pid"; then
             return 0
         else
@@ -880,10 +881,13 @@ end_container() {
 
 # on_stop <signal>: the run was told to stop while a container is going. More
 # signals are ignored while it cleans up, which is bounded, and it then ends by
-# the signal it got, as it does without a trap.
+# the signal it got, as it does without a trap. What is still running then is
+# tee, which would wait for ever if docker never opened the fifo.
 on_stop() {
     trap '' HUP INT TERM
     cleanup
+    # shellcheck disable=SC2046 # one word per process id
+    kill -KILL $(jobs -rp) 2>/dev/null || true
     trap - EXIT "$1"
     kill -s "$1" "$$"
 }
@@ -895,7 +899,8 @@ on_stop() {
 # bash runs a trap only once the command in the foreground has ended, so docker
 # runs in the background and is waited for. It is a child of this shell itself,
 # with a fifo to tee rather than a pipeline, so that `$!` is the docker client.
-# The traps are set only here: anywhere else a signal ends the run at once.
+# The traps are set only here, so that a signal does elsewhere what it always
+# did. HUP is one of them for a run whose terminal is closed.
 run_in_container() {
     local log="$1" n="$2" dir="${1%/*}" rc=0 tee_pid docker_pid
     shift 2
