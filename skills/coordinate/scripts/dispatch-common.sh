@@ -1277,22 +1277,20 @@ dc_with_deadline() {
 # shellcheck disable=SC2329 # run through dc_with_deadline's "$@"
 dc_tree() {
     local p dc_tree_err=3
-    if : >&2; then
-        while : 2>/dev/null >&"$dc_tree_err"; do dc_tree_err=$((dc_tree_err + 1)); done
+    # `true`, not `:`, whose failed redirection ends a shell in POSIX mode.
+    if true >&2; then
+        while true 2>/dev/null >&"$dc_tree_err"; do dc_tree_err=$((dc_tree_err + 1)); done
         # bash 3.2 has no {name}>, so eval puts the number in.
         eval "exec $dc_tree_err>&2 2>/dev/null"
-        set -m
-        "$@" 2>&"$dc_tree_err"- &
-        p=$!
-        set +m
-        exec 2>&"$dc_tree_err"-
     else # no stderr for bash to print to, or for the command
-        set -m
-        "$@" &
-        p=$!
-        set +m
+        dc_tree_err=
     fi
+    set -m
+    if [ -n "$dc_tree_err" ]; then "$@" 2>&"$dc_tree_err"- & else "$@" & fi
+    p=$!
+    set +m
     trap 'kill -TERM -- "-$p" >/dev/null 2>&1; kill -TERM "$p" >/dev/null 2>&1; exit 143' TERM
+    [ -z "$dc_tree_err" ] || exec 2>&"$dc_tree_err"-
     wait "$p"
 }
 

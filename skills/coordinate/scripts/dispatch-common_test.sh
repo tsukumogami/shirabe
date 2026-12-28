@@ -497,6 +497,10 @@ EOF
 chmod +x "$T/fds.sh"
 eq "dc_tree: the command sees its caller's descriptors alone" "$("$T/fds.sh" 3</dev/null 5>/dev/null)" "$(dc_tree "$T/fds.sh" 3</dev/null 5>/dev/null)"
 eq "dc_tree: a closed stderr stays closed, and the command runs" closed "$(dc_tree bash -c 'if : >&2; then echo open; else echo closed; fi' 2>&-)"
+# In POSIX mode a failed redirection on a special builtin ends the shell, so
+# looking for a free descriptor mustn't be one.
+# shellcheck disable=SC2016 # the inner bash expands $1
+eq "dc_tree: a shell in POSIX mode runs the command too" "ran 3" "$(bash --posix -c '. "$1"; ( dc_tree sh -c "printf \"ran \"; exit 3" ); echo "$?"' _ "$HERE/dispatch-common.sh" 2>&1)"
 # A process that a function leaves behind, with its own streams elsewhere,
 # doesn't hold the caller's stderr open. This one ends once its file is gone.
 leaves() { ( i=0; while [ -e "$T/stay" ] && [ "$i" -lt 300 ]; do "$SLEEP" 0.2; i=$((i + 1)); done ) </dev/null >/dev/null 2>&1 & }
