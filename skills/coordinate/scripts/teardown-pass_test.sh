@@ -1173,6 +1173,49 @@ run_pass
     && ok "a person's question missing from their list refuses the pass, naming it, with nothing carried, recorded or destroyed" \
     || bad "a person's question missing from their list refuses the pass, naming it, with nothing carried, recorded or destroyed" "exit $RC: $OUT"
 
+# A list of the questions step that the pass can't write, at its start or
+# partway (LATE, at the first basename, so the line of the unit's second
+# session is lost): a folder stands in its place. Passed over, it would show
+# no question.
+mkdir -p "$T/blockbin"
+cat >"$T/blockbin/mktemp" <<EOF
+#!$(command -v bash)
+D=\$($(command -v mktemp) "\$@") || exit 1
+case "\$D" in */teardown-pass.*)
+    echo "\$D" >"$T/blockdir"
+    [ -n "\$LATE" ] || $(command -v mkdir) "\$D/\$BLOCK" ;;
+esac
+echo "\$D"
+EOF
+cat >"$T/blockbin/basename" <<EOF
+#!$(command -v bash)
+L=\$($(command -v cat) "$T/blockdir")/\$BLOCK
+[ -z "\$LATE" ] || [ ! -f "\$L" ] || { $(command -v rm) "\$L"; $(command -v mkdir) "\$L"; }
+exec $(command -v basename) "\$@"
+EOF
+chmod +x "$T/blockbin/mktemp" "$T/blockbin/basename"
+while read -r list late; do
+    setup_run
+    if [ -n "$late" ]; then
+        mkdir -p "$T/ksess/issue_8"
+        cp "$T/ksess/issue_7/koto-issue_7.state.jsonl" "$T/ksess/issue_8/koto-issue_8.state.jsonl"
+    fi
+    open_q issue_7 aaaa/000000000002 aaaa/000000000004 aaaa/000000000006
+    LATE=$late BLOCK=$list PATH="$T/blockbin:$PATH" run_pass
+    # person.left is written after the carries, the others before them.
+    [ "$RC" = 1 ] && no_removal && [ "$(entries_for aaaa)" = 0 ] && { [ "$list" = person.left ] || [ -z "$(line_of 'koto decisions carry')" ]; } \
+        && case "$LAST" in "teardown-pass: refused: can't write its list $list, so "*) true ;; *) false ;; esac \
+        && ok "the list $list can't be written${late:+, partway}: refuses the pass naming it, with nothing recorded or removed" \
+        || bad "the list $list can't be written${late:+, partway}: refuses the pass naming it, with nothing recorded or removed" "exit $RC: $OUT $ERR"
+done <<EOF
+decisions
+decisions.read
+koto.dirs
+ksess.names
+ksess.names late
+person.left
+EOF
+
 for how in entries-fail entry-fails; do
     setup_run
     open_q issue_7 aaaa/000000000002 aaaa/000000000004
