@@ -27,8 +27,10 @@
 #           when a .claude, .niwa or .git has turned up inside it since. A
 #           bare repository inside the copy isn't looked for: it goes too.
 #           When a removal was cut off after the copy was gone, running it
-#           again finishes it. When the folder around the copy is gone as
-#           well, only the record is cleared.
+#           again finishes it. When no folder is at that path any more,
+#           deleted or moved, only the record is cleared.
+#           Nobody should write into a copy while it is being removed: what
+#           arrives after the look through it is deleted with it.
 #
 # How a folder is known as this script's own: make writes a record outside the
 # copy, ${XDG_STATE_HOME:-$HOME/.local/state}/shirabe/scratch-copies/<name>,
@@ -65,7 +67,7 @@ the copy's path. It leaves out .claude and .niwa; a test that needs them uses a
 tracked worktree (git worktree add). --list prints the files and makes no copy.
 remove deletes a copy, given the path make printed. It refuses a copy that holds
 a .claude, .niwa or .git by then, so don't run git init in one. If it refuses,
-leave the folder and report the path.
+leave the folder and report the path. A removal that was cut off can be run again.
 EOF
     exit 64
 }
@@ -200,11 +202,13 @@ make_copy() {
 
 # doubt <why> -- refuses, unless the folder around the copy is gone by now:
 # another removal or the system's cleaning took it, and only the record is left.
-# With that folder's own parent missing too, the disk may just not be there.
+# Unless that folder's own parent can be searched, nobody can tell: a disk may
+# be missing, or a permission.
 doubt() {
-    if ! present "$BOX" && [ -d "${BOX%/*}" ]; then
+    [ -d "${BOX%/*}" ] && [ -x "${BOX%/*}" ] || refuse "can't look into ${BOX%/*}"
+    if ! present "$BOX"; then
         rm -f -- "$RECORD" || fail "can't delete the record $RECORD"
-        say "the copy and the folder around it were gone already; cleared the record"
+        say "there is no folder at $BOX any more; cleared the record"
         exit 0
     fi
     refuse "$*"
@@ -276,7 +280,7 @@ remove_copy() {
         rm -f -- "$BOX/mark"
     fi
     rmdir -- "$BOX" 2>/dev/null || ! present "$BOX" ||
-        fail "the copy is deleted, but the folder around it isn't: look at what $BOX holds"
+        fail "the copy is deleted, but the folder around it isn't: look at what $BOX holds, then run remove again"
     rm -f -- "$RECORD" || fail "the copy is deleted, but its record $RECORD isn't"
     printf 'removed=%s\n' "$copy"
 }

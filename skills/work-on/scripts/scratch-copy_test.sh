@@ -307,7 +307,7 @@ copy
 rm -rf "${C%/copy}"
 run remove "$C"
 eq "the folder around the copy gone too: exit 0" 0 "$RC"
-has "the folder around the copy gone too: says so" "gone already; cleared the record" "$OUT"
+has "the folder around the copy gone too: says so" "any more; cleared the record" "$OUT"
 eq "the folder around the copy gone too: the record goes" "" "$(left)"
 copy
 BOX=${C%/copy}
@@ -316,8 +316,17 @@ refused "an empty folder somebody else put around the copy's place" "$C" "$BOX" 
 rmdir "$BOX"
 run remove "$C"
 if [ "$(id -u)" = 0 ]; then
-    echo "SKIP: a folder that can't be written to: root writes to every folder"
+    echo "SKIP: folders that can't be searched or written to: root gets into every folder"
 else
+    copy
+    chmod 600 "$TMPDIR"
+    run remove "$C"
+    chmod 700 "$TMPDIR"
+    eq "a temporary folder that can't be searched: refused" 2 "$RC"
+    has "a temporary folder that can't be searched: says why" "can't look into" "$OUT"
+    run remove "$C"
+    eq "a temporary folder that can't be searched: the record is kept" "0 removed=$C" "$RC $OUT"
+    rm -rf "${C%/copy}"
     copy
     chmod 500 "$C/dir"
     run remove "$C"
