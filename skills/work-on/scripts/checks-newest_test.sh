@@ -752,6 +752,19 @@ repeated_under in_progress null pending; echo '[]' > "$FIX/checks.json"; check o
 expect_list "the same, listed by its skip, and the repeat is going: pending" "$HELD"
 repeated_under completed success pass; echo '[]' > "$FIX/checks.json"; check one one.yml 101 skipping 3
 expect_list "the same, listed by its skip, and the repeat passed: green" "$GREEN and .[0].bucket == \"pass\""
+# after_push: run 100 failed and run 101 skipped every job, both at the commit
+# before the newest push.
+after_push() {
+    skipped_after completed failure failure; echo '[]' > "$FIX/checks.json"
+    jq -c '.head_sha = "2222222222222222222222222222222222222222"' "$FIX/runs.list" > "$FIX/edit" && mv "$FIX/edit" "$FIX/runs.list"
+}
+after_push; run_ 102 one.yml 10 completed success; job_ 102 one completed success; check one one.yml 102 pass 12
+expect_list "a failed run, and a new push whose run passed: green" "$GREEN"
+expect_wait "a failed run, and a new push whose run passed: /work-on goes on" 0
+after_push; run_ 102 one.yml 10 completed skipped; check one one.yml 102 skipping 12
+expect_list "a failed run, and a new push whose run skipped every job: the failure at the earlier commit doesn't count" "$GREEN and .[0].bucket == \"skipping\""
+after_push; run_ 300 lint.yml 10 completed success; job_ 300 lint completed success; check lint lint.yml 300 pass 12
+expect_wait "a failed run, and a new push whose run isn't listed yet: /work-on waits" 1
 skipped_after completed skipped
 expect_list "both runs skipped every job: the newest is judged" "$GREEN"
 skipped_after completed failure failure; run_ 102 one.yml 4 completed success; job_ 102 one completed success; run_ 103 one.yml 5 completed skipped
