@@ -371,28 +371,34 @@ Words used below:
 
 - **R13. Trying again.** A report held as "Couldn't be sent" or "Limit reached"
   (R15) that has nothing else against it is tried again the next time a report
-  is sent from that machine, if *always* applies both where it was written and
-  where the other one is sent from. One whose fault isn't confirmed has
-  something else against it, and so has one that was ever held for a reason
-  other than these two. That the reader hasn't judged the ground yet doesn't
-  count against it; the send finds that out. Any other held report goes out only
-  when the person or their delegate sends it. That's their yes, and it works
-  under any value of the person's own setting. A report that R12 says nobody can
-  send is the exception. Whoever sends a report that R8 held picks its place: a
-  new issue, or a comment on an issue they name. That choice stands, also over
-  R8's limit of one comment per account, issue and version.
+  is sent from that machine, if *always* applied when it was written and
+  applies now, both where it was written and where the other one is sent from.
+  Whether it applied is noted once, when the report is written, as one yes or
+  no that counts in the person's own setting, the repository's value and the
+  written task's. After a no the report never goes out by itself: someone who
+  switches to *always* later hasn't agreed to reports written before. One whose
+  fault isn't confirmed has something else against it, and so has one that was
+  ever held for a reason other than these two. That the reader hasn't judged
+  the ground yet doesn't count against it; the send finds that out. Any other
+  held report goes out only when the person or their delegate sends it. That's
+  their yes, and it works under any value of the person's own setting. A report
+  that R12 says nobody can send is the exception. Whoever sends a report that
+  R8 held picks its place: a new issue, or a comment on an issue they name.
+  That choice stands, also over R8's limit of one comment per account, issue
+  and version.
 
   Two repositories count for a held report: the one it was written in and the
   one it's sent from, each with the value it names at the time of sending. When
   either says *never*, only the person can send the report, after a line that
-  tells them so. A delegate can't, and nothing goes out by itself. The same holds
-  when a value can't be read by then, because the repository is gone for
+  tells them so. A delegate can't, and nothing goes out by itself. The same
+  holds when a value can't be read by then, because the repository is gone for
   instance, and when it isn't one of the three words; the line then says which.
   A repository that names no value restricts nothing. A written task's value
-  counts only for the session that has the task. There *never* works like a
-  repository's, and one that can't be read or isn't one of the three still
-  counts as *ask*. For a report tried again by itself, the value of the task it
-  was written under counts too.
+  counts for the session that has the task, when that session writes a report
+  and when it sends one. When it sends one, *never* works like a repository's,
+  and a value that can't be read or isn't one of the three still counts as
+  *ask*. Whether the person or their delegate can send doesn't depend on the
+  task the report was written under.
 
   Every send runs R3, R4 and R10 afresh, and R8 too when nobody picked a place.
   When somebody picked an issue, the comparer still answers R8's question about
@@ -439,17 +445,17 @@ Words used below:
   | Fault in reporting itself | R22, also when the shirabe used for sending isn't as published (R12) |
   | Noted, not looked into | R19 |
 
-  The person may name, in their own settings file, a delegate: whoever decides on
-  held reports in their place. A delegate can list, read, edit, send and delete
-  them, but not send one where a repository, or the task of the session they send
-  from, says *never*, or where a repository's value can't be read or isn't one of
-  the three (R13), nor edit or send one that R12 says
-  nobody can send. Without that entry it's the person alone. The session that
-  wrote a report, and any helper it started, can't be its delegate. Private
-  findings are left out: a delegate can't list, open, move or delete one. A
-  delegate that also started the run gets R11's notice like any such session, and
-  no more. The number of held reports includes private findings, except the
-  number a delegate gets, also one that started the run.
+  The person may name, in their own settings file, a delegate: whoever decides
+  on held reports in their place. A delegate can list, read, edit, send and
+  delete them, but not send one where a repository, or the task of the session
+  they send from, says *never*, or where a repository's value can't be read or
+  isn't one of the three (R13), nor edit or send one that R12 says nobody can
+  send. Without that entry it's the person alone. The session that wrote a
+  report, and any helper it started, can't be its delegate. Private findings
+  are left out: a delegate can't list, open, move or delete one. A delegate
+  that also started the run gets R11's notice like any such session, and no
+  more. The number of held reports includes private findings, except the number
+  a delegate gets, also one that started the run.
 
 - **R16. Limits.** Automatic sends are limited, those of R13 included: three new
   issues per run, and in any 24 hours five new issues and ten comments per
@@ -760,39 +766,42 @@ tracker or starts an agent. The last two groups are checked as they say.
   held, also while the stand-in's search doesn't show it yet. When the look at
   the account's newest entries fails too, the report is held.
 - [ ] **AC17 (R13):** Under *always*, a report held as "Couldn't be sent" or
-  "Limit reached" goes out with the next one sent; one held for any other reason
-  doesn't. One with no ground, held because the list couldn't be read, doesn't
-  go out by itself either. One that only waits for the reader's word on its
-  ground goes out if the reader confirms it, and otherwise stays as "Fault not
-  confirmed". One held for another reason that the person tried to send while
-  GitHub was out of reach doesn't go out by itself. Neither does one written
-  where *ask* applies, nor any when the other report is sent from such a place.
-  The person can send a held report under each value of their own setting, and
-  so can their delegate. Either picks the place of one R8 held, and an issue the
-  account has already commented on is accepted. When the repository the report
-  was written in or the one it's sent from says *never* at the time of sending,
-  the person first sees a line that says so and can then send it, a delegate is
-  refused, and nothing goes out by itself. That holds also when the repository
-  began to say so after the report was written. When the repository it was
-  written in is gone, or the value of either one can't be read or is misspelled,
-  the same three things hold, and the line says which it is. A repository that
-  names no value stops nothing. A misspelled value in the written task of the
-  session that sends stops the automatic send only, and *never* there works like
-  a repository's. A report written under a task that says *ask*, or whose value
-  couldn't be read or was misspelled, isn't sent by itself from another session
-  either. Each send runs the reader
+  "Limit reached" goes out with the next one sent; one held for any other
+  reason doesn't. One with no ground, held because the list couldn't be read,
+  doesn't go out by itself either. One that only waits for the reader's word on
+  its ground goes out if the reader confirms it, and otherwise stays as "Fault
+  not confirmed". One held for another reason that the person tried to send
+  while GitHub was out of reach doesn't go out by itself. Neither does one
+  written while *ask* applied, by the person's own setting, the repository's
+  value or the written task's; a value that couldn't be read or was misspelled
+  counts as *ask* there. That stays so after the person has switched to
+  *always*, and when it would be sent from another session. The person and
+  their delegate can still send such a report. No held report goes out by
+  itself when *ask* applies by now, where it was written or where the other
+  report is sent from. The person can send a held report under each value of
+  their own setting, and so can their delegate. Either picks the place of one
+  R8 held, and an issue the account has already commented on is accepted. When
+  the repository the report was written in or the one it's sent from says
+  *never* at the time of sending, the person first sees a line that says so and
+  can then send it, a delegate is refused, and nothing goes out by itself. That
+  holds also when the repository began to say so after the report was written.
+  When the repository it was written in is gone, or the value of either one
+  can't be read or is misspelled, the same three things hold, and the line says
+  which it is. A repository that names no value stops nothing. A misspelled
+  value in the written task of the session that sends stops the automatic send
+  only, and *never* there works like a repository's. Each send runs the reader
   again, and one that no longer passes isn't sent. One the reader now calls a
   weakness becomes a private finding, and a delegate who sent it is told only
   that a report is waiting. The search runs again unless the person picked a
   place. When the comparer calls the report a weakness together with the picked
-  issue, it becomes a private finding. When the fault has an open issue by then,
-  whoever sent it sees the comment and its place and nothing goes out before
-  another yes; an automatic send becomes the comment. One that is now fixed in
-  an update isn't sent, whoever sent it is told why, and the copy stays with the
-  reason that now fits and isn't tried again by itself. A name from the place it
-  was written is refused when it's sent from another repository, and so is one
-  from the place it's sent from. A line refused as copied is refused again until
-  it's changed.
+  issue, it becomes a private finding. When the fault has an open issue by
+  then, whoever sent it sees the comment and its place and nothing goes out
+  before another yes; an automatic send becomes the comment. One that is now
+  fixed in an update isn't sent, whoever sent it is told why, and the copy
+  stays with the reason that now fits and isn't tried again by itself. A name
+  from the place it was written is refused when it's sent from another
+  repository, and so is one from the place it's sent from. A line refused as
+  copied is refused again until it's changed.
 - [ ] **AC18 (R14):** The folder is outside the repository and readable only by
   its owner. After a run that held a report, a phrase from its text is found
   nowhere in the calling run's koto store, the reporting workflow's store, the

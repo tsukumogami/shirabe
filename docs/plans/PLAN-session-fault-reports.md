@@ -549,6 +549,13 @@ run.
   question doesn't bring that line up again
 - [ ] `start` notes the checksums of the plugin's files beside the report, and a report
   held with the list out of reach still has them (AC13)
+- [ ] `start` notes in the record, once, whether *always* applied: yes only when the
+  person's setting is *always* and neither the repository nor the task names anything
+  stricter. One test each finds a no for *ask* and for a misspelled value in each of the
+  three places, for one that can't be read in the person's file and in the repository,
+  and for a person who never set anything; and a yes with the person's *always* when the
+  repository and the task name nothing, and when they name *always*. A later change of
+  the setting, of either value or of the text leaves it as it was (AC17)
 - [ ] Each new state has its row in `references/template-waits.tsv`, no gate name
   clashes with one of another template, and `scripts/check-fault-reports.sh` finds no
   step in the template that accepts a report, and fails on a planted one (AC23)
@@ -695,13 +702,15 @@ one for another text, would publish under the person's name.
   Where it says *never*, is gone, can't be read or has a misspelled value, only the
   person may send, after a line that says which; a delegate is refused and so is an
   automatic send. One that says *ask*, at either place, and a task's *ask* or misspelled
-  value stop the automatic send only. A task's *never* lets the person send after a line
-  that says it's this session's task, refuses a delegate and stops the automatic send;
-  the same report in a session without that task isn't restricted by it. One written
-  under a task's *ask*, *never* or misspelled value isn't sent by itself from another
-  session either. One that names none stops nothing. Where the repositories allow it,
-  person and delegate may send under each value of the person's own setting, *never*
-  included. A yes given with one of these lines doesn't cover another (AC17, AC19)
+  value stop the automatic send only. A repository that names none stops nothing. A
+  task's *never* lets the person send after a line that says it's this session's task,
+  refuses a delegate and stops the automatic send; the same report in a session without
+  that task isn't restricted by it. Where `start` noted that *always* didn't apply, or
+  the record lacks that note or it can't be read, the automatic send is refused even
+  with every present value at *always*, and the person and a delegate may still send.
+  Where the repositories allow it, person and delegate may send under each value of the
+  person's own setting, *never* included. A yes given with one of these lines doesn't
+  cover another (AC17, AC19)
 - [ ] `place` picks the place of a report the table held, an issue the account already
   commented on included. The comparison still runs on the picked issue, and a weakness
   together with it makes the finding private (AC17)
@@ -768,6 +777,9 @@ and a post can't be recalled.
 - [ ] With GitHub unreachable, never answering, signed out and refusing the account, the
   report is held with the reason, the run finishes, and no sign-in, account switch or
   request for more rights is tried (AC16)
+- [ ] From this item on, a clean report met with GitHub unreachable is held as "Couldn't be
+  sent" instead of "Waiting for you", under *ask* too, and issue 8's test of that is
+  changed with it (AC16, AC29)
 - [ ] Nothing is posted while the comparison with the published files is still owed, for
   the report's own version or for the folder in use. The list doesn't come at the send
   while a new issue is the picked place, once with only the report's own version owed
@@ -789,14 +801,19 @@ and a post can't be recalled.
   place left under a limit make one. Attempts in `sends/` and lists in `published/` go
   after 90 days
 - [ ] A report held as "Couldn't be sent" or "Limit reached" goes out with the next one
-  sent when *always* applies both where it was written and where that one is sent from.
-  One written where *ask* applies, by the person's setting as it is now, the repository
-  or the writing session's task, doesn't, and none does when the other report is sent
-  from such a place, one test each. One held for any other reason doesn't either, also
-  when the person tried to send it with GitHub out of reach, and neither does one with
-  no ground, one whose shirabe files turned out to be edited, nor one held before
-  reports could be sent. One read in the code, held at the list before the reader saw
-  it, goes out once the reader confirms the ground (AC13, AC17, AC29)
+  sent when *always* applied as it was written and applies now, both there and where
+  that one is sent from. One written under *ask* and held as "Couldn't be sent" with the
+  list out of reach stays held when *always* applies by the time another report is sent;
+  the ending doesn't name it, and `send-held` for nobody is refused on it. One test
+  each: the person's own setting was *ask* and has since been changed to *always*, the
+  repository said *ask* and no longer does, the writing session's task said *ask* and
+  the sending one's doesn't. One written while *always* applied stays held when *ask*
+  applies by now, by the person's setting, at either repository or in the sending
+  session's task, one test each. One held for any other reason doesn't either, also when
+  the person tried to send it with GitHub out of reach, and neither does one with no
+  ground, one whose shirabe files turned out to be edited, nor one held before reports
+  could be sent. One read in the code, held at the list before the reader saw it, goes
+  out once the reader confirms the ground (AC13, AC17, AC29)
 - [ ] A held report whose fault has an open issue by now is shown again as a comment
   with its place before it goes out; an automatic one becomes the comment (AC17)
 - [ ] The code that posts a report exists once, no sending command takes a path, and a

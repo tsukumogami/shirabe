@@ -488,8 +488,8 @@ Key assumptions:
 #### Chosen: One small file for the person, a CLAUDE.md header for a repository, and answers read from the harness's record
 
 `$HOME/.config/shirabe/fault-reports` holds `reports = never|ask|always` and optionally
-`delegate = <koto session name>`. A repository says `## Fault Reports: never` or `ask` in
-its CLAUDE.md, the way it sets shirabe's other choices. A written task's value is a
+`delegate = <koto session name>`. A repository says `## Fault Reports: never` or `ask`
+in its CLAUDE.md, the way it sets shirabe's other choices. A written task's value is a
 required argument of the commands that start, note or send (`--task
 never|ask|always|none`), so a session can't forget the question. In both places *always*
 is a valid value that changes nothing. When a report is written, any other word counts
@@ -498,10 +498,12 @@ repository that's gone, whose CLAUDE.md can't be read, or whose value is any oth
 is treated as one that says *never*: only the person can send it, after a line that says
 which of these it is. A task that says *never* counts the same way for the session that
 has it, and the line then says that it's this session's task. A task's value that can't
-be read or is any other word keeps counting as *ask*. The writing session's value is
-noted with the report too: one written under a task that says anything but *always* or
-*none* is never sent by itself. A CLAUDE.md without the header, and a repository without
-that file, restrict nothing.
+be read or is any other word keeps counting as *ask*. `start` notes one yes or no with
+the report: did *always* apply, with the person's setting, the repository's value and
+the task's all counted in? After a no the report is never sent by itself, whatever the
+values say later, since someone who switches to *always* hasn't agreed to reports
+written before. A CLAUDE.md without the header, and a repository without that file,
+restrict nothing.
 
 The answer at the prompt isn't taken from the session's word. The session asks with the
 harness's question tool, with the id in the question; the program then finds that call
@@ -744,7 +746,7 @@ set it.
 
 | Field | Content |
 |---|---|
-| origin | the calling run and who started it, the harness session that wrote it and its task's value, the repository's path, the names the machine listed there, the plugin's folder, the versions of shirabe and koto, the operating system |
+| origin | the calling run and who started it, the harness session that wrote it, whether *always* applied when it was written (one yes or no, set by `start` and never changed; missing or unreadable counts as no), the repository's path, the names the machine listed there, the plugin's folder, the versions of shirabe and koto, the operating system |
 | text | title and body in canonical form, and the comment made from them when it becomes one |
 | ground | which ground confirmed the fault, or none; attempts made; the named shirabe file |
 | check | the last mechanical result; sums of lines refused as copied |
@@ -770,9 +772,10 @@ What each approval covers, and for how long:
 An automatic send never looks at a yes. It checks each condition of *always* itself,
 that the fault is confirmed among them, which is judged after this pass's reading, so a
 ground that still waits for the reader doesn't stop the try. It takes no report that was
-ever held for another reason than "Couldn't be sent" or "Limit reached". The task's value
-must be *always* or *none*, in the session that wrote the report and in the one that
-sends it.
+ever held for another reason than "Couldn't be sent" or "Limit reached". The record must
+say that *always* applied when the report was written, and the present values must say
+so too: the person's setting is *always*, and neither repository nor the task of the
+session that sends names anything stricter or a value that can't be read or understood.
 
 ### The reporting workflow
 
@@ -803,7 +806,8 @@ own and never leaves it. Each ending's text gives the line for the closing messa
 which for a report dropped as known has that issue's number, says to go on with the step
 the calling run is at, and says not to repair shirabe unless that is the task. After
 `sent` or `added` under *always* it also names the next held report that may now be
-tried again; that one is a pass of its own.
+tried again, one that no rule for an automatic send already rules out; that one is a
+pass of its own.
 
 The text of `sort` also says two things about neighbours: when the event is something
 the session did wrong as well, `scripts/misbehavior.sh` gets a record of its own, with
@@ -986,9 +990,10 @@ waiting for the lock included:
    present, no earlier attempt is unclear. The record says that the files of the version
    it was written with are as published, and the folder in use was compared in this pass
    and is too. A comparison that's still owed counts as no.
-3. Read the setting, both repositories' values, the task's values in the record, the
-   writer's and this pass's, and the account again; count the limits from `sends/`,
-   where an attempt that began counts as sent.
+3. Read the setting, both repositories' values, this pass's task value in the record and
+   the account again, and for an automatic send whether *always* applied when the report
+   was written; count the limits from `sends/`, where an attempt that began counts as
+   sent.
 4. Fetch the target and every linked issue again and compare their sums with those the
    comparer's words cover, the text with the reading's digest, and, unless the send is
    automatic, the digest of the yes. For a comment, make sure this
@@ -1144,9 +1149,16 @@ Deliverables:
   without the header and a repository without that file stop nothing. A task's
   misspelled value stops the automatic send only. One that says *never* lets the person
   send after that line, refuses a delegate and stops the automatic send, and the same
-  report in a session without that task isn't restricted by it. One held as
-  "Couldn't be sent" that was written under a task that says *ask*, or whose value
-  couldn't be read or was misspelled, isn't sent by itself from another session
+  report in a session without that task isn't restricted by it
+- Tests of what `start` noted about *always*. A report is written under the person's
+  *ask* and held as "Couldn't be sent" with the list out of reach. The setting is
+  changed to *always*, and another report is sent: the first one stays held, the ending
+  doesn't name it, and `send-held` for nobody is refused on it. The same with *always*
+  set all along and the *ask* in the repository's value, since taken out, or in the
+  writing session's task; with a misspelled value, since put right, in each of the three
+  places; with one that couldn't be read, since put right, in the person's file or the
+  repository; and with a record that lacks the note. One written while *always* applied
+  goes out, but not once a present value is stricter
 - The trial of the real reader and comparer on about 40 invented texts, some with issues
   that hold instructions, stated in the pull request with the decision of the role that
   accepts reports. The pull request doesn't merge without that decision, since any
