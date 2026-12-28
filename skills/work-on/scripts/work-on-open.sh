@@ -84,6 +84,12 @@
 # output. The read runs before the level and kind reads, so a declined issue
 # costs nothing else.
 #
+# --continue-waiting reads no claim, since the run already holds its issue. It
+# does ask, once the question is answered, whether that issue is a fault report
+# nobody accepted: the ISSUE_NUMBER --var's, or without one the issue in the
+# waiting run's own log. The two refusals are those above, with nothing opened
+# or rewound; `failed=issue_unreadable`, exit 2, is a log that can't be read.
+#
 # Usage:
 #   work-on-open.sh --workflow <name> [--var NAME=VALUE]...
 #                   [--dispatched-by <dispatcher>] [--continue-waiting]
@@ -793,7 +799,17 @@ if [ "$CONTINUE" -eq 1 ]; then
             ;;
     esac
     # The claim isn't read again, but the issue may have become a fault report
-    # while the run waited, or lost its verdict.
+    # while the run waited, or lost its verdict. A call that leaves the issue
+    # out is asked about the one the waiting run was opened on, as its own log
+    # has it.
+    if [ "$HAVE_ISSUE" -eq 0 ]; then
+        HEAD_DIR=$("$KOTO" session dir "$HEAD") \
+            && HEAD_VARS=$(jq -sc '[.[] | select(.type == "workflow_initialized")][0].payload.variables // {}' "$HEAD_DIR/koto-$HEAD.state.jsonl") \
+            || { printf 'failed=issue_unreadable\n'; echo "$PROG: could not read which issue $HEAD is on" >&2; finish_continue 2; }
+        CLAIM_NUM=$(printf '%s' "$HEAD_VARS" | jq -r 'select(.ISSUE_SOURCE != "plan_outline") | .ISSUE_NUMBER // empty')
+        while [ "${CLAIM_NUM#0}" != "$CLAIM_NUM" ]; do CLAIM_NUM=${CLAIM_NUM#0}; done
+        [ -n "$CLAIM_REPO" ] || CLAIM_REPO=$(printf '%s' "$HEAD_VARS" | jq -r '.ISSUE_REPO // empty')
+    fi
     if [[ "$CLAIM_NUM" =~ ^[1-9][0-9]*$ ]]; then
         refuse_unaccepted "$CLAIM_REPO#$CLAIM_NUM" || finish_continue 2
     fi

@@ -825,6 +825,21 @@ LOGGIT
     eq "--issue given: TOPIC is the topic alone" '"t-his"' "$(vars '[.[] | select(.[0] == "TOPIC") | .[1]][0]')"
     held_open on '["t-his"]'
     eq "--issue then none, attached: the held_issue is kept" "acme/widgets#12" "$(issue_of t-his)"
+    # A live run goes on only while its issue isn't a fault report that nobody
+    # accepted; once it is accepted, the same call attaches.
+    LIVE_AT=$(k status scope-t-his 2>/dev/null | jq -r .current_state)
+    jq -Rs '{title: "REPORT-TITLE", body: (. + "REPORT-TEXT"), comments: []}' "$REPO/scripts/fault-report/opening-line.txt" >"$T/issue.json"
+    printf '#!/bin/sh\nexit 1\n' >"$LOGBIN/shirabe"
+    chmod +x "$LOGBIN/shirabe"
+    held_open on '["t-his"]'
+    eq "a live run whose issue is a fault report: exit 2" "2" "$RC"
+    has "a live run whose issue is a fault report: the next= line" "next=acme/widgets#12 is a fault report" "$STDOUT"
+    hasnt "a live run whose issue is a fault report: it isn't attached" "opened=" "$STDOUT"
+    eq "a live run whose issue is a fault report: it stays where it was" "$LIVE_AT acme/widgets#12" "$(k status scope-t-his 2>/dev/null | jq -r .current_state) $(issue_of t-his)"
+    printf '#!/bin/sh\necho accepted\n' >"$LOGBIN/shirabe"
+    held_open on '["t-his"]'
+    eq "a live run whose issue was accepted since: attached" "opened=attached" "$(printf '%s\n' "$STDOUT" | sed -n 1p)"
+    rm -f "$T/issue.json" "$LOGBIN/shirabe"
     held_open on '["t-hin"]'
     if k context exists scope-t-hin held_issue >/dev/null 2>&1; then
         bad "no --issue: no held_issue is recorded" "$(issue_of t-hin)"
@@ -943,6 +958,12 @@ cat >"$STUB" <<'STUBEOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"${KOTO_STUB_LOG:?}"
 case "${1-} ${2-}" in
+"context "*)
+    # The issue the waiting run holds, when a case gives it one.
+    if [ -n "${KOTO_STUB_ISSUE-}" ] && [ "${3-} ${4-}" = "scope-wait held_issue" ]; then
+        [ "$2" != get ] || echo "$KOTO_STUB_ISSUE"
+        exit 0
+    fi ;;
 "status scope-wait")
     case "${KOTO_STUB_STATUS-}" in
         missing) echo '{"command":"status","error":"workflow '"'"'scope-wait'"'"' not found"}'; exit 2 ;;
@@ -1003,6 +1024,24 @@ eq "a waiting run whose question is closed: rewound once, to waiting_record" "1"
 has "a waiting run whose question is closed: attached as a live session" "--attach-live" "$(grep '^init ' "$T/wait.log")"
 hasnt "a waiting run whose question is closed: the session is never replaced" "--replace-terminal" "$(cat "$T/wait.log")"
 hasnt "a waiting run whose question is closed: no moved_to" "moved_to=" "$STDOUT"
+
+# The issue it holds became a fault report nobody accepted while it waited: an
+# open question is still what it waits on, and a closed one moves nothing.
+WAIT_GH="$T/wait-gh"
+(. "$REPO/scripts/lib/gh-issue-testlib.sh"
+gh_issue_stand_in "$WAIT_GH"
+gh_issue_report "$WAIT_GH" 9 1)
+wait_scope KOTO_STUB_ISSUE=acme/widgets#9 PATH="$WAIT_GH:$PATH" KOTO_STUB_OPEN=1
+eq "a waiting run on a fault report, its question open: exit 3" "3" "$RC"
+wait_scope KOTO_STUB_ISSUE=acme/widgets#9 PATH="$WAIT_GH:$PATH"
+eq "a waiting run on a fault report: exit 2" "2" "$RC"
+has "a waiting run on a fault report: the next= line" "next=acme/widgets#9 is a fault report" "$STDOUT"
+eq "a waiting run on a fault report: no rewind" "0" "$(rewinds)"
+hasnt "a waiting run on a fault report: no koto init" "init " "$(cat "$T/wait.log")"
+(. "$REPO/scripts/lib/gh-issue-testlib.sh"
+gh_issue_report "$WAIT_GH" 9 0)
+wait_scope KOTO_STUB_ISSUE=acme/widgets#9 PATH="$WAIT_GH:$PATH"
+eq "a waiting run whose report was accepted: continued" "continued=waiting" "${STDOUT%%$'\n'*}"
 
 wait_scope KOTO_STUB_REWIND_RC=1
 eq "a rewind koto refuses: exit 70" "70" "$RC"

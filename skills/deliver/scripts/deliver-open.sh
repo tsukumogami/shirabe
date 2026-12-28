@@ -132,11 +132,11 @@
 #                       not a variable: the issue the unit is held by, taken
 #                       out the same way (scripts/held-issue.sh take) and
 #                       recorded as the session's held_issue once it is open;
-#                       the scope leg passes it on to /scope as --issue=. A
-#                       replaced run's is carried; an attached session keeps
-#                       its own. A malformed or repeated one exits 2 with a
+#                       the scope leg passes it on to /scope as --issue=.
+#                       Without it the earlier run's is carried, live or
+#                       finished. A malformed or repeated one exits 2 with a
 #                       next= line before any session opens, and so does a
-#                       fault report nobody accepted
+#                       fault report nobody accepted, given or carried
 #                       (scripts/lib/fault-marking.sh).
 #   anything else       the positional residue; joined with single spaces it
 #                       is TOPIC, so a second word or an unknown flag fails the
@@ -579,13 +579,9 @@ PRIOR_FLEET=""
 [ "$LISTED" = yes ] && PRIOR_FLEET=$(bash "$FLEET_ID_SH" get "$SESSION" 2>/dev/null | sed -n 's/^fleet_id=//p')
 PRIOR_ISSUE=""
 [ "$LISTED" = yes ] && PRIOR_ISSUE=$(bash "$HELD_ISSUE_SH" get "$SESSION" 2>/dev/null | sed -n 's/^issue=//p')
-# Without --issue= a run that replaces a finished one starts on its issue, so
-# that is asked about before the probe replaces anything. A live session keeps
-# its own.
-if [ -z "$HELD_ISSUE" ] && [ -n "$PRIOR_ISSUE" ] \
-    && [ "$("${KOTO_BIN:-koto}" status "$SESSION" </dev/null 2>/dev/null | jq -r .is_terminal 2>/dev/null)" != false ]; then
-    refuse_unaccepted "$PRIOR_ISSUE"
-fi
+# Without --issue= the new run takes the earlier one's issue, finished or live,
+# so that is asked about before the probe replaces or removes anything.
+[ -z "$PRIOR_ISSUE" ] || [ -n "$HELD_ISSUE" ] || refuse_unaccepted "$PRIOR_ISSUE"
 if [ "$LISTED" != no ]; then
     PROBE_VARS=$(write_vars '[["TOPIC", .topic], ["PLUGIN_ROOT", $root]]') \
         || stop "error=usage" "could not write the probe's vars file" 64
@@ -639,9 +635,9 @@ if [ "$RC" -eq 0 ]; then
     FLEET_FOR="${FLEET:-$PRIOR_FLEET}"
     bash "$FLEET_ID_SH" ensure "$SESSION" ${FLEET_FOR:+"$FLEET_FOR"} </dev/null >/dev/null 2>&1 \
         || printf 'deliver-open: could not record a fleet id in %s; run fleet-id.sh ensure %s to record one\n' "$SESSION" "$SESSION" >&2
-    # The held issue: this invocation's --issue=, else the replaced run's. An
-    # attached session keeps its own when none is given.
-    case "$ACCEPTED" in opened=replaced) ;; *) PRIOR_ISSUE="" ;; esac
+    # The held issue: this invocation's --issue=, else the earlier run's, whose
+    # session is gone by now, live or finished.
+    case "$ACCEPTED" in opened=replaced|opened=attached) ;; *) PRIOR_ISSUE="" ;; esac
     ISSUE_FOR="${HELD_ISSUE:-$PRIOR_ISSUE}"
     if [ -n "$ISSUE_FOR" ]; then
         bash "$HELD_ISSUE_SH" set "$SESSION" "$ISSUE_FOR" </dev/null >/dev/null 2>&1 \

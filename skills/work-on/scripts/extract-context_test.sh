@@ -216,6 +216,21 @@ else
     fail "cross-repo: koto calls were [$KOTO_CALLS]"
 fi
 
+# An ordinary body keeps its line ends, blank lines and spaces; only the
+# newlines at its very end go, as they always have.
+printf 'one\r\n\ttwo  \n\n| three\n\n\n' > "$WORKDIR/ordinary"
+rm -f "$WORKDIR/ordinary-stored"
+(cd "$XREPO" && GH_BODY="$WORKDIR/ordinary" GH_LOG=/dev/null KOTO_LOG=/dev/null \
+    KOTO_STORED="$WORKDIR/ordinary-stored" KOTO_BIN="$STUBS/koto-store" \
+    PATH="$BIN:$WORKDIR/ghbin:/usr/bin:/bin" \
+    "$BASH" "$SCRIPT" 123 --session xrepo --issue-repo acme/tracker >/dev/null 2>&1)
+printf 'one\r\n\ttwo  \n\n| three\n' > "$WORKDIR/ordinary-want"
+if cmp -s "$WORKDIR/ordinary-want" "$WORKDIR/ordinary-stored"; then
+    pass "an ordinary body: stored unchanged"
+else
+    fail "an ordinary body: stored as [$(od -c "$WORKDIR/ordinary-stored")]"
+fi
+
 # A fault report is stored and shown marked, its text prefixed line by line;
 # any other body is stored as gh printed it. When the marking can't be done
 # nothing is stored.

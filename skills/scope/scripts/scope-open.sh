@@ -76,7 +76,9 @@
 #                       issue that is a fault report nobody accepted, its next=
 #                       saying who to pass it to (scripts/lib/fault-marking.sh).
 #                       Without it a replaced run's held_issue is carried into
-#                       the new session, and an attached session keeps its own.
+#                       the new session, and an attached or continued session
+#                       keeps its own; that issue is asked about the same way,
+#                       before anything changes.
 #   anything else      the positional residue; joined with single spaces it
 #                       is TOPIC, so a second word or an unknown flag fails
 #                       the topic pattern at koto
@@ -579,6 +581,12 @@ write_prior_round() {
 # failed read. With no koto to run, nothing here can be read, and koto-open.sh
 # reports it (failed=koto_missing).
 CONTINUED=0
+# ask_prior_issue: without --issue= the run goes on with the issue the session
+# holds, whether it is replaced, continued or attached, so that one is asked
+# about while nothing has changed. A session that holds none asks nothing.
+ask_prior_issue() {
+    [ -z "$PRIOR_ISSUE" ] || [ -n "$HELD_ISSUE" ] || refuse_unaccepted "$PRIOR_ISSUE"
+}
 continue_waiting() {
     local status rc=0 q h o
     command -v "${KOTO_BIN:-koto}" >/dev/null || return 0
@@ -639,6 +647,7 @@ continue_waiting() {
             exit 70
             ;;
     esac
+    ask_prior_issue
     if ! "${KOTO_BIN:-koto}" rewind "$SESSION" --rationale "the question the run waited on is closed" </dev/null >/dev/null; then
         printf 'failed=waiting\n'
         printf '%s: koto could not rewind %s from done_waiting\n' "$PROG" "$SESSION" >&2
@@ -658,15 +667,12 @@ continue_waiting() {
 # one is continued or left as it is, first, and a continued one is attached
 # without --replace-terminal, so it is never replaced.
 #
-# The finished run's held issue, carried across a replace as its fleet id is,
-# below. Without --issue= the new run starts on that issue, so it is asked
-# about first, while nothing has changed. A live session keeps its own.
+# The earlier run's held issue, carried across a replace as its fleet id is,
+# below; an attached session keeps it. A waiting run whose question is still
+# open says so first; a continued one was asked about before its rewind.
 PRIOR_ISSUE=$(bash "$HELD_ISSUE_SH" get "$SESSION" 2>/dev/null | sed -n 's/^issue=//p')
-if [ -z "$HELD_ISSUE" ] && [ -n "$PRIOR_ISSUE" ] \
-    && [ "$("${KOTO_BIN:-koto}" status "$SESSION" </dev/null 2>/dev/null | jq -r .is_terminal 2>/dev/null)" != false ]; then
-    refuse_unaccepted "$PRIOR_ISSUE"
-fi
 continue_waiting
+[ "$CONTINUED" -eq 1 ] || ask_prior_issue
 read_prior_round "$SESSION"
 # The finished run's fleet id, kept the same way: read before the open (a read
 # only), written into the new session after opened=replaced, so a replaced

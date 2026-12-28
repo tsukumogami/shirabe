@@ -785,6 +785,21 @@ rm -f "$T/issue.json" "$LOGBIN/shirabe"
 held_open on '["t-hib","--issue=o/r#5","--issue=o/r#6"]'
 eq "two --issue: exit 2" 2 "$RC"
 eq "two --issue: no session" none "$(state_of t-hib)"
+# A live run: its session is removed and a new one opened, so the issue it held
+# is checked before that, and the new session holds it.
+LIVE=$(state_of t-his)
+jq -Rs '{title: "REPORT-TITLE", body: (. + "REPORT-TEXT"), comments: []}' "$REPO/scripts/fault-report/opening-line.txt" >"$T/issue.json"
+printf '#!/bin/sh\nexit 1\n' >"$LOGBIN/shirabe"
+chmod +x "$LOGBIN/shirabe"
+held_open on '["t-his"]'
+eq "a live run whose issue is a fault report: exit 2" 2 "$RC"
+has "a live run whose issue is a fault report: the next= line" "next=o/r#5 is a fault report" "$STDOUT"
+eq "a live run whose issue is a fault report: it stays" "$LIVE o/r#5" "$(state_of t-his) $(ctx_get t-his held_issue)"
+printf '#!/bin/sh\necho accepted\n' >"$LOGBIN/shirabe"
+held_open on '["t-his"]'
+eq "a live run whose issue was accepted since: exit 0" 0 "$RC"
+eq "a live run: the held_issue carried across" "o/r#5" "$(ctx_get t-his held_issue)"
+rm -f "$T/issue.json" "$LOGBIN/shirabe"
 # A finished run replaced keeps its held issue; a new one given replaces it.
 to_terminal t-his
 # The issue it held is checked like a given one before the new run takes it.

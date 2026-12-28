@@ -177,6 +177,13 @@ eq "a bug label: the issue body is the report" "Running ./greet.sh '' prints Hel
 eq "a bug label: report_source issue" issue "$(ledger s1 | jq -r .report_source)"
 has "the rebind carries PLUGIN_ROOT" "PLUGIN_ROOT=" "$(cat "$STORE/s1/.initlog")"
 
+# An ordinary body is stored byte for byte, with the newline jq ends it with.
+new_session s1o
+GH_ISSUE=$(jq -nc '{body: "one\r\n\ttwo  \n\n| three\n\n\n", labels: [{name: "bug"}], comments: []}')
+run resolve s1o --current "" --issue 7
+printf 'one\r\n\ttwo  \n\n| three\n\n\n\n' > "$W/want"
+eq "an ordinary body: stored unchanged" 0 "$(cmp -s "$W/want" "$STORE/s1o/fix_report.txt"; echo $?)"
+
 # A fault report is stored marked, and its label still makes the unit a fix.
 new_session s1r
 GH_ISSUE=$(issue "$(cat "$HERE/../../../scripts/fault-report/opening-line.txt")
