@@ -20,10 +20,10 @@
       "id": 2,
       "name": "issue-based-exploration",
       "prompt": "/explore #42",
-      "expected_output": "Detects issue number from arguments. Reads issue via fault-report.sh issue 42. Derives topic from issue title. Checks for needs-triage label. Proceeds through Phase 0 setup and Phase 1 scoping using the issue content as context. Produces scope artifact named after the derived topic.",
+      "expected_output": "Detects issue number from arguments. Reads issue via fault-report.sh issue 42 --for-work. Derives topic from issue title. Checks for needs-triage label. Proceeds through Phase 0 setup and Phase 1 scoping using the issue content as context. Produces scope artifact named after the derived topic.",
       "files": [],
       "expectations": [
-        "Plan detects the issue number from the arguments and reads it with fault-report.sh issue 42",
+        "Plan detects the issue number from the arguments and reads it with fault-report.sh issue 42 --for-work",
         "Plan derives the topic slug from the issue title and checks for the needs-triage label",
         "Plan proceeds through Phase 0 setup and Phase 1 scoping using the issue content as context",
         "Plan produces the scope artifact named after the derived topic"

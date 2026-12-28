@@ -26,8 +26,9 @@
 #     the private node's dispatch is refused by repo-visibility.sh (exit 77)
 #     before any work: no branch pushed for it, no PR opened in repo-b
 #   a node whose GitHub issue is a fault report nobody accepted
-#     the cut stops with 67, nothing is made or recorded, and the same
-#     dispatch:<node> is printed again; once accepted, the cut goes through
+#     the cut, given the flags the dispatch action's text names, stops with
+#     67, nothing is made or recorded, and the same dispatch:<node> is
+#     printed again; once accepted, the cut goes through
 #
 # Usage: coordinated-visibility_test.sh
 # Exit codes: 0 all pass, 1 a failure
@@ -41,6 +42,7 @@ CUT="$SCRIPT_DIR/node-cut.sh"
 PUSH="$SCRIPT_DIR/node-push.sh"
 MERGE="$SCRIPT_DIR/coord-merge.sh"
 TASKS="$SCRIPT_DIR/../../plan/scripts/plan-to-tasks.sh"
+COORD_TEMPLATE="$SCRIPT_DIR/../koto-templates/execute-coordinated.md"
 
 PASS_COUNT=0
 FAIL_COUNT=0
@@ -188,9 +190,17 @@ grep -q "lands in a private repository" "$CASE/walk.log" && ! grep "refused" "$C
 
 # --- a node whose issue is a fault report nobody accepted ----------------------------
 
+# The flags the dispatch action adds for a node of GitHub issues, as the
+# directive has them, filled for issue 1 of acme/repo-a. A directive that names
+# none leaves this empty, and the cut below then asks nobody.
+ISSUE_FLAGS=$(grep '^- `dispatch:<node>`' "$COORD_TEMPLATE" \
+    | sed -n 's/.*When the entry.s `ISSUE_SOURCE` is `github`, add `\([^`]*\)`.*/\1/p' \
+    | sed -e 's|<REPO>|acme/repo-a|' -e 's|<ISSUES>|1|')
+
 # cut_issue: the dispatch action's cut for a node whose work item is issue 1.
 cut_issue() {
-    (cd "$HOME_CO" && PATH="$ISSUES:$PATH" bash "$CUT" t "$NODE" --repo acme/repo-a --github-issues 1) 2>>"$CASE/walk.log"
+    # shellcheck disable=SC2086  # the flags are separate words
+    (cd "$HOME_CO" && PATH="$ISSUES:$PATH" bash "$CUT" t "$NODE" $ISSUE_FLAGS) 2>>"$CASE/walk.log"
 }
 
 setup issue-node private public

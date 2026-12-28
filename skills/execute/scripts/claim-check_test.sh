@@ -197,8 +197,15 @@ jq '[.[0], .[5], (.[7] | .waits_on = ["issue-1"] | .vars.ISSUE_SOURCE = "plan_ou
 jq 'map(select(.task != "issue-1"))' "$T/ctx/$S/exec_claims.json" > "$T/claims.cut" && cp "$T/claims.cut" "$T/ctx/$S/exec_claims.json"
 bash "$CC" spawn --session "$S" --tasks "$T/more.json" > "$T/kept" 2> "$T/left"
 eq "spawn: an issue the claims don't name is left out, with the task that waits on it" issue-6 "$(jq -r '[.[].name] | join(" ")' "$T/kept")"
-has "spawn: it is named with the way forward" "left-out issue=1 claim=unread holders= next=" "$(cat "$T/left")"
+has "spawn: it is named with the way forward" "left-out issue=1 claim=unread holders= next=read the claims again: claim-check.sh read --session $S --plan <the PLAN>, then spawn again" "$(cat "$T/left")"
 has "spawn: the task that waits on it is named" "left-out task=issue-8 waits-on=issue-1" "$(cat "$T/left")"
+
+# Only free and own are spawned: a claim this script doesn't know isn't.
+jq '[.[0], .[5]]' "$T/tasks.json" > "$T/two.json"
+printf '%s\n' '[{"task":"issue-1","issue":"acme/widgets#1","claim":"odd","holders":[],"next":"ask"},{"task":"issue-6","issue":"acme/widgets#6","claim":"free","holders":[],"next":""}]' > "$T/ctx/$S/exec_claims.json"
+bash "$CC" spawn --session "$S" --tasks "$T/two.json" > "$T/kept" 2> "$T/left"
+eq "spawn: a claim it doesn't know is left out" issue-6 "$(jq -r '[.[].name] | join(" ")' "$T/kept")"
+has "spawn: that claim is named" "left-out issue=acme/widgets#1 claim=odd holders= next=ask" "$(cat "$T/left")"
 
 # A plan-outline run: tasks with no GitHub issue, as plan-to-tasks.sh prints
 # a single-pr PLAN's outlines and a plan/v2 PLAN's steps.

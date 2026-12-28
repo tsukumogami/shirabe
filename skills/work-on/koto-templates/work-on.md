@@ -506,10 +506,10 @@ states:
   # since it may have changed since work-on-open.sh read it, through
   # issue-take.sh read, which stores unit-claim.sh's lines in context and
   # one word under work/take_claim: own goes on with no write, free goes to the write,
-  # declined (held, contested or done) stops with the holder and its next=
-  # in failure_reason before anything exists, and unreadable holds for a
-  # re-run. Free-form and plan-backed runs never come here: they assign
-  # nothing. With held pull requests on, the read also asks held-read.sh who
+  # declined (held, contested, done or a fault report nobody accepted) stops
+  # with the holder and its next= in failure_reason before anything exists,
+  # and unreadable holds for a re-run. Free-form and plan-backed runs never
+  # come here: they assign nothing. With held pull requests on, the read also asks held-read.sh who
   # holds the issue: another's open pull request, another account, or a
   # silent claim is declined, naming it.
   take_issue:
@@ -6504,8 +6504,8 @@ moves on by itself on the first tick after the removal ends.
 
 koto read the issue's claim again: it may have changed since the run opened.
 Nothing is asked of you when the issue reads as yours or free; the run moves
-on by itself, and a held, contested or closed issue ends the run here with
-the holder and the way forward in its reason.
+on by itself, and a held, contested or closed issue, or a fault report nobody
+accepted, ends the run here with the holder and the way forward in its reason.
 
 If you are reading this, the read failed. Its lines, the `reason=` and the
 `next=` way forward included, are in context:

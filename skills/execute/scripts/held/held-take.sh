@@ -9,9 +9,9 @@
 # With the setting off, or no issue, nothing runs: held=off, and the
 # session's work/held_take reads off. With the setting on:
 #
-#   - The issue is a fault report nobody accepted, or one whose acceptance
-#     can't be told (scripts/lib/fault-marking.sh): bail, with next= saying who
-#     to pass it to. Nothing is read further, opened or assigned.
+#   - The issue is a fault report nobody accepted (scripts/lib/fault-marking.sh):
+#     bail, or failed when that can't be told, with next= saying who to pass
+#     it to. Nothing is read further, opened or assigned.
 #   - The issue is in this checkout's repository (--repo, else `gh repo
 #     view`): held-open.sh takes it. A free unit gets its draft pull request
 #     on the work-named branch (a session/ branch maps to docs/<topic> with
@@ -57,7 +57,8 @@
 #
 # Exit codes:
 #   0   off or ready
-#   3   bail: the unit isn't this fleet's to take
+#   3   bail: the unit isn't this fleet's to take, or nobody accepted the
+#       fault report it is
 #   2   a read or a write failed (work/held_take reads failed when it could
 #       be written)
 #   64  usage
@@ -209,11 +210,15 @@ ISSUE_REPO=${ISSUE%%#*}
 . "$TOP/scripts/lib/fault-marking.sh"
 MAY=0
 fault_may_start "$ISSUE" || MAY=$?
-if [ "$MAY" -ne 0 ]; then
-    store bail
-    printf 'held=bail\nnext=%s\n' "$(fault_refusal "$MAY" "$ISSUE")"
-    exit 3
-fi
+case "$MAY" in
+    0) ;;
+    1)
+        store bail
+        printf 'held=bail\nnext=%s\n' "$(fault_refusal 1 "$ISSUE")"
+        exit 3
+        ;;
+    *) failed "whether $ISSUE may start can't be told" "$(fault_refusal "$MAY" "$ISSUE")" ;;
+esac
 
 if [ "$ISSUE_REPO" = "$REPO" ]; then
     if [ -z "$BRANCH" ]; then

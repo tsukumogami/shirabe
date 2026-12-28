@@ -4,8 +4,8 @@
 #
 # The reading is scripts/unit-claim.sh's, one `read --issue <owner/repo#n>`
 # per issue, with no --parent: /execute has only the issues' numbers. This
-# script assigns nothing and makes no GitHub write: a spawned issue is taken by
-# its own /work-on child, at take_issue.
+# script assigns nothing and makes no GitHub write, and neither does a spawned
+# /work-on child, which is plan-backed and never reaches take_issue.
 #
 # Usage:
 #   claim-check.sh read  --session S (--plan PLAN | --tasks FILE)
@@ -27,14 +27,14 @@
 #
 #   claim-check.sh spawn --session S --tasks FILE
 #       spawn_and_await's filter. Prints the tasks of FILE (plan-to-tasks.sh's
-#       array) that may be spawned, as a JSON array on stdout: every task
-#       whose issue exec/claims.json reads held, contested, done,
-#       needs-assignment, not-accepted or unreadable
-#       is left out, so is a GitHub issue's task exec/claims.json doesn't name
-#       (claim=unread: nobody asked whether it may start), and so is every task that waits on a left-out task other
-#       than a done one, transitively. A done issue's name is dropped from the
-#       waits_on of the tasks after it: its work is finished. One line per
-#       left-out task goes to stderr, for the run's report:
+#       array) that may be spawned, as a JSON array on stdout: a task whose
+#       issue exec/claims.json reads as anything but free or own is left out,
+#       so is a GitHub issue's task exec/claims.json doesn't name
+#       (claim=unread: nobody asked whether it may start), and so is every
+#       task that waits on a left-out task other than a done one,
+#       transitively. A done issue's name is dropped from the waits_on of the
+#       tasks after it: its work is finished. One line per left-out task goes
+#       to stderr, for the run's report; an unread issue has its number alone:
 #         left-out issue=<owner/repo#n> claim=<c> holders=<h,...> next=<the way forward>
 #         left-out task=<name> waits-on=<task>
 #       With no exec/claims.json (claim_check never ran) it refuses (exit 3).
@@ -106,13 +106,13 @@ if [ "$MODE" = spawn ]; then
     jq -e 'type == "array"' "$T/claims.json" > /dev/null || die3 "$KEY is not a JSON array"
     # out: the left-out task names with why; kept: the rest. A task waiting on
     # a left-out task is left out in turn, until nothing changes.
-    jq -c --slurpfile c "$T/claims.json" '
+    jq -c --slurpfile c "$T/claims.json" --arg s "$SESSION" '
         . as $tasks
         | [$tasks[] | select(.vars.ISSUE_SOURCE == "github") | . as $t
             | select(any($c[0][]; .task == $t.name) | not)
             | {task: .name, issue: "\(.vars.ISSUE_NUMBER)", claim: "unread", holders: [],
-               next: "read the claims again: claim-check.sh read"}] as $unread
-        | ($unread + [$c[0][] | select(.claim | IN("held", "contested", "done", "unreadable", "needs-assignment", "not-accepted"))]) as $bad
+               next: "read the claims again: claim-check.sh read --session \($s) --plan <the PLAN>, then spawn again"}] as $unread
+        | ($unread + [$c[0][] | select(.claim | IN("free", "own") | not)]) as $bad
         | [$bad[] | select(.claim == "done") | .task] as $done
         | def blocker($o): [.waits_on[]? | select(. as $w | ($done | index($w) | not) and ($o | index($w)))][0];
           def grow: [.[].task] as $o

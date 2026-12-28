@@ -423,14 +423,17 @@ for VERDICT in 1 2 127; do
     export VERDICT
     take_case "take-report-$VERDICT" ".here = \"o/r\" | .issues[\"o/r#5\"].body = \"$REPORT\nREPORT-TEXT\""
     take on --topic export --repo o/r
-    check "take: a fault report, verdict $VERDICT, is a bail that says who to pass it to" eval 'rc_is 3 && has held=bail && one_next && grep -q "^next=o/r#5 .* pass it to the role that accepts fault reports$" <<<"$OUT" && [ "$(ctx work/held_take)" = bail ]'
+    # A verdict that can't be told is a failed read, which a second run may pass.
+    WORD=failed WANT=2
+    [ "$VERDICT" != 1 ] || WORD=bail WANT=3
+    check "take: a fault report, verdict $VERDICT, is held=$WORD, exit $WANT, and says who to pass it to" eval 'rc_is $WANT && has held=$WORD && one_next && grep -q "^next=o/r#5 .* pass it to the role that accepts fault reports$" <<<"$OUT" && [ "$(ctx work/held_take)" = $WORD ]'
     check "take: verdict $VERDICT: nothing is opened, assigned or pushed" eval 'not_called "pr create" && not_called "issue edit" && ! [ -s "$GH_DB.writes" ] && ! [ -e "$KST/sessions/$S/ctx/work/held_pr" ]'
     check "take: verdict $VERDICT: nothing of the report is printed" eval 'hasnt REPORT-TEXT && hasnt "Add the export button"'
 done
+export VERDICT=1
 take_case take-report-other '.here = "x/r" | .issues["o/r#5"].body = "'"$REPORT"'"'
 take on --topic export --repo x/r
 check "take: a fault report in another repository is a bail the same way" eval 'rc_is 3 && has held=bail && grep -q "pass it to the role that accepts fault reports$" <<<"$OUT"'
-export VERDICT=1
 take_case take-report-judged '.here = "o/r" | .issues["o/r#5"].comments = [{body: "Fault report accepted: issue 5, SHA-256 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}]'
 take on --topic export --repo o/r
 check "take: a judged fault report without its opening line is a bail" eval 'rc_is 3 && has held=bail && not_called "pr create" && not_called "issue edit"'
