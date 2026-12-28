@@ -236,6 +236,15 @@ copied line it lets through can't be taken back once a report is public.
   or with none recorded, come last under the design's heading. The folder is escaped as
   the text is. A test has two repositories and one run name, and the existing test on
   the exact output of `lines` changes with it (AC33)
+- [ ] The fourth change is a commit of its own, with the reader of names this item
+  builds. `note` records the names of its place, outside a repository too, beside the
+  note on *always* it keeps already. A source of names that fails, and one that hangs,
+  are each recorded as missing. The line is noted all the same, with the usual exit
+  code, and the names take at most a second. A marker name from a branch is found in no
+  report, log or error message, and in no output of a command that touches the line, the
+  design's three cases apart. A record with no word on missing names, and one noted
+  while the current folder was gone, count as names missing. The guide says that `note`
+  keeps these names, and how long it can take now (AC37)
 - [ ] A test has a coordinator that only sent the run out as the delegate: it can list,
   read, edit and delete the run's entries (AC35)
 - [ ] A delegate whose run started the writing run, or was to ask about the line, is
@@ -572,11 +581,17 @@ run.
 - [ ] `start` without `--task` is refused as wrong usage, names the four values and
   creates nothing (AC8). `start --from-note` takes a noted line over, and the closing
   question doesn't bring that line up again
-- [ ] `start --from-note` keeps the names of the checkout where the line was noted beside
-  those of the present one, and the check uses both. A test with two repositories and
-  one run name has a name that only one of them has, once for each. With the first
-  repository gone, unreadable or not recorded, the report is held as "Refused by a
-  check", under *always* too, and the message says why and what the person can do (AC37)
+- [ ] `start --from-note` takes over the names recorded with the line, and the check
+  uses them beside those of the present place. A test with two repositories and one run
+  name has a name that only one of them has, once for each, and once with the first
+  repository gone. When names are missing, or the line was noted before they were
+  recorded, the report is held as "Refused by a check", under *always* too, and the
+  message says why and what the person can do (AC37)
+- [ ] `start --from-note` records that *always* applied only when it did for the line
+  and does now. A no, a missing value and one that can't be read on the line each give a
+  no, one test each. When that place's repository says *never* by now, is gone, or has a
+  value that can't be read or isn't one of the three words, the pass ends as held,
+  "Waiting for you", one test each (AC37)
 - [ ] `start` notes the checksums of the plugin's files beside the report, and a report
   held with the list out of reach still has them (AC13)
 - [ ] `start` notes in the record, once, whether *always* applied: yes only when the
@@ -751,6 +766,10 @@ one for another text, would publish under the person's name.
   refused to a delegate and to an automatic send. The person can send it, after a line
   that says those names weren't checked; a yes given without that line doesn't cover it
   (AC37)
+- [ ] The table test above has the place of noting as a third place, with the same rows,
+  lines and refusals as the place of writing. A line noted outside any repository
+  restricts nothing there. The line the person sees names the project, for each place
+  (AC37)
 - [ ] A name from the place of writing is refused when the report is sent from
   elsewhere, and so is one from the place of sending. A line refused as copied stays
   refused until it's changed (AC17)
@@ -807,10 +826,13 @@ and a post can't be recalled.
 - [ ] A test shows a report in the question, answers *Yes* with a harness record in
   which both helpers read their packs, and finds the posted text equal to the one shown
   (AC7)
+- [ ] A line noted where *ask* applied, made into a report where *always* applies, isn't
+  sent by itself, neither at once nor when it's tried again; the same with the first
+  repository's value changed to *ask* after the noting (AC37)
 - [ ] A report made from a noted line is posted only when it was checked against the
-  names of both places, or when the person said yes after the line on the missing names.
-  The test with two repositories and one run name runs through to the post, and this
-  item doesn't merge without it (AC37)
+  names of every place involved, or when the person said yes after the line on the
+  missing names. The test with two repositories and one run name runs through to the
+  post, and this item doesn't merge without it (AC37)
 - [ ] The stand-in for GitHub gains a post that lands without an answer, a search that
   lags and an issue that changes between two reads. After a lost answer one issue
   exists, whether the retry comes at once or after the report was held; when the look at
@@ -828,11 +850,11 @@ and a post can't be recalled.
   (AC13)
 - [ ] A test changes one thing before the post is made, each at the last step that reads
   it, and finds no post: the text, a draft put beside it, the target issue, a linked
-  issue, the account, the person's setting for an automatic send, either repository's
-  value and the task's value, each changed to one that stops this send or needs a line
-  the yes doesn't cover, a name in the text that the machine lists only now, the pass
-  taken over by another run, a late *yes* or *unsure* of the reader, a late *yes* or
-  *unsure* of the comparer on a weakness, a move to private
+  issue, the account, the person's setting for an automatic send, the value of each
+  repository that counts and the task's value, each changed to one that stops this send
+  or needs a line the yes doesn't cover, a name in the text that the machine lists only
+  now, the pass taken over by another run, a late *yes* or *unsure* of the reader, a
+  late *yes* or *unsure* of the comparer on a weakness, a move to private
 - [ ] The fourth new issue of a run, the sixth in 24 hours and the eleventh comment in
   24 hours are held, also across midnight; ten comments leave the five issues untouched.
   One the person or their delegate sends goes out with the limits used up and doesn't
@@ -849,7 +871,7 @@ and a post can't be recalled.
   each: the person's own setting was *ask* and has since been changed to *always*, the
   repository said *ask* and no longer does, the writing session's task said *ask* and
   the sending one's doesn't. One written while *always* applied stays held when *ask*
-  applies by now, by the person's setting, at either repository or in the sending
+  applies by now, by the person's setting, at any place involved or in the sending
   session's task, one test each. One held for any other reason doesn't go out by itself
   either, also when the person tried to send it with GitHub out of reach. Nor does one
   with no ground, one whose shirabe files turned out to be edited, or one held before

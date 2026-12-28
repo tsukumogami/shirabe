@@ -326,14 +326,35 @@ They're collected at each check, and those from the place of writing are kept in
 record for a later send from somewhere else.
 
 A report made from a noted line has one more such place, the checkout where the line was
-noted. `start --from-note` collects the names there too and keeps them in the record,
-and every check compares both sets. When that folder is gone, isn't recorded or can't be
-read, the record says so. The pass then ends as held, "Refused by a check", and the
-message says why and what the person can do: look through the text for names from there,
-correct it, and then send or delete it. Only the person can send such a report, after a
-line that says those names weren't checked. A delegate is refused, and nothing goes out
-by itself. That's on purpose also for a line noted outside any repository, since the
-record doesn't tell that from a folder that was gone.
+noted. `note` collects the names there and keeps them in the line's record, since a
+branch or the whole folder can be gone by the time somebody looks into it. It works
+outside a repository too, where there are only the names of the user, the host and the
+sessions. Collecting has a limit of one second in all. A source that fails or isn't done
+by then is recorded as missing, in a field beside the names, and the line is noted all
+the same. A record without that field counts as one with names missing. When the current
+folder is gone, that's names missing too, and not a place outside a repository. The
+names are kept only in records in the private folder: no report's text, log or error
+message has them. Commands print them in three cases only: the folder in `lines` and
+`show`, the project in the line on a setting, and to the writer the words `seal` found
+in the text.
+
+`start --from-note` takes them over, and every check compares them too. When any are
+missing, which is so for a line noted before `note` recorded them, the pass ends as
+held, "Refused by a check". The message says why and what the person can do: look
+through the text for names from there, correct it, and then send or delete it. Only the
+person can send such a report, after a line that says those names weren't checked. A
+delegate is refused, and nothing goes out by itself.
+
+Of the places involved, the stricter setting counts, and this one is among them. `note`
+records whether *always* applied, and `start --from-note` records a yes only when it
+applied in both places. A no stays a no, and a line with no such note, or one that can't
+be read, counts as noted under *ask*. At each send the present value of its repository
+is read like that of the place of writing, with the same lines and refusals; the line
+names the project. When by the time of `start` it has come to say *never*, is gone, or
+has a value that can't be read or isn't one of the three words, the pass ends as held,
+"Waiting for you". The check runs first, and this is the reason only when the check
+passes. A line noted outside any repository has no such value, so nothing is restricted
+there.
 
 The two lists are plain files in `scripts/fault-report/`, one entry a line:
 
@@ -775,7 +796,7 @@ writer's and reader's own look don't set it.
 
 | Field | Content |
 |---|---|
-| origin | the calling run and who started it, the harness session that wrote it, whether *always* applied when it was written (one yes or no, set by `start` and never changed; missing or unreadable counts as no), the repository's path, the names the machine listed there, for a report made from a noted line the same two for the place where the line was noted, or that its names can't be found out, the plugin's folder, the versions of shirabe and koto, the operating system |
+| origin | the calling run and who started it, the harness session that wrote it, whether *always* applied when it was written (one yes or no, set by `note` or `start` and never changed; missing or unreadable counts as no, and so does a no on the noted line a report was made from), the repository's path, the names the machine listed there, for a report made from a noted line the same two for the place where the line was noted, or which of its names are missing, the plugin's folder, the versions of shirabe and koto, the operating system |
 | text | title and body in canonical form, and the comment made from them when it becomes one |
 | ground | which ground confirmed the fault, or none; attempts made; the named shirabe file |
 | check | the last mechanical result; sums of lines refused as copied |
@@ -796,17 +817,17 @@ What each approval covers, and for how long:
 | Comparer's words | the full text, the texts of the issues it got, its sheet | its own pass. They choose or stop and approve nothing |
 | Reader's answer | the final text, both lists the reader got, the named shirabe file, the question sheet | its own pass |
 | Chosen place | the search terms of the text and the look it came from | its own pass; picked by a person or delegate, until they change it or the text's subject changes |
-| The yes | text, place, account, confirmed or not, the line shown for each of the two repositories, if any (says *never*, gone or can't be read, not one of the three words), for a task that says *never*, and for a noted line's place whose names weren't checked, person or delegate | one send |
+| The yes | text, place, account, confirmed or not, the line shown for each repository that counts (of writing, of sending, of a noted line), if any (says *never*, gone or can't be read, not one of the three words), for a task that says *never*, and for a noted line's place whose names weren't checked, person or delegate | one send |
 
 An automatic send never looks at a yes. It checks each condition of *always* itself,
 that the fault is confirmed among them, which is judged after this pass's reading, so a
 ground that still waits for the reader doesn't stop the try. It takes no report that was
 ever held for another reason than "Couldn't be sent" or "Limit reached". The record must
 say that *always* applied when the report was written, and the present values must say
-so too: the person's setting is *always*, neither repository is gone, and neither of
+so too: the person's setting is *always*, no repository that counts is gone, and none of
 them nor the task of the session that sends names anything stricter or a value that
-can't be read or understood. A report made from a noted line needs the names of that
-line's place checked too.
+can't be read or understood. For a report made from a noted line the repository of that
+line's place is one of them, and its names must have been checked.
 
 ### The reporting workflow
 
@@ -1052,10 +1073,10 @@ waiting for the lock included:
    present, no earlier attempt is unclear. The record says that the files of the version
    it was written with are as published, and the folder in use was compared in this pass
    and is too. A comparison that's still owed counts as no.
-3. Read the setting, both repositories' values, this pass's task value in the record and
-   the account again, and for an automatic send whether *always* applied when the report
-   was written; count the limits from `sends/`, where an attempt that began counts as
-   sent.
+3. Read the setting, the value of each repository that counts, this pass's task value in
+   the record and the account again, and for an automatic send whether *always* applied
+   when the report was written; count the limits from `sends/`, where an attempt that
+   began counts as sent.
 4. Fetch the target and every linked issue again and compare their sums with those the
    comparer's words cover, the text with the reading's digest, and, unless the send is
    automatic, the digest of the yes. For a comment, make sure this
@@ -1152,7 +1173,8 @@ Anyone can run the mechanical check on a text before they file it by hand. Deliv
 - First, the rule on who may see or handle an entry and the reader of the harness's
   session record, moved from the command files into the library, and then private lines
   kept to the session that wrote them and the person, and then `lines` with the date and
-  folder of each line and a group for other folders
+  folder of each line and a group for other folders, and then `note` with the names of
+  its place
 - `check` and the two lists in `scripts/fault-report/`
 - Tests with one sample of each kind in a title, a body and a comment
 
@@ -1280,8 +1302,9 @@ checks work against mistakes. They don't stop a session that means harm, which c
   used once.
 - **The search.** Its terms are only names and messages found in shirabe's published
   files, taken by the program.
-- **The names the machine lists** are stored with a held report so that a later send can
-  check them. They stay in the folder, and `show` and the reader's pack leave them out.
+- **The names the machine lists** are stored with a held report and a noted line so that
+  a later check can use them. They stay in the folder, and the reader's pack leaves them
+  out. Decision 4 names the three cases in which a command prints one.
 - **The sender's account** is public by nature. The prompt names it.
 
 ### A weakness made public
