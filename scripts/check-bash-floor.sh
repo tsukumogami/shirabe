@@ -52,6 +52,11 @@
 #     to bash 3.2, so its userland matches a Linux host's. It still does not
 #     match macOS, whose tools are BSD: a GNU-only flag passes here and fails
 #     there, which only the system backend on macOS catches.
+#   - ends with the run: each harness's container has a name of its own, and a
+#     run stopped by INT, TERM or HUP ends that one, and no other, before it
+#     exits by the same signal. When docker can't end it, or doesn't answer in
+#     10 seconds, the run says so with the container's name and exits anyway.
+#     Nothing ends it after a KILL, which no script can catch.
 #
 # Slicing:
 #   With SUITE_SLICE=i/n set (a CI matrix job), a suite runs only slice i of
@@ -143,9 +148,15 @@ esac
 # Set by check_docker_daemon: 1 when the daemon is rootless, 0 when rootful.
 DAEMON_ROOTLESS=""
 TMP_DIRS=""
+# The name of the container a harness is running in, empty between containers.
+FLOOR_CONTAINER=""
 
 cleanup() {
     local d
+    # `$!` is this container's docker client: run_in_container starts nothing
+    # after it but, once it has gone, the calls that end the container.
+    [ -z "$FLOOR_CONTAINER" ] || end_container "$!"
+    FLOOR_CONTAINER=""
     for d in $TMP_DIRS; do
         [ -n "$d" ] && rm -rf "$d"
     done
@@ -453,6 +464,9 @@ make_floor_gh() {
 # Under a slice (see Slicing) the listed count is the slice's, the count line
 # names the slice and the list's full length, and each harness runs with
 # SUITE_SLICE and SUITE_SLICE_COSTS unset.
+#
+# Under the label docker, <command>... is what follows `docker run`, and
+# run_in_container starts it.
 run_harnesses() {
     local suite="$1" label="$2"
     shift 2
@@ -482,7 +496,9 @@ run_harnesses() {
         # for the verdict: a harness that skipped itself says why in it.
         rc=0
         [ -z "$FLOOR_GH_DIR" ] || : > "$FLOOR_GH_DIR/calls"
-        if [ "$sliced" = 1 ]; then
+        if [ "$label" = docker ]; then
+            run_in_container "$log" "$ran" "$@" "$script" || rc=$?
+        elif [ "$sliced" = 1 ]; then
             (unset SUITE_SLICE SUITE_SLICE_COSTS; "$@" "$script" </dev/null 3<&- 2>&1) | tee "$log" || rc=$?
         else
             "$@" "$script" </dev/null 3<&- 2>&1 | tee "$log" || rc=$?
@@ -813,6 +829,100 @@ bind_ro() {
     BIND_RO_RESULT="type=bind,source=$src,target=$dst,readonly"
 }
 
+# How long a stopped run waits for docker to end its container, in seconds.
+END_CONTAINER_SECS=10
+
+# end_container <pid>: ends $FLOOR_CONTAINER and nothing else, within
+# END_CONTAINER_SECS and three tries, or says that it couldn't, with the name.
+# <pid> is its docker client, empty when that one has gone.
+#
+# The client goes first, by KILL since it passes other signals on to the
+# container: left alone, it could still start a container that didn't exist yet
+# when docker was asked to end it. The daemon may be making one even so, which
+# is why a first "no such container" is asked again a second later. A
+# container made later than that never starts, since only the client starts it.
+end_container() {
+    local name="$FLOOR_CONTAINER" client="$1" pid said="" absent=0 try
+    local deadline=$((SECONDS + END_CONTAINER_SECS))
+    local reply="$MKTEMP_RESULT/end-container"
+
+    if [ -n "$client" ]; then
+        # Disowned, so bash neither waits for it nor reports it killed.
+        disown "$client" 2>/dev/null || true
+        kill -KILL "$client" 2>/dev/null || true
+    fi
+    for try in 1 2 3; do
+        [ "$try" -eq 1 ] || sleep 1
+        docker rm -f "$name" </dev/null >"$reply" 2>&1 &
+        pid=$!
+        while kill -0 "$pid" 2>/dev/null; do
+            if [ "$SECONDS" -ge "$deadline" ]; then
+                disown "$pid" 2>/dev/null || true
+                kill -KILL "$pid" 2>/dev/null || true
+                said="docker didn't answer in $END_CONTAINER_SECS seconds"
+                break 2
+            fi
+            sleep 0.1
+        done
+        # The words come before the status: docker exits 0 or 1 when there is
+        # no such container, depending on its version.
+        if grep -qi 'no such container' "$reply"; then
+            absent=$((absent + 1))
+            [ "$absent" -lt 2 ] || return 0
+        elif wait "$pid"; then
+            return 0
+        else
+            said=$(tail -n 1 "$reply") || said=""
+        fi
+    done
+    echo "check-bash-floor: could not end the container $name${said:+ ($said)}; end it with: docker rm -f $name" >&2
+}
+
+# on_stop <signal>: the run was told to stop while a container is going. More
+# signals are ignored while it cleans up, which is bounded, and it then ends by
+# the signal it got, as it does without a trap.
+on_stop() {
+    trap '' HUP INT TERM
+    cleanup
+    trap - EXIT "$1"
+    kill -s "$1" "$$"
+}
+
+# run_in_container <log> <n> <docker run argument>...: runs harness <n> of the
+# suite in a container named for this run, with its output streamed and copied
+# to <log>, and returns what `docker run | tee` would under pipefail.
+#
+# bash runs a trap only once the command in the foreground has ended, so docker
+# runs in the background and is waited for. It is a child of this shell itself,
+# with a fifo to tee rather than a pipeline, so that `$!` is the docker client.
+# The traps are set only here: anywhere else a signal ends the run at once.
+run_in_container() {
+    local log="$1" n="$2" dir="${1%/*}" rc=0 tee_pid docker_pid
+    shift 2
+
+    [ -p "$dir/output" ] || mkfifo "$dir/output" || die "could not make a fifo in $dir"
+    trap 'on_stop HUP' HUP
+    trap 'on_stop INT' INT
+    trap 'on_stop TERM' TERM
+    tee "$log" <"$dir/output" 3<&- &
+    tee_pid=$!
+    # The directory is mktemp's, so its name is this run's alone on this host.
+    FLOOR_CONTAINER="shirabe-bash-floor-$$-${dir##*[!A-Za-z0-9]}-$n"
+    (unset SUITE_SLICE SUITE_SLICE_COSTS; exec docker run --name "$FLOOR_CONTAINER" "$@") \
+        </dev/null 3<&- >"$dir/output" 2>&1 &
+    docker_pid=$!
+    wait "$docker_pid" || rc=$?
+    # Over 128 is a container that ended by a signal, or a client that did and
+    # left its container behind.
+    if [ "$rc" -gt 128 ]; then
+        end_container ""
+    fi
+    FLOOR_CONTAINER=""
+    wait "$tee_pid" || rc=$?
+    trap - HUP INT TERM
+    return "$rc"
+}
+
 run_suite_docker() {
     local suite="$1"
     local shirabe_bin stub_dir d inject=""
@@ -902,7 +1012,7 @@ EOF
 
     # Plain `bash` on purpose: inside this container every bash is 3.2, so a
     # nested `bash` or a /usr/bin/env bash shebang stays on the floor.
-    run_harnesses "$suite" docker docker run "${args[@]}" bash
+    run_harnesses "$suite" docker "${args[@]}" bash
 }
 
 # -- system backend -----------------------------------------------------------
