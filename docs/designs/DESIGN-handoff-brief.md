@@ -635,7 +635,7 @@ quarter of its window. They refilled fast from large reads, and a replacement
 gained no room. A 58K floor under a 100K window, the case that did thrash, is
 above the limit.
 
-Replayed over the 719 transcripts above 200 KB on one host, which hold 1,700
+Replayed over 719 local transcripts of more than 200 KB, which hold 1,700
 compactions with a median of 114,167 tokens left, the 3/8 limit stops 30
 sessions at some point on three within 30 turns and 63 on five within 240. Half
 the window stops 1 and 2.

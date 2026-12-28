@@ -1050,8 +1050,8 @@ make one. It hands over only when it can't continue:
 - `thrash-check.sh` prints `cant_continue`: past the hard stop (above 1.25
   times the window in force, 350000 under 280000), or thrashing (the last
   three compactions within 30 assistant turns, or the last five within 240,
-  the newest at most 30 turns old, and each of them left it above 3/8 of the
-  window, 105000 under 280000);
+  the newest at most 30 turns old, and each of them left it above half the
+  window, 140000 under 280000);
 - the check refuses the report, and its `context_tokens` is above its
   `hard_stop`;
 - its instance is lost or the work moves to another host;
