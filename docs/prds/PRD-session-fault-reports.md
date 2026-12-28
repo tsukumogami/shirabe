@@ -59,8 +59,8 @@ when it's named in ordinary words. shirabe has no such check today.
   that I can fix the fault without asking the reporter anything.
 - As the owner of a repository, I want to rule reports out for work done in it,
   whatever a contributor's own setting says.
-- As someone whose session exposed a key, I want to hear of it at once and see it
-  in no public place.
+- As someone whose session exposed a key, I want to be told whatever my
+  setting says, and see it in no public place.
 - As whoever runs the work on shirabe's skills, I want to read a report before
   any session acts on it, so that a stranger's text can't start work.
 
@@ -172,8 +172,8 @@ Words used below:
 
     The prompt comes in the calling run when it next stops for the person, or
     with its closing message when it doesn't stop before. It's never an extra
-    stop. Until it's answered, or
-    when no person is in the run, the report is held.
+    stop. Until it's answered, or when no person is in the run, the report is
+    held.
   - *always*: the report is sent without asking when it passed R3 and R4, R8
     named one place for it, R9 confirmed the fault, it isn't private, and R16's
     limits allow it. Otherwise it's held, or there is none where R8 or R9 says
@@ -273,9 +273,9 @@ Words used below:
   next stop or in its closing message. In a run that another session started,
   that session is told first. Every such notice says only that a report is
   waiting. It doesn't say that the report is private; that shows only when the
-  person opens it. If the weakness is in shirabe,
-  they're then pointed to the private vulnerability form of shirabe's
-  repository. The person sends it; a session never does.
+  person opens it. If the weakness is in shirabe, they're then pointed to the
+  private vulnerability form of shirabe's repository. The person sends it; a
+  session never does.
 
 ### Reports that aren't sent
 
@@ -303,8 +303,8 @@ Words used below:
   their account.
   - Each has a random id. Commands, koto's evidence, compaction notes, and
     messages and questions between sessions carry the id and never the text. The
-    text is shown only to the reader, and to a person or decider who opens it or
-    is asked about it. koto can copy its sessions to shared storage, so text that
+    text is shown only to the helper that writes it, the reader, and a person or
+    decider who opens it or is asked about it. koto can copy its sessions to shared storage, so text that
     got into one could leave the machine.
   - The person can list, read, edit, send and delete held reports. A private
     finding can be listed, read and deleted, never sent.
@@ -586,7 +586,8 @@ agent. The last two groups are checked as they say.
 - [ ] **AC19 (R15):** The session that started a run gets the number of held
   reports and the reasons, and `/shirabe:pending` shows the same; neither holds
   any of the text. Every reason is one from the list. With a decider named in the
-  person's file, the decider can read, edit, send and delete a held report. The
+  person's file, the decider can list, read, edit, send and delete held
+  reports. The
   same is refused without the entry, with the entry in a repository's file, and
   for the session that wrote the report or its helper. The decider's list leaves
   private findings out, and opening one by its id is refused to it.
