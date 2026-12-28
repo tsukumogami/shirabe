@@ -80,6 +80,8 @@ git -C "$R" update-ref refs/remotes/origin/trunk "$(git -C "$R" commit-tree -m u
 tip_is "local main when origin's branch shares no history" "$BASE"
 git -C "$R" branch -q -D main
 tip_is "nothing when no ref is left to read" ""
+git -C "$R" branch -q main refs/remotes/origin/trunk
+tip_is "nothing when local main shares no history either" ""
 
 # No merge of main: the base stands.
 repo plain

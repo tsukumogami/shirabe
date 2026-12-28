@@ -35,8 +35,8 @@
 # which and nothing is printed.
 #
 # Apart from the two test_hunks functions below, and test_classify_unit for a test
-# that is gone from both of its commits, nothing here starts a program per path: one
-# test and hundreds take the same number.
+# that lost a line since a panel recorded and has no row, nothing here starts a
+# program per path: one test and hundreds take the same number.
 #
 # And one more, for the readers that judge a unit's test changes:
 #
