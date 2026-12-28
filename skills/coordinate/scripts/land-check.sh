@@ -13,8 +13,8 @@
 #    <sha> is `moved <pr> <sha> <new>`.
 # 3. The merge state, body, title, base branch and head repository and branch,
 #    in one read (gh pr view --json mergeStateStatus,body,title,baseRefName,
-#    files,headRefName,headRepository,headRepositoryOwner): DIRTY is
-#    `dirty <pr>`.
+#    files,headRefName,headRepository,headRepositoryOwner,createdAt): DIRTY is
+#    `dirty <pr>`. createdAt bounds the entries read for the alignment call.
 # 3a. The record's pauses (board-lib.sh's bl_pauses_on, over the record read
 #    live): a pause on `all`, or on the unit of the pull request's holding, in
 #    force or unreadable and with no go-ahead on that unit, is
@@ -200,7 +200,7 @@ fi
 
 MS=$(mktemp "${TMPDIR:-/tmp}/land-check.XXXXXX") || exit 2
 trap 'rm -rf "$MS" "$MS".* "$ONCE"' EXIT
-bl_gh "$MS" pr view "$PR" --repo "$REPO" --json mergeStateStatus,body,title,baseRefName,files,headRefName,headRepository,headRepositoryOwner || { echo "$PROG: the pull request read failed" >&2; exit 2; }
+bl_gh "$MS" pr view "$PR" --repo "$REPO" --json mergeStateStatus,body,title,baseRefName,files,headRefName,headRepository,headRepositoryOwner,createdAt || { echo "$PROG: the pull request read failed" >&2; exit 2; }
 STATE=$(jq -r '.mergeStateStatus // ""' "$MS")
 [[ $STATE =~ ^[A-Z_]+$ ]] || { echo "$PROG: merge state [$STATE]" >&2; exit 2; }
 if [ "$STATE" = DIRTY ]; then
@@ -400,7 +400,11 @@ case "$ROLE" in
     ""|manager) ;;
     director)
         detail '.role = $r' --arg r director
-        bash "$HERE/state-entry.sh" --session "$SESSION" --list > "$MS.entries" 2> "$MS.entries.err" \
+        # A call names the pull request, so none is older than it. With no
+        # creation time to go by, every entry is read: a call is never read
+        # as missing because the time was.
+        SINCE=$(lib_before 86400 "$(jq -r '.createdAt // ""' "$MS")")
+        bash "$HERE/state-entry.sh" --session "$SESSION" --list ${SINCE:+--written-since "$SINCE"} > "$MS.entries" 2> "$MS.entries.err" \
             || { echo "$PROG: the record's entries couldn't be listed for its alignment calls: $(head -1 "$MS.entries.err")" >&2; exit 2; }
         CALL=$(jq -c --arg on "$(printf '%s#%s' "$REPO" "$PR" | tr 'A-Z' 'a-z')" --arg h "$SHA" '
             [.[] | select(.kind == "alignment") | .id as $n

@@ -350,9 +350,18 @@ sh_in_roots() {
     return 1
 }
 
-# sh_entries <out>: the run's entries as state-entry.sh --list prints them.
+# sh_since <time>: an hour before it, to list the entries from; the time itself
+# when it can't be reckoned with.
+sh_since() { lib_before 3600 "$1" || printf '%s\n' "$1"; }
+# sh_entries <out>: the run's entries written since an hour before the
+# OFF_PATH_FACTS capture (UP_CAP_TIME), as state-entry.sh --list prints them.
+# sh_have_entry takes none stamped before the capture, and an entry is stamped
+# before it is written, so the ones left out unread can't be what it looks for.
+# This keeps the read, which runs before the GitHub reads and under their
+# limit, from growing with the record.
 sh_entries() {
-    bash "$HERE/state-entry.sh" --session "$SESSION" --list > "$1" || lib_die2 "the entries can't be listed"
+    bash "$HERE/state-entry.sh" --session "$SESSION" --list --written-since "$(sh_since "$UP_CAP_TIME")" > "$1" \
+        || lib_die2 "the entries can't be listed"
 }
 # sh_have_entry <entries-file> <text>: an `off-path` entry with exactly this
 # text stamped at or after the OFF_PATH_FACTS capture (UP_CAP_TIME, cut to
@@ -361,6 +370,21 @@ sh_entries() {
 sh_have_entry() {
     jq -e --arg x "$2" --arg c "${UP_CAP_TIME:0:19}Z" \
         'any(.[]; .kind == "off-path" and .text == $x and (.stamp // "") >= $c)' "$1" > /dev/null
+}
+
+# sh_offpath_end <entries-file>: the outcome in the latest `off-path` entry for
+# $TOPIC there, "" with none.
+sh_offpath_end() {
+    jq -r --arg p "off-path $TOPIC: " \
+        '[.[] | select(.kind == "off-path" and (.text | type) == "string" and (.text | startswith($p)))]
+         | last // {} | .text // "" | ltrimstr($p) | split(";")[0]' "$1"
+}
+# sh_offpath_checked: when this session's log shows off_path_facts last read
+# $TOPIC, "" when it doesn't show it.
+sh_offpath_checked() {
+    [ -n "$RETIRE_S" ] || return 0
+    bash "$HERE/coord-log.sh" captures --session "$RETIRE_S" --name OFF_PATH_FACTS 2> /dev/null \
+        | jq -rs --arg t "$TOPIC" '[.[] | select(((.value // "") | tostring | split(" "))[1] == $t) | .timestamp | strings] | last // ""' 2> /dev/null
 }
 
 # sh_merge_confirmed <number> <sha>: whether this run confirmed that pull
@@ -766,14 +790,26 @@ strand|retire)
                             # isn't the outcome the entry recorded.
                             if [ "$MERGED" = 0 ]; then
                                 if [ "$OVERRIDE" = 1 ]; then
-                                    ENT=$(bash "$HERE/state-entry.sh" --scope "$SCOPE" --name "$NAME" --repo "$REPO" --list) \
-                                        || lib_die2 "the entries can't be listed"
+                                    set -- --scope "$SCOPE" --name "$NAME" --repo "$REPO"
                                 else
-                                    ENT=$(bash "$HERE/state-entry.sh" --session "$SESSION" --list) || lib_die2 "the entries can't be listed"
+                                    set -- --session "$SESSION"
                                 fi
-                                OFFPATH_END=$(printf '%s' "$ENT" | jq -r --arg p "off-path $TOPIC: " \
-                                    '[.[] | select(.kind == "off-path" and (.text | type) == "string" and (.text | startswith($p)))]
-                                     | last // {} | .text // "" | ltrimstr($p) | split(";")[0]')
+                                # An entry written since the unit's latest
+                                # check is its latest. One from before it, or
+                                # that a takeover carried, needs the whole
+                                # list. Its time isn't the GitHub reads', so
+                                # the start bl_left counts from moves by it.
+                                OFFPATH_SINCE=$(sh_offpath_checked)
+                                if [ -n "$OFFPATH_SINCE" ]; then
+                                    bash "$HERE/state-entry.sh" "$@" --list --written-since "$OFFPATH_SINCE" > "$T/entries.json" 2> /dev/null \
+                                        && OFFPATH_END=$(sh_offpath_end "$T/entries.json")
+                                fi
+                                if [ -z "$OFFPATH_END" ]; then
+                                    LIST_START=$SECONDS
+                                    bash "$HERE/state-entry.sh" "$@" --list > "$T/entries.json" || lib_die2 "the entries can't be listed"
+                                    BL_START=$((BL_START + SECONDS - LIST_START))
+                                    OFFPATH_END=$(sh_offpath_end "$T/entries.json")
+                                fi
                                 case "$OFFPATH_END" in
                                     ended|handled) ;;
                                     *) echo "$NOT_RETIRED; $TOPIC is $ST, its teardown check confirms no removed teardown, and no off-path entry closed it as ended or handled" >&2; exit 65 ;;
@@ -1063,11 +1099,8 @@ fi
 [ "$RC" = 0 ] || exit "$RC"
 # The off-path entry, the record's marker of the outcome; written once.
 if [ "$MODE" = offpath ]; then
-    HAVE=$(bash "$HERE/state-entry.sh" --session "$SESSION" --list 2>/dev/null) || lib_die2 "the entries can't be listed"
-    if printf '%s' "$HAVE" | jq -e --rawfile x "$T/offpath-entry" --arg c "$UP_CAP_TIME" \
-        'any(.[]; .kind == "off-path" and .text == ($x | rtrimstr("\n")) and (.stamp // "") >= ($c[0:19] + "Z"))' > /dev/null; then
-        exit 0
-    fi
+    sh_entries "$T/entries.json"
+    ! sh_have_entry "$T/entries.json" "$(cat "$T/offpath-entry")" || exit 0
     if ! STATE_ENTRY_OFF_PATH=state-holding bash "$HERE/state-entry.sh" --session "$SESSION" --kind off-path \
         --text-file "$T/offpath-entry" > /dev/null; then
         echo "$PROG: the row was written, but its off-path entry wasn't; run state-holding.sh --off-path --topic $TOPIC again" >&2
@@ -1144,9 +1177,11 @@ else
 fi
 # A resumed retirement posts the entry only when the run that was cut hadn't:
 # one since the retirement began, starting as this one does (its leg's clause,
-# at the end, may have read differently then).
+# at the end, may have read differently then). When the entries since can't be
+# told from the log, every entry is read, so that one is never missed.
 if [ "$RETIRE_RESUMED" = 1 ]; then
-    HAVE=$(bash "$HERE/state-entry.sh" "${ADDR_ARGS[@]}" --list) || lib_die2 "the entries can't be listed"
+    HAVE=$(bash "$HERE/state-entry.sh" "${ADDR_ARGS[@]}" --list --written-since "$(sh_since "$RETIRE_AT")" 2> /dev/null) \
+        || HAVE=$(bash "$HERE/state-entry.sh" "${ADDR_ARGS[@]}" --list) || lib_die2 "the entries can't be listed"
     BASE=$(jq -r 'if .outside_text != "" then .outside_text else (.entry | rtrimstr("\n")) end' "$T/retired.json") || lib_die2 "jq failed"
     if printf '%s' "$HAVE" | jq -e --arg b "$BASE" --arg at "$RETIRE_AT" \
         'any(.[]; .kind == "entry" and (.text | startswith($b)) and (.stamp // "") >= $at)' > /dev/null; then
