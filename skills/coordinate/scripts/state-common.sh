@@ -1169,6 +1169,20 @@ lib_link_merge_frees() {
         and ($ep == "work-on" or (((.verified_head // "") != "") and $ep != "execute"))' > /dev/null
 }
 
+# lib_day_before <time>...: the earliest of these times less a day, for
+# state-entry.sh --written-since. An entry that tells of something on GitHub is
+# never older than it, so a list bounded this way holds every such entry; the
+# day covers a clock here that runs behind GitHub's. Prints nothing and
+# returns 1 when no time is given, or one isn't an ISO-8601 UTC time, or lies
+# more than an hour ahead: the caller then lists every entry, since a bound it
+# can't trust would read as "no such entry".
+lib_day_before() {
+    jq -nr '[$ARGS.positional[]
+            | if test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$") then fromdateiso8601 else error("not a time") end]
+        | if length == 0 or any(.[]; . > now + 3600) then error("no time to go by") else min - 86400 | todate end' \
+        --args -- "$@" 2> /dev/null || return 1
+}
+
 # LIB_JQ_ACTIVE: jq's `lib_active`, true of a lib_parked row that holds a slot
 # under the cap. pick-facts.sh and deferral-check.sh count with it, so their
 # active counts agree.

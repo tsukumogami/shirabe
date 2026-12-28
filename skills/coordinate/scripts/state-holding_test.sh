@@ -1074,6 +1074,18 @@ for w in write withdraw; do
         || bad "the $w reads as many entries of 48 as of 12" "$a of 12, $b of 48: its time grows with the number of entries"
 done
 
+# An entry since the check that can't be read fails the write, naming it, and
+# the entry isn't written twice once it can be.
+op_db; op_run; old_entries "$SO" 12
+op --off-path
+cp "$KOTO_STORE/context/$SO/record/entries/000013" "$T/e13"
+printf 'not json' > "$KOTO_STORE/context/$SO/record/entries/000013"
+op --off-path; eq "an entry since the check that can't be read fails the write" 2 $?
+grep -q 'record/entries/000013' "$T/err" && ok "  ... naming it" || bad "  ... naming it" "$(cat "$T/err")"
+cp "$T/e13" "$KOTO_STORE/context/$SO/record/entries/000013"
+op --off-path
+eq "  ... and once it can be, a re-run writes no second entry" "off-path feat-1: landed" "$(op_entries)"
+
 echo "== the merged pull request kept in its own key (shirabe#3457) =="
 # A confirmed merge empties the Pull request cell, and the same write keeps
 # the link beside the row, in merged_pull_request. The land step's write takes
