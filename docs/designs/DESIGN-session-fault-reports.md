@@ -1,20 +1,37 @@
 ---
 schema: design/v1
-status: Draft
+status: Proposed
 problem: |
   A session that meets a fault in shirabe has no path from its run to shirabe's
   public tracker that keeps the person's work out of the text. Nothing in
   shirabe checks a text for names and copied lines, stores one outside koto's
   session store, reads a person's reporting setting, or asks a run about faults
   before it closes.
+decision: |
+  A `shirabe fault-report` command family behind one plugin script holds every report in a
+  private folder under a random id. Approvals (mechanical check, reader, person) carry a
+  digest of what they covered and are compared at every use, so what is posted is what
+  passed. A small unlinked koto workflow leads the session through one report and sees only
+  the id and fixed words. Every run asks one closing question, through two shared states
+  in five templates and through the script that closes the 13 other skills. Reports that
+  come back are marked wherever a session reads them, and no work starts before a
+  comment by someone with write permission accepts exactly that text.
+rationale: |
+  Approvals that name what they covered need nobody to clear them, so an edit, a crash
+  or a change on GitHub ends in a held report and never in a send. The program works out
+  table, limits and settings, and leaves the session only what it can judge. Shell alone
+  lacks a dependable lock on every platform, text in koto could leave the machine, and a
+  question in the endings themselves couldn't be answered. The price is a larger change
+  and one more step at the end of every run.
 upstream: docs/prds/PRD-session-fault-reports.md
+decision_provenance: inline-resolved
 ---
 
 # DESIGN: Reporting a fault in shirabe from the session that met it
 
 ## Status
 
-Draft
+Proposed
 
 ## Context and Problem Statement
 
@@ -318,18 +335,18 @@ repository's work tree, those git ignores included, and the harness's record of 
 session and of its helpers, up to the present moment. White space is folded, and list
 numbers, quote marks and back quotes at a line's ends are taken off. A line is refused
 when it holds a compared line of 20 characters or more, or stands inside one with 20 or
-more of its own. From the record, only two things are left out: calls to
-`fault-report.sh` or into the report's folder, with their results, and what the session
-and its helpers wrote themselves since the start. That holds also where the harness
-repeats their words: in the result of the question tool, in a helper's brief and its
-returned answer, and in a summary made when the session is compacted. Output or a
-person's words that they quote still stand in the record at their first place and are
-compared there. So the output of a command run again after the start counts. For a held
-report that another session sends, the writing session's record and repository are
-compared too, as far as they still exist. A line that also stands in shirabe's published
-files is allowed, and so is one made only of exempt words, invented names and shirabe's
-own names. When the record can't be read, the report is held as a fault in reporting
-itself; the check doesn't pretend that it looked.
+more of its own. From the record, only two things are left out: calls that do nothing
+but run `fault-report.sh` or write into the report's folder, with their results, and
+what the session and its helpers wrote themselves since the report's first `start`. That
+holds also where the harness repeats their words: in the result of the question tool, in
+a helper's brief and its returned answer, and in a summary made when the session is
+compacted. Output or a person's words that they quote still stand in the record at their
+first place and are compared there. So the output of a command run again after the start
+counts. For a held report that another session sends, the writing session's record and
+repository are compared too, as far as they still exist. A line that also stands in
+shirabe's published files is allowed, and so is one made only of exempt words, invented
+names and shirabe's own names. When the record can't be read, the report is held as a
+fault in reporting itself; the check doesn't pretend that it looked.
 
 #### Alternatives Considered
 
@@ -444,14 +461,16 @@ run and for the session that started it. A session that another one started puts
 line into its report to that one, which so hears of it first. It never goes into koto's
 result for the run, whose record may differ only by its answer.
 
-`shirabe question pending`, which `/shirabe:pending` runs, gets an extra field. Its value
-is a whole sentence that tells the session to give the person the number, the reasons and
-the ids, also when nothing else is pending. It covers everything in the person's folder,
-whichever session wrote it, since people look in the morning from a new session; for a
-decider it leaves private findings out, and so it does when the person's file names a
-decider and nothing shows that the caller isn't one; it then says that the person finds
-the full number with `list` in a terminal. It's printed too when no session can be worked
-out, where the command stops today.
+`shirabe question pending`, which `/shirabe:pending` runs, gets an extra field. Its
+value is a whole sentence that tells the session to give the person the number, the
+reasons and the ids, also when nothing else is pending. It covers everything in the
+person's folder, whichever session wrote it, since people look in the morning from a new
+session; for a decider it leaves private findings out, and so it does when the file
+names one and the program can't tell whether the caller holds that session, a check it
+already has for answers. A clear *no* gives the full number. With the smaller number
+always comes the line that the person finds the full one with `list` in a terminal, also
+when it's zero. It's printed too when no session can be worked out, where the command
+stops today.
 
 #### Alternatives Considered
 
@@ -721,7 +740,7 @@ report".
 | `note [--private] --session <run> --task <value>` | Stores one line from standard input for the closing question |
 | `start [--private] --session <run> --task <value> [--from-note <id>]` | Opens a pass, prints the id and the first text |
 | `next`, `seal`, `try`, `look`, `judge`, `pack`, `send` | The steps above; each takes the id |
-| `answer <id> <code> ...` | The reader's words, passed on with the code from the pack. The program looks in the harness's record for the readers started since `pack` and takes an answer only when it stands in one's reply; when several replied, the strictest counts. *yes*, *no* or *unsure* for each question, *holds*, *doesn't hold* or *unsure* for the ground, and line numbers. No free text |
+| `answer <id> <code> ...` | The reader's words, passed on with the code from the pack. The program looks in the harness's record for helpers of the kind `fault-reader` started since `pack`, and takes an answer only when it stands in one's reply, in the form the sheet gives; when several replied, the strictest counts. Words found in no reply count as an unclear reading. A new `pack` first takes in a reply to the one before. *yes*, *no* or *unsure* for each question, *holds*, *doesn't hold* or *unsure* for the ground, and line numbers. No free text |
 | `ask <id>` | Prints what the prompt must show, and the prompt itself with its four answers |
 | `answered <id>` | Reads the person's pick from the harness's record and carries it out |
 | `lines --session <run>` | Prints the noted lines the closing question is about; `drop <id>` removes one that's dealt with |
@@ -926,6 +945,7 @@ Deliverables:
 - `koto-templates/fault-report.md` and `scripts/fault-report.sh`
 - `ask`, `answered`, `send-held`, notices, and the extra field in
   `shirabe question pending`
+- A test that a text shown in the question goes out after *Yes*
 - An engine test that walks each ending in a throwaway home and compares the calling
   run's store before and after
 
@@ -1069,7 +1089,7 @@ isn't available, not to a blocked run.
 - The rules that need care (table, limits, setting, checks) are code with tests; the
   session is asked only for judgments.
 - Private findings and ordinary ones look the same in the calling run's record and in
-notices.
+  notices.
 - A report states the version the run used, whatever program is installed.
 
 ### Negative
