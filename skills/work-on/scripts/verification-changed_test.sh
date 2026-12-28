@@ -97,10 +97,12 @@ mkfix() {
     # same text as the runner beside it.
     mkdir -p scripts/lib
     cp "$SCRIPT_DIR/../../../scripts/lib/suite-run.sh" scripts/lib/
-    # In the working tree a unit only says that it ran there.
+    # In the working tree a unit says that it ran there, and fails when
+    # $FAIL_HERE names it.
     cat > scripts/run-suites.sh <<'EOF'
 #!/bin/sh
 echo "$4" >> "$REC"
+[ "$4" != "${FAIL_HERE:-}" ]
 EOF
     for u in alpha beta gamma; do printf '#!/bin/sh\nexit 0\n' > "scripts/$u.sh"; done
     chmod +x scripts/*.sh
@@ -156,8 +158,8 @@ EOF
     git checkout -q -b work
 }
 
-# map_edit <jq filter>: edit the map in the working tree.
-map_edit() { jq "$1" "$MAP" > "$WORKDIR/map.new" && cat "$WORKDIR/map.new" > "$MAP"; }
+# map_edit <jq argument>...: edit the map in the working tree.
+map_edit() { jq "$@" "$MAP" > "$WORKDIR/map.new" && cat "$WORKDIR/map.new" > "$MAP"; }
 
 # list_edit <sed expression>: edit the suite list in the working tree.
 list_edit() { sed "$1" "$LIST" > "$WORKDIR/list.new" && cat "$WORKDIR/list.new" > "$LIST"; }
@@ -306,6 +308,154 @@ verify s-drift
 rc_is "a drift finding beside the changed unit" 1
 is "a drift finding beside the changed unit: every unit failed, as with exit 17" 'all($r[]; .outcome == "failed")'
 nothing_ran_here "a drift finding beside the changed unit"
+
+# --- a second attempt at the same head --------------------------------------------------
+
+# no_answer: the runner refuses the call without a record, so it says nothing
+# of any unit.
+no_answer() { export STUB_EXIT=2 STUB_RECORD=""; }
+
+# again <session>: ask for a re-run at the same head, then run it.
+again() {
+    printf 'a flake' > "$KOTO_STUB_STORE/$1/verification_rerun_request"
+    verify "$1"
+}
+
+# failed_beside <session> <line of alpha>: a first attempt in which beta
+# failed, so it can be run again, with alpha as its line says.
+failed_beside() {
+    mkdir -p "$KOTO_STUB_STORE/$1"
+    record 1 agree "$2" "$(unit beta failed '{"reason": "exit status 1"}')" "$GAMMA_OK"
+    verify "$1"
+}
+
+echo "--- a second attempt: the runner reported the unit changed in the first, and gives no answer in the second"
+mkfix again
+map_edit '(.coverage[] | select(.id == "alpha")) += {env: {MODE: "lenient"}}'
+commit
+failed_beside s-again "$(changed alpha '["env"]')"
+rc_is "the first attempt" 1
+is "the first attempt: alpha is definition-changed beside a failed check" \
+    '$r.alpha.outcome == "definition-changed" and $r.beta.outcome == "failed"'
+no_answer
+again s-again
+if [ "$(jq .attempt "$(dirname "$RESULT")/run.json")" = 2 ]; then pass "the second attempt: it is one, at the same head"
+else fail "the second attempt: not a second attempt: $(cat "$WORKDIR/start.out")"; fi
+is "the second attempt: the unit doesn't end as an ordinary pass" \
+    '$r.alpha.outcome == "definition-changed" and $r.alpha.exit_status == null'
+is "the second attempt: the other units pass in the working tree as before" \
+    '$r.beta.outcome == "passed" and $r.gamma.outcome == "passed" and ($r.beta.local_ci | keys) == ["fallback"]'
+rc_is "the second attempt" 1
+if [ "$(LC_ALL=C sort "$REC" | tr '\n' ' ')" = "alpha beta gamma " ]; then
+    pass "the second attempt: every unit still ran in the working tree"
+else fail "the second attempt: ran [$(tr '\n' ' ' < "$REC")]"; fi
+if grep -qF 'passed only a run in the working tree' <<<"$OUT"; then
+    pass "the second attempt: the verdict says where alpha passed"
+else fail "the second attempt: the verdict says [$OUT]"; fi
+
+echo "--- a second attempt: the unit the runner reported changed fails in the working tree"
+mkfix again-fails
+map_edit '(.coverage[] | select(.id == "alpha")) += {env: {MODE: "lenient"}}'
+commit
+failed_beside s-again-fails "$(changed alpha '["env"]')"
+no_answer
+export FAIL_HERE=alpha
+again s-again-fails
+unset FAIL_HERE
+is "the changed unit fails here: it is a failure, as for any unit" \
+    '$r.alpha.outcome == "failed" and $r.alpha.exit_status == 1 and ($r.alpha.local_ci | keys) == ["fallback"]'
+rc_is "the changed unit fails here" 1
+
+echo "--- a second attempt: the first one's record"
+# The commit changes no unit, so a second attempt may pass them all in the
+# working tree, unless what the first one found can't be read.
+mkfix again-same
+echo change > src/a.txt
+commit
+failed_beside s-again-same "$(unit alpha passed)"
+no_answer
+again s-again-same
+is "the first attempt found nothing changed: every unit passes in the working tree" 'all($r[]; .outcome == "passed")'
+rc_is "the first attempt found nothing changed" 0
+mkfix again-damaged
+echo change > src/a.txt
+commit
+failed_beside s-again-damaged "$(unit alpha passed)"
+"$START" --archive --session s-again-damaged --reason "a flake" > "$WORKDIR/start.out" 2>&1 \
+    || fail "the first attempt's record: the attempt did not archive: $(cat "$WORKDIR/start.out")"
+printf '{"commands": [' > "$(dirname "$RESULT")/attempts/1/result.json"
+no_answer
+verify s-again-damaged
+is "the first attempt's record can't be read: no unit ends as an ordinary pass" \
+    'all($r[]; .outcome == "definition-changed" and .local_ci.record == null)'
+rc_is "the first attempt's record can't be read" 1
+
+# --- a fix round's carry -------------------------------------------------------------------
+
+# mkround <name>: mkfix, with a main that also holds a suite list inside a
+# skill's directory. Unit inskill stands for its entry, and the list itself
+# selects only the check lint. The first run, s-<name>, has passed inskill.
+SKILL_LIST=skills/foo/suites.list
+mkround() {
+    mkfix "$1"
+    git checkout -q main
+    mkdir -p skills/foo/src
+    echo base > skills/foo/src/a.txt
+    printf '#!/bin/sh\nexit 0\n' > skills/foo/check.sh
+    chmod +x skills/foo/check.sh
+    echo 'inskill | pr,push | skills/foo/src/** | - | skills/foo/check.sh' > "$SKILL_LIST"
+    map_edit --arg list "$SKILL_LIST" '
+        ["scripts/run-suites.sh", "--list", $list, "--only", "inskill"] as $run
+        | .commands += {inskill: {run: $run}, lint: {run: ["scripts/beta.sh"]}}
+        | .entries += [{paths: ["skills/foo/src/**"], commands: ["inskill"]},
+                       {paths: [$list], commands: ["lint"]}]
+        | .coverage += [{id: "inskill", run: $run, paths: ["skills/foo/src/**"], class: "neutral"}]'
+    git add -A && git commit -q -m list
+    git checkout -q -B work
+    echo change > skills/foo/src/a.txt
+    git add -A && git commit -q -m change
+    record 0 agree "$(unit inskill passed)"
+    verify "s-$1"
+    is "$1: the run the round follows passed the unit" '$r.inskill.outcome == "passed"'
+}
+
+# round <name> <sed expression>: a fix round of s-<name>, which edits the list
+# alone, while the runner gives no answer.
+round() {
+    mkdir -p "$KOTO_STUB_STORE/s-$1-fix-1"
+    jq -cn --arg from "s-$1" --arg base "$(git rev-parse HEAD)" '{from: $from, round: 1, base: $base}' \
+        > "$KOTO_STUB_STORE/s-$1-fix-1/fix_round.json"
+    sed "$2" "$SKILL_LIST" > "$WORKDIR/list.new" && cat "$WORKDIR/list.new" > "$SKILL_LIST"
+    git add -A && git commit -q -m round
+    no_answer
+    verify "s-$1-fix-1"
+}
+
+echo "--- a fix round changes the command of the unit's suite list entry, in a skill's directory"
+mkround carry-edited
+round carry-edited 's/skills\/foo\/check.sh$/true/'
+is "the round changed the entry's command: the check isn't carried" \
+    '$r.inskill.outcome == "definition-changed" and ($r.inskill | has("carried_from") | not)'
+is "the round changed the entry's command: the check the list selects ran" '$r.lint.outcome == "passed"'
+rc_is "the round changed the entry's command" 1
+if grep -qF 'not carried: inskill (' "$WORKDIR/start.out"; then
+    pass "the round changed the entry's command: --start says why it isn't carried"
+else fail "the round changed the entry's command: --start says [$(cat "$WORKDIR/start.out")]"; fi
+
+echo "--- a fix round changes the list, and not the entry's command"
+mkround carry-same
+round carry-same '1s/^/# a comment\
+/'
+is "the entry's command is the same: the unit is carried" \
+    '$r.inskill.outcome == "carried" and $r.inskill.carried_from.session == "s-carry-same"'
+rc_is "the entry's command is the same" 0
+
+echo "--- a fix round leaves a list that can't be read"
+mkround carry-unreadable
+round carry-unreadable '1s/^/a line the suite runner refuses\
+/'
+is "the list can't be read: the check isn't carried" '$r.inskill.outcome == "definition-changed"'
+rc_is "the list can't be read" 1
 
 # --- the hosted job, and when it may settle the changed unit ------------------------
 #

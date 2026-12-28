@@ -258,7 +258,7 @@ outcome timed-out-limit "$(rec c timed-out-limit 143 timed_out)" "c: it timed ou
 outcome timed-out-inside "$(rec c timed-out-inside 1)" "c: it timed out in attempt 1 at this commit"
 outcome skipped "$(rec c skipped-no-signoff null)" "c: attempt 1 at this commit skipped it for want of a sign-off"
 outcome definition-changed "$(rec c definition-changed null)" \
-    "c: attempt 1 at this commit did not run it, since the commit changes its definition"
+    "c: attempt 1 at this commit did not count it, since the commit changes its definition or nothing shows that it doesn't"
 outcome runaway "$(rec c failed 137 runaway)" "c: it failed in attempt 1 at this commit"
 outcome not-started "$(rec c failed null not_started)" "c: it could not start in attempt 1 at this commit"
 outcome unknown "$(rec c no-such-outcome 0)" "c: attempt 1 at this commit gives it an outcome this script does not know"
@@ -388,6 +388,27 @@ again "a dirty-tree result is of no attempt" \
 result hist-current removal-running
 noted 1 waiting
 again "a removal-running result is of no attempt, and nothing ran in it" ""
+
+echo "--- the carry: an attempt stopped by a signal while it waited to start"
+# The supervisor leaves a result with no commands, and the note still says
+# waiting. The attempt counts only while that result is in place.
+head_of stopped-waiting
+ran_as 1 "$MB" "$INV_C"
+noted 1 waiting
+cp "$HD/attempts/1/run.json" "$HD/run.json"
+result hist-stopped-waiting supervisor-error
+again "stopped while it waited, its result in place" "c: attempt 1 at this commit has no record of it"
+rm "$RESULT"
+again "stopped while it waited, its result moved aside" ""
+head_of stopped-later
+archived 1 "$(rec c failed 3)"
+ran_as 2 "$MB" "$INV_C"
+noted 2 waiting
+cp "$HD/attempts/2/run.json" "$HD/run.json"
+result hist-stopped-later supervisor-error
+again "failed, then stopped while it waited, the result in place" "c: attempt 2 at this commit has no record of it"
+rm "$RESULT"
+again "failed, then stopped while it waited, the result moved aside" "c: it failed in attempt 1 at this commit"
 
 echo "--- the carry: when jq itself fails"
 head_of broken
