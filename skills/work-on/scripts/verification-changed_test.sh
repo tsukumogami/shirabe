@@ -473,6 +473,28 @@ echo 'a line the suite runner refuses' >> "$LIST"
 refused_map
 rc_is "a list that can't be read, with no answer from the runner" 1
 is "a list that can't be read: none of its units ran" 'all($r[]; .outcome == "definition-changed")'
+# The same list on both sides, refused on both: nothing shows its commands.
+git checkout -q main
+echo 'a line the suite runner refuses' >> "$LIST"
+AS_IS=1 commit "a suite list the runner refuses"
+fresh refused-samelist
+refused_map
+rc_is "an unchanged list that can't be read, with no answer from the runner" 1
+is "an unchanged list that can't be read: none of its units ran" 'all($r[]; .outcome == "definition-changed")'
+git checkout -q main
+git reset -q --hard HEAD~1
+# A path the suite runner opens and git doesn't name: neither side shows what
+# the unit starts.
+git checkout -q main
+map_edit '(.coverage[].run[2], .commands[].run[2]) = "scripts/ci/./build-and-test.list"'
+AS_IS=1 commit "a suite list by another path"
+fresh other-path
+list_edit 's/scripts\/alpha.sh$/true/'
+refused_map
+rc_is "a list git has no file for at its path, with no answer from the runner" 1
+is "a list git has no file for: none of its units ran" 'all($r[]; .outcome == "definition-changed")'
+git checkout -q main
+git reset -q --hard HEAD~1
 # The same behind a link, on both sides: git gives the link's target path for
 # its text, which is the same on both.
 git checkout -q main
@@ -490,7 +512,8 @@ is "a command changed behind a link: only that unit is held back" \
     '$r.alpha.outcome == "definition-changed" and $r.beta.outcome == "passed" and $r.gamma.outcome == "passed"'
 git checkout -q main
 rm -f "$LIST"
-ln -s "$WORKDIR/outside.list" "$LIST"
+# git's answer for it ends in the link's target, here as its answer for a file does.
+ln -s "$WORKDIR/outside blob" "$LIST"
 AS_IS=1 commit "a suite list behind a link out of the tree"
 fresh linked-outside
 refused_map
@@ -555,7 +578,7 @@ CMD='["suite list command"]'
 fresh cmd
 list_edit 's/scripts\/alpha.sh$/true/'
 route_case "a command changed to one that always passes" 5 "verification_status: hosted_of_record" "$CMD"
-says "a command changed to one that always passes" "It was not run on this machine, in either version, so that is no pass"
+says "a command changed to one that always passes" "nothing ran on this machine for it, in either version, and that is no pass"
 says "a command changed to one that always passes" "the commit changes the definition of alpha"
 fresh cmd-append
 list_edit 's/scripts\/alpha.sh$/scripts\/alpha.sh \&\& scripts\/beta.sh/'
@@ -605,6 +628,16 @@ fresh cmd-workflow
 list_edit 's/scripts\/alpha.sh$/true/'
 echo '# a comment' >> "$WF"
 route_case "a command and the job's workflow" 1 "$WF changed since the merge-base" "$CMD"
+# The link's target path is itself a list, with a command the runner never
+# reads: it opens the file.
+fresh cmd-link
+text=$(sed 's/scripts\/alpha.sh$/scripts\/alpha2.sh/' "$LIST")
+list_edit 's/scripts\/alpha.sh$/true/'
+mkdir -p "scripts/ci/${text%/*}"
+mv "$LIST" "scripts/ci/$text"
+ln -s "$text" "$LIST"
+route_case "a list that became a link whose target path reads as a list" 1 "the suite list $LIST is a symbolic link or no file" "$CMD"
+says_not "a list that became a link whose target path reads as a list" "verification_status: hosted_of_record"
 # One unit's paths and another's command: each could be settled alone.
 fresh cmd-mixed
 widen

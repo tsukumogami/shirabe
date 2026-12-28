@@ -131,8 +131,8 @@ passed, one that failed stays failed, and the changed one is recorded as
 the record, or a record that can't be read, never counts as passed. (At exit 1
 or 13 with no readable record, every unit runs in the working tree instead,
 with the command the map has at the merge-base, except a unit whose suite list
-entry has another command on the branch: that one isn't run, and is recorded
-as `definition-changed`.) The run may then rest
+entry has another command on the branch, or whose list can't be read: that one
+isn't run, and is recorded as `definition-changed`.) The run may then rest
 the changed unit, and only that one, on its hosted job at the same commit,
 for one of two changes, never both in one pull request:
 
@@ -161,10 +161,10 @@ commands is the check.
 An empty `run`, or a `!` in `paths`, is a map error, which exits 2, and
 `/work-on` then runs the unit in the working tree with the command the map has
 at the merge-base. That command reads the suite list as the branch has it, so
-a unit whose entry has another command there isn't run: it is recorded as
-`definition-changed`, and no hosted job can settle it. The conditions are
-listed in `skills/work-on/references/verification-map.md` (A unit the commit
-changes).
+a unit whose entry has another command there, or whose list can't be read,
+isn't run: it is recorded as `definition-changed`, and no hosted job can settle
+it. The conditions are listed in
+`skills/work-on/references/verification-map.md` (A unit the commit changes).
 
 What is compared is the unit as it would run on each side: here, under the
 default branch's map, and on a hosted run, under the tested commit's own.
@@ -188,10 +188,10 @@ That is more than the unit's own entry:
   does. The entry's events, paths and flags aren't compared here; the drift
   check holds those to the unit. A list a side doesn't have gives none of its
   entries a command there. A list that is a symbolic link is read where the
-  link leads. When either side's list is there but can't be read, because the
-  suite runner would refuse it or the link leads out of the commit, every unit
-  of it counts as changed. `/work-on` can't rest a unit of a linked list on its
-  hosted job.
+  link leads. Every unit of a list counts as changed when either side's list
+  can't be read: the suite runner would refuse it, the link leads out of the
+  commit, or the unit names it by an absolute path or one with a `.` or `..`
+  part. `/work-on` can't rest a unit of a linked list on its hosted job.
 
 A unit the commit adds is compared too, since it would run here under the
 default branch's `local_ci.env` and pins; the command of its entry isn't,

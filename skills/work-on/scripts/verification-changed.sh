@@ -133,10 +133,12 @@ vc_blob() {
 # vc_list_blob <commit> <path> <git command...>: the id of the file the suite
 # runner opens at that path of the commit, symbolic links followed as it
 # follows them; empty when git finds nothing there, which it also says of a
-# path with a `.` part or inside a submodule; 1 when a link leads out of the
-# commit or to nothing, or it is no file.
+# path inside a submodule; 1 when a link leads out of the commit or to nothing,
+# it is no file, or git names no file by such a path though the runner may open
+# one (an absolute path, or one with an empty, `.` or `..` part).
 vc_list_blob() {
     local ref="$1:$2" e
+    case "/$2/" in *//*|*/./*|*/../*) return 1 ;; esac
     shift 2
     e=$(printf '%s\n' "$ref" | "$@" cat-file --batch-check='%(objectname) %(objecttype)' --follow-symlinks 2>/dev/null) || return 1
     case "$e" in
@@ -192,9 +194,16 @@ vc_maps() {
 
 # vc_lists <root> <old> <new> <where> <dir> <list> <targets json>: condition 4
 # for one pair. Adds the list's commands on both sides to <dir>/commands.jsonl.
+# Only a file is read: git gives a link's target path for its text, and a path
+# can read as a list with other commands than the file the runner opens.
 vc_lists() {
-    local out
-    if ! git -C "$1" show "$2:$6" > "$5/old.list" || ! git -C "$1" show "$3:$6" > "$5/new.list" \
+    local out old new
+    old=$(vc_blob "$1" "$2" "$6") && new=$(vc_blob "$1" "$3" "$6") || old=""
+    if [ -z "$old" ] || [ -z "$new" ]; then
+        vc_cause "the suite list $6 is a symbolic link or no file on one of the two sides compared $4"
+        return 0
+    fi
+    if ! git -C "$1" cat-file blob "$old" > "$5/old.list" || ! git -C "$1" cat-file blob "$new" > "$5/new.list" \
         || ! vc_list_json "$5/old.list" > "$5/old.json" || ! vc_list_json "$5/new.list" > "$5/new.json" \
         || ! jq -cn --slurpfile o "$5/old.json" --slurpfile n "$5/new.json" --arg where "$4" --arg list "$6" '
             def by_name: map({key: .name, value: .command}) | from_entries;

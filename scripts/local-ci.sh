@@ -804,10 +804,11 @@ esac
 # every suite list a unit of the default branch's map starts an entry of, as
 # <commit> holds it: a unit whose `run` names another entry in the merged map
 # has a changed `run`. A list the commit doesn't have has no entries here, so
-# every unit of it differs from a side that reads it. One that is there and
-# can't be read (the suite runner's own reader refuses it, or it is a link out
-# of the commit) is null: its units differ from any side, the other side's
-# null included. <file> is scratch. Returns 1 when that can't be worked out.
+# every unit of it differs from a side that reads it. One that can't be read
+# (the suite runner's own reader refuses it, it is a link out of the commit, or
+# git names no file by such a path) is null: its units differ from any side, the
+# other side's null included. <file> is scratch. Returns 1 when that can't be
+# worked out.
 list_commands() {
     local lists list out="{}" one blob
     # The map's fields are checked later, so a unit of the wrong shape names no

@@ -637,11 +637,10 @@
 #     here too: nobody knows whether this host could have signed it off. The
 #     exception is a unit that starts one entry of a suite list whose command
 #     differs between the merge-base and the head, or can't be read on one of
-#     them (entry_edited): the entry is
-#     read from the branch's list, so a run here would start the branch's
-#     command and report it as the merge-base's. It doesn't run: outcome
-#     definition-changed, exit_status null, and `local_ci.record` null, with
-#     which no hosted job can settle it.
+#     them (entry_edited): the entry is read from the branch's list, so a run
+#     here would start the branch's command and report it as the merge-base's.
+#     It doesn't run: outcome definition-changed, exit_status null, and
+#     `local_ci.record` null, with which no hosted job can settle it.
 # A unit that runs here after falling back has no GitHub sign-in, as it would
 # have none under the runner, so a test that reaches the real gh doesn't spend
 # the account's hourly quota. The variables gh takes a token from are unset, and
@@ -1653,7 +1652,8 @@ entry_command() {
 # commit changes that entry's command, or nothing shows that it doesn't; 1 when
 # it doesn't, or the unit starts something else. The form of `run` it looks for
 # is list_ref's in scripts/local-ci/units.sh, which is not here in a repository
-# without the local runner: a change to that form has to reach both.
+# without the local runner: a change to that form has to reach both, and the
+# stricter one vc_compare asks for (verification-changed.sh).
 entry_edited() {
     local ref list entry blobs old new
     ref=$(jq -r --argjson i "$1" '.invocations[$i].argv
@@ -1671,7 +1671,6 @@ entry_edited() {
         && printf '%s %s\n' "$old" "$new") || return 0
     old=${blobs%% *}
     new=${blobs#* }
-    [ "$old" != "$new" ] || return 1
     old=$(entry_command "$old" "$entry")
     new=$(entry_command "$new" "$entry")
     [ "$old" != "$new" ] || [ "$old" = unreadable ]

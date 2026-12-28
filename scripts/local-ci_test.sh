@@ -703,10 +703,11 @@ else fail "a command changed behind a link: rc $RC [$(entry_fields)] [$OUT]"; fi
 
 # A link out of the tree: nothing in the two commits says what it starts, so
 # the two sides are never called the same.
-cp "$WORK/scripts/ci/real.list" "$WORKDIR/outside.list"
+# git's answer for this one ends in the link's target, as its answer for a file does.
+cp "$WORK/scripts/ci/real.list" "$WORKDIR/outside blob"
 q "$WORK" checkout main
 rm -f "$WORK/$ENTRY_LIST"
-ln -s "$WORKDIR/outside.list" "$WORK/$ENTRY_LIST"
+ln -s "$WORKDIR/outside blob" "$WORK/$ENTRY_LIST"
 commit_all "$WORK" "a suite list behind a link out of the tree"
 q "$WORK" push origin main
 entry_branch linked-outside
@@ -715,6 +716,21 @@ if [ "$RC" -eq 16 ] && [ "$(entry_fields)" = '[{"field":"suite list command","de
     && has_line "$ERR" "^local-ci: the suite list $ENTRY_LIST of [0-9a-f]+ can't be read"; then
     pass "a list no commit holds the text of has a changed command for each of its units"
 else fail "a link out of the tree: rc $RC [$(entry_fields)] [$OUT] [$ERR]"; fi
+
+# A path the suite runner opens and git doesn't name.
+new_fixture otherpath "$(printf '%s' "$ENTRY_UNITS" | sed "s#$ENTRY_LIST#${ENTRY_LIST%/*}/./${ENTRY_LIST##*/}#")"
+mkdir -p "$WORK/scripts/ci" "$WORK/scripts/lib"
+cp "$SCRIPT_DIR/run-suites.sh" "$WORK/scripts/"
+cp "$SCRIPT_DIR"/lib/suite-*.sh "$WORK/scripts/lib/"
+printf '%s\n' 'alpha | pr,push | * | - | ci/one.sh' 'beta | pr,push | * | - | ci/two.sh' > "$WORK/$ENTRY_LIST"
+commit_all "$WORK" "a suite list by another path"
+q "$WORK" push origin main
+entry_branch otherpath-true
+entry_edit 's#ci/one.sh$#true#'
+entry_run
+if [ "$RC" -eq 16 ] && [ "$(entry_fields)" = '[{"field":"suite list command","default_branch":null,"tested_commit":null}]' ] && ! ran one && ! ran two; then
+    pass "a list at a path git doesn't name has a changed command for each of its units"
+else fail "a list by another path: rc $RC [$(entry_fields)] [$OUT] [$ERR]"; fi
 
 echo "--- a commit that widens a unit's paths"
 # main runs `docs` for docs/** only. The topic commit adds src/** to its
