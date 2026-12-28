@@ -618,8 +618,9 @@ most of the difference, and the handover still costs the work in progress.
 
 The limit was 3/8 at first, just above what one replacement started with. That
 asks whether a replacement would start smaller at all, not whether it would
-gain enough. It stopped sessions that had 93,000 to 119,000 tokens free
-(#3169), and none of them would have gained an eighth:
+gain enough. It stopped sessions that still had 93,000 and 112,000 tokens free
+(#3169). None of that issue's four sessions, at the sizes known, would have
+gained an eighth:
 
 | Window 280,000: size after each compaction | At turns | Answer |
 |---|---|---|
@@ -638,9 +639,8 @@ above the limit.
 Replayed over 719 local transcripts of more than 200 KB, which hold 1,700
 compactions with a median of 114,167 tokens left, the 3/8 limit stops 30
 sessions at some point on three within 30 turns and 63 on five within 240. Half
-the window stops 1 and 2.
-The transcripts don't record their window, so the replay takes 280,000 for all
-of them.
+the window stops 1 and 2. The transcripts don't record their window, so the
+replay takes 280,000 for all of them.
 
 **Five within 240** is for a session that compaction leaves above half its
 window. It has some room each time, so three rarely fall within 30 turns, but

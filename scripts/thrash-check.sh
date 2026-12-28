@@ -13,12 +13,12 @@
 # order. Empty lines are skipped.
 #
 # Stopping a session helps only when a replacement would gain enough room to be
-# worth the handover: at least an eighth of the window over what the session's
-# own compactions leave it. A replacement starts at about 3/8 of the window, so
-# the limit is half the window (140000 of 280000), or 140000 when the window
-# isn't an integer. A compaction that left more than the limit counts as near
-# the window, and so does one with no turn before the next (`noturn` in
-# after_tokens).
+# worth the handover: it has to start at least an eighth of the window smaller
+# than the session's own compactions leave it. A replacement starts at about 3/8
+# of the window, so the limit is half the window (140000 of 280000), or 140000
+# when the window isn't an integer. A compaction that left more than the limit
+# counts as near the window, and so does one with no turn before the next
+# (`noturn` in after_tokens).
 #
 # A session can't continue when:
 #   - its newest compaction is at most 30 turns old, and its last three fall
