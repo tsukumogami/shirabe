@@ -75,6 +75,9 @@ PR="$T/plugin"
 PS="$PR/skills/coordinate/scripts"
 
 . "$HERE/testdata/cloud-hosts.sh"
+. "$HERE/testdata/engine-tick.sh"
+. "$HERE/testdata/engine-why.sh"
+why_on_fail bad
 ktg_on_exit 's3_stop; case "$T" in */coordinate-test.*) rm -rf "$T" ;; esac'
 s3_start || { bad "the fake S3 server starts" "$(cat "$T/s3/log" 2>&1)"; done_tests legs-move-engine; exit 1; }
 host_make a; host_make b
@@ -90,7 +93,9 @@ done
 WS_A=$(host_ws a)
 
 ON=a
-tick() { host_on "$ON" koto next "$S" "$@" --no-cleanup 2>"$T/tick.err"; }
+# The helpers above run koto where the run is (testdata/engine-tick.sh).
+engine_koto() { host_on "$ON" koto "$@"; }
+tick() { pass_next "$S" "$@" --no-cleanup 2>"$T/tick.err"; }
 at() { tick "$@" | jq -r '.state // empty'; }
 run() { # run <script> <args...>: a coordinate script on session $S, on host $ON
     local s=$1; shift
@@ -244,9 +249,9 @@ i=0
 if [ -n "$TAKEOVER" ]; then
     # The new run opens at the template's first state and reconciles on B
     # from its first ticks, through its find to the hub.
-    while [ "$STATE" != reconcile ] && [ -n "$STATE" ] && [ "$i" -lt 20 ]; do STATE=$(at); i=$((i + 1)); done
+    while [ "$STATE" != reconcile ] && [ -n "$STATE" ] && [ "$i" -lt 20 ] && ! pass_gave_up "$T/tick.err"; do STATE=$(at); i=$((i + 1)); done
 else
-    while [ "$STATE" = reconcile_pass ] && [ "$i" -lt 20 ]; do STATE=$(at); i=$((i + 1)); done
+    while [ "$STATE" = reconcile_pass ] && [ "$i" -lt 20 ] && ! pass_gave_up "$T/tick.err"; do STATE=$(at); i=$((i + 1)); done
 fi
 eq "the reconcile seals on B" reconcile "$STATE"
 NEW_RP=$(row moved | jq -r .return_path)

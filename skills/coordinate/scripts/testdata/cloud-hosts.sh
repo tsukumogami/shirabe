@@ -63,7 +63,8 @@
 # koto keeps its sessions under its own prefix in the bucket. host_on is
 # ws_on in the workspace `work`.
 #
-# Requires: bash 3.2+, python3.
+# Requires: bash 3.2+, python3; for host_make, scripts/lib/koto-test-guard.sh
+# sourced first (ktg_git_home).
 
 S3_BUCKET=coordinate-test
 S3_ENDPOINT=
@@ -101,6 +102,8 @@ s3_stop() {
 host_make() {
     local b="$T/hosts/$1"
     mkdir -p "$b/userhome/.koto" "$b/cache"
+    # The host's git stays off github.com, as the guard's own HOME does.
+    ktg_git_home "$b/userhome"
     ws_make "$1" work
     # Test-only credentials the fake server ignores; never a real one. Every
     # read checks the bucket itself (check_window_secs = 0).
