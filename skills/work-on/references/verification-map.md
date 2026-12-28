@@ -838,7 +838,7 @@ before it.
   | `passed` | The command exited 0 inside its limit. |
   | `carried` | It didn't run: the session is a fix round, the run it follows passed this check (same `check`, same `argv`) at the carry base, the round's own diff doesn't select it, that diff touches no shared code, and no attempt at this commit shows otherwise. See **A fix round's carry**. |
   | `skipped-no-signoff` | It didn't run: the row is `signoff_only`, its id is a coverage unit, and the local runner reported the unit not run here (exit 0, 1, 13 or 16, a readable record whose lines for the unit hold no failure and no pass). `exit_status` is `null`, `log` is the runner's log, and `local_ci.reason` holds the runner's reasons. |
-  | `definition-changed` | It didn't run: it is a coverage unit whose definition the commit changes, so the local runner started it under neither definition (exit 16, or 1 when another unit failed); or the runner gave no answer for it and its suite-list entry has another command at the head, or the list can't be read, and then `local_ci.record` is `null`. Or it did run, and passed, in the working tree, after an earlier attempt at the same head and merge-base had found it changed or left a record that can't be read; `local_ci.record` is `null` then too, and `local_ci.fallback` says why it ran here. `exit_status` is `null`, `log` is the runner's log, and `local_ci.reason` names what changed. See [A unit the commit changes](#a-unit-the-commit-changes). |
+  | `definition-changed` | It didn't run: it is a coverage unit whose definition the commit changes, so the local runner started it under neither definition (exit 16, or 1 when another unit failed); or the runner gave no answer for it and its suite-list entry has another command at the head, or the list can't be read, and then `local_ci.record` is `null`. Or it did run, and passed, in the working tree, after an earlier attempt with the same merge-base had found it changed or left a record that can't be read; `local_ci.record` is `null` then too, and `local_ci.fallback` says why it ran here. `exit_status` is `null`, `log` is the runner's log, and `local_ci.reason` names what changed. See [A unit the commit changes](#a-unit-the-commit-changes). |
   | `timed-out-limit` | The supervisor stopped it at its `timeout_secs` (or at the run's budget), and nothing shows a failure before the stop: its suite summary, if it wrote one, lists no failed suite, and its log has no failure line. `timed_out` is `true`. |
   | `timed-out-inside` | It exited nonzero inside its limit, its row declares `timeout_form`, its log reports at least one failure line, and every failure line matches the form. `timed_out` is `false`. |
   | `failed` | Anything else: a nonzero exit that isn't `timed-out-inside`, a stop at the limit whose summary lists a failed suite or whose log has a failure line, a runaway, or a command that never started. The `runaway` and `not_started` flags still say which of the last two it was, and neither is ever a timeout. |
@@ -988,12 +988,18 @@ record, which no hosted job can settle. The hosted job starts the new command, a
 wouldn't show that. The entry is any that the unit's `run` names at the merge-base or at the
 head, also when its `commands` row starts the check itself. A unit whose list can't be read on one of the two sides is held back too.
 
-A second attempt at the same head and merge-base doesn't lose what the first one learned. When
-an earlier attempt recorded the unit `definition-changed` and the runner gives no answer this
-time, the unit runs in the working tree, but under its old definition, so a pass there is
-recorded `definition-changed`, with no record for a hosted job to settle. A failure or a
-timeout there counts as it is. A pass is treated the same way when an earlier attempt's record
-can't be read. A second attempt in which the runner does answer goes by that answer.
+A later attempt doesn't lose what an earlier one learned. When an attempt with the same
+merge-base recorded the unit `definition-changed` and the runner gives no answer this time,
+the unit runs in the working tree, but under its old definition, so a pass there is recorded
+`definition-changed`, with no record for a hosted job to settle. That holds for an attempt at
+the same head, at another head of the same session, and of the run a fix round follows, also
+when the round carries nothing. Only results still on disk count: a session keeps its newest
+10 heads. A failure or a timeout there counts as it is. For each unit
+the newest record that speaks of it decides, and one that can't be read is treated like a
+`definition-changed` one. An attempt in which the runner does answer goes by that answer, and
+the runner's own pass is the way out: later attempts then start from it. That is so also when
+a later commit takes the change back, since without the runner nothing here compares the two
+definitions.
 
 At exit 16 nothing passes without a line that says so. With a record that can't be read,
 every unit of the call is `failed`; a unit the record has no line for is `failed`; and a

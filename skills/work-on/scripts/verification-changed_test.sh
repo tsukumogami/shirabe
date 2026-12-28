@@ -390,6 +390,82 @@ is "the first attempt's record can't be read: no unit ends as an ordinary pass" 
     'all($r[]; .outcome == "definition-changed" and .local_ci.record == null)'
 rc_is "the first attempt's record can't be read" 1
 
+# --- an earlier head ----------------------------------------------------------------------
+
+# changed_env <name>: mkfix, with a commit that changes alpha's `env` in the
+# map, which the runner of the run s-<name> has reported.
+changed_env() {
+    mkfix "$1"
+    map_edit '(.coverage[] | select(.id == "alpha")) += {env: {MODE: "lenient"}}'
+    commit
+    record 16 agree "$(changed alpha '["env"]')" "$BETA_OK" "$GAMMA_OK"
+    verify "s-$1"
+    is "$1: the runner reported alpha changed at the first head" '$r.alpha.outcome == "definition-changed"'
+}
+
+# follow <session> <session it follows>: make <session> a fix round at HEAD.
+follow() {
+    mkdir -p "$KOTO_STUB_STORE/$1"
+    jq -cn --arg from "$2" --arg base "$(git rev-parse HEAD)" '{from: $from, round: 1, base: $base}' \
+        > "$KOTO_STUB_STORE/$1/fix_round.json"
+}
+
+echo "--- a new head of the same run: the runner reported the unit changed at the one before, and gives no answer"
+changed_env newhead
+commit
+no_answer
+verify s-newhead
+is "a new head: the unit doesn't end as an ordinary pass" \
+    '$r.alpha.outcome == "definition-changed" and $r.alpha.local_ci.record == null'
+is "a new head: the other units pass in the working tree as before" '$r.beta.outcome == "passed" and $r.gamma.outcome == "passed"'
+rc_is "a new head" 1
+if grep -qx alpha "$REC"; then pass "a new head: the unit still ran in the working tree"
+else fail "a new head: ran [$(tr '\n' ' ' < "$REC")]"; fi
+commit
+verify s-newhead
+is "the head after it: the unit still doesn't end as an ordinary pass" '$r.alpha.outcome == "definition-changed"'
+
+echo "--- a fix round: the run it follows recorded the unit changed, and the runner gives no answer"
+changed_env parent
+follow s-parent-fix-1 s-parent
+commit
+no_answer
+verify s-parent-fix-1
+is "a fix round: the unit doesn't end as an ordinary pass" \
+    '$r.alpha.outcome == "definition-changed" and $r.alpha.local_ci.record == null'
+is "a fix round: the other units pass in the working tree as before" '$r.beta.outcome == "passed" and $r.gamma.outcome == "passed"'
+rc_is "a fix round" 1
+
+echo "--- a fix round takes the change back: the runner's answer is the way out"
+changed_env back
+follow s-back-fix-1 s-back
+map_edit 'del(.coverage[] | select(.id == "alpha") | .env)'
+commit
+no_answer
+verify s-back-fix-1
+is "the change is taken back, with no answer: the unit doesn't end as an ordinary pass" '$r.alpha.outcome == "definition-changed"'
+commit
+record 0 agree "$(unit alpha passed)" "$BETA_OK" "$GAMMA_OK"
+verify s-back-fix-1
+is "the change is taken back, and the runner answers: its pass counts" '$r.alpha.outcome == "passed"'
+rc_is "the change is taken back, and the runner answers" 0
+commit
+no_answer
+verify s-back-fix-1
+is "a head after the runner's pass, with no answer: the pass in the working tree counts" 'all($r[]; .outcome == "passed")'
+rc_is "a head after the runner's pass" 0
+
+echo "--- an earlier head with another merge-base says nothing"
+changed_env landed
+git checkout -q main
+git merge -q --ff-only work
+git checkout -q work
+commit
+no_answer
+verify s-landed
+is "the change landed on the default branch: the unit passes in the working tree" 'all($r[]; .outcome == "passed")'
+rc_is "the change landed on the default branch" 0
+
 # --- a fix round's carry -------------------------------------------------------------------
 
 # mkround <name>: mkfix, with a main that also holds a suite list inside a
@@ -456,6 +532,9 @@ round carry-unreadable '1s/^/a line the suite runner refuses\
 /'
 is "the list can't be read: the check isn't carried" '$r.inskill.outcome == "definition-changed"'
 rc_is "the list can't be read" 1
+
+# The cases below go on in the first repository.
+cd "$WORKDIR/r-units" || exit 2
 
 # --- the hosted job, and when it may settle the changed unit ------------------------
 #

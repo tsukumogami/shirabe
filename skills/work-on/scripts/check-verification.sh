@@ -128,11 +128,11 @@
 # A definition-changed record (a coverage unit the local runner won't start,
 # since it takes a unit's definition from the default branch and the commit
 # changes this one, or one whose pass in the working tree doesn't count for that
-# reason) is neither a pass nor a failure. It takes the hosted-of-record route under conditions of its own (verification-route.sh,
-# "A changed unit"), and only when every other check passed. With the route
-# closed it exits 1, so that the run goes back to implementation: a change to
-# the commit can put it right, and so can a re-run when the route is closed only
-# because another check timed out.
+# reason) is neither a pass nor a failure. It takes the hosted-of-record route
+# under conditions of its own (verification-route.sh, "A changed unit"), and only
+# when every other check passed. With the route closed it exits 1, so that the
+# run goes back to implementation: a change to the commit can put it right, and
+# so can a re-run when the route is closed only because another check timed out.
 #
 # Two things leave the script unsure: an outcome it doesn't know, and a
 # skipped check whose earlier attempts can't be read. Neither is ever a pass.
