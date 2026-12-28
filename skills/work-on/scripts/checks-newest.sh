@@ -30,7 +30,8 @@
 #   - Beside checks whose links name runs, one whose link names none, as one a
 #     job writes through the API, is from its workflow's only run at the head, in
 #     its first attempt. When there is no such run, a pass or a skip doesn't
-#     count.
+#     count. One without a workflow name never has such a run, even when no
+#     check's link names one.
 #   - A result from the newest run stands. One from an older run is pending
 #     while the newest is going, and so is a pass or a skip from before that
 #     run's latest attempt started. Once that has ended, its own job of the same
@@ -160,7 +161,7 @@ jq -e 'type == "array" and all(.[]; type == "object")' "$T/list.json" >/dev/null
 as_is() { cat "$T/list.json"; exit 0; }
 # No check at all is never green, so there is nothing to judge.
 [ "$(jq length "$T/list.json")" != 0 ] || as_is
-FROM_RUNS=$(jq 'any(.[]; ((.workflow // "") + (.event // "")) != "" and ((.link // "") | test("/actions/runs/[0-9]+")))' "$T/list.json")
+FROM_RUNS=$(jq 'any(.[]; ((.workflow // "") + (.event // "")) != "" and ((.workflow // "") == "" or ((.link // "") | test("/actions/runs/[0-9]+"))))' "$T/list.json")
 
 # api <out> <args...>: one gh api call on the pull request's host; a 5xx is
 # tried again after 2 and 5 s (GH_RETRY_DELAYS overrides the waits).

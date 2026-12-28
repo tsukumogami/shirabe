@@ -1015,6 +1015,18 @@ fixture; never_draft; run_ 100 two.yml -200 completed success; check two two.yml
 expect_list "a check whose link names no run, and its workflow has none: not passed" "$STUCK"
 fixture; never_draft; run_ 100 two.yml -200 completed success; check two two.yml 100 pass; written fail
 expect_list "a failed check whose link names no run stays failed" 'any(.[]; .name == "report" and .bucket == "fail")'
+# Both forms a missing workflow name can take: empty and null.
+unnamed() { edit checks 'map(if .name == "report" then (.workflow = ""), (.name = "report 2" | .workflow = null) else . end)'; }
+for gone in 'path = null' 'name = ""'; do
+    label="a check without a workflow name isn't matched to a run without a ${gone%% *}"
+    alone; unnamed; nameless ".$gone"
+    expect_list "$label" 'map({name, bucket, state}) | sort_by(.name) == [{name: "one", bucket: "pass", state: "SUCCESS"},
+        {name: "report", bucket: "unreadable", state: "UNSETTLED"}, {name: "report 2", bucket: "unreadable", state: "UNSETTLED"}]'
+    expect_says "$label: the message names the check" "report (): its link names no run, so it isn't known which run it is from"
+    expect_verdict "$label: the merge verdict stops" "error:execute:ci"
+done
+alone; unnamed; edit checks 'map(select(.name != "one"))'
+expect_list "a check without a workflow name, and no check links to a run: not passed" 'length == 2 and all(.[]; .bucket == "unreadable" and .state == "UNSETTLED")'
 before; edit checks 'map(.link = "https://ci.example.com/1")'
 expect_list "a check whose link names no run, and the only run is from before ready: pending" "$HELD"
 

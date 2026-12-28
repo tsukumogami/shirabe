@@ -131,7 +131,7 @@ def on_drafts:
   def from_run: . as $c
       | if (.workflow // "") == "" and (.event // "") == "" then null
         else first((.link // "") | capture("/actions/runs/(?<id>[0-9]+)") | .id | tonumber)
-          // ([ $R[] | select((.name == $c.workflow or (.path != "" and .path == $c.workflow)) and (($c.event // "") == "" or .event == $c.event)) ]
+          // ([ $R[] | select(($c.workflow // "") != "" and (.name == $c.workflow or .path == $c.workflow) and (($c.event // "") == "" or .event == $c.event)) ]
               | if length == 1 and (.[0].run_attempt // 1) == 1 then .[0].id else null end) end;
   def file_of($event; $path): ($files[0] // {})[$event][]? | select(.path == $path) | .text // "";
   # Why a skip that may be the draft's doesn't count, from this file, or nothing.
