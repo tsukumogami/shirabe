@@ -409,8 +409,9 @@ cv_hold_message() {
     lead="check-verification: a check timed out, none failed, and the hosted-of-record route is open, so the run holds here."
     three="verification_status: hosted_of_record with the reason in detail (public text: it reaches the pull"
     if [ "$CV_CHANGED" -eq 1 ]; then
-        lead="check-verification: the commit changes the definition of $(cv_changed_names), so the local runner did not"
-        lead="$lead run it. Every other check passed and the hosted-of-record route is open, so the run holds here."
+        lead="check-verification: the commit changes the definition of $(cv_changed_names), so"
+        lead="$lead nothing ran on this machine for it, in either version, and that is no pass: a failure would show"
+        lead="$lead only in the hosted job. Every other check passed and the hosted-of-record route is open, so the run holds here."
         three="$three request body) to settle it on the hosted job that runs it at this head, alone; fix to go back to"
     elif [ "$CV_HELD" = "[]" ]; then
         three="$three request body) to settle the timed-out checks on their hosted jobs, which what was cut off or"

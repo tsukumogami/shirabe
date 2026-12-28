@@ -203,8 +203,10 @@ head nothing is verifying. Exit 7 is the same with a launcher that keeps failing
 row launched no supervisor, so the state holds instead of trying again, and
 `verification_status: blocked` ends the run at `done_blocked`.
 A coverage unit whose definition the commit changes is never a pass either, since the
-local runner starts it under neither definition: it exits 5 when only its `paths` gained
-entries and everything else passed, so that its hosted job can settle it, else 1.
+local runner starts it under neither definition: it exits 5 when everything else passed and
+either its `paths` only gained entries or its suite-list entry's command changed alone, so that
+its hosted job can settle it, else 1. A changed command is settled only once the pull request
+shows the old and the new one.
 Exit 5 is the timed-out hold: a check timed out, or this attempt skipped one that didn't
 pass when last run at the same head and merge-base, or there is such a changed unit, none
 failed in this attempt, and the
@@ -929,6 +931,16 @@ session's recorded value, which for a variable the run never sets is its default
 refused as `input-mismatch` on the leg. A
 coordinator running several workers gives each its own request, or at least its own
 leg, since one leg answers one session.
+
+### Scratch Copies
+
+When you need a scratch copy of a repository, make and delete it with
+`${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/scratch-copy.sh`; run it with no
+arguments for its usage. It leaves out `.claude` and `.niwa`. A test that needs
+those folders, or work that needs the history, uses a tracked worktree
+(`git worktree add`, or the way your workspace makes one). If it refuses to
+remove a copy, leave the folder and report the path. Give a helper you ask to
+make a copy the script's full path and this rule.
 
 ### Scripts
 
