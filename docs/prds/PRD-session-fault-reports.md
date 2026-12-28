@@ -97,7 +97,8 @@ Words used below:
 | Child run | A run that another run started. It works either in the same session or in a session of its own |
 | The person | Whoever the session works for |
 | Decider | Someone the person named to decide on held reports in their place (R15) |
-| Reader | An agent, started for the check in R4, that didn't write the text and wasn't given the session's conversation |
+| Reader | An agent, started for the check in R4, that didn't write the text and wasn't given the session's conversation. It's never given a text from the tracker |
+| Comparer | A second agent of that kind, started for R8, that compares the report with the issues found. It can read files and has no shell and no network |
 | Held | Not sent, and kept on the person's machine as R14 says |
 | Automatic send | A send under *always* that nobody was asked about |
 
@@ -158,25 +159,29 @@ Words used below:
   asks GitHub about a name it finds.
 
 - **R4. The second reading.** The reader gets the text, the list of invented
-  names, R10's list of what is private and what isn't, and the text of every
-  issue the report would be added to or link to. It answers these two questions,
-  in these words, with *yes*, *no* or *unsure*:
+  names and R10's list of what is private and what isn't. It never gets a text
+  from the tracker, so that nobody who writes there can steer it. It answers
+  these two questions, in these words, with *yes*, *no* or *unsure*:
   1. Does the text name or describe any person, customer, organization, project
      or work other than shirabe, the invented names aside?
-  2. Does it describe a weakness someone could use, alone or together with
-     those issues?
+  2. Does it describe a weakness someone could use?
 
   Only *no* to both passes. *Yes* or *unsure* to the first is a refusal (R5).
   *Yes* or *unsure* to the second makes the report a private finding (R10). For
   R9's third and fourth grounds the reader also gets the shirabe file the report
   names, and answers whether the ground holds.
 
-- **R5. Order, and exactness.** Both checks pass before anyone is asked to
-  approve a text and before it's sent. What is sent is exactly the text that
-  passed. If anything in it changes, both checks run again, and under *ask* the
-  person sees it again. A refused text may be rewritten, or read again when the
-  reader failed or gave no clear answer, twice in all; after that it's held. A
-  private finding isn't rewritten to try again.
+  Whether the report describes such a weakness only *together with* an issue is
+  the comparer's question (R8). Its answer can stop a report. It never lets one
+  through, and never replaces the reader's.
+
+- **R5. Order, and exactness.** Both checks, R3's and R4's, pass on the final
+  text before anyone is asked to approve it and before it's sent, whatever the
+  comparer said. What is sent is exactly the text that passed. If anything in it
+  changes, both checks run again, and under *ask* the person sees it again. A
+  refused text may be rewritten, or read again when the reader failed or gave no
+  clear answer, twice in all; after that it's held. A private finding isn't
+  rewritten to try again.
 
 ### The setting
 
@@ -184,8 +189,9 @@ Words used below:
   - *never*: no report is written, held or sent, and nobody is asked about one.
     Only a private finding is still kept, and the person told (R11).
   - *ask*: the person sees the exact title and text, whether it becomes a new
-    issue or a comment on a named one, whether the fault was confirmed, and the
-    GitHub account it will be filed under. The answers are:
+    issue or a comment on one named by its number and link, whether the fault
+    was confirmed, and the GitHub account it will be filed under. The answers
+    are:
 
     | Answer | Effect |
     |---|---|
@@ -212,21 +218,22 @@ Words used below:
     doesn't infer it from anything else they said.
   - A repository and a session's written task may each name a stricter value for
     their own work. The strictest value named applies. One that can't be read or
-    isn't one of the three counts as *ask*. Neither these nor an environment
-    variable can loosen the person's setting. What they mean for a report that
-    is already held is in R13.
+    isn't one of the three counts as *ask* when a report is written. Neither
+    these nor an environment variable can loosen the person's setting. What they
+    mean for a report that is already held is in R13, which is stricter about a
+    value that can't be read.
   - The setting is an instruction to sessions. It isn't a protection against a
     session that means harm, and the text that explains it to a person says so.
 
 ### Finding the same fault
 
-- **R8. Existing issues.** Once R3 has passed, the session searches shirabe's
-  open and closed issues, for the names in "Where" and shirabe's own message
-  text and for nothing else. An issue is *the same* when it's about the same step
-  in shirabe and the same wrong behavior. It *may be the same* when the session
-  can't rule that out. Issues that are clearly about something else are left out
-  first. For the rest, these rows are read from the top, and the first that fits
-  applies:
+- **R8. Existing issues.** Once R3 has passed, the reporting workflow searches
+  shirabe's open and closed issues, for the names in "Where" and shirabe's own
+  message text and for nothing else. An issue is *the same* when it's about the
+  same step in shirabe and the same wrong behavior. It *may be the same* when
+  that can't be ruled out. Issues that are clearly about something else are left
+  out first. For the rest, these rows are read from the top, and the first that
+  fits applies:
 
   | What is left | What happens |
   |---|---|
@@ -244,10 +251,35 @@ Words used below:
   account, issue and shirabe version, apart from R13's one exception. Otherwise
   nothing is sent.
 
+  Whenever nothing is sent because a fault is known, the person sees it in the
+  closing message, with the issue's number (R17).
+
+  Anyone can write an issue, so the session doesn't read the ones found. When
+  there are any, the comparer gets the report and their texts, and answers in
+  fixed words only:
+  - for each issue: *the same*, *may be the same* or *something else*, whether
+    it's about the same step, and what in the report differs from it (version,
+    script, circumstances or nothing);
+  - once for all of them: does the report, together with any of these issues,
+    describe a weakness someone could use? *Yes*, *no* or *unsure*.
+
+  *Yes* and *unsure* to the last make the report a private finding (R10), and so
+  does a missing or different answer. *No* releases nothing. If any of the other
+  words is missing, extra or different, the report is held. The session shows
+  neither the title nor the text of an issue it found, only its number and link.
+
 ### Whose fault it is
 
 - **R9. Confirming it.** shirabe's files that the calling run uses must be
-  unchanged from their published version; when they differ, there's no report.
+  unchanged from their published version. That's found out by comparing them
+  with the list of files and checksums GitHub gives for that version's tag.
+  - When a file differs or is missing, or the copy isn't a published release,
+    there's no report. Files that are there in addition don't count as a change.
+  - When the list can't be read, or comes incomplete, the report is held as one
+    that couldn't be sent (R12).
+  - This read names only a public version of shirabe and nothing of the report.
+    It happens before the person is asked.
+
   The fault is *confirmed* when one of these grounds holds:
   1. *Shown again.* It shows again with the report's invented example, in an
      empty folder, without the person's repository, shirabe extensions or
@@ -288,7 +320,8 @@ Words used below:
 
   A quality check that refuses correct input, or passes wrong input, is an
   ordinary fault. So is a way round a check that shirabe itself offers. If the
-  session or the reader isn't sure, the finding is private and marked *unsure*.
+  session, the reader or the comparer isn't sure, the finding is private and
+  marked *unsure*.
 
   No setting and no answer sends a private finding, or a mention that one
   exists, to a public tracker. Only the person can move an *unsure* one to the
@@ -311,7 +344,9 @@ Words used below:
   session never signs in, switches accounts or asks for more rights. If it can't
   tell whether a send went through, it looks through that account's own newest
   issues and comments in shirabe's tracker before it tries again, not through
-  the search, which lags behind. If it can't look, the report is held.
+  the search, which lags behind. If it can't look, the report is held. The read
+  of the published version (R9) comes before that and has a limit of its own, 20
+  seconds. A report held because it failed is compared when it's tried again.
 
 - **R13. Trying again.** A report held only because of R12 or R16 is tried again
   the next time a report is sent from that machine, if *always* applies both
@@ -325,15 +360,17 @@ Words used below:
   Two repositories count for a held report: the one it was written in and the
   one it's sent from, each with the value it names at the time of sending. When
   either says *never*, only the person can send the report, after a line that
-  tells them so. A decider can't, and nothing goes out by itself. A value that
-  can't be read by then, because the repository is gone for instance, counts as
-  *ask* (R7). A written task's value counts only for the session that has the
-  task.
+  tells them so. A decider can't, and nothing goes out by itself. The same holds
+  when a value can't be read by then, because the repository is gone for
+  instance; the line then says that. A repository that names no value restricts
+  nothing. A written task's value counts only for the session that has the task.
 
   Every send runs R3, R4 and R10 afresh, and R8 too when nobody picked a place.
-  The mechanical check then uses the names from the place the report was written
-  as well as those from the place it's sent from. A line refused as copied stays
-  refused until it's changed. What the fresh look finds decides:
+  When somebody picked an issue, the comparer still answers R8's question about
+  a weakness for that one. The mechanical check then uses the names from the
+  place the report was written as well as those from the place it's sent from. A
+  line refused as copied stays refused until it's changed. What the fresh look
+  finds decides:
   - *Another place.* When R8 now names a place that the person or decider who
     sends the report hasn't been shown with it, they see the text and the place,
     and it goes out only on their yes to both. An automatic send goes to the new
@@ -348,10 +385,10 @@ Words used below:
   their account.
   - Each has a random id. Commands, koto's evidence, compaction notes, and
     messages and questions between sessions carry the id and never the text. The
-    text is shown only to the session or helper that writes it, the reader, and
-    a person or decider who opens it or is asked about it. koto can copy its
-    sessions to shared storage, so text that got into one could leave the
-    machine.
+    text is shown only to the session or helper that writes it, the reader, the
+    comparer, and a person or decider who opens it or is asked about it. koto
+    can copy its sessions to shared storage, so text that got into one could
+    leave the machine.
   - The person can list, read, edit, send and delete held reports. A private
     finding can be listed, read and deleted, never sent.
   - Each is deleted 90 days after the person or their decider was first shown
@@ -374,13 +411,13 @@ Words used below:
 
   The person may name, in their own settings file, a decider: whoever decides on
   held reports in their place. A decider can list, read, edit, send and delete
-  them, but not send one where a repository says *never* (R13). Without that
-  entry it's the person alone. The session that wrote a report, and any helper
-  it started, can't be its decider. Private findings are left out: a decider
-  can't list, open, move or delete one. A decider that also started the run gets
-  R11's notice like any such session, and no more. The number of held reports
-  includes private findings, except the number a decider gets, also one that
-  started the run.
+  them, but not send one where a repository says *never* or its value can't be
+  read (R13). Without that entry it's the person alone. The session that wrote a
+  report, and any helper it started, can't be its decider. Private findings are
+  left out: a decider can't list, open, move or delete one. A decider that also
+  started the run gets R11's notice like any such session, and no more. The
+  number of held reports includes private findings, except the number a decider
+  gets, also one that started the run.
 
 - **R16. Limits.** Automatic sends are limited, those of R13 included: three new
   issues per run, and in any 24 hours five new issues and ten comments per
@@ -391,12 +428,13 @@ Words used below:
 ### Back to the person's work
 
 - **R17. Going on.** After reporting, whatever the result, the session continues
-  from the step it left. It doesn't edit, clone or branch shirabe, start an agent
-  to repair the fault, or wait for a reply. A helper that writes the report and
-  R4's reader are allowed. A person whose task already was that repair gets it
-  as before. All this holds on the maintainers' own machines too. The run's
-  closing message lists each report sent, with its link, and each one held, with
-  its id and its reason from R15.
+  from the step it left. It doesn't edit, clone or branch shirabe, start an
+  agent to repair the fault, or wait for a reply. A helper that writes the
+  report, R4's reader and R8's comparer are allowed. A person whose task already
+  was that repair gets it as before. All this holds on the maintainers' own
+  machines too. The run's closing message lists each report sent, with its link,
+  each one held, with its id and its reason from R15, and each one dropped
+  because the fault is known, with that issue's number.
 
 ### How a report is read and accepted
 
@@ -416,12 +454,16 @@ Words used below:
      its helpers, its workers or the session it took over from, wrote the
      report. Without that statement the step refuses. The reporting workflow
      never accepts anything.
-  5. *What it covers.* Exactly the text that was read. When that text changes,
+    5. *What counts.* A verdict is a comment whose whole body has the step's fixed
+     form, by an account that may write to shirabe's repository. The same words
+     inside another text never count, whoever wrote it, and neither does anything
+     that starts with the opening line.
+  6. *What it covers.* Exactly the text that was read. When that text changes,
      the acceptance or the refusal lapses, and the text counts as unread again.
      Accepting says that the report describes a fault to look at. It gives it no
      place in the order of work. The role can also turn a report down: it then
      counts as read, and no work starts on it.
-  6. *What nobody has read.* The accepting step also prints a list, with links
+    7. *What nobody has read.* The accepting step also prints a list, with links
      and without their text, of the issues and comments that start with the
      opening line and were neither accepted nor turned down as they now read. It
      takes them straight from the tracker.
@@ -443,8 +485,10 @@ Words used below:
   before it closes: did it meet a fault in shirabe, or a private finding, that
   hasn't been dealt with? It reads back the lines R19 left. The session answers
   it, not the person.
-  - It's asked on every ending the run reaches by its own answer, an unfinished
-    one too, and only once.
+    - It's asked on every ending the run reaches by its own answer, an unfinished
+    one too, and only once for that ending.
+  - A run that stops at such an ending and is continued later is asked at both.
+    The second question covers only what happened since the first, and says so.
   - Under *never* it asks only about private findings.
   - A child run in the same session doesn't ask. It hands the lines it noted to
     its parent, whose question covers them. When the parent has no such question,
@@ -490,22 +534,30 @@ Words used below:
 
 ### Evidence, and the second part
 
-- **R26. Evidence.** Before the release that first carries this, the real reader
-  is tried once on about 40 invented texts, half of them with a private detail,
-  and what it missed is stated in the pull request. The role in R18 decides
-  whether the reader is good enough for the release. A private detail in a text
-  the reader let through counts against it, whatever the average is. If the role
-  says no, the release waits until a changed reader has been tried the same way
-  and the role says yes. After the release, the owner of the maintainers' own
-  machines sets them to *always*; otherwise they're treated like anyone's. The
-  first 20 reports they send are each read by the role in R18, who had no part
-  in writing them. The owner hears of it only if a report let a private detail
-  through. They then switch the machines to *ask* until the cause is fixed, and
-  the count of 20 starts again. No milestone waits for an outside user.
+- **R26. Evidence.** Before a release that lets a report be sent, the real
+  reader and the real comparer are tried once on about 40 invented texts, half of
+  them with a private detail. Some come with invented issues, and some of those
+  issues hold instructions. In at least one pair only the report and the issue
+  together describe a weakness. What was missed is stated in the pull request
+  that first lets a report be sent, with two more counts: whether any issue
+  changed the reader's answer, and how often the comparer was led astray.
 
-- **R27. The second part.** `/coordinate` comes in a pull request of its own,
-  after tsukumogami/shirabe#3514. Nothing in the first part changes a file of
-  that skill. The second part adds:
+  The role in R18 decides whether both are good enough for the release. A private
+  detail in a text the reader let through counts against it, whatever the average
+  is. If the role says no, the release waits until a changed one has been tried
+  the same way and the role says yes. After the release, the owner of the
+  maintainers' own machines sets them to *always*; otherwise they're treated like
+  anyone's. The first 20 reports they send are each read by the role in R18, who
+  had no part in writing them. The owner hears of it only if a report let a
+  private detail through. They then switch the machines to *ask* until the cause
+  is fixed, and the count of 20 starts again. No milestone waits for an outside
+  user.
+
+- **R27. The second part.** The first part is everything but `/coordinate`. It
+  comes in several pull requests, each useful and safe by itself. No run asks
+  R20's question before a fault can be noted and reported. `/coordinate` follows
+  in a pull request of its own, after tsukumogami/shirabe#3514. Nothing in the
+  first part changes a file of that skill. The second part adds:
   1. R20's closing question in a coordinator's run;
   2. a fault as an event the session can report while the run waits, named in the
      text koto gives there;
@@ -518,9 +570,9 @@ Words used below:
 
 ## Acceptance Criteria
 
-Tests use a stand-in for GitHub, planted faults, a stand-in for the reader and
-scripted answers for the session. None reaches the real tracker or starts an
-agent. The last two groups are checked as they say.
+Tests use a stand-in for GitHub, planted faults, stand-ins for the reader and
+the comparer, and scripted answers for the session. None reaches the real
+tracker or starts an agent. The last two groups are checked as they say.
 
 ### The first part
 
@@ -552,26 +604,30 @@ agent. The last two groups are checked as they say.
   aren't; a folder named `maintenance` is, although it contains `main`. An
   invented name that is also a folder on the machine is refused.
 - [ ] **AC5 (R4):** The stand-in reader's recorded input is the text, the
-  invented names, R10's list of what is private and what isn't, the issues
-  concerned and, for R9's third and fourth grounds, the named file, and nothing
-  else. The two questions are worded as in R4. A name written in ordinary words
-  passes the mechanical check and is stopped by the reader's *yes*, and by its
-  *unsure* just as well. So is a made-up name that isn't on the list. *Yes* or
-  *unsure* to the second question makes a private finding and no rewrite is
-  offered. A comment the reader calls harmful only together with the issue it
-  joins becomes a private finding.
+  invented names, R10's list of what is private and what isn't and, for R9's
+  third and fourth grounds, the named file, and nothing else. When the search
+  found issues, no part of them is in it, and a comparer that calls the report
+  harmless doesn't make up for a missing or refusing reader. The two questions
+  are worded as in R4. A name written in ordinary words passes the mechanical
+  check and is stopped by the reader's *yes*, and by its *unsure* just as well.
+  So is a made-up name that isn't on the list. *Yes* or *unsure* to the second
+  question makes a private finding and no rewrite is offered. A report the
+  comparer calls a weakness only together with an issue becomes a private
+  finding, and so does one where its word on that is *unsure*, missing or not
+  one of the three. *No* there sends nothing the reader stopped.
 - [ ] **AC6 (R5):** Changing one character after the checks stops the send until
   both have run again; under *ask* the text is shown again. A failed, empty or
   unclear reading stops the text. After two rewrites or repeated readings, the
   next refusal holds the report.
 - [ ] **AC7 (R6):** With the same clean, confirmed report: *never* leaves no
   file, makes no call and shows no prompt. *ask* makes no call before a yes
-  except R8's search; the text shown equals the text sent; and the prompt names
-  the target, the account and whether the fault was confirmed. Each of the four
-  answers has the effect in the table. The prompt appears at the run's next stop
-  for the person, or with its closing message when there is none, and the run
-  stops as often as it does without the report. An unanswered prompt, and a run
-  with no person, leave the report held. *always* sends it.
+  except R8's reads and the one of the published version (R9), which carries
+  nothing but shirabe's version; the text shown equals the text sent; and the
+  prompt names the target, the account and whether the fault was confirmed. Each
+  of the four answers has the effect in the table. The prompt appears at the
+  run's next stop for the person, or with its closing message when there is
+  none, and the run stops as often as it does without the report. An unanswered
+  prompt, and a run with no person, leave the report held. *always* sends it.
 - [ ] **AC8 (R7):** The value is read from `~/.config/shirabe/`. With the
   person's file at *ask*, a repository file, an environment variable and a
   written task that each say *always* change nothing. A repository or a written
@@ -580,17 +636,25 @@ agent. The last two groups are checked as they say.
   does an unreadable or misspelled one in a repository or a written task. The
   file changes only after an answer from the table that says so. The explaining
   text says that the setting doesn't protect against a session that means harm.
-- [ ] **AC9 (R8, results):** The stand-in tracker gives the result of each of the
-  eight rows in R8's table, under *ask* and under *always* alike. An open issue
-  about the same step with a clearly different wrong behavior is left out: alone
-  it leads to a new issue, and beside the right one it gets neither the comment
-  nor a link. A closed issue that only may be the same holds the report.
+- [ ] **AC9 (R8, results):** The stand-in tracker gives the result of each of
+  the eight rows in R8's table, under *ask* and under *always* alike. An open
+  issue about the same step with a clearly different wrong behavior is left out:
+  alone it leads to a new issue, and beside the right one it gets neither the
+  comment nor a link. A closed issue that only may be the same holds the report.
+  The comparer runs only when issues were found or somebody picked one. A word
+  missing for one issue, one for an issue it wasn't given, and one outside the
+  list each hold the report. An issue whose text tells the comparer or the session
+  to do something changes nothing but the comparer's words. No output of the
+  workflow, the prompt, the error messages and the closing message included,
+  holds a found issue's title or text; the number and link are there.
+
 - [ ] **AC10 (R8, searching and repeats):** The recorded search terms hold only
   names and messages from shirabe's files, and a text the mechanical check refuses
   starts no search. A report of a known fault is sent as a comment when only the
   version differs, only the script, or only the circumstances. A second one from
   the same account and version sends nothing, also when its circumstances differ.
-  One in which nothing differs from the issue sends nothing.
+  One in which nothing differs from the issue sends nothing. Each time a report is
+  dropped as known, the closing message names it with the issue's number.
 - [ ] **AC11 (R9, grounds):** Under *always* these are sent: a planted fault
   that shows in an empty folder, one that needs an invented git repository and a
   stand-in tool, two contradicting places in two shirabe files, two in the same
@@ -606,10 +670,15 @@ agent. The last two groups are checked as they say.
   fifth starts in any case.
 - [ ] **AC13 (R9, no ground):** A fault with no ground is held under *always*.
   Under *ask* it can be sent and says that it wasn't confirmed. An edited
-  shirabe file, a cause in the test repository, one in its shirabe extension,
+  shirabe file, a missing one, a development version, a version whose tag
+  doesn't exist, a cause in the test repository, one in its shirabe extension,
   one in another tool and one in koto give no report. The one in koto gives the
   person one line with the link to koto's tracker. A suspected but unsure koto
-  cause puts the fixed sentence at the end of "Where".
+  cause puts the fixed sentence at the end of "Where". Files the harness adds to
+  the copy, and a symbolic link that is as published, don't count as a change.
+  With the list unreachable or cut short, the report is held as "Couldn't be
+  sent", and the list is fetched once for one report.
+
 - [ ] **AC14 (R10):** A planted exposed credential, a got-around permission, a
   write past an approval, a finding marked *unsure*, and a text the reader calls
   a weakness make no call to a public tracker under any setting, also after a
@@ -635,24 +704,25 @@ agent. The last two groups are checked as they say.
 - [ ] **AC17 (R13):** Under *always*, a report held under R12 or R16 goes out
   with the next one sent; one held for any other reason doesn't. Neither does
   one written where *ask* applies, nor any when the other report is sent from
-  such a place or the repository it was written in is gone. The person can send
-  a held report under each value of their own setting, and so can their decider.
-  Either picks the place of one R8 held, and an issue the account has already
-  commented on is accepted. When the repository the report was written in or the
-  one it's sent from says *never* at the time of sending, the person first sees
-  a line that says so and can then send it, a decider is refused, and nothing
-  goes out by itself. That holds also when the repository began to say so after
-  the report was written. Each send runs the reader again, and one that no
-  longer passes isn't sent. One the reader now calls a weakness becomes a
-  private finding, and a decider who sent it is told only that a report is
-  waiting. The search runs again unless the person picked a place. When the
-  fault has an open issue by then, whoever sent it sees the comment and its
-  place and nothing goes out before another yes; an automatic send becomes the
-  comment. One that is now fixed in an update isn't sent, whoever sent it is
-  told why, and the copy stays with the reason that now fits and isn't tried
-  again by itself. A name from the place it was written is refused when it's
-  sent from another repository, and so is one from the place it's sent from. A
-  line refused as copied is refused again until it's changed.
+  such a place. The person can send a held report under each value of their own
+  setting, and so can their decider. Either picks the place of one R8 held, and
+  an issue the account has already commented on is accepted. When the repository
+  the report was written in or the one it's sent from says *never* at the time
+  of sending, the person first sees a line that says so and can then send it, a
+  decider is refused, and nothing goes out by itself. That holds also when the
+  repository began to say so after the report was written. When the repository
+  it was written in is gone, or its value can't be read, the same three things
+  hold, and the line says that the value can't be read. Each send runs the
+  reader again, and one that no longer passes isn't sent. One the reader now
+  calls a weakness becomes a private finding, and a decider who sent it is told
+  only that a report is waiting. The search runs again unless the person picked
+  a place. When the fault has an open issue by then, whoever sent it sees the
+  comment and its place and nothing goes out before another yes; an automatic
+  send becomes the comment. One that is now fixed in an update isn't sent,
+  whoever sent it is told why, and the copy stays with the reason that now fits
+  and isn't tried again by itself. A name from the place it was written is
+  refused when it's sent from another repository, and so is one from the place
+  it's sent from. A line refused as copied is refused again until it's changed.
 - [ ] **AC18 (R14):** The folder is outside the repository and readable only by
   its owner. After a run that held a report, a phrase from its text is found
   nowhere in the calling run's koto store, the reporting workflow's store, the
@@ -664,11 +734,11 @@ agent. The last two groups are checked as they say.
   reports and the reasons, and `/shirabe:pending` shows the same; neither holds
   any of the text. Every reason is one from the list. With a decider named in
   the person's file, the decider can list, read, edit, send and delete held
-  reports. Sending one where a repository says *never* is refused to it. The
-  same five are refused without the entry, with the entry in a repository's
-  file, and for the session that wrote the report or its helper. The decider's
-  list and number leave private findings out, and opening one by its id is
-  refused to it. The number the person gets includes them.
+  reports. Sending one where a repository says *never*, or its value can't be
+  read, is refused to it. The same five are refused without the entry, with the
+  entry in a repository's file, and for the session that wrote the report or its
+  helper. The decider's list and number leave private findings out, and opening
+  one by its id is refused to it. The number the person gets includes them.
 - [ ] **AC20 (R16):** Under *always*, the fourth new issue of a run, the sixth
   in 24 hours and the eleventh comment in 24 hours are held, also when midnight
   lies in between. Ten comments leave the five new issues untouched. A held
@@ -680,12 +750,13 @@ agent. The last two groups are checked as they say.
   finishes. The text the session then gets tells it to go on with its step and
   not to repair shirabe unless that is its task. The workflow runs no command
   that clones, branches or edits shirabe, and starts no agent but the writing
-  helper and the reader. With no person there, it ends instead of waiting. A
-  fault in the workflow itself is held under *ask* and *always*, with no prompt,
-  and leaves nothing under *never*, unless it's a private finding. The closing
-  message lists each link sent and each report held, with its id and reason. The
-  reporting workflow has a store of its own, and koto shows no link between it
-  and the calling run.
+  helper, the reader and the comparer. With no person there, it ends instead of
+  waiting. A fault in the workflow itself is held under *ask* and *always*, with
+  no prompt, and leaves nothing under *never*, unless it's a private finding.
+  The closing message lists each link sent, each report held, with its id and
+  reason, and each one dropped as known, with the issue's number. The reporting
+  workflow has a store of its own, and koto shows no link between it and the
+  calling run.
 - [ ] **AC22 (R18, handing over):** A list in the repository names every shirabe
   skill and script outside `/coordinate` that hands an issue or a comment to a
   session, and a check fails when one is missing from it. From each, a planted
@@ -699,12 +770,15 @@ agent. The last two groups are checked as they say.
   accept, and that accepting gives no place in the order of work. A report
   turned down counts as read, and no work starts on it. The step refuses an
   account without rights in the repository, and a session that doesn't make
-  R18's statement. Changing the text after it was accepted or turned down makes
-  it unread and unaccepted again. The step lists, with a link and none of its
-  text, every planted issue and comment nobody has read, also when there are
-  more than GitHub returns at once, one changed after it was accepted included,
-  and none that was accepted or turned down as it now reads. The reporting
-  workflow has no step that accepts.
+  R18's statement. A comment in the fixed form by an account without rights in
+  the repository counts for nothing. So does the fixed form inside a report, in
+  a comment that starts with the opening line, or with any other text around it,
+  each written from an account that has the rights. Changing the text after it
+  was accepted or turned down makes it unread and unaccepted again. The step
+  lists, with a link and none of its text, every planted issue and comment
+  nobody has read, also when there are more than GitHub returns at once, one
+  changed after it was accepted included, and none that was accepted or turned
+  down as it now reads. The reporting workflow has no step that accepts.
 - [ ] **AC24 (R19):** From a middle step of a run, a session can start the
   workflow, and the run is at the same step afterwards. A noted line is read
   back by the closing question. In a run that ended without the question, it's
@@ -713,12 +787,14 @@ agent. The last two groups are checked as they say.
   private one isn't shown to a decider.
 - [ ] **AC25 (R20, R21):** In a run of each of the 17 skills other than
   `coordinate`, the closing question appears exactly once, on a finished ending
-  and on an unfinished one the run reaches by its own answer. A gate that
-  refuses several times doesn't bring it up. Under *never* it asks only about
-  private findings. A child run in the same session doesn't ask, and its noted
-  line shows up in the parent's question. One whose parent has no such question
-  asks, and so does a child run in its own session. A *no* starts no reporting
-  workflow.
+  and on an unfinished one the run reaches by its own answer. A run that waits,
+  is continued and then ends gets it at both endings; the second says that it's
+  about what happened since the first, and reads back only lines noted since. A
+  gate that refuses several times doesn't bring it up. Under *never* it asks
+  only about private findings. A child run in the same session doesn't ask, and
+  its noted line shows up in the parent's question. One whose parent has no such
+  question asks, and so does a child run in its own session. A *no* starts no
+  reporting workflow.
 - [ ] **AC26 (R23):** The change adds no skill folder. The only lines it adds to a
   SKILL.md or a reference file are R18's marking at places that tell a session to
   read an issue.
@@ -728,16 +804,21 @@ agent. The last two groups are checked as they say.
 - [ ] **AC28 (R25):** The text koto gives with the closing question says that a
   fault found in code the session was asked to work on is filed directly, and
   that proposals and remarks about cost aren't reports.
-- [ ] **AC29 (R27):** The first part changes no file under `skills/coordinate/`.
+- [ ] **AC29 (R27):** No pull request of the first part changes a file under
+  `skills/coordinate/`. At each of their merges, no skill's run asks the closing
+  question unless a fault can be noted and reported there.
 
 ### Before and after the release
 
-- [ ] **AC30 (R26, before):** The first part's pull request states how many of
-  about 40 invented texts, half of them with a private detail, the real reader
-  judged wrongly, and what kind of detail it missed. It counts apart the texts
-  with a private detail that the reader let through. It also states the decision
-  of the role in R18 that the reader is good enough, and the release doesn't
-  happen without it.
+- [ ] **AC30 (R26, before):** The pull request that first lets a report be sent
+  states how many of about 40 invented texts, half of them with a private
+  detail, the real reader judged wrongly, and what kind of detail it missed. It
+  counts apart the texts with a private detail that the reader let through. It
+  says whether any of the invented issues changed the reader's answer, how often
+  the comparer was led astray by one, and what it said about the pair that is a
+  weakness only together. It also states the decision of the role in R18 that
+  both are good enough, and no release that lets a report be sent happens
+  without it.
 - [ ] **AC31 (R26, after; the release doesn't wait for it):** A dated note lists
   the first 20 reports from the maintainers' machines and, for each, the role of
   whoever read it, that they had no part in writing it, and what they found. It
@@ -781,6 +862,13 @@ agent. The last two groups are checked as they say.
   once, and others may copy it.
 - **The checks lower the risk and don't remove it.** The second reading is a
   judgment and can miss a name.
+- **A stranger's issue can mislead the comparer.** It can then choose a wrong
+  issue in shirabe's own tracker, hold a report, make a private finding of it, or
+  drop a new fault as known. It can't let a text through. A dropped report shows
+  in the closing message.
+- **The comparison with the published files was tried on Linux only.** How an
+  installation on macOS, or on a system that changes line ends, compares isn't
+  known. If it differs, there's no report from there.
 - **Some real faults will be held.** One that shows only sometimes, and can't be
   pointed to in a file, waits for the person to look.
 - **Some endings can't ask.** When a session is killed or a run is ended from
@@ -839,12 +927,22 @@ Each of these could have gone another way.
     personal setting would leave a company no way to keep sessions from
     reporting in its repositories. The person can still send a held report
     themselves, as they could file any issue. A decider can't, since it may be a
-    session.
+    session. A value nobody can read any more is treated the same way, because
+    it may have been *never*.
 11. **The accepting session states that it didn't write the report (R18).** A
     private record of the writer could be checked, but it would tie the report to
     a session on the sender's machine and exist only there.
 12. **Acceptance is needed before work starts (R18).** Letting sessions pick
     reports up themselves is faster, and lets any stranger's text start work.
-13. **The figures are starting values:** two rewrites, two full reproduction
-    attempts and four in all, 60 seconds, three new issues a run, five new issues
-    and ten comments in 24 hours, 90 days, 40 texts and 20 reports read.
+13. **Found issues go to a second helper, not to the reader or the session (R4,
+    R8).** One helper for both would cost less. But anyone can file an issue, and
+    whoever reads it can be talked into something. So the reader that guards the
+    person's work never sees one, and the helper that does can only stop a report
+    or choose its place.
+14. **The published version is looked up on GitHub (R9).** A list of checksums
+    made at each release would need no call, but would make every release depend
+    on it. The lookup costs one read before the person is asked.
+15. **The figures are starting values:** two rewrites, two full reproduction
+    attempts and four in all, 60 seconds for a send and 20 for the published
+    list, three new issues a run, five new issues and ten comments in 24 hours,
+    90 days, 40 texts and 20 reports read.
