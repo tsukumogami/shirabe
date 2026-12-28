@@ -932,6 +932,16 @@ refused as `input-mismatch` on the leg. A
 coordinator running several workers gives each its own request, or at least its own
 leg, since one leg answers one session.
 
+### Scratch Copies
+
+When you need a scratch copy of a repository, make and delete it with
+`${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/scratch-copy.sh`; run it with no
+arguments for its usage. It leaves out `.claude` and `.niwa`. A test that needs
+those folders, or work that needs the history, uses a tracked worktree
+(`git worktree add`, or the way your workspace makes one). If it refuses to
+remove a copy, leave the folder and report the path. Give a helper you ask to
+make a copy the script's full path and this rule.
+
 ### Scripts
 
 - `scripts/session-role.sh <session-name>` — prints `root` or `child`, from
