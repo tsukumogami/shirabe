@@ -200,7 +200,7 @@ fixture() {
            baseRefName: "main", headRefName: $b, body: "Fixes #1.\n\n<!-- shirabe-run: \($m) -->\n"}]' \
         > "$FIX/prs.json"
     # Never a draft, on a clock a few minutes after the runs below start.
-    echo '{"data": {"repository": {"pullRequest": {"state": "OPEN", "isDraft": false, "mergeable": "MERGEABLE", "timelineItems": {"nodes": []}}}}}' > "$FIX/facts.json"
+    echo '{"data": {"repository": {"pullRequest": {"state": "OPEN", "isDraft": false, "mergeable": "MERGEABLE", "updatedAt": "2020-01-01T00:00:00Z", "timelineItems": {"nodes": []}}}}}' > "$FIX/facts.json"
     echo 'Wed, 21 Oct 2026 07:05:00 GMT' > "$FIX/date"
     printf '%s' "$R" > "$FIX/ctx-repos"
     printf '%s' "$BRANCH" > "$FIX/ctx-settled_branch"

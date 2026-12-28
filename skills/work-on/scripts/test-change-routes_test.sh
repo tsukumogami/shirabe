@@ -169,7 +169,7 @@ case "$args" in
     "api graphql "*READY_FOR_REVIEW_EVENT*)
         case "$args" in "api graphql --include -f owner=acme -f name=widgets -F pr=7 "*" --hostname github.com") ;; *) refuse "not pull request 7 of acme/widgets" ;; esac
         printf 'HTTP/2.0 200 OK\r\nDate: %s\r\n\r\n' "$(jq -nr 'now | strftime("%a, %d %b %Y %H:%M:%S GMT")')"
-        echo '{"data": {"repository": {"pullRequest": {"state": "OPEN", "isDraft": false, "mergeable": "MERGEABLE", "timelineItems": {"nodes": []}}}}}'
+        echo '{"data": {"repository": {"pullRequest": {"state": "OPEN", "isDraft": false, "mergeable": "MERGEABLE", "updatedAt": "2020-01-01T00:00:00Z", "timelineItems": {"nodes": []}}}}}'
         exit ;;
 esac
 GH

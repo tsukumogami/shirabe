@@ -25,8 +25,8 @@
 #     or the newest of all when every run did. So a failure stays until that run
 #     is repeated and passes, or until a new push, even when what it complained
 #     of is gone. A run from before the ready event is replaced all the same when
-#     that event starts the workflow, or when that can't be told and the earlier
-#     run passed.
+#     that event starts the workflow. When that can't be told, waiting can't
+#     settle it, whatever the earlier run ended as.
 #   - Beside checks whose links name runs, one whose link names none, as one a
 #     job writes through the API, is from its workflow's only run at the head, in
 #     its first attempt. When there is no such run, a pass or a skip doesn't
@@ -59,13 +59,11 @@
 #     repository's.
 #   - Such a check skipped by a run created in the first 60 seconds after the
 #     ready event may still have seen the draft, and so may any check it skipped
-#     when the workflow files can't be read. When another run from after the
-#     event didn't skip it, that run decides, and one that ended in any other way
-#     than success, skipped or neutral without running it means the check hasn't
-#     passed. When all of them skipped it, it counts if the run the event started
-#     is known to be there: a run from before the event, a second one after it,
-#     or `types` with ready_for_review alone. Otherwise a second run is waited
-#     for, or the check doesn't count when the event doesn't start the workflow.
+#     when the workflow files can't be read. It counts when that run is the only
+#     one since the event, the event starts the workflow, and either a run from
+#     before the event is there or `types` has ready_for_review alone. When only
+#     that last part is missing, a second run is waited for. In every other case
+#     the check doesn't count, and the message names the runs.
 #   - A commit status stands as it is: it belongs to no run.
 #   - Once the pull request is marked ready, a workflow whose `types` name
 #     ready_for_review is judged by a run created from that moment on. A run
@@ -73,7 +71,15 @@
 #     the first 60 seconds, counted on GitHub's clock.
 #   - Triggers that can't be told are needed only while the workflow has no run
 #     from after that moment. Until 60 seconds have passed it's pending, and
-#     then waiting can't settle it. With such a run, its result counts.
+#     then waiting can't settle it. With such a run, its result counts, unless
+#     it skipped every job. A run whose file isn't among the workflow files read
+#     is one whose triggers can't be told, except GitHub's own, under dynamic/.
+#   - An open pull request that isn't a draft and changed in the last 60 seconds,
+#     with no ready event as new as that change, may just have been marked ready.
+#     Until the 60 seconds are over, whatever the wait limit says, what counts as
+#     passed or skipped, or can't be settled, is pending. That holds only where
+#     it can matter: a workflow file starts on ready, has a condition on drafts,
+#     or can't be read. A comment or a push is such a change too.
 #   - Such a workflow with no run at the head is pending too, unless it doesn't
 #     run for this change: a push starts it as well, the pull request merges
 #     without a conflict, another workflow has a run at the head, and 60
@@ -101,7 +107,8 @@
 #
 # `pull_request` triggers are read at the merge commit GitHub runs them from,
 # or at the head when there is none, and `pull_request_target` ones on the
-# default branch. They are read only after a ready event.
+# default branch. They are read only after a ready event, or in those 60 seconds
+# after a change.
 #
 # Exit codes: 0 the judged list is printed; 1 a read failed and may pass next
 # time, reason on stderr and no list; 2 usage. When a read failed and the list
@@ -200,7 +207,7 @@ REPO="$PR_OWNER/$PR_REPO"
 
 api "$T/facts.raw" graphql --include -f owner="$PR_OWNER" -f name="$PR_REPO" -F pr="$N" -f query='
     query($owner: String!, $name: String!, $pr: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $pr) {
-      state isDraft mergeable
+      state isDraft mergeable updatedAt
       timelineItems(itemTypes: [READY_FOR_REVIEW_EVENT], last: 1) { nodes { ... on ReadyForReviewEvent { createdAt } } } } } }' \
     || unread "when the pull request was marked ready could not be read"
 # The answer's own time: this machine's clock can be minutes off GitHub's.
@@ -209,10 +216,13 @@ FACTS=$(tr -d '\r' <"$T/facts.raw" | awk 'body { print } /^$/ { body = 1 }' | jq
     .data.repository.pullRequest
     | if (.timelineItems.nodes | type) != "array" or (.isDraft | type) != "boolean" then error("no pull request in the answer") else . end
     | {now: ($d | strptime("%a, %d %b %Y %H:%M:%S GMT") | mktime), open: (.state == "OPEN"), mergeable: (.mergeable == "MERGEABLE"),
+       updated: (.updatedAt | fromdateiso8601), draft: .isDraft,
        ready: (if .isDraft then null else (.timelineItems.nodes[-1].createdAt // null) | if . then fromdateiso8601 else null end end)}' 2>"$T/err") \
     || no "when the pull request was marked ready could not be read: $(why)"
 READY=$(jq '.ready' <<<"$FACTS")
-[ "$FROM_RUNS" = true ] || [ "$READY" != null ] || as_is
+# Just changed, and no ready event to explain it: it may have been marked ready.
+FRESH=$(jq --argjson s "$SETTLE" '.open and (.draft | not) and .now - .updated < $s and (.ready == null or .ready < .updated)' <<<"$FACTS")
+[ "$FROM_RUNS" = true ] || [ "$READY" != null ] || [ "$FRESH" = true ] || as_is
 
 # ---- the runs at the head ---------------------------------------------------
 api "$T/runs.raw" --method GET "repos/$REPO/actions/runs?head_sha=$HEAD&per_page=100" --paginate \
@@ -233,8 +243,12 @@ jq -sc --arg h "$HEAD" --argjson pr "$N" '
 echo null >"$T/files.json"
 echo '[]' >"$T/off.json"
 # A head pushed after the event has only runs from after it.
+AFTER_READY=false
 if [ "$READY" != null ] && jq -e --argjson r "$READY" --argjson s "$SETTLE" '
-        length == 0 or any(.[]; (.created_at | fromdateiso8601) < $r + $s)' "$T/runs.json" >/dev/null; then
+        length == 0 or any(.[]; (.created_at | fromdateiso8601) < $r + $s)' "$T/runs.json" >/dev/null; then AFTER_READY=true; fi
+if [ "$AFTER_READY" = true ] || [ "$FRESH" = true ]; then
+    NAMELESS=$(jq -r 'first(.[] | select(.ours and .path == "" and (.event | IN("pull_request", "pull_request_target"))) | .id) // empty' "$T/runs.json")
+    [ -z "$NAMELESS" ] || no "run $NAMELESS doesn't say which workflow file it is from"
     # files_unread: refused, or failed past the limit, they count as unreadable.
     files_unread() {
         refused || jq -e --argjson f "$FACTS" --argjson l "$LIMIT" '
@@ -270,6 +284,31 @@ judge() {
         -f "$HERE/checks-newest.jq" "$T/list.json" 2>"$T/err" || no "internal: the list could not be judged: $(why)"
 }
 
+# hold <filter>: in those 60 seconds, what the filter names of the JSON on stdin
+# is pending where it would count or couldn't be settled.
+HOLD=false
+if [ "$FRESH" = true ]; then
+    HOLD=$(judge held) || exit 1
+    # The files were read for that question only.
+    [ "$AFTER_READY" = true ] || echo null >"$T/files.json"
+fi
+hold() {
+    if [ "$HOLD" != true ]; then cat; return; fi
+    jq -c --argjson facts "$FACTS" '
+        ($facts.updated | todateiso8601) as $at
+        | def wait: . + {state: "EXPECTED", bucket: "pending", startedAt: $at};
+          '"$1"
+}
+HOLD_LIST='[ .[] | if (.bucket | IN("pass", "skipping")) and ((.workflow // "") + (.event // "")) != "" or .state == "UNSETTLED" then wait else . end ]
+    | if any(.[]; .bucket | IN("pass", "skipping") | not) then .
+      else . + [{name: "GitHub Actions", workflow: "", link: "", event: "", description: "", completedAt: ""} | wait] end'
+[ "$HOLD" != true ] || jq -r --arg p "$PROG" --argjson s "$SETTLE" '
+    "\($p): the pull request changed at \(.updated | todateiso8601), and it isn\u0027t known yet whether it was marked ready then, so its checks are waited for until \($s) s have passed"' <<<"$FACTS" >&2
+if [ "$FROM_RUNS" != true ] && [ "$READY" = null ]; then
+    hold "$HOLD_LIST" <"$T/list.json" || no "internal: the list could not be held"
+    exit 0
+fi
+
 IDLE=$(judge idle) || exit 1
 if [ "$IDLE" = true ]; then
     api "$T/wf.raw" --method GET "repos/$REPO/actions/workflows?per_page=100" --paginate \
@@ -296,5 +335,6 @@ done
 
 judge judge >"$T/out.json" || exit 1
 jq -r --arg p "$PROG" '.notes[] | "\($p): \(.)"' "$T/out.json" >&2
-[ -z "$WF_OUT" ] || jq -c '.workflows' "$T/out.json" >"$WF_OUT" || no "could not write $WF_OUT"
-jq -c '.list' "$T/out.json"
+[ -z "$WF_OUT" ] || jq -c '.workflows' "$T/out.json" | hold '[ .[] | if .state == "UNSETTLED" then wait else . end ]' >"$WF_OUT" \
+    || no "could not write $WF_OUT"
+jq -c '.list' "$T/out.json" | hold "$HOLD_LIST" || no "internal: the list could not be held"

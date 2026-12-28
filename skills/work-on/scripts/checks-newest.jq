@@ -7,10 +7,11 @@
 # --slurpfile files  null, or {pull_request: [{path, text}], pull_request_target: [...]},
 #                    or {unread: <why>} when they can't be read
 # --slurpfile off    paths of the workflows GitHub lists as disabled
-# --argjson facts    {now, ready, open, mergeable}: seconds, and ready is null
-#                    for a draft or a pull request that never was one
+# --argjson facts    {now, ready, updated, open, draft, mergeable}: seconds, and
+#                    ready is null for a draft or with no ready event to see
 # --argjson settle, limit   seconds
-# --arg     mode     need (which runs' jobs to read), idle (whether a workflow
+# --arg     mode     held (whether being marked ready can matter to any workflow),
+#                    need (which runs' jobs to read), idle (whether a workflow
 #                    with no run at the head is waited for), or judge
 
 def secs: sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601;
@@ -187,7 +188,11 @@ def on_drafts:
   def going: .status != "completed";
   def listed_pending($run): any($list[]; .bucket == "pending" and from_run == $run.id);
 
-  if $mode == "idle" then any(idle; true)
+  if $mode == "held" then
+    $files[0] == null or $files[0].unread != null or any($ran[]; missing(.event; .path))
+    or any(("pull_request", "pull_request_target") as $ev | $files[0][$ev][]? | .text
+           | type != "string" or listens($ev).on != "no" or on_drafts != null; .)
+  elif $mode == "idle" then any(idle; true)
   elif $mode == "need" then
     ([ $list[] | select(IN(.bucket; "pass", "skipping")) | from_run as $id | select($id != null) | of_run($id)
        | select(. != null and .run.id != $id and (.wait or .unknown | not) and (.run | going | not)) | .run.id ]

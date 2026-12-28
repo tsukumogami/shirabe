@@ -119,7 +119,7 @@ fixture() {
         isDraft: false, headRefOid: $h, headRefName: "impl/x", baseRefName: "main", mergeStateStatus: "CLEAN",
         reviewDecision: "", changedFiles: 1, commits: [{oid: $h, committedDate: $d}]}' > "$FIX/view.json"
     jq -n --arg h "$H" --arg r "$(at 0)" --arg u "https://github.com/$R/pull/7" '{data: {repository: {pullRequest: {
-        url: $u, headRefOid: $h, isDraft: false, mergeable: "MERGEABLE", state: "OPEN",
+        url: $u, headRefOid: $h, isDraft: false, mergeable: "MERGEABLE", state: "OPEN", updatedAt: $r,
         timelineItems: {nodes: [{createdAt: $r}]}}}}}' > "$FIX/facts.json"
     echo '{"data": {"repository": {"merge": {"entries": []}, "head": {"entries": []}, "base": {"entries": []}}}}' > "$FIX/files.json"
     echo '[]' > "$FIX/checks.json"
@@ -599,37 +599,82 @@ expect_list "a job skipped right after ready, and triggers that can't be told: n
 soon "$LISTENS"; : > "$FIX/runs.list"; run_ 299 lint.yml -200 completed success; run_ 300 lint.yml 3 completed success 2
 expect_list "a job skipped after ready, in a run that was repeated: it counts" "$GREEN"
 
-# two <conclusion of 300> <its job's status> <its job's conclusion>: and run 301,
-# created 2 s after it, skipped the job.
-two() {
-    soon "$LISTENS" "$1"; run_ 299 lint.yml -200 completed success; run_ 301 lint.yml 5 completed success
+soon "$LISTENS"; run_ 299 lint.yml -200 completed success; clock 90
+expect_list "one run since ready, and one from before it, at 90 seconds: the skip counts" "$GREEN"
+soon "$LISTENS"; clock 90
+expect_list "one run since ready, and none from before it, at 90 seconds: pending" "$HELD"
+soon "$LISTENS"; run_ 299 lint.yml -200 completed success; run_ 301 lint.yml 5 completed success
+jq -c 'if .id == 301 then .event = "pull_request_target" else . end' "$FIX/runs.list" > "$FIX/edit" && mv "$FIX/edit" "$FIX/runs.list"
+expect_list "a run of another event isn't a second run since ready: the skip counts" "$GREEN"
+
+# pair <conclusion of 300> <its job's status> <its job's conclusion> [its job]:
+# run 301, created 2 s after run 300, skipped the job. two: the same, with a run
+# from before "ready" too.
+pair() {
+    soon "$LISTENS" "$1"; run_ 301 lint.yml 5 completed success
     echo '[]' > "$FIX/checks.json"; check lint lint.yml 301 skipping 6
     job_ 300 "${4:-lint}" "$2" "$3"; job_ 301 lint completed skipped
 }
+two() { pair "$@"; run_ 299 lint.yml -200 completed success; }
+pair success completed skipped
+expect_list "two runs right after ready, and both skipped the job: not passed" "$STUCK"
+expect_says "two runs right after ready: the message names the runs and the way on" "lint (lint): run 301, created right after the pull request was marked ready, skipped it, and $WF/lint.yml has a condition on drafts, so it hasn't passed (runs since then: 300, 301); push again for a new result, and mark a pull request ready only once a run at its newest commit is listed"
+relevant lint.yml lint
+expect_wait "two runs right after ready, and both skipped a relevant job: /work-on stops" 4
+expect_verdict "two runs right after ready, and both skipped the job: the merge verdict stops" "error:execute:ci"
 two success completed skipped
-expect_list "two runs right after ready, and both skipped the job: it counts" "$GREEN"
+expect_list "two runs right after ready and one from before, and both skipped the job: not passed" "$STUCK"
 two success completed success
-expect_list "two runs right after ready, and the earlier one passed the job: that decides" "$GREEN and any(.[]; .name == \"lint\" and .bucket == \"pass\")"
+expect_list "two runs right after ready, the newest skipped the job and the other passed it: not passed" "$STUCK"
 echo '[]' > "$FIX/checks.json"; check lint lint.yml 300 pass
-expect_list "the same, and GitHub lists the earlier run's result" "$GREEN and any(.[]; .name == \"lint\" and .bucket == \"pass\")"
+expect_list "the same, and GitHub lists the other run's result" "$STUCK"
 two failure completed failure
-expect_list "two runs right after ready, and the earlier one failed the job: it fails" 'any(.[]; .name == "lint" and .bucket == "fail")'
-expect_verdict "two runs right after ready, and the earlier one failed the job: the merge verdict stops" "error:execute:ci"
+expect_list "two runs right after ready, the newest skipped the job and the other failed it: not passed" "$STUCK"
+expect_verdict "two runs right after ready, the newest skipped the job and the other failed it: the merge verdict stops" "error:execute:ci"
 two success completed success "lint (x)"
-expect_list "two runs right after ready, and the earlier one ran the matrix: that decides" "$GREEN and any(.[]; .name == \"lint (x)\" and .bucket == \"pass\")"
+expect_list "two runs right after ready, the newest skipped the job and the other ran the matrix: not passed" "$STUCK"
 two cancelled completed cancelled part
-expect_list "two runs right after ready, and the earlier one was cancelled before the job: not passed" 'any(.[]; .name == "lint" and .state == "MISSING")'
+expect_list "two runs right after ready, the newest skipped the job and the other was cancelled before it: not passed" "$STUCK"
 two failure completed skipped; job_ 300 build completed failure
-expect_list "two runs right after ready, and the earlier one failed before it reached the job: not passed" 'any(.[]; .name == "lint" and .state == "MISSING")'
-expect_says "the earlier run failed before it reached the job: the message names both runs" "lint (lint): run 301, created right after the pull request was marked ready, skipped it, and $WF/lint.yml has a condition on drafts, and run 300 (attempt 1) ended as failure, so it hasn't passed; repeat that run, or push again, for a new result"
-expect_verdict "the earlier run failed before it reached the job: the merge verdict stops" "error:execute:ci"
-two failure completed failure other
-expect_list "two runs right after ready, and the earlier one failed in a job that has nothing to do with it: not passed" 'any(.[]; .name == "lint" and .state == "MISSING")'
+expect_list "two runs right after ready, the newest skipped the job and the other failed before it: not passed" "$STUCK"
+expect_verdict "two runs right after ready, the newest skipped the job and the other failed before it: the merge verdict stops" "error:execute:ci"
 two null queued null part
 jq -c 'if .id == 300 then .status = "in_progress" else . end' "$FIX/runs.list" > "$FIX/edit" && mv "$FIX/edit" "$FIX/runs.list"
-expect_list "two runs right after ready, and the earlier one is going: pending" "$HELD"
+expect_list "two runs right after ready, the newest skipped the job and the other is going: not passed" "$STUCK"
 two skipped completed skipped
-expect_list "two runs right after ready, and ready's own skipped every job: it counts" "$GREEN"
+expect_list "two runs right after ready, the newest skipped the job and the other skipped every job: not passed" "$STUCK"
+
+# ran <conclusion of 301> <its job's conclusion>: run 300 skipped the job, and
+# run 301, created 2 s after it, ran it.
+ran() {
+    soon "$LISTENS"; run_ 301 lint.yml 5 completed "$1"
+    echo '[]' > "$FIX/checks.json"; job_ 300 lint completed skipped; job_ 301 lint completed "$2"
+}
+ran success success; check lint lint.yml 301 pass 6
+expect_list "two runs right after ready, and the newest passed the job: green" "$GREEN and .[0].bucket == \"pass\""
+ran failure failure; check lint lint.yml 301 fail 6
+expect_list "two runs right after ready, and the newest failed the job: it fails" 'any(.[]; .name == "lint" and .bucket == "fail")'
+ran cancelled cancelled; check lint lint.yml 301 cancel 6
+expect_list "two runs right after ready, and the newest was cancelled: not passed" 'any(.[]; .name == "lint" and .bucket == "cancel")'
+# The newest run skipped every job, so the one before it is judged.
+soon "$LISTENS"; run_ 301 lint.yml 5 completed skipped; check build lint.yml 300 pass 4
+job_ 300 build completed success; job_ 300 lint completed skipped; job_ 301 lint completed skipped; job_ 301 build completed skipped
+expect_list "the newest run right after ready skipped every job: the other decides, and a job it skipped hasn't passed" \
+    'any(.[]; .name == "build" and .bucket == "pass") and any(.[]; .name == "lint" and .state == "UNSETTLED")'
+
+# In the first 60 seconds nothing of it is judged, however short the wait is.
+LIMIT=1
+soon "$LISTENS"; clock 30
+expect_list "a job skipped right after ready, at 30 seconds with a limit of 1: pending" "$HELD and ($STUCK | not)"
+pair success completed skipped; clock 30
+expect_list "two runs right after ready, at 30 seconds with a limit of 1: pending" "$HELD and ($STUCK | not)"
+clock 90
+expect_list "two runs right after ready, at 90 seconds with a limit of 1: not passed" "$STUCK"
+before; clock 30
+expect_list "no run since ready, at 30 seconds with a limit of 1: pending" "$HELD and ($STUCK | not)"
+clock 90
+expect_list "no run since ready, at 90 seconds with a limit of 1: not passed" "$STUCK"
+LIMIT=""
 # The workflow files can't be read: a condition on drafts can't be ruled out.
 soon "$QUIET"; relevant lint.yml lint; echo "GraphQL: Resource not accessible by personal access token" > "$FIX/files.fail"
 expect_list "a job skipped right after ready, and GitHub refuses the workflow files: not passed" 'any(.[]; .name == "lint" and .state == "UNSETTLED")'
@@ -711,7 +756,7 @@ across() {
     check one one.yml 101 skipping 100; : > "$FIX/jobs-100.list"
     [ -z "${4-}" ] || job_ 100 one completed "$4" 1 -190
 }
-UNTOLD='on: {pull_request: {types: [ready_for_review]}}'
+ODD='on: {pull_request: {types: [ready_for_review]}}'
 across "$QUIET" completed failure failure
 expect_list "ready doesn't start the workflow, a later run skipped every job, and the one from before ready failed: it fails" 'any(.[]; .name == "one" and .bucket == "fail")'
 expect_says "ready doesn't start the workflow: the message names both runs and the way on" "one (one): failure in run 100; the later run 101 skipped every job, so run 100 still decides; repeat that run, or push again, for a new result"
@@ -725,15 +770,131 @@ $DRAFTS" completed success success; check lint one.yml 101 skipping 100; job_ 10
 expect_list "ready doesn't start the workflow, and the run from before it skipped a job as a draft: not passed" "any(.[]; .name == \"lint\" and .state == \"UNSETTLED\") and any(.[]; .name == \"one\" and .bucket == \"pass\")"
 across "$LISTENS" completed failure failure
 expect_list "ready starts the workflow, and the run from before it failed: the later one decides" "$GREEN and .[0].bucket == \"skipping\""
-across "$UNTOLD" completed failure failure
-expect_list "triggers that can't be told, and the run from before ready failed: it fails" 'any(.[]; .name == "one" and .bucket == "fail")'
-expect_says "triggers that can't be told: the message names both runs and the way on" "one (one): failure in run 100; the later run 101 skipped every job, so run 100 still decides; repeat that run, or push again, for a new result"
-across "$UNTOLD" completed cancelled cancelled
-expect_list "triggers that can't be told, and the run from before ready was cancelled: not passed" 'any(.[]; .name == "one" and .bucket == "cancel")'
-across "$UNTOLD" in_progress null
-expect_list "triggers that can't be told, and the run from before ready is going: pending" "$HELD"
-across "$UNTOLD" completed success success
-expect_list "triggers that can't be told, and the run from before ready passed: the later one decides" "$GREEN and .[0].bucket == \"skipping\""
+for c in failure cancelled success; do
+    across "$ODD" completed "$c" "$c"
+    expect_list "triggers that can't be told, a later run skipped every job, and the one from before ready ended as $c: not passed" "$STUCK"
+done
+expect_says "triggers that can't be told: the message names the file, the later run and the way on" "one: its triggers can't be told from $WF/one.yml (its \`on:\` gives an event's settings on one line), so it isn't known whether marking the pull request ready starts it; the later run 101 skipped every job, so it doesn't settle that; push again for a new result"
+expect_verdict "triggers that can't be told, and a later run skipped every job: the merge verdict stops" "error:execute:ci"
+across "$ODD" in_progress null
+expect_list "triggers that can't be told, a later run skipped every job, and the one from before ready is going: not passed" "$STUCK"
+
+# A run whose workflow file isn't among those read.
+# unlisted <created offset> <bucket> [path]
+unlisted() {
+    fixture; workflow lint.yml "$QUIET"; run_ 300 gone.yml "$1" completed success; check lint gone.yml 300 "$2" "$(($1 + 1))"
+    [ -z "${3-}" ] || nameless ".path = \"$3\""
+}
+unlisted -200 pass
+expect_list "a run from before ready whose file isn't among those read: its pass doesn't count" "$STUCK"
+expect_says "a run whose file isn't among those read: the message says so" "gone: its triggers can't be told from $WF/gone.yml (the file isn't among the workflow files read), so it isn't known whether marking the pull request ready starts it"
+unlisted -200 skipping
+expect_list "a run from before ready whose file isn't among those read: its skip doesn't count" "$STUCK"
+unlisted 3 pass
+expect_list "a run from right after ready whose file isn't among those read: its pass counts" "$GREEN"
+unlisted 3 skipping
+expect_list "a run from right after ready whose file isn't among those read: its skip doesn't count" "$STUCK"
+unlisted 100 skipping
+expect_list "a run from a minute after ready whose file isn't among those read: its skip counts" "$GREEN"
+unlisted -200 pass dynamic/pages/pages-build-deployment
+expect_list "a run of GitHub's own workflow has no file: its pass counts" "$GREEN"
+before; nameless '.path = null'
+expect_wait "a run without a path after ready: /work-on reads again" 1
+expect_says "a run without a path after ready: the message names the run" "run 100 doesn't say which workflow file it is from"
+
+# ---------------------------------------------------------------------------
+# A pull request that changed in the last minute
+# ---------------------------------------------------------------------------
+
+# recent <on:>: never seen to be marked ready, and changed 10 s ago. gate.yml
+# passed in run 100, minutes before.
+SINCE="and it isn't known yet whether it was marked ready then, so its checks are waited for until 60 s have passed"
+changed() { edit facts ".data.repository.pullRequest.updatedAt = \"$(at "$1")\""; }
+recent() { fixture; never_draft; changed 290; workflow gate.yml "$1"; run_ 100 gate.yml -200 completed success; check gate gate.yml 100 pass -190; relevant gate.yml gate; }
+recent "$LISTENS"
+expect_list "changed 10 seconds ago, and a workflow starts on ready: pending" "$HELD"
+expect_says "changed 10 seconds ago: the message says what is waited for" "the pull request changed at $(at 290), $SINCE"
+expect_wait "changed 10 seconds ago, and a workflow starts on ready: /work-on waits" 1
+expect_verdict "changed 10 seconds ago, and a workflow starts on ready: the merge verdict waits" "pending:checks"
+LIMIT=1
+expect_list "changed 10 seconds ago, with a limit of 1: pending" "$HELD and ($STUCK | not)"
+expect_wait "changed 10 seconds ago, with a limit of 1: /work-on waits" 1
+LIMIT=""
+clock 349
+expect_list "changed 59 seconds ago: pending" "$HELD"
+clock 350
+expect_list "changed 60 seconds ago: green" "$GREEN"
+expect_wait "changed 60 seconds ago: /work-on goes on" 0
+recent "$QUIET"
+expect_list "changed 10 seconds ago, and nothing starts on ready: green at once" "$GREEN"
+expect_wait "changed 10 seconds ago, and nothing starts on ready: /work-on goes on" 0
+expect_verdict "changed 10 seconds ago, and nothing starts on ready: the merge verdict goes on" "awaiting:merge-not-requested"
+recent "$QUIET
+$DRAFTS"
+expect_list "changed 10 seconds ago, and a job has a condition on drafts: pending" "$HELD"
+recent "$ODD"
+expect_list "changed 10 seconds ago, and triggers that can't be told: pending" "$HELD"
+recent "$QUIET"; edit files '.data.repository.merge.entries[0].object.text = null'
+expect_list "changed 10 seconds ago, and a workflow file cut short: pending" "$HELD"
+clock 350
+expect_list "changed 60 seconds ago, and a workflow file cut short: green" "$GREEN"
+recent "$QUIET"; echo "gh: Resource not accessible by personal access token" > "$FIX/files.fail"
+expect_list "changed 10 seconds ago, and GitHub refuses the workflow files: pending" "$HELD and ($STUCK | not)"
+clock 350
+expect_list "changed 60 seconds ago: the workflow files aren't needed" "$GREEN"
+recent "$QUIET"; echo "HTTP 502: bad gateway" > "$FIX/files.fail"
+expect_wait "changed 10 seconds ago, and a failed read of the workflow files: /work-on waits" 1
+recent "$QUIET"; run_ 300 gone.yml -200 completed success; check lint gone.yml 300 pass -190
+expect_list "changed 10 seconds ago, and a run's file isn't among those read: pending" "$HELD"
+recent "$LISTENS"; echo '[]' > "$FIX/checks.json"; check gate gate.yml 100 fail -190
+expect_verdict "changed 10 seconds ago, and a check failed: the merge verdict stops" "error:execute:ci"
+recent "$LISTENS"; edit facts '.data.repository.pullRequest.isDraft = true'
+expect_list "a draft that changed 10 seconds ago: green" "$GREEN"
+recent "$LISTENS"; edit facts '.data.repository.pullRequest.state = "MERGED"'
+expect_list "a merged pull request that changed 10 seconds ago: green" "$GREEN"
+fixture; never_draft; changed 290; workflow gate.yml "$LISTENS"; status_ ci/other https://ci.example.com/1
+expect_list "changed 10 seconds ago, and only a commit status is listed: pending" "$HELD"
+clock 350
+expect_list "changed 60 seconds ago, and only a commit status is listed: green" "$GREEN"
+recent "$LISTENS"; relevant other.yml other; LIMIT=200
+expect_wait "changed 10 seconds ago, and a relevant check has no run past the limit: /work-on waits" 1
+clock 350
+expect_wait "changed 60 seconds ago, and a relevant check has no run past the limit: /work-on stops" 4
+LIMIT=""
+recent "$LISTENS"; edit facts 'del(.data.repository.pullRequest.updatedAt)'
+expect_wait "the answer doesn't say when the pull request changed: /work-on reads again" 1
+expect_says "the answer doesn't say when the pull request changed: the message says what couldn't be read" "when the pull request was marked ready could not be read"
+
+# seen <changed offset>: marked ready 10 s ago. lint.yml doesn't start on that,
+# and it has a condition on drafts.
+seen() { fixture 10; changed "$1"; workflow lint.yml "$QUIET
+$DRAFTS"; run_ 300 lint.yml -200 completed success; check build lint.yml 300 pass -190; }
+seen 0
+expect_list "a ready event in the second of the change explains it: green" "$GREEN"
+seen -1
+expect_list "a ready event a second newer than the change explains it: green" "$GREEN"
+seen 1
+expect_list "a ready event a second older than the change doesn't explain it: pending" "$HELD"
+before; run_ 101 gate.yml 3 completed success; echo '[]' > "$FIX/checks.json"; check gate gate.yml 101 pass; changed 290
+expect_list "marked ready minutes ago, and changed 10 seconds ago: pending" "$HELD"
+clock 350
+expect_list "marked ready minutes ago, and changed 60 seconds ago: green" "$GREEN"
+
+# A comment 20 s after ready only makes the wait longer.
+before; changed 20; clock 30
+expect_list "a comment after ready, and no new run yet: pending" "$HELD"
+run_ 101 gate.yml 3 completed success; echo '[]' > "$FIX/checks.json"; check gate gate.yml 101 pass
+clock 59
+expect_list "a comment after ready, at 59 seconds: pending" "$HELD"
+clock 79
+expect_list "a comment after ready, at 79 seconds: pending" "$HELD"
+clock 80
+expect_list "a comment after ready, 60 seconds after it: green" "$GREEN"
+before; changed 20; clock 90
+expect_list "a comment after ready, and the ready run is still to come: pending" "$HELD"
+LIMIT=1
+expect_list "a comment after ready, and the wait for the ready run runs out: not passed" "$STUCK"
+LIMIT=""
 
 before 20; run_ 101 gate.yml 0 completed success; echo '[]' > "$FIX/checks.json"; check gate gate.yml 101 skipping 1
 expect_list "a push's run in the same second as the event: pending in the first minute" "$HELD"
@@ -960,7 +1121,6 @@ trigger "pull_request_target's types, with no run of that event yet" held 'on:
   pull_request:
   pull_request_target:
     types: [ready_for_review]'
-ODD='on: {pull_request: {types: [ready_for_review]}}'
 trigger "a form the reader doesn't know" stuck "$ODD"
 expect_says "a form the reader doesn't know: the message names the file and the reason" "gate: its triggers can't be told from $WF/gate.yml (its \`on:\` gives an event's settings on one line), so it isn't known"
 fixture; workflow gate.yml "$ODD"; run_ 100 gate.yml -200 completed success; run_ 101 gate.yml 3 completed success; check gate gate.yml 101 pass

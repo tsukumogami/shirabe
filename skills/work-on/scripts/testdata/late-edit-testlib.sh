@@ -122,7 +122,7 @@ case "$args" in
     "pr view --json headRefOid --jq .headRefOid") [ -f "$GH_ANSWERS/head" ] && { cat "$GH_ANSWERS/head"; exit 0; } ;;
     "api graphql --include -f owner=acme -f name=widgets -F pr=7 "*READY_FOR_REVIEW_EVENT*" --hostname github.com")
         printf 'HTTP/2.0 200 OK\r\nDate: %s\r\n\r\n' "$(jq -nr 'now | strftime("%a, %d %b %Y %H:%M:%S GMT")')"
-        echo '{"data": {"repository": {"pullRequest": {"state": "OPEN", "isDraft": false, "mergeable": "MERGEABLE", "timelineItems": {"nodes": []}}}}}'
+        echo '{"data": {"repository": {"pullRequest": {"state": "OPEN", "isDraft": false, "mergeable": "MERGEABLE", "updatedAt": "2020-01-01T00:00:00Z", "timelineItems": {"nodes": []}}}}}'
         exit 0 ;;
 esac
 echo "gh stand-in: refused: $*" >&2

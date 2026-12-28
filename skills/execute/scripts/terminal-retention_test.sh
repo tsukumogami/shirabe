@@ -402,7 +402,7 @@ case "$key" in
     pr) jq -r '["https://github.com/o/r/pull/7", .headRefOid] | @tsv' "$view"; exit ;;
     facts)
         printf 'HTTP/2.0 200 OK\r\nDate: %s\r\n\r\n' "$(jq -nr 'now | strftime("%a, %d %b %Y %H:%M:%S GMT")')"
-        jq '{data: {repository: {pullRequest: {state, isDraft, timelineItems: {nodes: []},
+        jq '{data: {repository: {pullRequest: {state, isDraft, updatedAt: "2020-01-01T00:00:00Z", timelineItems: {nodes: []},
             mergeable: (if .mergeStateStatus == "DIRTY" then "CONFLICTING" else "MERGEABLE" end)}}}}' "$view"
         exit ;;
 esac

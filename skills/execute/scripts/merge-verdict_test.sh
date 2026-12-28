@@ -148,7 +148,7 @@ case "$key" in
     facts)
         printf 'HTTP/2.0 200 OK\r\nDate: %s\r\n\r\n' "$(jq -nr 'now | strftime("%a, %d %b %Y %H:%M:%S GMT")')"
         jq --slurpfile ready "$fix/ready.out" '{data: {repository: {pullRequest: {
-            state, isDraft, mergeable: "MERGEABLE",
+            state, isDraft, mergeable: "MERGEABLE", updatedAt: "2020-01-01T00:00:00Z",
             timelineItems: $ready[0].data.repository.pullRequest.timelineItems}}}}' "$fix/view.out"
         exit ;;
 esac

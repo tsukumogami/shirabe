@@ -385,6 +385,7 @@ case "$W1 $W2" in
                 [.prs[]? | select(.repo == $r and (.number | tostring) == $n)][0] // empty
                 | {data: {repository: {pullRequest: {state, isDraft: (.isDraft == true),
                     mergeable: (if .mergeStateStatus == "DIRTY" then "CONFLICTING" else "MERGEABLE" end),
+                    updatedAt: (.updatedAt // .readyAt // "2020-01-01T00:00:00Z"),
                     timelineItems: {nodes: (if .readyAt then [{createdAt: .readyAt}] else [] end)}}}}}' "$GH_DB")
             [ -n "$out" ] || { echo "gh: Could not resolve to a PullRequest" >&2; exit 1; }
             printf 'HTTP/2.0 200 OK\r\nDate: %s\r\n\r\n' \

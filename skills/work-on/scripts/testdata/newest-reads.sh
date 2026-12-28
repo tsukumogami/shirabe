@@ -7,8 +7,9 @@
 # with gh's own arguments. It answers these two calls and exits:
 #
 #   api graphql --include ...         when the pull request was marked ready:
-#                                     never. HTTP headers with a Date, then the
-#                                     pull request's state from its view.
+#                                     never, and last changed long ago. HTTP
+#                                     headers with a Date, then the pull
+#                                     request's state from its view.
 #   api --method GET repos/<r>/actions/runs?head_sha=<sha>&per_page=100
 #                                     the runs at its head: each run a check's
 #                                     link names under the pull request's own
@@ -68,7 +69,7 @@ newest_reads() {
             newest_need "-f name=${NEWEST_REPO#*/}"
             newest_need "--hostname $NEWEST_HOST"
             printf 'HTTP/2.0 200 OK\r\nDate: %s\r\n\r\n' "$(jq -nr 'now | strftime("%a, %d %b %Y %H:%M:%S GMT")')"
-            jq '{data: {repository: {pullRequest: {state, isDraft: false, mergeable: "MERGEABLE",
+            jq '{data: {repository: {pullRequest: {state, isDraft: false, mergeable: "MERGEABLE", updatedAt: "2020-01-01T00:00:00Z",
                 timelineItems: {nodes: []}}}}}' "$NEWEST_VIEW"
             exit
             ;;

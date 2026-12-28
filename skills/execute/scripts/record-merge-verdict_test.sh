@@ -124,7 +124,7 @@ case "$key" in
     pr) jq -r --slurpfile list "$fix/list.out" '[$list[0][0].url, .headRefOid] | @tsv' "$fix/view.out"; exit ;;
     facts)
         printf 'HTTP/2.0 200 OK\r\nDate: %s\r\n\r\n' "$(jq -nr 'now | strftime("%a, %d %b %Y %H:%M:%S GMT")')"
-        jq '{data: {repository: {pullRequest: {state, isDraft, mergeable: "MERGEABLE", timelineItems: {nodes: []}}}}}' "$fix/view.out"
+        jq '{data: {repository: {pullRequest: {state, isDraft, mergeable: "MERGEABLE", updatedAt: "2020-01-01T00:00:00Z", timelineItems: {nodes: []}}}}}' "$fix/view.out"
         exit ;;
 esac
 [ -f "$fix/$key.out" ] || [ -f "$fix/$key.rc" ] || { echo "gh stub: no fixture for [$key]" >&2; exit 1; }

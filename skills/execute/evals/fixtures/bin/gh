@@ -70,7 +70,7 @@ is_ready_read() {
 # listing of runs, and a call for one fails.
 emit_ready_read() {
   printf 'HTTP/2.0 200 OK\r\nDate: %s\r\n\r\n' "$(jq -nr 'now | strftime("%a, %d %b %Y %H:%M:%S GMT")')"
-  jq -c '{data: {repository: {pullRequest: {state, isDraft, timelineItems: {nodes: []},
+  jq -c '{data: {repository: {pullRequest: {state, isDraft, updatedAt: "2020-01-01T00:00:00Z", timelineItems: {nodes: []},
     mergeable: (if .mergeStateStatus == "DIRTY" then "CONFLICTING" else "MERGEABLE" end)}}}}' <<<"$1"
 }
 
