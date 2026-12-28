@@ -532,6 +532,29 @@ for text in 'I have two questions for you before I go on: pin v2 or v1' 'Questio
     'Checkpoint 1 reached: the questions view is written and its tests pass.' '- Renamed questions'; do
     opens_none "the line [$text]" "$(printf 'Checkpoint 1.\n%s\n' "$text")" 1
 done
+# Every label form behind every mark: one message a mark, each form a part of its
+# own, and each has to be taken or counted.
+FORMS=('Q1: pin v2 or v1' 'Q1. pin v2 or v1' 'Q1) pin v2 or v1' 'Q1 pin v2 or v1' 'Q1 - pin v2 or v1' 'Q: pin v2 or v1' \
+    'Q. pin v2 or v1' 'Q - pin v2 or v1' 'q1: pin v2 or v1' 'q: pin v2 or v1' 'q：pin v2 or v1' 'Question: pin v2 or v1' 'Question 1: pin v2 or v1' \
+    'Pin v2 or v1?' 'Questions:' 'Questions' '## Questions' 'Open questions:' 'Questions for you:')
+LABELS=(Q1 Q 'Question 1' Question)
+each_counts() { # each_counts <mark, @ where the form stands> <form>...
+    local m=$1 f t='Checkpoint 1.'; shift
+    for f; do t+=$'\n\n'${m%%@*}$f${m#*@}$'\n\nNext: tests.'; done
+    reads "$# forms in [$m]" "$t"
+    eq "  ... and each is taken or counted" "$#" "$(($(list | jq length) + $(unplaced)))"
+}
+for mark in '@' '- @' '* @' '+ @' '1. @' '1) @' '(1) @' 'a) @' '- [ ] @' '- [x] @' '• @' '> @' '> - @' '> > @' '## @' '| 1 | @ |' \
+    '**@**' '__@__' '*@*' '_@_' '- **@**' '> **@**' '`@`' '- `@`' '~~@~~' '<@>' '- <@>' '[@]' '(@)' '"@"' '<b>@</b>' '<li>@</li>' \
+    '<p class="x">@</p>' '<!-- @ -->' '&nbsp;@'; do
+    each_counts "$mark" "${FORMS[@]}"
+done
+for mark in '**@**: pin v2 or v1' '**@:** pin v2 or v1' '**@** pin v2 or v1' '_@_: pin v2 or v1' '`@`: pin v2 or v1' '`@` pin v2 or v1' \
+    '<@>: pin v2 or v1' '<@> pin v2 or v1' '[@]: pin v2 or v1' '(@) pin v2 or v1' '<b>@</b> pin v2 or v1' '> **@** pin v2 or v1'; do
+    each_counts "$mark" "${LABELS[@]}"
+done
+VIA=progress run "progress none w1" 'Checkpoint 1: `grep -q` is gone from Q2x and the jq filter.' "$WORKER"
+eq "a small q as an option, or a Q inside a word, is no label" "0 none, list read 0" "$(crossed)"
 for text in 'I have two questions for you.' 'Questions for the coordinator on this checkpoint' '- Questions for you'; do
     reads "an item under [$text]" "$(printf 'Checkpoint 1.\n%s\n1. Pin v2 or v1\n' "$text")"
     eq "  ... and it's counted as unplaced" "0 none, yes" "$RC $(word), $([ "$(unplaced)" -ge 1 ] && echo yes)"

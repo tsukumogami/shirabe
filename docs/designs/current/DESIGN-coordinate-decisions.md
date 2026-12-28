@@ -319,8 +319,8 @@ open questions (`koto decisions open`) may take 120 and a foreground action is s
 A checkpoint message (the `progress` event) that asks nothing is answered `none` without that list
 (shirabe#3560): reading it costs more the more runs the host keeps, and the message has no use for
 it. The check is on the text alone, and wider than the extraction. A message is plain only when no
-line of it, quoted and fenced ones included, holds a question mark, the word `question` or a `Q1` or
-`Q:` in front (behind marks or a list number too), a decision phrasing, a question identity or a
+line of it, quoted and fenced ones included, holds a question mark, the word `question`, a `Q1` or
+`Q` standing on its own (whatever marks are around it), a decision phrasing, a question identity or a
 coordinator's fixed line. Two shapes with the word in them don't count, each only when a blank line
 or the end of the message follows: a line that says there are none and nothing else (`No open
 questions.`, `Questions: none`), and a bare questions heading with only that or a word for nothing

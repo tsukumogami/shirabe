@@ -63,11 +63,12 @@
 # The holding's row and the Decisions section serve only a question, a
 # citation or a coordinator's fixed lines, so they are read only when the
 # report's text has one of those or koto lists a question waiting on this
-# session; the plain check below reads the row too, for its return path. koto's list of open questions is read for every report but one: a
-# plain checkpoint message, whose verdict is `none` at once (shirabe#3560). The
-# read's cost grows with every run the host keeps, and such a message asks
-# nothing. It is plain only when all of this holds, and a check that fails or
-# can't be made has the list read as ever:
+# session; the plain check below reads the row too, for its return path. koto's
+# list of open questions is read for every report but one: a plain checkpoint
+# message, whose verdict is `none` at once (shirabe#3560). The read's cost grows
+# with every run the host keeps, and such a message asks nothing. It is plain
+# only when all of this holds, and a check that fails or can't be made has the
+# list read as ever:
 #   - it arrived as the wait state's `progress` event, as the session log has
 #     it (a report take_report demoted, which reads as progress too, isn't
 #     plain), and report_facts found its holding and refused no pull request;
@@ -97,9 +98,8 @@
 # was taken from it, opens no entry, beside a taken one too, and the verdict
 # ends `unplaced:<n>`, n the number of such lines: one with a question mark or a
 # decision phrasing, each line under a questions heading up to a blank line and
-# each list item after it, and any other line
-# with the word `question` in it or `Q1` or `Q:` in front, a heading with nothing
-# under it included. Two shapes ask nothing, each only with a blank line or the
+# each list item after it, and any other line with the word `question` in it or a
+# `Q1` or `Q` standing on its own, a heading with nothing under it included. Two shapes ask nothing, each only with a blank line or the
 # end of the message after it: a line that says there are none and nothing else
 # (`No open questions.`, `Questions: none`), and a bare questions heading with
 # only that or a word for nothing (`None.`, `n/a`) under it. A
@@ -129,8 +129,9 @@
 # other failure short of the seal are `unreadable`, with no such decision.
 #
 # On every other run but a plain checkpoint message's (above), the questions
-# koto lists as open at this session and raised by the reporting worker (see "questions held by identity" below) are
-# items whatever the text says, and stand first in the list. A run that ends
+# koto lists as open at this session and raised by the reporting worker (see
+# "questions held by identity" below) are items whatever the text says, and
+# stand first in the list. A run that ends
 # before it stores a list, on a re-sent escalation's `none` for one, opens none
 # of them: they stay open in koto, and in wait-target.sh's `unentered`. A text
 # line naming a question identity
@@ -384,22 +385,11 @@ if [ "${REPORT%% *}" = progress ] && [ "$FIXED" = 0 ]; then
         # says_none: only a sentence that there are no questions. One that ends in
         # a colon announces something.
         function says_none(s) { return s ~ ("^" LEAD "(no|zero)( " KIND ")* questions?" TAIL STOP "$") || s ~ ("^" BEFORE "question(s|[(]s[)])?" TAIL ":[ ]*" NOTHING "$") }
-        # speaks: the word, or a label (Q1, Q:) behind marks, tags and up to five
-        # short leads (`1.`, `[x]`, `| 1 |`). One anchored step at a time: a single
-        # pattern for all of it takes minutes on a long line of dashes.
-        function speaks(i,    s) {
-            if (text[i] ~ /question/) return 1
-            s = tolower(raw[i]); if (label(s)) return 1
-            gsub(/<\/?[a-z][^<>]*>/, " ", s); return label(s)
-        }
-        # The line is tried as it stands and without its tags, since a label may
-        # stand in angle brackets itself (`<Q1: ...>`).
-        function label(s,    k, q) {
-            q = "^q([0-9]+([^a-z0-9]|$)|[^a-z0-9]*([.:)]|\357\274\232))"   # the last: a full-width colon
-            sub(/^[^a-z0-9]+/, "", s)
-            for (k = 0; k < 5 && s !~ q; k++)
-                if (!sub(/^([0-9]+|[a-z])[^a-z0-9]+/, "", s) && !sub(/^[a-z0-9]+[.)][^a-z0-9]*/, "", s)) break
-            return s ~ q
+        # speaks: the word, or a label standing on its own anywhere in the line: `Q1`,
+        # `Q` or a small `q`, but not the option in `grep -q`.
+        function speaks(i) {
+            return text[i] ~ /question/ || raw[i] ~ /(^|[^A-Za-z0-9])(Q|[Qq][0-9]+)([^A-Za-z0-9]|$)/ ||
+                raw[i] ~ /(^-?|[^A-Za-z0-9-])q([^A-Za-z0-9]|$)/
         }
         # exempt: the line says there are none, or is a bare questions heading
         # with only that under it; and a blank line or the end follows.
