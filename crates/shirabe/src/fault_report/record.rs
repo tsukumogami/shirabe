@@ -966,14 +966,14 @@ impl Held {
 
     /// The entry `id`, whose text a person or a delegate is shown. The first
     /// time starts its 90 days; a later one doesn't move them.
-    pub fn mark_shown(&self, id: &str) -> Result<(Place, Record), Fault> {
+    pub fn mark_shown(&self, id: &str) -> Result<(), Fault> {
         let (place, dir) = self.find(id)?.ok_or_else(missing)?;
         let mut record = self.load(place, &dir, id)?;
         if record.first_shown.is_none() {
             record.first_shown = Some((self.store.clock)());
             self.store_record(place, &dir, id, &record)?;
         }
-        Ok((place, record))
+        Ok(())
     }
 
     /// Delete the entry `id`. A damaged one goes too, and one whose mode was
