@@ -531,7 +531,6 @@ fresh cmd
 list_edit 's/scripts\/alpha.sh$/true/'
 route_case "a command changed to one that always passes" 5 "verification_status: hosted_of_record" "$CMD"
 says "a command changed to one that always passes" "the commit changes the definition of alpha"
-CMD_SESSION=$S CMD_HEAD=$(git rev-parse HEAD)
 fresh cmd-append
 list_edit 's/scripts\/alpha.sh$/scripts\/alpha.sh \&\& scripts\/beta.sh/'
 AS_IS=1 route_case "one more suite in the chain and nothing else changed" 5 "hosted_of_record" "$CMD"
@@ -539,7 +538,6 @@ fresh cmd-reason
 list_edit 's/scripts\/alpha.sh$/true/'
 map_edit '(.coverage[] | select(.id == "alpha")).reason = "runs `x` now"'
 route_case "a command and the unit's reason changed" 5 "hosted_of_record" "$CMD"
-REASON_SESSION=$S
 fresh cmd-rename
 git mv scripts/alpha.sh scripts/alpha-two.sh
 list_edit 's/scripts\/alpha.sh$/scripts\/alpha-two.sh/'
@@ -596,7 +594,6 @@ commit
 record 16 agree "$(changed alpha "$CMD")" "$(changed beta "$CMD")" "$GAMMA_OK"
 verify s-cmd-two
 rc_is "the commands of two units and nothing else" 5
-TWO_SESSION=s-cmd-two
 
 echo "--- the route: what stands beside the changed unit, and whose pull request it is"
 # A stored result or record edited in place: the verdict reads both again.
@@ -971,6 +968,7 @@ rc_is_not_settled "a record whose new command was edited"
 says "a record whose new command was edited" "old and new command are not the ones the commits hold"
 jq -c 'del(.checks[0].changed)' <<<"$FILLED" > "$KOTO_STUB_STORE/$OPEN_SESSION/hosted_of_record"
 rc_is_not_settled "a record without the two commands"
+says "a record without the two commands" "old and new command are not the ones the commits hold"
 LOG='run-suites: 20:53:59Z end alpha, self-skipped in 1 s; running: none'
 hosted completed success
 read_case "a green job whose changed command skipped itself" 1 "ended without passing"

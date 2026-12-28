@@ -183,8 +183,9 @@ That is more than the unit's own entry:
   check holds those to the unit. A list a side doesn't have, or that the suite
   runner would refuse, gives none of its entries a command there.
 
-A unit the commit adds is compared the same way, since it would run here
-under the default branch's `local_ci.env` and pins. A changed `reason` alone
+A unit the commit adds is compared too, since it would run here under the
+default branch's `local_ci.env` and pins; the command of its entry isn't,
+since the default branch declares no such unit. A changed `reason` alone
 changes nothing.
 
 A unit the commit removes from the map is changed too. The hosted run of the

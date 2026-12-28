@@ -874,7 +874,9 @@ fi
 
 # The units of both sides, validated: the default branch's, then those the
 # tested commit adds. $d and $m are the two maps, null for a side with none,
-# and $dlists and $mlists what list_commands read of their suite lists.
+# and $dlists and $mlists what list_commands read of their suite lists;
+# $command_field is the name of a changed command's field, which
+# verification-changed.sh defines and matches on.
 # The field rules are local-ci/units.sh's, which the coverage reader shares.
 # shellcheck disable=SC2016 # a jq program: its $names are jq's, not the shell's
 UNITS_JQ="$LCI_UNITS_DEFS_JQ"'
@@ -929,7 +931,7 @@ UNITS_JQ="$LCI_UNITS_DEFS_JQ"'
       ($used.run | list_ref) as $l
       | if $l == null or $theirs == null or ($theirs.run | list_ref) != $l then []
         else ($dlists[$l.file][$l.entry]) as $a | ($mlists[$l.file][$l.entry]) as $b
-          | if $a == $b then [] else [{field: "suite list command", default_branch: $a, tested_commit: $b}] end
+          | if $a == $b then [] else [{field: $command_field, default_branch: $a, tested_commit: $b}] end
         end;
     ([$du[] | . as $u
       | (first($mu[] | select(.id == $u.id)) // null) as $o
@@ -949,7 +951,7 @@ UNITS_JQ="$LCI_UNITS_DEFS_JQ"'
      min_free_from: (if ($lc.min_free_gb // null) != null then $ltoken else "runner-default" end)}
 ) catch {error: (if type == "string" then . else tostring end)}
 '
-UNITS=$(json_in "$DEFAULT_MAP" "$MERGED_MAP" "$DEFAULT_LISTS" "$MERGED_LISTS" | jq -cn "$UNITS_JQ") \
+UNITS=$(json_in "$DEFAULT_MAP" "$MERGED_MAP" "$DEFAULT_LISTS" "$MERGED_LISTS" | jq -cn --arg command_field "$VC_COMMAND_FIELD" "$UNITS_JQ") \
     || { echo "local-ci: could not read the coverage units" >&2; exit 2; }
 ERR=$(jq -r '.error // empty' <<<"$UNITS")
 if [ -n "$ERR" ]; then

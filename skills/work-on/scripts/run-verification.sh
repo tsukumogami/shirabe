@@ -1606,7 +1606,9 @@ entry_command() {
 
 # entry_edited <index>: 0 when the unit starts an entry of a suite list and the
 # commit changes that entry's command, or nothing shows that it doesn't; 1 when
-# it doesn't, or the unit starts something else.
+# it doesn't, or the unit starts something else. The form of `run` it looks for
+# is list_ref's in scripts/local-ci/units.sh, which is not here in a repository
+# without the local runner: a change to that form has to reach both.
 entry_edited() {
     local ref list entry old new
     ref=$(jq -r --argjson i "$1" '.invocations[$i].argv
@@ -1635,7 +1637,7 @@ unit_fallback() {
     fi
     unit_record "$1" definition-changed null "$(jq -cn --arg why "$2" --argjson e "$3" \
         '{exit: $e, outcome: "definition-changed", record: null,
-          reason: "the commit changes the command of its suite list entry, so a run in the working tree would start the changed command and could not stand for this check, and the local runner did not compare the two (\($why))"}')"
+          reason: "the commit changes the command of its suite list entry, or one of the two can not be read, so a run in the working tree would start the changed command and could not stand for this check, and the local runner did not compare the two (\($why))"}')"
 }
 
 # run_units <logdir>: run every coverage unit of run.json (an invocation with

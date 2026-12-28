@@ -1041,7 +1041,7 @@ skip closes the route, and so does a branch shared with other work items (a chil
 | adds entries to the unit's `paths`, and to its suite-list entry | exit 5: its hosted job may settle it, at the same head |
 | changes the command of the unit's suite-list entry, with or without the unit's `reason` | exit 5: its hosted job may settle it, at the same head, once the pull request shows both commands |
 | changes that command and adds entries to `paths` | exit 1: two pull requests, one for each |
-| changes the command of one unit's entry and the `paths` of another unit, or the command of an entry no changed unit names | exit 1: a pull request for each |
+| changes the command of one unit's entry, and beside it the `paths` of another unit or the command of an entry no changed unit names | exit 1: a pull request for each |
 | removes an entry from `paths`, or reorders them | exit 1 |
 | changes the unit's `run`, `env`, tools or any other field | exit 1 |
 | empties the unit's `run`, or adds an exclusion (`!`) to its `paths` | the runner refuses the whole map (exit 2), so every unit of the call runs in the working tree, with the command the merge-base's map gives it. That command reads the suite list as the branch has it, so a unit whose entry has another command there isn't run: it is `definition-changed`, and exits 1 |
