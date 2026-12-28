@@ -148,8 +148,10 @@ esac
 # Set by check_docker_daemon: 1 when the daemon is rootless, 0 when rootful.
 DAEMON_ROOTLESS=""
 TMP_DIRS=""
-# The name of the container a harness is running in, empty between containers.
+# The name of the container a harness is running in, empty between containers,
+# and the temp directory run_in_container uses for it.
 FLOOR_CONTAINER=""
+FLOOR_CONTAINER_DIR=""
 
 cleanup() {
     local d
@@ -840,13 +842,13 @@ END_CONTAINER_SECS=10
 # The client goes first, by KILL since it passes other signals on to the
 # container: left alone, it could still start a container that didn't exist yet
 # when docker was asked to end it. The daemon may be making one even so, which
-# is why a first "no such container" is asked again a second later. A
+# is why a first "no such container" is asked again two seconds later. A
 # container made later than that stays behind, but never starts, since only the
 # client starts it.
 end_container() {
     local name="$FLOOR_CONTAINER" client="$1" pid said="" try
     local deadline=$((SECONDS + END_CONTAINER_SECS))
-    local reply="$MKTEMP_RESULT/end-container"
+    local reply="$FLOOR_CONTAINER_DIR/end-container"
 
     if [ -n "$client" ]; then
         # Disowned, so bash neither waits for it nor reports it killed.
@@ -854,7 +856,7 @@ end_container() {
         kill -KILL "$client" 2>/dev/null || true
     fi
     for try in 1 2 3; do
-        [ "$try" -eq 1 ] || sleep 1
+        [ "$try" -eq 1 ] || sleep "$try"
         docker rm -f "$name" </dev/null >"$reply" 2>&1 &
         pid=$!
         while kill -0 "$pid" 2>/dev/null; do
@@ -900,7 +902,8 @@ on_stop() {
 # runs in the background and is waited for. It is a child of this shell itself,
 # with a fifo to tee rather than a pipeline, so that `$!` is the docker client.
 # The traps are set only here, so that a signal does elsewhere what it always
-# did. HUP is one of them for a run whose terminal is closed.
+# did. HUP is one of them for a run whose terminal is closed; QUIT isn't, since
+# bash and a client in the background both ignore it.
 run_in_container() {
     local log="$1" n="$2" dir="${1%/*}" rc=0 tee_pid docker_pid
     shift 2
@@ -912,9 +915,9 @@ run_in_container() {
     tee "$log" <"$dir/output" 3<&- &
     tee_pid=$!
     # The directory is mktemp's, so its name is this run's alone on this host.
+    FLOOR_CONTAINER_DIR="$dir"
     FLOOR_CONTAINER="shirabe-bash-floor-$$-${dir##*[!A-Za-z0-9]}-$n"
-    (unset SUITE_SLICE SUITE_SLICE_COSTS; exec docker run --name "$FLOOR_CONTAINER" "$@") \
-        </dev/null 3<&- >"$dir/output" 2>&1 &
+    docker run --name "$FLOOR_CONTAINER" "$@" </dev/null 3<&- >"$dir/output" 2>&1 &
     docker_pid=$!
     wait "$docker_pid" || rc=$?
     # Over 128 is a container that ended by a signal, or a client that did and
@@ -1017,6 +1020,7 @@ EOF
 
     # Plain `bash` on purpose: inside this container every bash is 3.2, so a
     # nested `bash` or a /usr/bin/env bash shebang stays on the floor.
+    # The label docker makes run_harnesses start each one with run_in_container.
     run_harnesses "$suite" docker "${args[@]}" bash
 }
 
