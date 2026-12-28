@@ -11,55 +11,62 @@
 #   skills/execute/scripts/held/held-open.sh       coordinate's references
 #   skills/execute/scripts/held/held-read.sh       coordinate's scripts
 #   skills/roadmap/scripts/roadmap-issues.sh       coordinate's scripts
-path	form	count	handling	callers	text
-scripts/ablation/ablation.py	graphql	1	none	-	the harness's own stand-in for gh, which answers with a made-up issue; no tracker is read
-scripts/check-disabled-cases.sh	issue-view	1	none	-	-
-scripts/daily-script-cases.sh	api-issues	1	none	-	titles are compared with the watch's own title; only the number and the date come out
-scripts/macos-floor-report.sh	issue-list	1	none	-	titles are compared with the report's own title; only the number comes out
-scripts/macos-floor-watchdog.sh	api-comments	1	none	-	searched for the watchdog's own marker; only the number is printed, in a CI job
-scripts/macos-floor-watchdog.sh	api-issues	3	none	-	titles and bodies are compared with the watchdog's own; only the number is printed, in a CI job
-scripts/misbehavior.sh	api-comments	2	shared-none	-	only finding records are printed, and only those confirmed, with a sum of the text, by an account that may write or the reader's own
-scripts/misbehavior.sh	api-issues	2	shared-none	-	only the finding record in the body is printed, and only when a confirmed comment holds its sum
-scripts/misbehavior.sh	pr-comments	1	shared-none	-	reviews are counted by state and head
-scripts/misbehavior.sh	search-issues	1	shared-none	-	numbers and labels of findings are taken; no title or body is printed
-scripts/review-packet.sh	issue-view	3	marks	-	the packet's issue section, which a reviewer reads
-scripts/review-packet.sh	verb	1	marks	-	nothing is read here: the line under a cut report names the verb for the rest
-scripts/unit-claim.sh	graphql	1	shared-none	skills/roadmap/scripts/roadmap-issues.sh,skills/execute/scripts/claim-check.sh,skills/execute/SKILL.md,skills/execute/koto-templates/execute.md,skills/work-on/scripts/issue-take.sh,skills/work-on/scripts/work-on-open.sh,skills/work-on/SKILL.md	-
-skills/decision/references/phases/phase-0-context.md	verb	1	marks	-	what the verb prints: the issue, and the comments when asked for
-skills/execute/scripts/held/held-open.sh	issue-view	1	shared	skills/execute/scripts/held/held-take.sh=mentions	the title goes onto the draft pull request it opens, and it prints none of it; /coordinate's take-check.sh and roadmap-held.sh call it directly too, and nothing marks the title there
-skills/execute/scripts/held/held-read.sh	graphql	1	shared-none	skills/execute/scripts/held/held-open.sh,skills/execute/scripts/held/held-take.sh,skills/execute/scripts/held/held-check.sh,skills/work-on/scripts/issue-take.sh	-
-skills/execute/scripts/merge-verdict.sh	graphql	1	none	-	-
-skills/explore/SKILL.md	verb	3	marks	-	what the verb prints: the issue, and the comments when asked for
-skills/explore/references/phases/phase-0-setup.md	verb	2	marks	-	what the verb prints: the issue, and the comments when asked for
-skills/explore/references/phases/phase-1-scope.md	verb	2	marks	-	what the verb prints: the issue, and the comments when asked for
-skills/plan/SKILL.md	issue-list	1	titles	-	the titles of a design's filed issues, to find them again
-skills/plan/references/phases/phase-1-analysis.md	issue-list	1	titles	-	the titles of a design's filed issues, to find them again
-skills/plan/references/phases/phase-3-decomposition.md	issue-list	1	titles	-	names the search for a design's filed issues
-skills/plan/references/phases/phase-7-creation.md	issue-list	2	titles	-	the titles of the issues this run filed, to check them
-skills/plan/references/phases/phase-7-creation.md	issue-view	1	none	-	the body goes into a shell variable and back into the same issue with a line added
-skills/plan/references/phases/phase-7-creation.md	verb	1	marks	-	what the verb prints: the issue, and the comments when asked for
-skills/plan/scripts/create-issues-batch.sh	issue-view	1	none	-	searched for <<ISSUE:...>> placeholders in the issues this run just filed; only those are logged
-skills/release/SKILL.md	issue-list	2	titles	-	the titles of the open blockers
-skills/release/SKILL.md	verb	1	marks	-	what the verb prints: the issue, and the comments when asked for
-skills/roadmap/SKILL.md	verb	1	marks	-	what the verb prints: the issue, and the comments when asked for
-skills/roadmap/scripts/roadmap-issues-lib.sh	graphql	1	none	-	-
-skills/roadmap/scripts/roadmap-issues-lib.sh	issue-list	1	none	-	titles of the account's own issues are compared with the milestones' names
-skills/roadmap/scripts/roadmap-issues.sh	api-issues	1	shared-none	skills/roadmap/SKILL.md,skills/roadmap/references/phases/phase-4-validate.md,skills/roadmap/references/roadmap-format.md,skills/plan/references/phases/phase-7-creation.md,references/fixes/claude-md-conventions.md,references/tool-declaration-policy.md	-
-skills/roadmap/scripts/roadmap-issues.sh	issue-list	1	shared-none	skills/roadmap/SKILL.md,skills/roadmap/references/phases/phase-4-validate.md,skills/roadmap/references/roadmap-format.md,skills/plan/references/phases/phase-7-creation.md,references/fixes/claude-md-conventions.md,references/tool-declaration-policy.md	titles of the account's own issues are compared with the one given
-skills/roadmap/scripts/roadmap-issues.sh	issue-view	3	shared	skills/roadmap/SKILL.md=marks,skills/roadmap/references/phases/phase-4-validate.md=mentions,skills/roadmap/references/roadmap-format.md=mentions,skills/plan/references/phases/phase-7-creation.md=mentions,references/fixes/claude-md-conventions.md=mentions,references/tool-declaration-policy.md=mentions	the title of the issue named for a bind stands in its preview; comments are searched for the script's own line
-skills/work-on/SKILL.md	verb	5	marks	-	what the verb prints: the issue, and the comments when asked for
-skills/work-on/koto-templates/work-on.md	verb	1	marks	-	what the verb prints: the issue, and the comments when asked for; stored as context.md
-skills/work-on/references/agent-instructions/phase-3-analysis.md	verb	1	marks	-	what the verb prints: the issue, and the comments when asked for
-skills/work-on/references/phases/phase-0-context-injection.md	verb	2	marks	-	what the verb prints: the issue, and the comments when asked for
-skills/work-on/references/phases/phase-1-setup.md	verb	1	marks	-	what the verb prints: the issue, and the comments when asked for
-skills/work-on/references/phases/phase-2-introspection.md	verb	1	marks	-	what the verb prints: the issue, and the comments when asked for
-skills/work-on/references/phases/phase-3-analysis.md	verb	1	marks	-	what the verb prints: the issue, and the comments when asked for
-skills/work-on/references/phases/phase-4-implementation.md	verb	1	marks	-	what the verb prints: the issue, and the comments when asked for
-skills/work-on/references/scripts/extract-context.sh	issue-view	1	marks	-	the body stored as context.md
-skills/work-on/scripts/check-staleness.sh	issue-list	2	none	-	-
-skills/work-on/scripts/check-staleness.sh	issue-view	1	marks	-	the title in its answer; a field says that the issue is a report
-skills/work-on/scripts/fix-kind.sh	issue-view	2	marks	-	the issue's part of fix_report.txt
-skills/work-on/scripts/probe.sh	api-comments	1	none	-	searched for the run's own secret word; only which place held it is printed
-skills/work-on/scripts/probe.sh	pr-comments	3	none	-	searched for the run's own secret word; only which place held it is printed
-skills/work-on/scripts/run-cascade.sh	issue-view	1	none	-	-
-skills/work-on/scripts/verification-route.sh	api-issues	1	none	-	a pull request's events; only the date its base changed is taken
+path	form	count	handling	callers	work	text
+scripts/ablation/ablation.py	graphql	1	none	-	-	the harness's own stand-in for gh, which answers with a made-up issue; no tracker is read
+scripts/check-disabled-cases.sh	issue-view	1	none	-	-	-
+scripts/daily-script-cases.sh	api-issues	1	none	-	-	titles are compared with the watch's own title; only the number and the date come out
+scripts/macos-floor-report.sh	issue-list	1	none	-	-	titles are compared with the report's own title; only the number comes out
+scripts/macos-floor-watchdog.sh	api-comments	1	none	-	-	searched for the watchdog's own marker; only the number is printed, in a CI job
+scripts/macos-floor-watchdog.sh	api-issues	3	none	-	-	titles and bodies are compared with the watchdog's own; only the number is printed, in a CI job
+scripts/misbehavior.sh	api-comments	2	shared-none	-	-	only finding records are printed, and only those confirmed, with a sum of the text, by an account that may write or the reader's own
+scripts/misbehavior.sh	api-issues	2	shared-none	-	-	only the finding record in the body is printed, and only when a confirmed comment holds its sum
+scripts/misbehavior.sh	pr-comments	1	shared-none	-	-	reviews are counted by state and head
+scripts/misbehavior.sh	search-issues	1	shared-none	-	-	numbers and labels of findings are taken; no title or body is printed
+scripts/review-packet.sh	issue-view	3	marks	-	for-work	the packet's issue section, which a reviewer reads
+scripts/review-packet.sh	verb	1	marks	-	reads	nothing is read here: the line under a cut report names the verb for the rest
+scripts/unit-claim.sh	graphql	1	shared-none	skills/roadmap/scripts/roadmap-issues.sh,skills/execute/scripts/claim-check.sh,skills/execute/SKILL.md,skills/execute/koto-templates/execute.md,skills/work-on/scripts/issue-take.sh,skills/work-on/scripts/work-on-open.sh,skills/work-on/SKILL.md	starts:skills/execute/scripts/claim-check.sh,skills/work-on/scripts/issue-take.sh,skills/work-on/scripts/work-on-open.sh,skills/roadmap/scripts/roadmap-issues.sh=reads	-
+skills/decision/references/phases/phase-0-context.md	verb	1	marks	-	reads	what the verb prints: the issue, and the comments when asked for
+skills/deliver/scripts/deliver-open.sh	may-start	1	none	-	starts	no session is opened for the issue --issue= names
+skills/execute/scripts/claim-check.sh	may-start	1	none	-	starts	the issue is left out of the spawn
+skills/execute/scripts/held/held-open.sh	issue-view	1	shared	skills/execute/scripts/held/held-take.sh=mentions	starts:skills/execute/scripts/held/held-take.sh	the title goes onto the draft pull request it opens, and it prints none of it; held-take.sh refuses a report nobody accepted before it calls it; /coordinate's take-check.sh and roadmap-held.sh call it directly too, don't pass that refusal, and nothing marks the title there
+skills/execute/scripts/held/held-read.sh	graphql	1	shared-none	skills/execute/scripts/held/held-open.sh,skills/execute/scripts/held/held-take.sh,skills/execute/scripts/held/held-check.sh,skills/work-on/scripts/issue-take.sh	starts:skills/execute/scripts/held/held-take.sh,skills/work-on/scripts/issue-take.sh,skills/execute/scripts/held/held-open.sh=reads,skills/execute/scripts/held/held-check.sh=reads	-
+skills/execute/scripts/held/held-take.sh	may-start	1	none	-	starts	no held pull request is opened
+skills/execute/scripts/merge-verdict.sh	graphql	1	none	-	-	-
+skills/explore/SKILL.md	verb	3	marks	-	reads	what the verb prints: the issue, and the comments when asked for
+skills/explore/references/phases/phase-0-setup.md	verb	2	marks	-	reads	what the verb prints: the issue, and the comments when asked for
+skills/explore/references/phases/phase-1-scope.md	verb	2	marks	-	reads	what the verb prints: the issue, and the comments when asked for
+skills/plan/SKILL.md	issue-list	1	titles	-	-	the titles of a design's filed issues, to find them again
+skills/plan/references/phases/phase-1-analysis.md	issue-list	1	titles	-	-	the titles of a design's filed issues, to find them again
+skills/plan/references/phases/phase-3-decomposition.md	issue-list	1	titles	-	-	names the search for a design's filed issues
+skills/plan/references/phases/phase-7-creation.md	issue-list	2	titles	-	-	the titles of the issues this run filed, to check them
+skills/plan/references/phases/phase-7-creation.md	issue-view	1	none	-	-	the body goes into a shell variable and back into the same issue with a line added
+skills/plan/references/phases/phase-7-creation.md	verb	1	marks	-	reads	what the verb prints: the issue, and the comments when asked for
+skills/plan/scripts/create-issues-batch.sh	issue-view	1	none	-	-	searched for <<ISSUE:...>> placeholders in the issues this run just filed; only those are logged
+skills/release/SKILL.md	issue-list	2	titles	-	-	the titles of the open blockers
+skills/release/SKILL.md	verb	1	marks	-	reads	what the verb prints: the issue, and the comments when asked for
+skills/roadmap/SKILL.md	verb	1	marks	-	reads	what the verb prints: the issue, and the comments when asked for
+skills/roadmap/scripts/roadmap-issues-lib.sh	graphql	1	none	-	-	-
+skills/roadmap/scripts/roadmap-issues-lib.sh	issue-list	1	none	-	-	titles of the account's own issues are compared with the milestones' names
+skills/roadmap/scripts/roadmap-issues.sh	api-issues	1	shared-none	skills/roadmap/SKILL.md,skills/roadmap/references/phases/phase-4-validate.md,skills/roadmap/references/roadmap-format.md,skills/plan/references/phases/phase-7-creation.md,references/fixes/claude-md-conventions.md,references/tool-declaration-policy.md	-	-
+skills/roadmap/scripts/roadmap-issues.sh	issue-list	1	shared-none	skills/roadmap/SKILL.md,skills/roadmap/references/phases/phase-4-validate.md,skills/roadmap/references/roadmap-format.md,skills/plan/references/phases/phase-7-creation.md,references/fixes/claude-md-conventions.md,references/tool-declaration-policy.md	-	titles of the account's own issues are compared with the one given
+skills/roadmap/scripts/roadmap-issues.sh	issue-view	3	shared	skills/roadmap/SKILL.md=marks,skills/roadmap/references/phases/phase-4-validate.md=mentions,skills/roadmap/references/roadmap-format.md=mentions,skills/plan/references/phases/phase-7-creation.md=mentions,references/fixes/claude-md-conventions.md=mentions,references/tool-declaration-policy.md=mentions	-	the title of the issue named for a bind stands in its preview; comments are searched for the script's own line
+skills/scope/scripts/scope-open.sh	may-start	1	none	-	starts	no session is opened for the issue --issue= names
+skills/work-on/SKILL.md	verb-work	6	marks	-	for-work	what the verb prints: the issue, and the comments when asked for
+skills/work-on/koto-templates/work-on.md	verb-work	1	marks	-	for-work	what the verb prints: the issue, and the comments when asked for; stored as context.md
+skills/work-on/references/agent-instructions/phase-3-analysis.md	verb-work	1	marks	-	for-work	what the verb prints: the issue, and the comments when asked for
+skills/work-on/references/phases/phase-0-context-injection.md	verb	1	marks	-	reads	another issue, read for its earlier decisions
+skills/work-on/references/phases/phase-0-context-injection.md	verb-work	1	marks	-	for-work	what the verb prints: the issue, and the comments when asked for
+skills/work-on/references/phases/phase-1-setup.md	verb-work	1	marks	-	for-work	what the verb prints: the issue, and the comments when asked for
+skills/work-on/references/phases/phase-2-introspection.md	verb-work	1	marks	-	for-work	what the verb prints: the issue, and the comments when asked for
+skills/work-on/references/phases/phase-3-analysis.md	verb-work	1	marks	-	for-work	what the verb prints: the issue, and the comments when asked for
+skills/work-on/references/phases/phase-4-implementation.md	verb-work	1	marks	-	for-work	what the verb prints: the issue, and the comments when asked for
+skills/work-on/references/scripts/extract-context.sh	issue-view	1	marks	-	for-work	the body stored as context.md
+skills/work-on/scripts/check-staleness.sh	issue-list	2	none	-	-	-
+skills/work-on/scripts/check-staleness.sh	issue-view	1	marks	-	for-work	the title in its answer; a field says that the issue is a report
+skills/work-on/scripts/fix-kind.sh	issue-view	2	marks	-	for-work	the issue's part of fix_report.txt
+skills/work-on/scripts/issue-take.sh	may-start	1	none	-	starts	the issue isn't taken, and no branch is made
+skills/work-on/scripts/probe.sh	api-comments	1	none	-	-	searched for the run's own secret word; only which place held it is printed
+skills/work-on/scripts/probe.sh	pr-comments	3	none	-	-	searched for the run's own secret word; only which place held it is printed
+skills/work-on/scripts/run-cascade.sh	issue-view	1	none	-	-	-
+skills/work-on/scripts/verification-route.sh	api-issues	1	none	-	-	a pull request's events; only the date its base changed is taken
+skills/work-on/scripts/work-on-open.sh	may-start	1	none	-	starts	no session is opened

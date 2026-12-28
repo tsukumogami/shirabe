@@ -2,7 +2,8 @@
 # check-fault-reports.sh -- fail when a skill or a script outside /coordinate
 # reads an issue or a comment in a place that
 # scripts/fault-report/issue-readers.tsv doesn't list, or that the list says
-# marks a fault report and doesn't.
+# marks a fault report and doesn't, or when a place that starts work from an
+# issue doesn't refuse a report nobody accepted.
 #
 # A fault report is a stranger's text (scripts/lib/fault-marking.sh). A place
 # that hands an issue to a session without marking a report lets the session
@@ -20,6 +21,10 @@
 #             api-comments  gh api on an issue's comments
 #             graphql       gh api graphql
 #             verb          fault-report.sh issue, which marks
+#             verb-work     the same with --for-work, which prints a report
+#                           only once it is accepted
+#             may-start     a call of fault_may_start, which a script asks
+#                           before it starts work from an issue
 #   count     how often the form stands in the file, so that one more read in
 #             a listed file is decided on too
 #   handling  marks         what a session gets of the text is marked: a script
@@ -35,6 +40,18 @@
 #             names it, separated by commas; else `-`. With `shared` each is
 #             <path>=marks, or <path>=mentions when it names the script and
 #             hands none of its output on
+#   work      what becomes of a report nobody accepted:
+#             starts        work starts here, so the script asks
+#                           fault_may_start and prints fault_refusal
+#             starts:<c>    for a shared script, which can't refuse: every
+#                           script among its callers, separated by commas, each
+#                           refusing as above, or <path>=reads for one that
+#                           starts no work
+#             for-work      work that runs reads it here, through
+#                           fault_for_work, fault_comment_for_work or
+#                           --for-work, so such a report isn't handed on
+#             reads         it is read, marked, and no work starts from it
+#             -             no session gets the text and no work starts here
 #   text      `-` when the reads ask for no title, body or comment, which is
 #             checked. Else where the text goes and why no session reads it
 #             there unmarked; for `marks` what is marked
@@ -49,8 +66,9 @@
 # What it can't see: a command put together from variables, one that only a
 # comment or a template's description in backquotes names, a file without one
 # of these endings, a sentence that says to read an issue and names no command,
-# whether the text column's reason is true, and whether a script that uses the
-# marking uses it on every path. A review reads the reason; the suites of the
+# whether the text column's reason is true, whether a place listed as only
+# reading starts work, and whether a script that uses the marking or the
+# refusal uses it on every path. A review reads the reason; the suites of the
 # listed scripts plant a report for the paths.
 #
 # Usage: scripts/check-fault-reports.sh [--root <dir>] [--found]
@@ -90,7 +108,7 @@ SELF = {'scripts/check-fault-reports.sh', 'scripts/fault-report.sh', 'scripts/li
         'references/tool-diagnostic-discards.md'}
 HANDLINGS = ('marks', 'none', 'titles', 'shared', 'shared-none')
 FORMS = ('issue-view', 'issue-list', 'search-issues', 'pr-comments',
-         'api-issues', 'api-comments', 'graphql', 'verb')
+         'api-issues', 'api-comments', 'graphql', 'verb', 'verb-work', 'may-start')
 
 # Between two words of a command: blanks in a shell, quotes and commas too in
 # a Python argument list.
@@ -110,6 +128,8 @@ CMD = re.compile(GH + GAP + FLAGS + r'(?:(issue)' + GAP + FLAGS + r'(view|list|l
 API = re.compile(r'''\bapi\s+(?:-[^|;&\n]*?\s)?graphql\b|(?<![\w.])(?:repos(?:itories)?/[^\s"'`]*?/(?:issues|pulls)\b|search/issues\b)(?:[^\s"'`:]|:(?![\s"'`]))*(?=[\s"'`]|$)''')
 VERB = re.compile(r'''fault-report\.sh["']?\s+issue\b''')
 TEXT = re.compile(r'\b(?:title|body|bodyText|bodyHTML|titleHTML|comments|reviews|latestReviews)\b')
+MAY_START = re.compile(r'\bfault_may_start\b')
+FOR_WORK = re.compile(r'\bfault_(?:comment_)?for_work\b')
 MARKS = re.compile(r'\bfault_(?:mark|show|mark_text|is_report)\b')
 
 
@@ -268,8 +288,12 @@ def scan():
                 got = api_form(line[before:command_end(line, m.end())], m.group(0), path)
                 if got:
                     add(path, got[0], got[1], True)
-            for _ in VERB.finditer(line):
-                add(path, 'verb', True, True)
+            for m in VERB.finditer(line):
+                cmd = line[m.start():command_end(line, m.end())]
+                add(path, 'verb-work' if re.search(r'\s--for-work\b', cmd) else 'verb', True, True)
+            if not path.endswith('.md'):
+                for _ in MAY_START.finditer(line):
+                    add(path, 'may-start', False, False)
     return found
 
 
@@ -289,10 +313,19 @@ def marks(path, form='verb'):
     """Whether the file marks. A script that reads by itself has to use the
     library: naming the verb elsewhere marks nothing of what it read."""
     text = '\n'.join(lines_of(path))
-    if form == 'verb' and VERB.search(text):
+    if form in ('verb', 'verb-work') and VERB.search(text):
         return True
     return (not path.endswith('.md') and 'lib/fault-marking.sh' in text
             and bool(MARKS.search(text)))
+
+
+def uses_library(path, *calls):
+    text = '\n'.join(lines_of(path))
+    return not path.endswith('.md') and 'lib/fault-marking.sh' in text and all(c.search(text) for c in calls)
+
+
+def refuses(path):
+    return uses_library(path, MAY_START, re.compile(r'\bfault_refusal\b'))
 
 
 FILES = files()
@@ -320,13 +353,13 @@ for n, line in enumerate(raw, 1):
         continue
     f = line.split('\t')
     where = '%s:%d' % (LIST, n)
-    if len(f) != 6 or not all(f) or not f[2].isdigit() or f[1] not in FORMS or f[3] not in HANDLINGS:
-        print('check-fault-reports: %s: not a row of path, form, count, handling, callers and text'
+    if len(f) != 7 or not all(f) or not f[2].isdigit() or f[1] not in FORMS or f[3] not in HANDLINGS:
+        print('check-fault-reports: %s: not a row of path, form, count, handling, callers, work and text'
               % where, file=sys.stderr)
         sys.exit(2)
     if (f[0], f[1]) in rows:
         fail(where, '%s has two rows for %s' % (f[0], f[1]))
-    rows[(f[0], f[1])] = (where, int(f[2]), f[3], f[4], f[5])
+    rows[(f[0], f[1])] = (where, int(f[2]), f[3], f[4], f[5], f[6])
 
 for key in sorted(found):
     if key not in rows:
@@ -334,24 +367,46 @@ for key in sorted(found):
              'hands to a session, through scripts/lib/fault-marking.sh or `fault-report.sh issue`, '
              'and add the row' % (key[1], found[key][0], LIST))
 
-for key, (where, count, handling, callers, text) in sorted(rows.items()):
+for key in sorted(found):
+    if key in rows and key[1] == 'may-start' and rows[key][4] != 'starts':
+        fail(rows[key][0], '%s asks before it starts work, so its row says starts' % key[0])
+
+for key, (where, count, handling, callers, work, text) in sorted(rows.items()):
     path, form = key
+    shared = handling.startswith('shared')
+    if work == 'starts' and path in FILES and not refuses(path):
+        fail(where, '%s starts work from an issue and doesn\'t refuse a report nobody accepted: ask '
+             'fault_may_start first and print fault_refusal' % path)
+        continue
     if key not in found:
         fail(where, '%s has no %s now: remove the row' % (path, form))
         continue
+    if work.startswith('starts:') != shared and (shared or work.startswith('starts:')):
+        if not shared:
+            fail(where, 'only a shared script leaves the refusal to its callers')
+        elif work != '-':
+            fail(where, '%s is shared and can\'t refuse: its row says starts:<callers>, or - when no '
+                 'script calls it' % path)
+    elif not shared and work not in (('for-work', 'reads') if handling == 'marks' else ('starts', '-')):
+        fail(where, '%s: a row that %s says %s' % (
+            path, 'marks' if handling == 'marks' else 'marks nothing',
+            'for-work or reads' if handling == 'marks' else 'starts or -'))
+    if handling == 'marks' and (form == 'verb-work') != (work == 'for-work') and form in ('verb', 'verb-work'):
+        fail(where, '%s: fault-report.sh issue is for work with --for-work and only then' % path)
+    elif work == 'for-work' and form != 'verb-work' and not uses_library(path, FOR_WORK):
+        fail(where, '%s is listed as handing a report to work only once it is accepted and doesn\'t' % path)
     n, asks, body = found[key]
     if n != count:
         fail(where, '%s has %s %d times and the row says %d: decide on what changed, then correct the count'
              % (path, form, n, count))
-    shared = handling.startswith('shared')
     if not shared and callers != '-':
         fail(where, 'only a shared script names callers')
-    if form == 'verb' and handling != 'marks':
+    if form in ('verb', 'verb-work') and handling != 'marks':
         fail(where, 'fault-report.sh issue marks, so its row says marks')
     if handling == 'marks':
         if text == '-':
             fail(where, 'a place that marks says what it marks')
-        if path.endswith('.md') and form != 'verb':
+        if path.endswith('.md') and form not in ('verb', 'verb-work'):
             fail(where, '%s tells a session to read with %s, which marks nothing: name '
                  '`fault-report.sh issue` instead' % (path, form))
         elif not marks(path, form):
@@ -383,6 +438,20 @@ for key, (where, count, handling, callers, text) in sorted(rows.items()):
             fail(where, 'caller %s doesn\'t name %s' % (p, path))
         elif how == 'marks' and not marks(p):
             fail(where, 'caller %s hands on what %s prints and doesn\'t mark it' % (p, path))
+    said = {}
+    for c in (work[len('starts:'):].split(',') if work.startswith('starts:') else []):
+        p, _, how = c.partition('=')
+        said[p] = how
+        if how not in ('', 'reads'):
+            fail(where, 'caller %s: in the work column a caller is written <path> or <path>=reads' % p)
+        if p not in real:
+            fail(where, 'the work column names %s, which doesn\'t name %s' % (p, path))
+        elif not how and not refuses(p):
+            fail(where, 'caller %s starts work from an issue and doesn\'t refuse a report nobody accepted: '
+                 'ask fault_may_start first and print fault_refusal' % p)
+    for p in real:
+        if not p.endswith('.md') and p not in said:
+            fail(where, 'the work column doesn\'t say whether caller %s starts work' % p)
 
 if bad:
     for b in bad:

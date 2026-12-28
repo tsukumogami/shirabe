@@ -15,6 +15,8 @@
 #   a row that says no text is read, for a script that asks for some
 #   a shared script: an unnamed caller, one that doesn't mark, one that is
 #     named and doesn't call it, a script nobody shares
+#   a place that starts work and doesn't refuse, a caller of a shared script
+#     that doesn't, and a read for work without --for-work
 #   rows that no longer fit, and a list that can't be read
 #
 # Usage: bash scripts/check-fault-reports_test.sh
@@ -47,16 +49,20 @@ tree() {
     R="$T/$N"
     mkdir -p "$R/scripts/fault-report" "$R/scripts/lib" "$R/skills/a/scripts" \
         "$R/skills/coordinate/scripts" "$R/koto-templates"
-    printf 'path\tform\tcount\thandling\tcallers\ttext\n' >"$R/scripts/fault-report/issue-readers.tsv"
+    printf 'path\tform\tcount\thandling\tcallers\twork\ttext\n' >"$R/scripts/fault-report/issue-readers.tsv"
 }
 # put <path>: a file of the tree, from standard input.
 put() {
     mkdir -p "$(dirname "$R/$1")"
     cat >"$R/$1"
 }
-# row <path> <form> <count> <handling> <callers> <text>
+# row <path> <form> <count> <handling> <callers> <text> [<work>]: without
+# <work> a place that marks only reads, and any other starts nothing.
 row() {
-    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$@" >>"$R/scripts/fault-report/issue-readers.tsv"
+    local work=${7:--}
+    [ $# -ge 7 ] || [ "$4" != marks ] || work=reads
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$5" "$work" "$6" \
+        >>"$R/scripts/fault-report/issue-readers.tsv"
 }
 run() { OUT=$("$CHECK" --root "$R" 2>&1); RC=$?; }
 holds() {
@@ -125,6 +131,7 @@ graphql|gh api graphql -f query="query { repository { issue { body } } }"
 graphql|gh api -X POST graphql -f query="query { repository { issue { body } } }"
 graphql|gh api -H "A: b" graphql -f query="query { repository { issue { body } } }"
 verb|"$P/scripts/fault-report.sh" issue 7
+verb-work|"$P/scripts/fault-report.sh" issue 7 --for-work
 EOF
 
 tree
@@ -260,7 +267,7 @@ fails "a list of titles that has the bodies too" "shows more than titles"
 
 # ---- a script that coordinate shares ----------------------------------------
 
-# shared <callers> [<handling>]: one shared script, one caller that hands on
+# shared <callers> [<handling> [<work>]]: one shared script, one caller that hands on
 # what it prints, one that only names it.
 shared() {
     tree
@@ -277,7 +284,8 @@ EOF
 . "$ROOT/scripts/lib/fault-marking.sh"
 fault_mark_text "$(bash "$ROOT/scripts/shared.sh")"
 EOF
-    row scripts/shared.sh issue-view 1 "${2:-shared}" "$1" "it prints the title"
+    row scripts/shared.sh issue-view 1 "${2:-shared}" "$1" "it prints the title" \
+        "${3:-starts:skills/a/scripts/marks.sh=reads}"
 }
 shared skills/a/SKILL.md=mentions,skills/a/scripts/marks.sh=marks
 holds "a shared script whose callers are all named and mark"
@@ -298,6 +306,84 @@ rm "$R/skills/coordinate/scripts/run.sh"
 fails "a shared row for a script that no coordinate file runs" "so it isn't shared"
 printf '# bash "$HERE/../../../scripts/shared.sh"\n' >"$R/skills/coordinate/scripts/run.sh"
 fails "a shared row for a script that coordinate names in a comment only" "so it isn't shared"
+
+# ---- a place that starts work -----------------------------------------------
+
+# opener <line>...: a script that asks for the state and starts work.
+opener() {
+    tree
+    { printf '. "$ROOT/scripts/lib/fault-marking.sh"\n'; printf '%s\n' "$@"; } | put skills/a/scripts/open.sh
+}
+ASK='fault_may_start "$ref" || { fault_refusal $? "$ref"; exit 2; }'
+opener "$ASK"
+row skills/a/scripts/open.sh may-start 1 none - "no session is opened" starts
+holds "a script that starts work and refuses"
+opener "$ASK"
+fails "a refusal with no row" "skills/a/scripts/open.sh: reads an issue or a comment (may-start,"
+opener "$ASK"
+row skills/a/scripts/open.sh may-start 1 none - "no session is opened"
+fails "a refusal whose row doesn't say that work starts" "so its row says starts"
+opener "# $ASK"
+row skills/a/scripts/open.sh may-start 1 none - "no session is opened" starts
+fails "a refusal that was taken out" "skills/a/scripts/open.sh starts work from an issue and doesn't refuse"
+opener 'fault_may_start "$ref" || exit 2'
+row skills/a/scripts/open.sh may-start 1 none - "no session is opened" starts
+fails "a script that stops and doesn't say who to pass the report to" "doesn't refuse a report nobody accepted"
+opener 'gh issue view 7 --json state'
+row skills/a/scripts/open.sh issue-view 1 none - - starts
+fails "a reading place that starts work and doesn't refuse" "skills/a/scripts/open.sh starts work from an issue and doesn't refuse"
+opener 'gh issue view 7 --json state'
+row skills/a/scripts/open.sh issue-view 1 none - - reads
+fails "a row that marks nothing and says that it only reads" "a row that marks nothing says starts or -"
+
+CALLERS=skills/a/SKILL.md=mentions,skills/a/scripts/marks.sh=marks
+shared "$CALLERS" shared starts:skills/a/scripts/marks.sh
+fails "a shared script's caller that starts work and doesn't refuse" \
+    "caller skills/a/scripts/marks.sh starts work from an issue and doesn't refuse"
+printf '%s\n' "$ASK" >>"$R/skills/a/scripts/marks.sh"
+row skills/a/scripts/marks.sh may-start 1 none - "nothing starts" starts
+holds "the same caller once it refuses"
+shared "$CALLERS" shared -
+fails "a shared script whose row leaves out whether a caller starts work" \
+    "doesn't say whether caller skills/a/scripts/marks.sh starts work"
+shared "$CALLERS" shared starts
+fails "a shared script that is to refuse itself" "scripts/shared.sh starts work from an issue and doesn't refuse"
+shared "$CALLERS" shared starts:skills/a/scripts/marks.sh=reads,scripts/gone.sh
+fails "a work column that names no caller" "the work column names scripts/gone.sh"
+
+tree
+put skills/a/SKILL.md <<'EOF'
+Read it with `"$P/scripts/fault-report.sh" issue 7 --for-work`, others with `fault-report.sh issue 8`.
+EOF
+row skills/a/SKILL.md verb 1 marks - "another issue"
+row skills/a/SKILL.md verb-work 1 marks - "the issue" for-work
+holds "a skill that reads one issue for work and one beside it"
+put skills/a/SKILL.md <<'EOF'
+Read it with `"$P/scripts/fault-report.sh" issue 7`, others with `fault-report.sh issue 8`.
+EOF
+fails "the same skill without the flag" "has verb 2 times and the row says 1" "has no verb-work now"
+tree
+put skills/a/SKILL.md <<'EOF'
+Read it with `fault-report.sh issue 7`.
+EOF
+row skills/a/SKILL.md verb 1 marks - "the issue" for-work
+fails "a row that says for work, without the flag" "is for work with --for-work and only then"
+
+for use in 'fault_for_work "$ref" body' 'fault_comment_for_work "$url" comment'; do
+    tree
+    { printf '. "$HERE/lib/fault-marking.sh"\ngh issue view 7 --json body --jq .body >body\nfault_show body\n'
+      printf '%s\n' "$use"; } | put scripts/work.sh
+    row scripts/work.sh issue-view 1 marks - "the body" for-work
+    holds "a script that hands a report to work through ${use%% *}"
+done
+tree
+put scripts/work.sh <<'EOF'
+. "$HERE/lib/fault-marking.sh"
+gh issue view 7 --json body --jq .body >body
+fault_show body
+EOF
+row scripts/work.sh issue-view 1 marks - "the body" for-work
+fails "a script listed for work that only marks" "handing a report to work only once it is accepted and doesn't"
 
 # ---- rows that no longer fit, and a list that can't be read -----------------
 
@@ -330,7 +416,7 @@ tree
 row scripts/one.sh issue-view 1 ignored - -
 refuses "a handling that doesn't exist"
 tree
-printf 'scripts/one.sh\tissue-view\t1\tnone\t-\n' >>"$R/scripts/fault-report/issue-readers.tsv"
+printf 'scripts/one.sh\tissue-view\t1\tnone\t-\t-\n' >>"$R/scripts/fault-report/issue-readers.tsv"
 refuses "a row with a column missing"
 tree
 rm "$R/scripts/fault-report/issue-readers.tsv"
