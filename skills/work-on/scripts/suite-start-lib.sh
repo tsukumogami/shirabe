@@ -29,7 +29,8 @@
 #       there is no room. <what> is what a refused second start says is
 #       running. Returns 1 with SS_WHY and SS_SAY as above, or with SS_WHY
 #       another-suite or no-lock. A lock whose holder is gone is taken over,
-#       and the command that holder left running is stopped first.
+#       and the command that holder left running is stopped first. No-lock is
+#       also the answer when the pipe suite_start_run needs can't be made.
 #   suite_start_drop
 #       Gives the lock back. Nothing when none is held.
 #   suite_start_key
@@ -48,6 +49,11 @@
 #       detaches from its parent and moves group within that second can
 #       be missed. However the command ends, what it started is stopped
 #       before this returns. Sets SS_EXIT, SS_TIMED_OUT and SS_SECS.
+#       While the lock is held, the command starts only once the lock's
+#       `command` file names it. A script killed before that leaves no command
+#       running, and one killed later leaves one the next start stops. When
+#       the record can't be written, or `ps` gives no start time, the command
+#       starts all the same, and the next start can't stop it.
 #   suite_start_held <signal>
 #       The first thing a caller's signal trap asks: 0 while a lock is being
 #       taken or a command launched, when a stop would miss what isn't
@@ -160,6 +166,9 @@ ss_release() {
 # beside the slot, since taking over a gone holder's slot removes the slot.
 ss_command_file() { printf '%s\n' "${LCI_SLOT%/*}/command"; }
 
+# ss_gate_file: the pipe a launched command waits on until it is recorded.
+ss_gate_file() { printf '%s\n' "${LCI_SLOT%/*}/gate"; }
+
 # ss_leftover <file>: stops the command a gone holder left running. Its leader
 # has to be the process the holder recorded, by id and start time, so a reused
 # id is never signalled. Only the lock's holder calls this, so the file is
@@ -210,6 +219,13 @@ ss_take() {
         suite_start_drop
         return 1
     fi
+    # A new pipe each time: a killed holder may have left its own.
+    if ! { rm -f "$(ss_gate_file)" && mkfifo "$(ss_gate_file)"; } 2>/dev/null; then
+        suite_start_drop
+        SS_WHY=no-lock
+        SS_SAY="the pipe a command waits on can't be made in $dir"
+        return 1
+    fi
     printf '%s\n' "$3" > "$LCI_SLOT/what"
 }
 
@@ -221,7 +237,7 @@ ss_holder() {
 }
 
 suite_start_drop() {
-    [ -z "$LCI_SLOT" ] || rm -f "$(ss_command_file)"
+    [ -z "$LCI_SLOT" ] || rm -f "$(ss_command_file)" "$(ss_gate_file)"
     lci_slot_release
 }
 
@@ -286,21 +302,41 @@ suite_start_ended() {
     SS_EXIT=$? SS_ENDED=true
 }
 
+# Prints the command's standard input. While the lock is held, it first waits
+# for the line suite_start_run sends once the command is recorded. When the
+# pipe closes without one, it prints nothing: the redirection then fails, and
+# the command doesn't start.
+ss_input() {
+    [ -z "$LCI_SLOT" ] || IFS= read -r -u 98 || return
+    echo /dev/null
+}
+
 suite_start_run() {
     local limit="$1" log="$2" start n=0
     shift 2
     SS_TIMED_OUT=false SS_ENDED=false SS_EXIT=0
     start=$(date +%s)
+    SS_HOLD=true
+    # Opened for reading and writing first, since opening one end alone waits
+    # for the other. 98 and 99 are out of the way of descriptors a caller uses.
+    [ -z "$LCI_SLOT" ] || exec 99<>"$(ss_gate_file)" 98<"$(ss_gate_file)"
     # Job control gives the command a process group whose id is its pid. It is
     # on for the launch alone.
-    SS_HOLD=true
     set -m
-    "$@" </dev/null >"$log" 2>&1 &
+    # The launched process sets up these redirections from left to right before
+    # it becomes the command, so ss_input holds it back. It closes its writing
+    # end first, or ss_input would never see the pipe close.
+    "$@" 99>&- >"$log" 2>&1 <"$(ss_input)" 98<&- &
     SS_PID=$!
     set +m
     local pid=$SS_PID
     SS_GROUPS=$pid
-    [ -z "$LCI_SLOT" ] || printf '%s\n%s\n' "$pid" "$(lci_proc_start "$pid")" > "$(ss_command_file)"
+    if [ -n "$LCI_SLOT" ]; then
+        # The ps in there may outlive this script, so it gets no end of the pipe.
+        printf '%s\n%s\n' "$pid" "$(exec 98<&- 99>&-; lci_proc_start "$pid")" > "$(ss_command_file)"
+        echo go >&99
+        exec 98<&- 99>&-
+    fi
     ss_release
     while kill -0 "$pid" 2>/dev/null; do
         [ $((n % 4)) -ne 0 ] || ss_follow

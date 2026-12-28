@@ -14,7 +14,9 @@
 #                the command moved to a group of its own and with processes
 #                that ignore TERM; each signal to the script, also while it
 #                launches the command and after the command failed; a script
-#                that was killed. The lock is free after each
+#                that was killed, also before it recorded its command. The
+#                lock is free after each
+#   the command  what it is given: its input, its group and its descriptors
 #   the result   what it holds, and that the repository's index and objects
 #                are left as they were
 #   check        what counts as passed at HEAD, and every way not to: a failure
@@ -296,6 +298,7 @@ rm -f "$W/up"
 "$SUITE" run --run killed -- sh -c 'echo $$ > "$0/up"; sleep 60' "$W" > /dev/null 2>&1 &
 holder=$!
 wait_for "$W/up" || no "the killed script's command started"
+eq "a command that runs is already recorded" "$(cat "$W/up")" "$(sed -n 1p "$locks/session-a/command" 2>/dev/null)"
 kill -KILL "$holder"
 wait "$holder" 2>/dev/null
 eq "a killed script leaves a result that says started" started "$(field killed .outcome)"
@@ -304,6 +307,94 @@ eq "check, a killed script: not passed" 4 "$RC"
 run after -- true
 eq "a killed script: the lock is free for the next start" 0 "$RC"
 if gone_soon "$(cat "$W/up")"; then ok "a killed script: the next start stops the command it left"; else no "a killed script: the next start stops the command it left"; fi
+
+# This ps holds the read of the command's start time until the test lets it
+# go. The script reads it between the launch and the record. The lock's `what`
+# is there by then, and not yet at the reads before the launch.
+mkdir -p "$W/slow-ps"
+cat > "$W/slow-ps/ps" <<EOF
+#!/bin/sh
+if [ "\$2" = lstart= ] && [ -e "$locks/session-a/slot.1/what" ]; then
+    echo "\$4" > "$W/asked.new" && mv "$W/asked.new" "$W/asked"
+    n=0
+    while [ ! -e "$W/answer" ] && [ "\$n" -lt 300 ]; do sleep 0.1; n=\$((n + 1)); done
+fi
+exec $(type -P ps) "\$@"
+EOF
+chmod +x "$W/slow-ps/ps"
+# held_start <name>: starts a command whose record waits for that ps. Sets
+# holder to the script's id and held to the command's.
+held_start() {
+    rm -f "$W/up" "$W/asked" "$W/answer"
+    PATH="$W/slow-ps:$PATH" "$SUITE" run --run "$1" -- sh -c 'echo $$ > "$0/up"; sleep 60' "$W" > "$W/$1.out" 2>&1 &
+    holder=$!
+    wait_for "$W/asked" || no "$1: the script asked when the command started"
+    held=$(cat "$W/asked")
+}
+
+held_start gap
+kill -KILL "$holder"
+wait "$holder" 2>/dev/null
+if gone_soon "$held" && ! kill -0 -- "-$held" 2>/dev/null; then ok "a script killed before the record: the process it launched ends by itself"; else no "a script killed before the record: the process it launched ends by itself"; fi
+: > "$W/answer"
+eq "a script killed before the record: it leaves its pipe" yes "$([ -p "$locks/session-a/gate" ] && echo yes || echo no)"
+run after -- true
+eq "a script killed before the record: the next start runs" 0 "$RC"
+if gone_soon "$held"; then
+    ok "a script killed before the record: nothing is left after the next start"
+else
+    no "a script killed before the record: nothing is left after the next start" "the command keeps running, and the next start doesn't stop it"
+    kill -KILL -- "-$held"
+fi
+eq "a script killed before the record: its command never ran" no "$([ -e "$W/up" ] && echo yes || echo no)"
+
+held_start early
+kill -TERM "$holder"
+: > "$W/answer"
+wait "$holder"
+eq "a signal before the record: stopped, not passed or failed" "143|stopped" "$?|$(field early .outcome)"
+if gone_soon "$held"; then ok "a signal before the record: the command is over"; else no "a signal before the record: the command is over"; fi
+
+mkdir "$locks/session-a/gate"
+run nopipe -- sh -c 'echo ran > ignored'
+eq "a pipe that can't be made: starts nothing" "75|no" "$RC|$([ -e ignored ] && echo yes || echo no)"
+has "a pipe that can't be made: the last line" "suite=not-started reason=no-lock" "$LAST"
+rmdir "$locks/session-a/gate"
+
+# shellcheck disable=SC2016 # the command's shell expands it
+run plain -- bash -c '
+    IFS= read -r line; echo "stdin:$?:$line"
+    { : <&98; } 2>/dev/null && echo "98 is open"
+    { : >&99; } 2>/dev/null && echo "99 is open"
+    [ "$(ps -o pgid= -p $$ | tr -d " ")" = "$$" ] && echo "leads its group"'
+eq "the command has an empty standard input, no end of the pipe and a group of its own" \
+    "$(printf 'stdin:1:\nleads its group')" "$(cat "$(result plain)/log")"
+# Three programs that can't start, each run by the shell itself, without the
+# lock and with it. The shell's own code for the last one differs by version.
+mkdir -p "$W/cannot"
+echo true > "$W/cannot/not-executable"
+echo '#!/no/such/interpreter' > "$W/cannot/no-interpreter"
+chmod +x "$W/cannot/no-interpreter"
+cat > "$W/cannot/start.sh" <<'EOF'
+. "$1/suite-start-lib.sh" || exit 1
+"$2/$3" 2>/dev/null
+echo "shell:$?"
+suite_start_run 60 "$2/log" "$2/$3"
+echo "without the lock:$SS_EXIT"
+suite_start_take "$2/state" key it || exit 1
+suite_start_run 60 "$2/log" "$2/$3"
+echo "with it:$SS_EXIT"
+suite_start_drop
+EOF
+cannot() { bash "$W/cannot/start.sh" "$HERE" "$W/cannot" "$1" 2>&1; }
+eq "a program that doesn't exist: 127, with the lock and without it" \
+    "$(printf 'shell:127\nwithout the lock:127\nwith it:127')" "$(cannot missing)"
+eq "a program that isn't executable: 126, with the lock and without it" \
+    "$(printf 'shell:126\nwithout the lock:126\nwith it:126')" "$(cannot not-executable)"
+out=$(cannot no-interpreter)
+code=$(sed -n 's/^shell://p' <<<"$out")
+eq "a program whose interpreter is missing: the shell's own code, with the lock and without it" \
+    "$(printf 'shell:%s\nwithout the lock:%s\nwith it:%s' "$code" "$code" "$code")" "$out"
 
 # --- the result ------------------------------------------------------------------
 run kept -- sh good_test.sh "two words"

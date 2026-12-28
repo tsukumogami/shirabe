@@ -44,6 +44,8 @@ FAIL=0
 pass() { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
 fail() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n     %s\n' "$1" "${2-}"; }
 eq() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1" "want [$2], got [$3]"; fi; }
+. "$HERE/testdata/engine-why.sh"
+why_on_fail fail
 
 # koto refuses a --var value outside its allowlist (a '+' in this checkout's
 # path, for one), so PLUGIN_ROOT points at a symlink to the repository.
@@ -135,7 +137,7 @@ start() { # start <session> <template> <token>
     printf '%s' "$3" > "$T/tok.$1"
     koto init "$1" --template "$2" --var PLUGIN_ROOT="$PR" --var TOKFILE="$T/tok.$1" >/dev/null 2>"$T/init.err" || { cat "$T/init.err"; return 1; }
 }
-tick() { koto next "$@" --no-cleanup 2>/dev/null; }
+tick() { why_next "$@" --no-cleanup; }
 
 echo "== capture reaches the gate in one advance =="
 start "$S" "$TPL" "found 7" || { echo "FAIL: koto init"; exit 1; }
