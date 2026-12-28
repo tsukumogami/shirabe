@@ -494,14 +494,14 @@ Words used below:
   is tried once on about 40 invented texts, half of them with a private detail,
   and what it missed is stated in the pull request. The role in R18 decides
   whether the reader is good enough for the release. A private detail in a text
-  the reader let through counts against it, whatever the average is. If it
-  isn't, the release waits for a reader that is. After the release, the owner of
-  the maintainers' own machines sets them to *always*; otherwise they're treated
-  like anyone's. The first 20 reports they send are each read by the role in
-  R18, who had no part in writing them. The owner hears of it only if a report
-  let a private detail through. They then switch the machines to *ask* until the
-  cause is fixed, and the count of 20 starts again. No milestone waits for an
-  outside user.
+  the reader let through counts against it, whatever the average is. If the role
+  says no, the release waits until a changed reader has been tried the same way
+  and the role says yes. After the release, the owner of the maintainers' own
+  machines sets them to *always*; otherwise they're treated like anyone's. The
+  first 20 reports they send are each read by the role in R18, who had no part
+  in writing them. The owner hears of it only if a report let a private detail
+  through. They then switch the machines to *ask* until the cause is fixed, and
+  the count of 20 starts again. No milestone waits for an outside user.
 
 - **R27. The second part.** `/coordinate` comes in a pull request of its own,
   after tsukumogami/shirabe#3514. Nothing in the first part changes a file of
@@ -700,10 +700,11 @@ agent. The last two groups are checked as they say.
   turned down counts as read, and no work starts on it. The step refuses an
   account without rights in the repository, and a session that doesn't make
   R18's statement. Changing the text after it was accepted or turned down makes
-  it unread and unaccepted again. The step prints every planted issue and
-  comment nobody has read, also when there are more than GitHub returns at once,
-  one changed after it was accepted included, and none that was accepted or
-  turned down as it now reads. The reporting workflow has no step that accepts.
+  it unread and unaccepted again. The step lists, with a link and none of its
+  text, every planted issue and comment nobody has read, also when there are
+  more than GitHub returns at once, one changed after it was accepted included,
+  and none that was accepted or turned down as it now reads. The reporting
+  workflow has no step that accepts.
 - [ ] **AC24 (R19):** From a middle step of a run, a session can start the
   workflow, and the run is at the same step afterwards. A noted line is read
   back by the closing question. In a run that ended without the question, it's
