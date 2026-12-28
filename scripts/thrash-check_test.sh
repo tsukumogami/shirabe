@@ -258,6 +258,17 @@ check "a new message of the same size stops it" 'is_stop "1 2 3"'
 { cat "$T/three.jsonl"; msg n1 60000; } >"$T/three-small.jsonl"
 OUT=$(piped "$T/three-small.jsonl" 2>&1); rc=$?
 check "a new message with room doesn't" 'is_advice "1 2 3"'
+# A message first written after the newest compaction, whose parent was written
+# before it.
+{
+    msg o1 240000; cut_rec; msg o2 240000; cut_rec; msg o3 240000 | jq -c '. + {uuid: "r3"}'
+    cut_rec; msg late 240000 | jq -c '. + {uuid: "r4", parentUuid: "r3"}'
+} >"$T/late.jsonl"
+OUT=$(piped "$T/late.jsonl" 2>&1); rc=$?
+check "a message first written after the newest one that answers an older record: advice, no stop" 'is_advice "1 2 4"'
+{ cat "$T/late.jsonl"; msg n1 240000 | jq -c '. + {uuid: "r5", parentUuid: "r4"}'; } >"$T/late-new.jsonl"
+OUT=$(piped "$T/late-new.jsonl" 2>&1); rc=$?
+check "the new message that answers it stops the session" 'is_stop "1 2 4"'
 # Five compactions 20 turns apart: within 240, the last three not within 30.
 {
     for c in 1 2 3 4 5; do

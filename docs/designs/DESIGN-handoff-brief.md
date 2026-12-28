@@ -585,7 +585,9 @@ Code compares with its window within a few K.
   another compaction followed before any turn. For the newest one `noturn` says
   that no new message has begun since, so what it left isn't known yet.
 
-It reads only usage integers and record types, and prints no transcript
+A message began before a compaction when a record with its id, or the parent
+its first record names, was written before it, and it counts as a turn before it.
+It reads only usage integers, record types and ids, and prints no transcript
 text. It works from any directory, including the workspace root, since it
 takes the transcript path. With an empty or missing transcript it exits
 non-zero naming it.
@@ -684,10 +686,11 @@ doesn't: under a 200,000 window the limit is 100,000, about where a replacement
 that loads a heavy skill starts, so a stop just above it gains nothing. The
 check keeps nothing between runs, so a session that ignores the advice keeps
 getting it and is never stopped while its compactions leave it at or below the
-limit. A message that began before a compaction but was first written after it
-can't be told from a new one, so its old size counts as what that compaction
-left for as long as the check judges that compaction, and no later message
-corrects it. And the size of a replacement rests on two measurements.
+limit. A message that began before a compaction, was first written after it and
+names no parent from the transcript can't be told from a new one: its old size
+counts as what that compaction left for as long as the check judges that
+compaction, no later message corrects it, and it can help stop the session. And
+the size of a replacement rests on two measurements.
 
 **Reports across releases.** The two lines come last and are read together or
 not at all. Without them, three within 30 turns gives the advice and never a

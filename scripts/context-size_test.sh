@@ -7,10 +7,11 @@
 # Covers: the figure with no boundary and after two; boundary counts and the
 # assistant turn of each; one turn per message id with the figure from the
 # id's last record; the turns so far and what each of the latest five
-# compactions left; sidechain, synthetic and malformed records giving no turn
-# and no figure; a half-written line skipped; the same report from the
-# instance, the workspace root and an unrelated directory, and again after
-# five more turns; the window and hard stop for an integer, invalid and unset
+# compactions left, with a message that began before the newest one told by an
+# earlier record or by its parent; sidechain, synthetic and malformed records
+# giving no turn and no figure; a half-written line skipped; the same report
+# from the instance, the workspace root and an unrelated directory, and again
+# after five more turns; the window and hard stop for an integer, invalid and unset
 # window; the refusals (no argument, missing, directory, FIFO, empty, no
 # usage after the latest boundary); jq off PATH; and planted text in no
 # output.
@@ -145,6 +146,44 @@ check "context_tokens is still that message" '[ "$(val context_tokens)" = 90000 
 OUT=$(run "$TR" 2>&1); rc=$?
 check "the first new message replaces it" '[ "$rc" -eq 0 ] && [ "$(val after_tokens)" = 20500 ]'
 check "and it counts as one turn, before the compaction" '[ "$(val turns)" = 3 ] && [ "$(val boundary_turns)" = 1 ]'
+# linked <uuid> <parent>: the record on stdin, with its own id and its parent's.
+linked() { jq -c --arg u "$1" --arg p "$2" '. + {uuid: $u, parentUuid: (if $p == "" then null else $p end)}'; }
+TR="$T/ws/inst/late.jsonl"
+{
+    asst_rec p1 0 80000 0 | linked r1 ""
+    boundary_rec | linked r2 ""
+    asst_rec p2 0 70000 0 | linked r3 r2
+    user_rec | linked r4 r3
+    boundary_rec | linked r5 ""
+    asst_rec p3 0 90000 0 | linked r6 r4
+    asst_rec p3 0 90500 0 | linked r7 r6
+} >"$TR"
+OUT=$(run "$TR" 2>&1); rc=$?
+check "first written after it, a message whose parent is from before it is old too" '[ "$rc" -eq 0 ] && [ "$(val after_tokens)" = "70000 noturn" ]'
+check "it is a turn before that compaction and after the earlier one" '[ "$(val turns)" = 3 ] && [ "$(val boundary_turns)" = "1 3" ]'
+check "context_tokens is still that message's last record" '[ "$(val context_tokens)" = 90500 ]'
+asst_rec p4 0 30000 0 | linked r8 r7 >>"$TR"
+OUT=$(run "$TR" 2>&1); rc=$?
+check "a message that answers the late one is new" '[ "$rc" -eq 0 ] && [ "$(val after_tokens)" = "70000 30000" ]'
+check "and is one more turn" '[ "$(val turns)" = 4 ] && [ "$(val boundary_turns)" = "1 3" ]'
+TR="$T/ws/inst/late-unknown.jsonl"
+{
+    asst_rec p1 0 80000 0 | linked r1 ""
+    boundary_rec | linked r2 ""
+    asst_rec p2 0 30000 0 | linked r3 not-in-this-file
+} >"$TR"
+OUT=$(run "$TR" 2>&1); rc=$?
+check "a parent that isn't in the transcript leaves the message new" '[ "$rc" -eq 0 ] && [ "$(val after_tokens)" = 30000 ] && [ "$(val turns)" = 2 ]'
+TR="$T/ws/inst/nousage.jsonl"
+{
+    asst_rec q1 0 80000 0
+    printf '{"type":"assistant","isSidechain":false,"message":{"id":"msgid-q2","model":"claude-test-model","usage":null}}\n'
+    boundary_rec
+    asst_rec q2 0 90000 0
+} >"$TR"
+OUT=$(run "$TR" 2>&1); rc=$?
+check "a message whose record before it had no usage is old" '[ "$rc" -eq 0 ] && [ "$(val after_tokens)" = noturn ]'
+check "and is one turn before it" '[ "$(val turns)" = 2 ] && [ "$(val boundary_turns)" = 2 ]'
 
 echo "== the figure is never one from before the latest boundary =="
 TR="$T/ws/inst/c.jsonl"

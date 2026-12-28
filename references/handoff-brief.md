@@ -1098,22 +1098,26 @@ after_tokens: 61204 58990
   `boundary_turns`. The whole line is `none` when there is no boundary.
   `noturn` has two meanings. Before the last entry, another compaction followed
   that one before any turn. As the last entry, no new message has begun since
-  the newest compaction, so what it left isn't known yet: a message already
-  written before the compaction carries the size from before it, and the reader
-  doesn't print that there. One that began before it and was first written after
-  it can't be told from a new message (the design's known limits say what
-  follows). `turns` equals the newest of `boundary_turns` until the transcript
-  shows a new message. An earlier entry can still hold the size from before its
-  compaction, when the next one came before a new message.
+  the newest compaction, so what it left isn't known yet: a message that began
+  before the compaction carries the size from before it, and the reader doesn't
+  print that there. `turns` equals the newest of `boundary_turns` until the
+  transcript shows a new message. An earlier entry can still hold the size from
+  before its compaction, when the next one came before a new message.
 
 An assistant turn is one message id. Claude Code writes a record per content
 block, so records sharing an id count as one turn, and the figure comes from
-that id's last record. A sidechain record is never a turn or a boundary, and
-a `<synthetic>` assistant record (written with no model call behind it) is
-not a turn. A missing usage count reads as 0. A record whose counts aren't
-whole numbers, or whose total reaches 10^15, gives no turn and no figure, so
-the reader never prints a figure the thrash check would refuse; and a line that isn't a JSON object, such as a half-written
-last line, is skipped.
+that id's last record. A message began before a compaction when a record with
+its id, or the parent its first record names, was written before it; it counts as
+a turn before the compaction, wherever its records stand. One first written after
+the compaction that names no parent from the transcript counts as new (the
+design's known limits say what follows).
+
+A sidechain record is never a turn or a boundary, and a `<synthetic>` assistant
+record (written with no model call behind it) is not a turn. A missing usage
+count reads as 0. A record whose counts aren't whole numbers, or whose total
+reaches 10^15, gives no turn and no figure, so the reader never prints a figure
+the thrash check would refuse; and a line that isn't a JSON object, such as a
+half-written last line, is skipped.
 
 The reader prints integers and the words above only, never transcript text
 or a message id; its error lines name only the path it was given. It exits 0
@@ -1132,8 +1136,8 @@ what the session sent. It has three answers:
   within 30 assistant turns, or the last five within 240, and every one of
   them left the session above half its window (140,000 of 280,000, and
   140,000 when the window isn't an integer). A `noturn` before the last entry
-  counts as above. While no new message has begun since the newest compaction,
-  what that one left isn't known, and this reason never prints.
+  counts as above. While `turns` equals the newest of `boundary_turns`,
+  what that compaction left isn't known, and this reason never prints.
 - `status: continue` and an `advice:` line, exit 0: the last three fall within
   30 turns, but not all of them are known to have left the session above that
   limit. A replacement isn't known to gain enough room to be worth the
