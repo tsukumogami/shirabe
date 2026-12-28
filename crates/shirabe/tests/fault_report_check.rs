@@ -847,15 +847,15 @@ fn the_names_and_files_of_every_repository_the_session_worked_in_count() {
         .arg(c.w.at("cinderpath/.git/config"))
         .status();
     assert!(made.unwrap().success());
-    let of = |folders: &[&str]| {
+    let of = |folders: &[&str], seconds| {
         let places = Places {
             folders: folders.iter().map(|f| c.w.at(f)).collect(),
             ..Places::default()
         };
-        Names::of_places(&places, Duration::from_secs(3)).missing
+        Names::of_places(&places, Duration::from_secs(seconds)).missing
     };
-    assert!(!of(&["orchard"]).contains(&"the repository"));
-    assert!(of(&["orchard", "cinderpath"]).contains(&"the repository"));
+    assert!(!of(&["orchard"], 60).contains(&"the repository"));
+    assert!(of(&["orchard", "cinderpath"], 3).contains(&"the repository"));
     fs::remove_file(c.w.at("cinderpath/.git/config")).unwrap();
     // Also from a folder that's in none.
     let mut command = c.command(&by_name);

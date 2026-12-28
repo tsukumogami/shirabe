@@ -421,6 +421,19 @@ fn run_name(run: &str) -> Result<(), Fault> {
 /// How long `note` looks for the names of its place, all of them together.
 const NOTE_NAMES_LIMIT: Duration = Duration::from_secs(1);
 
+/// The same, but a test of a debug build can ask for more, so that what it
+/// expects doesn't depend on how fast the machine is.
+fn note_names_limit() -> Duration {
+    #[cfg(debug_assertions)]
+    if let Some(seconds) = std::env::var("SHIRABE_FAULT_REPORT_TEST_NAMES_SECONDS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+    {
+        return Duration::from_secs(seconds);
+    }
+    NOTE_NAMES_LIMIT
+}
+
 /// The most that is kept of them, as JSON, so that a record stays well below
 /// its largest size.
 const NOTE_NAMES_BYTES: usize = 1024 * 1024;
@@ -429,7 +442,7 @@ const NOTE_NAMES_BYTES: usize = 1024 * 1024;
 /// missing. When there are too many to keep, all of them are.
 fn names_here() -> (Vec<String>, Vec<String>) {
     let cwd = std::env::current_dir().ok();
-    let listed = Names::collect(cwd.as_deref(), NOTE_NAMES_LIMIT);
+    let listed = Names::collect(cwd.as_deref(), note_names_limit());
     let names: Vec<String> = listed.found.into_keys().collect();
     let missing = listed.missing.iter().map(|s| s.to_string()).collect();
     match serde_json::to_vec(&names) {

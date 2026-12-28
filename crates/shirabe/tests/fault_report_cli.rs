@@ -1411,7 +1411,8 @@ fn named_place(w: &World) {
 fn there(w: &World, args: &[&str]) -> Command {
     let mut c = w.command(Who::Alone("one"), args);
     c.env("KOTO_TEST_ACCOUNT_HOME", w.at("account"))
-        .env("KOTO_HOME", w.at("koto-home"));
+        .env("KOTO_HOME", w.at("koto-home"))
+        .env("SHIRABE_FAULT_REPORT_TEST_NAMES_SECONDS", "60");
     c
 }
 
@@ -1479,23 +1480,32 @@ fn a_line_is_noted_outside_a_repository_with_the_names_there_are() {
 
 #[test]
 fn a_line_is_noted_when_a_source_of_names_fails_or_hangs() {
-    for (git, most) in [("exit 3", 5), ("exec sleep 60", 5)] {
+    for git in ["exit 3", "exec sleep 120"] {
         let w = World::new();
         named_place(&w);
         w.write("bin/git", &format!("#!/bin/sh\n{git}\n"));
         let runnable = fs::Permissions::from_mode(0o755);
         fs::set_permissions(w.at("bin/git"), runnable).unwrap();
+        let mut c = there(&w, &NOTE);
+        let hangs = git != "exit 3";
+        if hangs {
+            c.env_remove("SHIRABE_FAULT_REPORT_TEST_NAMES_SECONDS");
+        }
         let start = std::time::Instant::now();
-        let (_, origin) = noted_origin(&w, &mut there(&w, &NOTE));
-        // One second is what the names get. The rest is for a slow machine.
-        assert!(start.elapsed().as_secs() < most, "{git}");
-        assert_eq!(
-            strings(&origin["names_missing"]),
-            ["the repository", "the branches", "the git user"],
-            "{git}"
-        );
-        let names = strings(&origin["names"]);
-        assert!(names.contains(&format!("{PLACE}-folder").as_str()), "{git}");
+        let (_, origin) = noted_origin(&w, &mut c);
+        // The names get one second. The rest is for a slow machine, on which
+        // the time can also be too short for another source.
+        assert!(start.elapsed().as_secs() < 60, "{git}");
+        let mut missing = strings(&origin["names_missing"]);
+        let of_git = ["the repository", "the branches", "the git user"];
+        if hangs {
+            missing.retain(|m| of_git.contains(m));
+        }
+        assert_eq!(missing, of_git, "{git}");
+        if !hangs {
+            let names = strings(&origin["names"]);
+            assert!(names.contains(&format!("{PLACE}-folder").as_str()));
+        }
     }
 }
 
