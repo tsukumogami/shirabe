@@ -148,8 +148,8 @@
 # fails the whole list with exit 2, naming the entry, rather than leaving it
 # out. A key koto answers with nothing isn't a failed read: it adds no entry.
 # The time still grows with the record and with how slow each read is, so a
-# step with a time limit asks for what it needs with --written-since (below)
-# and never reads the whole list inside that limit (shirabe#3587).
+# step with a time limit should ask for what it needs with --written-since
+# (below) rather than read the whole list inside that limit (shirabe#3587).
 # --refuse-empty is for a caller that writes an entry when the list shows none
 # like it, as the teardown pass does for a person's question
 # (teardown-pass.sh, person_entries): an entry missing from the list would be

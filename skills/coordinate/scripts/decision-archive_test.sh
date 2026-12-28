@@ -21,10 +21,9 @@
 # archived and kept-stamps fields' grammar in state-schema.jq (sorted, no key
 # when empty, no identifier at Next decision or still held, a kept stamp of an
 # archived entry in a known kind with its sequence). The record is the run's
-# session's (a restore reading the marked archive entry alone however many
-# others there are, every entry on a record with no marker, and failing with
-# the entry named when a marked one can't be read, shirabe#3587):
-# the archive a session entry and the archived list in
+# session's (a restore taking the latest row when only an earlier archive
+# entry has its marker, and failing with the entry named when one can't be
+# read, shirabe#3587): the archive a session entry and the archived list in
 # record/decisions, nothing written on GitHub.
 #
 # Usage: bash skills/coordinate/scripts/decision-archive_test.sh
@@ -280,37 +279,26 @@ rd --open-from-report --text-file "$T/w.json"
 wrote "--open-from-report citing an archived entry writes"
 eq "  ... the cited entry is back with the citation as evidence" "coordinator-verdict|the format waits on the upgrade" \
     "$(f 12 state)|$(f 12 evidence | tail -1 | sed 's/.*\]: //')"
-# The restore reads the marked entry alone, however many others there are
-# (shirabe#3587), and every entry when no marked one holds the row.
-# noise <n>: n entries of another kind after the archive's.
-noise() {
-    local i
-    for ((i = 101; i <= 100 + $1; i++)); do
-        printf '{"n":%d,"stamp":"2026-09-26T10:00:00Z","kind":"entry","text":"note"}' "$i" | koto context add "$S" "record/entries/000$i"
-    done
-}
-entry_gets() { grep -c "^context get $S record/entries/" "$KOTO_STORE/calls"; }
-late() { : > "$KOTO_STORE/calls"; rd --evidence --source dispatcher --text "late"; }
-for n in 5 20; do
-    moved "$T/old46.jsonl" "[$(E 50 proposed)]"; noise "$n"
-    to decision_next; word > /dev/null
-    arrive decision_evidence '{"event":"evidence","decision":"7"}'
-    late; wrote "a restore beside $n other entries writes"
-    eq "  ... reading the archive's entry alone" "1 coordinator-verdict" "$(entry_gets) $(f 7 state)"
-done
-moved "$T/old46.jsonl" "[$(E 50 proposed)]"; noise 5
-rm -rf "$KOTO_STORE/context/$S/record/archive"
+# A marker says an entry is an archive, never that it is the latest one: an
+# older plugin archives a row again and writes no marker, and the restore takes
+# that later row (shirabe#3587).
+late() { rd --evidence --source dispatcher --text "late"; }
+moved "$T/old46.jsonl" "[$(E 50 proposed)]"
+eq "the archive's own entry has its marker" 1 "$(koto context list "$S" --prefix record/archive/ | jq length)"
+jq -c 'select(.decision == "7") | .question = "archived again by an older plugin"' "$T/old46.jsonl" > "$T/again.jsonl"
+table "$T/again.jsonl" > "$T/again.txt"
+jq -nc --rawfile t "$T/again.txt" '{n: 101, stamp: "2026-09-26T10:00Z", kind: "decisions", text: $t}' | koto context add "$S" record/entries/000101
 to decision_next; word > /dev/null
 arrive decision_evidence '{"event":"evidence","decision":"7"}'
-late; wrote "a record an older plugin wrote, with no marker, is read in full and restores"
-eq "  ... the entry back" "6 coordinator-verdict" "$(entry_gets) $(f 7 state)"
+late; wrote "a row archived again with no marker beside it is restored"
+eq "  ... from the later entry" "archived again by an older plugin" "$(f 7 question)"
 moved "$T/old46.jsonl" "[$(E 50 proposed)]"
 N1=$(koto context list "$S" --prefix record/entries/ | jq -r '.[0]')
 to decision_next; word > /dev/null
 arrive decision_evidence '{"event":"evidence","decision":"7"}'
 printf 'not json' > "$KOTO_STORE/context/$S/$N1"
 late
-eq "a marked entry that can't be read fails the restore, named" "2 yes" "$RC $(grep -q "$N1" "$T/err" && echo yes || cat "$T/err")"
+eq "an archive entry that can't be read fails the restore, named" "2 yes" "$RC $(grep -q "$N1" "$T/err" && echo yes || cat "$T/err")"
 # An archive entry gone from the session never restores an entry.
 moved "$T/old46.jsonl" "[$(E 50 proposed)]"
 to decision_next; word > /dev/null

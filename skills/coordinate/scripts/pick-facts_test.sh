@@ -1203,6 +1203,15 @@ visit
 eq "of two entries 70 and 50 minutes older than the merge, the visit reads the second" "0 1 14" \
     "$RC $(told) $(sed -n "s|^context get $S record/entries/0*||p" "$T/mt.calls" | grep -x '1[34]' | sort -u | tr '\n' ' ' | sed 's/ $//')"
 
+# A merge GitHub gives no time for: nothing says how far back its entry may be,
+# so every entry is read, and one that already tells of it isn't doubled.
+long_run 12
+db '.prs |= map(del(.mergedAt))'
+mt_entry 13 "$MT_ENTRY"; log_ev "$S" context_added '{"key":"record/entries/000013"}' 2026-01-01T00:00:00.000Z
+visit
+eq "a merge with no time: every entry is read, and the one there isn't written again" "0 13 1 $MT_TOLD" \
+    "$RC $(sed -n "s|^context get $S record/entries/||p" "$T/mt.calls" | sort -u | grep -c .) $(told) $(MT_KEY)"
+
 echo "== roadmap: runs that ended badly (shirabe#3041) =="
 # bad_pick [stderr]: a background run of the state that ended badly, as koto logs it.
 bad_pick() { log_ev "$S" default_action_executed "$(jq -nc --arg e "${1-pick-facts: reading pull-requests-and-workers}" '{state: "pick_facts", exit_code: -1, stderr: $e, stdout: ""}')"; }

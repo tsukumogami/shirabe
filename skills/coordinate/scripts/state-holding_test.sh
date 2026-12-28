@@ -1099,6 +1099,29 @@ cp "$T/e13" "$KOTO_STORE/context/$SO/record/entries/000013"
 op --off-path
 eq "  ... and once it can be, a re-run writes no second entry" "off-path feat-1: landed" "$(op_entries)"
 
+# Retiring a unit that ended, then finishing that retirement after its entry's
+# write failed: what was written since the check, and since the retirement
+# began, is read, however long the record is.
+echo 0 > "$CHECK_RC"; echo "teardown-pass: teardown-confirmed: the instance and the job are gone and the archive is whole" > "$CHECK_MSG"
+retire_counted() { (export STATE_HOLDING_TEARDOWN_PASS=$CHECK && op_counted --retire); }
+for n in 12 48; do
+    op_db closed; op_run; old_entries "$SO" "$n"
+    op --off-path
+    KOTO_FAIL_ADD=record/entries/$(printf '%06d' $((n + 2))) retire_counted
+    eq "on $n older entries: a unit that ended is retired, its entry's write failing" "14 0" "$? $(session_state "$SO" | jq '.holdings | length')"
+    op_reads > "$T/reads-retire-$n"
+    retire_counted; eq "  ... and run again it finishes" 0 $?
+    op_reads > "$T/reads-resumed-$n"
+    retire_counted
+    eq "  ... its entry there once" "0 1" "$? $(bash "$HERE/state-entry.sh" --session "$SO" --list | jq '[.[] | select(.text | startswith("Holding feat-1 "))] | length')"
+done
+: > "$CHECK_MSG"
+for w in retire resumed; do
+    a=$(cat "$T/reads-$w-12") b=$(cat "$T/reads-$w-48")
+    [ "$a" = "$b" ] && ok "the $w reads as many entries of 48 as of 12" \
+        || bad "the $w reads as many entries of 48 as of 12" "$a of 12, $b of 48: its time grows with the number of entries"
+done
+
 echo "== the merged pull request kept in its own key (shirabe#3457) =="
 # A confirmed merge empties the Pull request cell, and the same write keeps
 # the link beside the row, in merged_pull_request. The land step's write takes
