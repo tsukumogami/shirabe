@@ -61,13 +61,16 @@
 #     origin;
 #   - a script that sets GIT_ALLOW_PROTOCOL itself, as /coordinate's
 #     github-refs.sh and teardown-act.sh do for https, replaces that value, so
-#     GIT_EXEC_PATH names a directory in which git's helpers are its own but
-#     for the ones that speak http, https and ftp. Those are a script that
-#     says on stderr that this guard blocks the host, and exits 128: no request
-#     leaves the machine. It holds whatever HOME, GIT_CONFIG_GLOBAL or other
-#     git config a suite sets afterwards, and a suite adds no line for it. What
-#     stays open: ssh and git://, in a script that allows them itself (none
-#     does);
+#     GIT_EXEC_PATH names a directory of git's own programs in which four are
+#     replaced: git-remote-http, git-remote-https, git-remote-ftp and
+#     git-remote-ftps, which git starts for a remote with such a URL. Each is
+#     a script that says on stderr that this guard blocks the host, and exits
+#     128, so no fetch, push or ls-remote of such a remote leaves the machine.
+#     It holds whatever HOME, GIT_CONFIG_GLOBAL or other git config a suite
+#     sets afterwards, and a suite adds no line for it. Nothing else is
+#     replaced: ssh and git:// stay open in a script that allows them itself,
+#     and so do git-http-fetch, git-http-push and git-imap-send in one that
+#     runs them by name (none does either);
 #   - a koto that runs a command in the environment it recorded for a session
 #     hands it HOME and PATH but neither of those two variables, so HOME's git
 #     config also sends https reads and pushes of github.com to a proxy on a
@@ -82,7 +85,7 @@
 #     itself with `suite_skip "<reason>"` and no further source line.
 #
 # Anything else exits the suite 1 with a FAIL line, before the suite's own
-# code runs: a variable that can't be unset (readonly), a directory that
+# code runs: a variable that can't be unset or set (readonly), a directory that
 # can't be made, a `koto session dir` that fails or points anywhere else.
 # A suite may set HOME or KOTO_SESSIONS_BASE to its own directory afterwards.
 # A suite that sets HOME for a session koto records the environment of calls
@@ -168,8 +171,9 @@ ktg_git_home() {
         || _ktg_fail "could not write $1/.gitconfig"
 }
 
-# _ktg_git_exec: point GIT_EXEC_PATH at git's own helpers with the ones that
-# reach a network host replaced (see the header). No git, no change.
+# _ktg_git_exec: point GIT_EXEC_PATH at git's own programs with the four
+# git-remote-* ones for http and ftp replaced (see the header). No git, no
+# change.
 _ktg_git_exec() {
     local real dir="$KOTO_TEST_GUARD_DIR/git-exec" h
     real=$(git --exec-path 2>/dev/null) && [ -d "$real" ] || return 0
@@ -186,7 +190,7 @@ BLOCKED
     for h in http https ftp ftps; do
         ln -sf "$KOTO_TEST_GUARD_DIR/git-remote-blocked" "$dir/git-remote-$h" || _ktg_fail "could not replace git-remote-$h"
     done
-    export GIT_EXEC_PATH="$dir"
+    export GIT_EXEC_PATH="$dir" || _ktg_fail "GIT_EXEC_PATH could not be set"
 }
 
 # ktg_settle_background: see the header.
@@ -252,7 +256,7 @@ fi
 if [ -z "${CARGO_HOME+set}" ] && [ -n "${HOME:-}" ] && [ -d "$HOME/.cargo" ]; then
     export CARGO_HOME="$HOME/.cargo"
 fi
-export GIT_ALLOW_PROTOCOL=file
+export GIT_ALLOW_PROTOCOL=file || _ktg_fail "GIT_ALLOW_PROTOCOL could not be set"
 export HOME="$KOTO_TEST_GUARD_DIR/home"
 mkdir "$HOME" || _ktg_fail "could not make $HOME"
 ktg_git_home "$HOME"

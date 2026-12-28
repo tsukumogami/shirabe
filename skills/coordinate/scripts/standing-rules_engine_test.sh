@@ -237,8 +237,8 @@ koto_store_ready || stop "this koto has the session store's features" "koto lack
 open_roadmap "$A" rules || stop "run A opens" "$(cat "$T/open.out" "$T/open.err")"
 (cd "$WD" && session_seed "$A" "$RECORD" 2026-10-20T08:00:00Z) || stop "record A's first state is seeded" ""
 [ "$(at "$A")" = reconcile ] || stop "run A finds its record" "$(tick_why "$A")"
-[ "$(at "$A" --with-data '{"reconciled":"reported"}')" = pick ] || stop "run A reaches pick" "$(cat "$T/tick.err")"
-[ "$(at "$A" --with-data '{"choice":"hold"}')" = wait ] || stop "run A holds to wait" "$(cat "$T/tick.err")"
+[ "$(at "$A" --with-data '{"reconciled":"reported"}')" = pick ] || stop "run A reaches pick" "$(tick_why "$A")"
+[ "$(at "$A" --with-data '{"choice":"hold"}')" = wait ] || stop "run A holds to wait" "$(tick_why "$A")"
 # The five event rows, through today's writer: s1 to s5.
 agent "$A" state-stored-set.sh --standing pause --on "Feature 1" --until lifted --what "hold the first lane" \
     --owner "the human" --relayed-by "the process owner" > /dev/null 2> "$T/w.err" || stop "A's pause is written" "$(cat "$T/w.err")"
@@ -330,8 +330,8 @@ jq -c '.standing |= map(select(.kind != "rule"))' "$T/A.record" > "$T/B.seed" 2>
 open_roadmap "$B" rules || stop "run B opens" "$(cat "$T/open.out" "$T/open.err")"
 (cd "$WD" && session_seed "$B" "$(cat "$T/B.seed")" 2026-10-20T08:00:00Z) || stop "record B is seeded" ""
 [ "$(at "$B")" = reconcile ] || stop "run B finds its record" "$(tick_why "$B")"
-[ "$(at "$B" --with-data '{"reconciled":"reported"}')" = pick ] || stop "run B reaches pick" "$(cat "$T/tick.err")"
-[ "$(at "$B" --with-data '{"choice":"hold"}')" = wait ] || stop "run B holds to wait" "$(cat "$T/tick.err")"
+[ "$(at "$B" --with-data '{"reconciled":"reported"}')" = pick ] || stop "run B reaches pick" "$(tick_why "$B")"
+[ "$(at "$B" --with-data '{"choice":"hold"}')" = wait ] || stop "run B holds to wait" "$(tick_why "$B")"
 agent "$B" state-read.sh --record > "$T/B.record" 2> "$T/B.record.err"
 RC_B=$?
 (cd "$WD" && CLAUDE_CODE_SESSION_ID=$SID bash "$PS/state-stored-set.sh" --session "$B" --rules) > "$T/B.rules" 2> "$T/B.rules.err"; RC_BRULES=$?
@@ -383,7 +383,7 @@ carry_case() {
     local p q
     p=$(open_discipline)
     [ -n "$p" ] || { needf "the first rotation opens: $(cat "$T/open.err")"; return; }
-    [ "$(at "$p")" = record_open ] || { needf "the first rotation's find reads first: $(cat "$T/tick.err")"; return; }
+    [ "$(at "$p")" = record_open ] || { needf "the first rotation's find reads first:"$'\n'"$(tick_why "$p")"; return; }
     agent "$p" state-open.sh --role manager --start "$(day -7)" --end "$(day 6)" > /dev/null 2> "$T/w.err" || { needf "the first rotation opens its record: $(cat "$T/w.err")"; return; }
     [ "$(at "$p" --with-data '{"opened":"opened"}')" = reconcile ] || { needf "the first rotation reaches reconcile:"$'\n'"$(tick_why "$p")"; return; }
     put "$p" record/standing "$T/A.standing" || { needf "A's record/standing goes into the rotation"; return; }
@@ -391,7 +391,7 @@ carry_case() {
     agent "$p" state-stored-set.sh --rotation "$T/rot.json" > /dev/null 2> "$T/w.err" || { needf "the rotation's window ends yesterday: $(cat "$T/w.err")"; return; }
     q=$(open_discipline)
     [ -n "$q" ] && [ "$q" != "$p" ] || { needf "the next rotation opens: $(cat "$T/open.out" "$T/open.err")"; return; }
-    [ "$(at "$q")" = predecessor_carry ] || { needf "the next rotation's find names its predecessor: $(cat "$T/tick.err")"; return; }
+    [ "$(at "$q")" = predecessor_carry ] || { needf "the next rotation's find names its predecessor:"$'\n'"$(tick_why "$q")"; return; }
     agent "$q" state-open.sh --carry > "$T/carry.out" 2> "$T/carry.err"
     need "state-open.sh --carry exits 0, carried from the first rotation" "0 carried=$p" "$? $(tail -1 "$T/carry.out")"
     ctx "$q" record/standing > "$T/Q.standing"

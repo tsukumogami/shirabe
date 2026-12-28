@@ -22,7 +22,8 @@
 # no case can reach a real store or bucket: the session-backend variables,
 # pointed at dummy paths and a dummy bucket, are gone before koto is first
 # called; a suite without the guard hands them straight to koto; one that
-# can't be cleared (readonly), a session directory outside the guard's own, a
+# can't be cleared (readonly), a GIT_ALLOW_PROTOCOL or GIT_EXEC_PATH that
+# can't be set (readonly), a session directory outside the guard's own, a
 # failing `koto session dir`, a missing guard file and a directory that can't
 # be made each stop the suite before its cases, the first of them before any
 # koto call; no koto on PATH and a failing mktemp don't; the guard's directory
@@ -265,6 +266,14 @@ for v in KOTO_SESSIONS_BASE KOTO_SESSION_BACKEND; do
     stopped "$v that can't be unset: the suite stops"
     [ ! -s "$LOG" ] && ok "$v that can't be unset: koto is never called" || bad "$v that can't be unset: koto is never called" "$(cat "$LOG")"
     case "$OUT" in *"$v could not be unset"*) ok "$v that can't be unset: named" ;; *) bad "$v that can't be unset: named" "$OUT" ;; esac
+done
+
+# With the whole PATH behind the stub koto: the guard sets GIT_EXEC_PATH only
+# where there is a git.
+for v in GIT_ALLOW_PROTOCOL GIT_EXEC_PATH; do
+    put "$G/scripts/ro_test.sh" "set -uo pipefail<NL>readonly $v<NL>. \"\$(dirname \"\$0\")/lib/koto-test-guard.sh\" || exit 1<NL>$REPORT"
+    run honest "$BIN:$PATH" "$T/tmp" "$G/scripts/ro_test.sh"
+    stopped "$v that can't be set: the suite stops, and it is named" "FAIL: koto-test-guard: $v could not be set"
 done
 
 run outside "$BIN:$SYS" "$T/tmp" "$G/scripts/s_test.sh"
