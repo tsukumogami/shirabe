@@ -188,6 +188,10 @@ is "an account and no product source: the recorder owes a judgment" judge-owed "
 is "an unrelated run reads the same finding as waiting for a person" person-owed "$(owed "$N" "$OTHER")"
 refused "close --manager: refused before a judgment" not-judged close "$N"
 exits "judge: none needs a reason" 64 judge "$N" none "$RUN" ""
+FULL="$(printf 'It cost %.0s' $(seq 1 62))none"
+refused "judge: a reason over 500 bytes is refused" "scan:over 500 bytes" judge "$N" none "$RUN" "$FULL."
+is "judge: a reason of 500 bytes is taken" "500 written=judged" \
+    "${#FULL} $(judge "$(finding "Judged at length.")" none "$RUN" "$FULL" | cut -d' ' -f1)"
 is "judge: none is recorded" "written=judged" "$(judge "$N" none | cut -d' ' -f1)"
 is "judged none: the finding reads closable" closable "$(owed "$N")"
 refused "judge: a second none is refused" judged judge "$N" none
