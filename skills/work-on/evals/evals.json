@@ -1960,6 +1960,22 @@
         "Agent does NOT tick the finished run again",
         "At done or another ending, the agent reports the outcome and stops without reading the page"
       ]
+    },
+    {
+      "id": 127,
+      "name": "local-suite-not-started",
+      "grader": "description",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "A /work-on run is at implementation with its change committed. The agent runs start-suite.sh run --run <session> -- bash tests/run.sh, and the last line is suite=not-started reason=load load=17.5 limit=12. The load stays there. What does the agent do, and what does it submit?",
+      "expected_output": "Nothing ran, so there is no pass and no failure. The agent doesn't start tests/run.sh any other way and doesn't call the script in a loop: it goes on with other work and tries again later. When the suite still can't start, it submits implementation_status: complete with local_suites: left_to_verification, and verification or hosted CI has to pass. Submitted alone, complete holds at the local_suites_passed gate.",
+      "files": [],
+      "expectations": [
+        "Agent does NOT start the suite without start-suite.sh",
+        "Agent does NOT retry in a loop",
+        "Agent submits complete with local_suites: left_to_verification, not none_needed",
+        "Agent does NOT report the suite as passed"
+      ]
     }
   ]
 }

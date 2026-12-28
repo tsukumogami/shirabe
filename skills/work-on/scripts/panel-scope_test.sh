@@ -2699,7 +2699,7 @@ engine_to_scrutiny() {
     # A raise to full, which the level check keeps: all three panels on the path.
     "$PLUGIN_ROOT/skills/work-on/scripts/review-level.sh" set "$s" full >/dev/null 2>&1 \
         || { fail "$s: review-level.sh set full failed"; return 1; }
-    submit "$s" '{"implementation_status":"complete"}'
+    submit "$s" '{"implementation_status":"complete","local_suites":"left_to_verification"}'
     [ "$NEXT_STATE" = issue_type_routing ] && submit "$s" '{"issue_type":"code"}'
     [ "$NEXT_STATE" = scrutiny ] || { fail "$s: walk stopped at [$NEXT_STATE] before scrutiny"; return 1; }
     return 0
@@ -2754,7 +2754,7 @@ echo "--- engine: a QA retry runs one fix-diff review, carries review, and re-ve
 S=qa-narrow
 if engine_to_qa_retry "$S"; then
     mkdir -p tests && printf 'test\n' > tests/a_test.sh && git add tests && git commit -q -m "test: cover a.sh"
-    submit "$S" '{"implementation_status":"complete"}'
+    submit "$S" '{"implementation_status":"complete","local_suites":"left_to_verification"}'
     [ "$NEXT_STATE" = issue_type_routing ] && submit "$S" '{"issue_type":"code"}'
     [ "$NEXT_STATE" = scrutiny ] && pass "the run stops at scrutiny, the first panel the retry enters" \
         || fail "the run stopped at [$NEXT_STATE], expected scrutiny"
@@ -2813,7 +2813,7 @@ echo "--- engine: a fix on cited lines stops at scrutiny for one run, not three"
 S=qa-wide
 if engine_to_qa_retry "$S"; then
     awk 'NR == 45 { print "forty-five"; next } { print }' src/a.sh > x && mv x src/a.sh && git commit -q -am "fix: a.sh"
-    submit "$S" '{"implementation_status":"complete"}'
+    submit "$S" '{"implementation_status":"complete","local_suites":"left_to_verification"}'
     [ "$NEXT_STATE" = issue_type_routing ] && submit "$S" '{"issue_type":"code"}'
     [ "$NEXT_STATE" = scrutiny ] && pass "the run stops at scrutiny" || fail "the run went to [$NEXT_STATE], expected scrutiny"
     GOT=$(koto context get "$S" scrutiny_scope.json 2>/dev/null | jq -r '[.decisions[] | select(.decision != "keep") | .seat] | join(",")')

@@ -115,6 +115,18 @@ else pass "a process id that now belongs to a later process is dead"; fi
 printf 'not-a-pid\n' > "$WORKDIR/garbled"
 if lci_owner_live "$WORKDIR/garbled" || lci_owner_live "$WORKDIR/no-such-file"; then fail "an unreadable record reads as live"
 else pass "a garbled or missing record is dead"; fi
+printf '%s\n\n' "$$" > "$WORKDIR/no-start"
+if lci_owner_live "$WORKDIR/no-start"; then pass "a running owner recorded without a start time is live"
+else fail "a running owner recorded without a start time reads as dead"; fi
+printf '%s\n%s\n' 1 "Thu Jan  1 00:00:00 1970" > "$WORKDIR/first"
+ps() { return 1; }
+if lci_owner_live "$WORKDIR/me"; then pass "a running owner is live when ps doesn't answer"
+else fail "a running owner reads as dead when ps doesn't answer"; fi
+if lci_owner_live "$WORKDIR/first"; then pass "an owner that may not be signalled is live when ps doesn't answer"
+else fail "an owner that may not be signalled reads as dead when ps doesn't answer"; fi
+if lci_owner_live "$WORKDIR/gone"; then fail "an exited owner reads as live when ps doesn't answer"
+else pass "an owner that exited is dead when ps doesn't answer"; fi
+unset -f ps
 
 echo "--- slots"
 SLOTS="$BASE/shirabe/local-ci/slots"
