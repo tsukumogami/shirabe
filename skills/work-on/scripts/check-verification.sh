@@ -57,9 +57,9 @@
 #       hosted-of-record route is closed
 #       the commit changes a coverage unit's   verification/definition-changed
 #       definition (outcome
-#       definition-changed: nothing ran it
-#       here), and the hosted-of-record route
-#       is closed
+#       definition-changed: no run of it
+#       here counts), and the hosted-of-record
+#       route is closed
 #   3   no map, or a map that selects nothing, verification/no-map
 #       and no test entry point to run in its
 #       place (run-verification.sh runs the
@@ -127,8 +127,8 @@
 #
 # A definition-changed record (a coverage unit the local runner won't start,
 # since it takes a unit's definition from the default branch and the commit
-# changes this one) is neither a pass nor a failure. It takes the
-# hosted-of-record route under conditions of its own (verification-route.sh,
+# changes this one, or one whose pass in the working tree doesn't count for that
+# reason) is neither a pass nor a failure. It takes the hosted-of-record route under conditions of its own (verification-route.sh,
 # "A changed unit"), and only when every other check passed. With the route
 # closed it exits 1, so that the run goes back to implementation: a change to
 # the commit can put it right, and so can a re-run when the route is closed only
@@ -372,7 +372,7 @@ cv_changed_names() {
 # offers no re-run.
 cv_changed_message() {
     local elig="" lead ways
-    lead="check-verification: the commit changes the definition of $(cv_changed_names), so the local runner did not run it:"
+    lead="check-verification: the commit changes the definition of $(cv_changed_names), or nothing shows that it doesn't, so no run of it here counts:"
     lead="$lead that is no pass and no failure, and the lines above say why its hosted job can't settle it either."
     ways="a change to the commit that answers those lines, landing the definition's change on the default branch first,"
     ways="$ways or implementation_status: blocked with the reason in rationale."
@@ -616,7 +616,7 @@ LINES=$(jq -r '
            elif .outcome == "passed" or .outcome == "carried" then empty
            elif .outcome == "skipped-no-signoff" then empty
            elif .outcome == "definition-changed"
-           then "D\tdefinition-changed\tcommand \(.id) [\(argv)] was not run here, so it has not passed: \(.local_ci.reason // "the commit changes its definition")\(logpart)"
+           then "D\tdefinition-changed\tcommand \(.id) [\(argv)] \(if .local_ci.fallback then "passed only a run in the working tree" else "was not run here" end), so it has not passed: \(.local_ci.reason // "the commit changes its definition")\(logpart)"
            elif (has("outcome") | not) then
                (if .timed_out then "T\ttimed-out\t\(stopped)"
                 elif .exit_status != 0 then "1\tcommand-failed\tcommand \(.id) [\(argv)] exited \(.exit_status)\(logpart)"

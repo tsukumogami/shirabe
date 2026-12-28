@@ -547,7 +547,7 @@ def nothing: {done: [], again: []};
                 {why: (if any($rec[]; kind == "failed" and .not_started != true and .outcome != "definition-changed")
                        then "it failed in \($a)"
                        elif any($rec[]; .outcome == "definition-changed")
-                       then "\($a) did not run it, since the commit changes its definition"
+                       then "\($a) did not count it, since the commit changes its definition or nothing shows that it doesn\u0027t"
                        else "it could not start in \($a)" end)}
             elif $k | index(["timed out"]) then {why: "it timed out in \($a)"}
             elif $k | index(["unknown"]) then {why: "\($a) gives it an outcome this script does not know"}
@@ -571,6 +571,9 @@ VE_RERUN="[]"
 # carry_text <file>: the file as one JSON string, or null when there is none.
 # One that can't be read is an empty string, which parses as nothing. It is
 # always one value: jq prints one of its own before it fails on such a file.
+# jq's own error goes to stderr ahead of this reader's reason, here and where a
+# record is parsed below. That is meant: it names the file and what is wrong
+# with it, which the reason doesn't.
 carry_text() {
     local text
     if [ -e "$1" ] || [ -L "$1" ]; then
