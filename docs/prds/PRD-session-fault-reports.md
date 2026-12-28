@@ -1,6 +1,6 @@
 ---
 schema: prd/v1
-status: Draft
+status: Accepted
 problem: |
   Someone whose session runs into a fault in shirabe has no way to pass it on
   from that session. shirabe's tracker is public, so a report needs rules and
@@ -17,7 +17,7 @@ upstream: docs/briefs/BRIEF-session-fault-reports.md
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
