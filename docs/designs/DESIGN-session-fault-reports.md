@@ -132,7 +132,7 @@ Key assumptions:
 
 #### Chosen: One private folder per report, one record written whole, approvals that name what they covered
 
-Every report is a folder under `~/.local/state/shirabe/reports/`, named by a random id,
+Every report is a folder under `$HOME/.local/state/shirabe/reports/`, named by a random id,
 with one record in it. The mechanical check is run again on the very bytes that go out,
 so nothing is kept of it. Every other approval in the record carries a digest of exactly
 what it covered: text, place, account, or the texts of the issues it was compared with.
@@ -487,7 +487,7 @@ Key assumptions:
 
 #### Chosen: One small file for the person, a CLAUDE.md header for a repository, and answers read from the harness's record
 
-`~/.config/shirabe/fault-reports` holds `reports = never|ask|always` and optionally
+`$HOME/.config/shirabe/fault-reports` holds `reports = never|ask|always` and optionally
 `decider = <koto session name>`. A repository says `## Fault Reports: never` or `ask` in
 its CLAUDE.md, the way it sets shirabe's other choices. A written task's value is a
 required argument of the commands that start, note or send (`--task
@@ -674,9 +674,9 @@ a text in koto gives up privacy, a question in the endings gives up the answer.
    v                                  | gate <id> <step>
  shirabe fault-report  <--------------/
    |        |          \
-   |        |           \--> ~/.config/shirabe/fault-reports   (setting, decider)
+   |        |           \--> $HOME/.config/shirabe/fault-reports   (setting, decider)
    |        v
-   |     ~/.local/state/shirabe/reports/   (texts, notes, private findings, sends)
+   |     $HOME/.local/state/shirabe/reports/   (texts, notes, private findings, sends)
    v
  gh (signed in as the person)   only: search, read, one post
 ```
@@ -703,7 +703,7 @@ a text in koto gives up privacy, a question in the endings gives up the answer.
 ### The folder
 
 ```
-~/.local/state/shirabe/reports/      0700, every file 0600
+$HOME/.local/state/shirabe/reports/      0700, every file 0600
   files.lock        held for one change of files, never while the network is used
   send.lock         held for one whole send; always taken before files.lock
   open/<id>/        an ordinary report, until it's sent or deleted
@@ -817,7 +817,7 @@ confirmed" and the sentence about koto.
 koto gets the reporting store by environment: `HOME` set to `reports/koto`,
 `KOTO_SESSION_BACKEND=local`, the shared-storage variables and `KOTO_TICK_SESSION` taken
 out. Trials showed that a store of its own without a HOME of its own still writes two
-files into the person's `~/.koto`; with both, that folder stayed the same byte for byte.
+files into the person's `$HOME/.koto`; with both, that folder stayed the same byte for byte.
 The gate finds the real folder through a small file the script writes into that HOME. If
 the file is missing, the pass ends as held, "Fault in reporting itself", never as "no
 report".

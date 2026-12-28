@@ -214,7 +214,7 @@ Words used below:
     so.
 
 - **R7. Whose setting it is.** One value per person per machine, in the person's
-  shirabe configuration folder (`~/.config/shirabe/`), outside any repository.
+  shirabe configuration folder (`$HOME/.config/shirabe/`), outside any repository.
   - Someone who never set it gets *ask*. So does a value that can't be read or
     isn't one of the three.
   - Only the person changes it, in the file or by an answer in R6's table.
@@ -669,7 +669,7 @@ tracker or starts an agent. The last two groups are checked as they say.
   run's next stop for the person, or with its closing message when there is
   none, and the run stops as often as it does without the report. An unanswered
   prompt, and a run with no person, leave the report held. *always* sends it.
-- [ ] **AC8 (R7):** The value is read from `~/.config/shirabe/`. With the
+- [ ] **AC8 (R7):** The value is read from `$HOME/.config/shirabe/`. With the
   person's file at *ask*, a repository file, an environment variable and a
   written task that each say *always* change nothing. A repository or a written
   task that says *never* wins over *always*, and one that says *ask* makes the

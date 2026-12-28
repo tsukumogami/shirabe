@@ -112,7 +112,7 @@ setting.
   approval only when its digest still matches the text
 - [ ] Any change of one character in title or body changes the text's digest, and two
   texts that differ only in line ends or in white space at line ends have the same one
-- [ ] The setting is read from `~/.config/shirabe/fault-reports`, a repository's `##
+- [ ] The setting is read from `$HOME/.config/shirabe/fault-reports`, a repository's `##
   Fault Reports:` header and the `--task` value. A table test covers every combination
   of *never*, *ask*, *always*, missing, misspelled and unreadable: a repository or task
   that says *never* wins, one that says *ask* makes *always* ask, *always* from either
