@@ -243,7 +243,7 @@ touch "$KFX/unreadable.$NEXT"
 is "a failed read of what a run continues ends the read" "exit 2" "$(owed "$N" "$NEXT")"
 exits "a failed read of what a run continues ends the judgment" 2 judge "$N" none "$NEXT"
 rm "$KFX/unreadable.$NEXT"
-for list in lineage.tmp queue.txt more.txt lineage.tsv; do
+for list in lineage.tmp queue.txt more.txt lineage.tsv pask.json; do
     is "a list that can't be written counts as a failed read: $list" "exit 2" "$(IN_THE_WAY=$list owed "$N" "$NEXT")"
 done
 
