@@ -1481,14 +1481,14 @@ find_issues() {
             [ "$total" -le 1000 ] || die_read "search \"$q\": $total results, past the search's 1000-result cap"
             n=$(jq '(.items // []) | length' "$T/search.json")
             jq -r '(.items // [])[] | [(.repository_url | sub("^.*/repos/"; "")), (.number | tostring)] | @tsv' \
-                "$T/search.json" >>"$T/found.tsv"
+                "$T/search.json" >>"$T/found.tsv" || die_read "search \"$q\": page $page can't be kept"
             got=$((got + n))
             [ "$got" -lt "$total" ] || break
             [ "$n" -gt 0 ] || die_read "search \"$q\": page $page came back empty with $got of $total read"
             page=$((page + 1))
         done
     done
-    sort -u "$T/found.tsv" >"$out"
+    sort -u "$T/found.tsv" >"$out" || die_read "the search results can't be sorted"
 }
 
 # running_version <repo>: the version running for the repository, or empty.

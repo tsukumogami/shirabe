@@ -270,6 +270,12 @@ else
     bad "read --owed: later reads use the permission the first six looked up" "exit $RC, asked $ASKED times"
 fi
 
+mkdir "$T/nosort"
+printf '#!/bin/sh\ncase "$*" in *found.tsv*) exit 2 ;; esac\nexec "%s" "$@"\n' "$(command -v sort)" >"$T/nosort/sort"
+chmod +x "$T/nosort/sort"
+PATH="$T/nosort:$PATH" owed
+expect "search results that can't be sorted end the read" 2 "" ""
+
 mbt_search "$R"
 owed
 expect "a repository with no findings owes nothing" 0 "" ""
