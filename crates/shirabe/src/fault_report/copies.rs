@@ -150,6 +150,13 @@ pub(super) fn copies(
 // ---------------------------------------------------------------------------
 // Lines
 
+fn ends_a_line(c: char) -> bool {
+    matches!(
+        c,
+        '\n' | '\r' | '\0' | '\u{b}' | '\u{c}' | '\u{85}' | '\u{2028}' | '\u{2029}'
+    )
+}
+
 /// `text` in the form lines are compared in: in small letters without their
 /// marks, without the characters that show nothing, the codes that colour a
 /// terminal and the marks of code, bold and struck text, with plain quote marks
@@ -161,13 +168,13 @@ fn fold(text: &str) -> String {
     let mut blank = false;
     while let Some(c) = chars.next() {
         match c {
-            '\n' | '\r' | '\0' | '\u{b}' | '\u{c}' | '\u{85}' | '\u{2028}' | '\u{2029}' => {
+            c if ends_a_line(c) => {
                 out.push('\n');
                 blank = false;
             }
             '\u{1b}' => match chars.next() {
                 Some('[') => {
-                    while let Some(c) = chars.next_if(|c| *c != '\n') {
+                    while let Some(c) = chars.next_if(|c| !ends_a_line(*c)) {
                         if ('@'..='~').contains(&c) {
                             break;
                         }
@@ -175,7 +182,7 @@ fn fold(text: &str) -> String {
                 }
                 Some(']') => {
                     // One that isn't closed in its line wasn't such a code.
-                    while let Some(c) = chars.next_if(|c| *c != '\n') {
+                    while let Some(c) = chars.next_if(|c| !ends_a_line(*c)) {
                         if c == '\u{7}' || (c == '\u{1b}' && chars.next_if_eq(&'\\').is_some()) {
                             break;
                         }
@@ -183,7 +190,7 @@ fn fold(text: &str) -> String {
                 }
                 // The choice of an alphabet has one letter more.
                 Some(' '..='/') => {
-                    chars.next_if(|c| *c != '\n');
+                    chars.next_if(|c| !ends_a_line(*c));
                 }
                 _ => {}
             },
@@ -230,26 +237,43 @@ fn fold(text: &str) -> String {
 }
 
 /// A folded line without the marks at its ends, the signs a sentence ends with,
-/// dashes and brackets, in whatever order they stand, as long as `enough` is
-/// true of what's left.
-fn inner(line: &str, enough: impl Fn(&str) -> bool) -> &str {
+/// dashes and brackets, in whatever order they stand.
+fn inner(line: &str) -> &str {
     const SIGNS: &[char] = &[
         '.', ',', ':', ';', '!', '?', '(', ')', '[', ']', '-', '\u{2026}',
     ];
     let mut line = line;
     loop {
+        let less = bare(line).trim_matches(SIGNS);
         // Only the lengths are compared, here and in `bare`: a line can be long.
-        let less = bare(line);
-        let less = if less.len() < line.len() {
-            less
-        } else {
-            line.trim_matches(SIGNS)
-        };
-        if less.len() == line.len() || !enough(less) {
+        if less.len() == line.len() {
             return line;
         }
         line = less;
     }
+}
+
+/// The parts of a folded line that are a copy wherever they stand: what's left
+/// without its signs. When that's too short, some of the signs have to count,
+/// and nothing says which: then it's each part of just the least length that
+/// has all of what's left. A line of nothing but signs counts as a whole.
+fn parts(line: &str) -> Vec<&str> {
+    let core = inner(line);
+    if long(core) {
+        return vec![core];
+    }
+    if core.is_empty() {
+        return Some(line).filter(|l| long(l)).into_iter().collect();
+    }
+    let from = line.find(core).expect("a part of the line");
+    let to = from + core.len();
+    let ends: Vec<usize> = line.char_indices().map(|(i, _)| i).collect();
+    let ends = [ends, vec![line.len()]].concat();
+    ends.windows(LEAST + 1)
+        .map(|w| (w[0], w[LEAST]))
+        .filter(|(a, b)| *a <= from && to <= *b)
+        .map(|(a, b)| &line[a..b])
+        .collect()
 }
 
 /// A folded line without the marks at its ends: a list's mark or number and
@@ -349,8 +373,8 @@ struct Sought {
     /// The number of the line.
     no: usize,
     folded: String,
-    /// Without the marks at its ends, when it's long enough to be a copy.
-    piece: Option<String>,
+    /// What of it is a copy also inside a longer line, as [`parts`] has it.
+    pieces: Vec<String>,
 }
 
 /// Lines that follow each other without an empty one, as [`flow`] has them.
@@ -413,13 +437,12 @@ impl Wanted {
                     }),
                 }
                 before = Some(*no);
-                // A sign at its end counts when it's too short without.
-                let piece = Some(inner(&folded, long)).filter(|p| long(p));
-                let piece = piece.map(str::to_string);
+                let pieces = parts(&folded).into_iter().map(str::to_string);
+                let pieces = pieces.collect();
                 lines.push(Sought {
                     no: *no,
                     folded,
-                    piece,
+                    pieces,
                 });
             }
         }
@@ -430,8 +453,8 @@ impl Wanted {
             .collect();
         let pieces: BTreeSet<String> = lines
             .iter()
-            .filter_map(|l| l.piece.as_deref())
-            .map(regex::escape)
+            .flat_map(|l| &l.pieces)
+            .map(|p| regex::escape(p))
             .collect();
         let pieces = if pieces.is_empty() {
             None
@@ -486,11 +509,9 @@ impl Wanted {
 
     fn look_folded(&self, text: &str, whose: Whose, hit: &mut impl FnMut(usize, &str)) {
         for line in text.split('\n').filter(|l| l.len() >= LEAST) {
-            // Also without the sign a sentence ends with, or the brackets.
-            let whole = bare(line);
-            let inner = Some(inner(whole, |_| true)).filter(|i| *i != whole);
-            let parts = [Some(whole), inner].into_iter().chain(unprefixed(line));
-            for part in parts.flatten() {
+            let whole = [bare(line)].into_iter();
+            let without = unprefixed(line).into_iter().flatten();
+            for part in whole.chain(parts(line)).chain(without) {
                 let Some(start) = part.as_bytes().first_chunk::<LEAST>() else {
                     continue;
                 };
@@ -511,7 +532,7 @@ impl Wanted {
                     .find('\n')
                     .map_or(text.len(), |i| m.end() + i);
                 for sought in &self.lines {
-                    if let Some(piece) = &sought.piece {
+                    for piece in &sought.pieces {
                         if text[start..end].contains(piece.as_str()) {
                             hit(sought.no, piece);
                         }
@@ -1687,7 +1708,7 @@ mod tests {
             fold("A \t b\r\n\u{1b}[31mred\u{1b}[0m \u{1b}(B \n c ~~d~~ Caf\u{e9} e\u{301}"),
             "a b\n\nred\nc d cafe e"
         );
-        assert_eq!(fold("a\u{1b}[\nb\u{1b}[3\nc"), "a\nb\nc");
+        assert_eq!(fold("a\u{1b}[\nb\u{1b}[3\rc"), "a\nb\nc");
         assert_eq!(fold("a\u{1b}]\nb\u{1b}]0;x\u{7}c"), "a\nbc");
         assert_eq!(fold("_a_ __b__ c_d e__f _ g"), "a b c_d e__f g");
         for marked in [

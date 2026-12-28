@@ -1262,6 +1262,14 @@ fn a_copy_is_found_under_its_marks() {
         s.calls(BEFORE, "Bash", shell("make"), longer);
         s.refuses(ended);
     }
+    // Which of the signs belong to it, nothing says.
+    let flag = ["--only-", "changed-", "wells"].concat();
+    for (source, copy) in [("run # now", "(#)."), ("(#)", "#"), ("#:", "use # now")] {
+        let mut s = Scene::new();
+        let source = json!(source.replace('#', &flag));
+        s.calls(BEFORE, "Bash", shell("make"), source);
+        s.refuses(&copy.replace('#', &flag));
+    }
     // The marks can also stand in the source. The line is too short for a part
     // of it to be found without them.
     let short = "harvest seven ledgers now";
