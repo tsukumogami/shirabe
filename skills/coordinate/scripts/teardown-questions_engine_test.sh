@@ -1036,7 +1036,7 @@ mkdir "$T/nosleep"
 for c in bash dirname jq mktemp rm cat koto; do ln -s "$(command -v "$c")" "$T/nosleep/$c"; done
 PATH="$T/nosleep" KOTO=koto bash "$TQ" --to coord --reason "$REASON" hurt >"$T/tq.out" 2>"$T/tq.err"
 RC=$?
-[ "$RC" -eq 1 ] && [ "$(cat "$T/tq.out")" = "teardown-questions: refused: sleep is not on PATH, so koto's listing of a session's decisions can't be given a time limit" ] \
+[ "$RC" -eq 1 ] && [ "$(cat "$T/tq.out")" = "teardown-questions: refused: sleep is not on PATH, so koto's reads can't be given a time limit" ] \
     && pass "without sleep no limit can be set, and it refuses" || fail "without sleep, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
 
 # hurt2's question reached the owner through way, a session of nobody's unit:
