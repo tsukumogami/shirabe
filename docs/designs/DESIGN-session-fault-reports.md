@@ -72,7 +72,7 @@ What the pieces have to do together: note or write a report, check it, find out
 whether the fault is already known, decide by setting and limits whether it goes
 out, is held or is dropped, send it at most once, and hand the session back to
 the step it left. A held report has to be findable later by the person or by a
-decider they named, and a finding someone could misuse must never take the public
+delegate they named, and a finding someone could misuse must never take the public
 route.
 
 ## Decision Drivers
@@ -475,20 +475,20 @@ and the message says that shirabe's files differ from the published ones.
 Resolved inline.
 
 The person's value, a repository's and a written task's each count. Only the person may
-change the setting, move an unsure finding, or say yes at the prompt, and a decider may
+change the setting, move an unsure finding, or say yes at the prompt, and a delegate may
 do some of it. A session runs all the commands, so the program has to learn who it acts
 for. And the number of held reports has to reach the starting session and
 `/shirabe:pending` without a word added to that skill's file.
 
 Key assumptions:
 
-- A decider has a stable name: the name of its koto session, which stays the same when
+- A delegate has a stable name: the name of its koto session, which stays the same when
   another session takes the work over.
 
 #### Chosen: One small file for the person, a CLAUDE.md header for a repository, and answers read from the harness's record
 
 `$HOME/.config/shirabe/fault-reports` holds `reports = never|ask|always` and optionally
-`decider = <koto session name>`. A repository says `## Fault Reports: never` or `ask` in
+`delegate = <koto session name>`. A repository says `## Fault Reports: never` or `ask` in
 its CLAUDE.md, the way it sets shirabe's other choices. A written task's value is a
 required argument of the commands that start, note or send (`--task
 never|ask|always|none`), so a session can't forget the question. In both places *always*
@@ -514,14 +514,14 @@ question, between `ask` and the pick. A summary or "the report above" doesn't co
 `answered` then says to show it again. Each pick is used once. Only an answer found this
 way sends, or changes the setting. Without such a record the report stays held.
 
-Other commands say for whom they act: nobody, `--as person`, or `--as decider --session
+Other commands say for whom they act: nobody, `--as person`, or `--as delegate --session
 <name>`. Without a harness session in the environment, it's the person's own terminal.
 `--as person` is refused in a session that runs with nobody there. Inside a session it's
 enough to list, show, edit or delete. Sending a held report and moving an *unsure*
 finding need a pick found in the record as above, the same prompt or one for the move,
-and a place the person chose counts once their yes covers it. A decider's yes is
+and a place the person chose counts once their yes covers it. A delegate's yes is
 `send-held` with the code `show` printed, which stands for the text and place it was
-shown. A decider is refused when the file names no such session, or when the report's
+shown. A delegate is refused when the file names no such session, or when the report's
 record names its session or its run as the writer. All this holds for honest sessions;
 the setting's own text says that it's no protection against others.
 
@@ -534,7 +534,7 @@ result for the run, whose record may differ only by its answer.
 value is a whole sentence that tells the session to give the person the number, the
 reasons and the ids, also when nothing else is pending. It covers everything in the
 person's folder, whichever session wrote it, since people look in the morning from a new
-session; for a decider it leaves private findings out, and so it does when the file
+session; for a delegate it leaves private findings out, and so it does when the file
 names one and the program can't tell whether the caller holds that session, a check it
 already has for answers. A clear *no* gives the full number. With the smaller number
 always comes the line that the person finds the full one with `list` in a terminal, also
@@ -548,7 +548,7 @@ command stops today.
 - **The session passes the person's answer on.** Rejected for the four answers: *Always
   send* must not be inferred from something else the person said, and the record shows
   the pick itself.
-- **The decider as a GitHub login or a machine user.** Rejected: on one machine all
+- **The delegate as a GitHub login or a machine user.** Rejected: on one machine all
   sessions share both.
 - **A step in `/shirabe:pending`.** Rejected: that adds instructions to a SKILL.md.
 
@@ -638,7 +638,7 @@ Under *ask* the report ends as held, "Waiting for you", and the session shows it
 next stop or with its closing message. The person's pick is read from the harness's
 record, and a yes starts a second pass that checks, searches and reads again before it
 sends. Under *always* the same pass goes on to the send. A held report goes the same way
-when the person or a decider sends it.
+when the person or a delegate sends it.
 
 On the other side, every place outside `/coordinate` that gives an issue to a session
 goes through one script that marks reports, and no workflow starts on one until a
@@ -664,7 +664,7 @@ a text in koto gives up privacy, a question in the endings gives up the answer.
 ### Overview
 
 ```
- session in a shirabe run                          person / decider
+ session in a shirabe run                          person / delegate
    |  start, note, next, try, ...                     | list, show, edit, send, delete
    v                                                  v
  scripts/fault-report.sh  (from the plugin the run uses)
@@ -674,7 +674,7 @@ a text in koto gives up privacy, a question in the endings gives up the answer.
    v                                  | gate <id> <step>
  shirabe fault-report  <--------------/
    |        |          \
-   |        |           \--> $HOME/.config/shirabe/fault-reports   (setting, decider)
+   |        |           \--> $HOME/.config/shirabe/fault-reports   (setting, delegate)
    |        v
    |     $HOME/.local/state/shirabe/reports/   (texts, notes, private findings, sends)
    v
@@ -736,7 +736,7 @@ written straight into the folder, never into a job's scratch folder, because han
 briefs copy that into koto.
 
 Every command first deletes what was first shown more than 90 days ago. The mark is set
-once, when a person or decider is shown the text, which `ask` counts as, and an edit
+once, when a person or delegate is shown the text, which `ask` counts as, and an edit
 doesn't move it. Listing, counting, notices and the writer's and reader's own look don't
 set it.
 
@@ -749,7 +749,7 @@ set it.
 | ground | which ground confirmed the fault, or none; attempts made; the named shirabe file |
 | check | the last mechanical result; sums of lines refused as copied |
 | published | the version, and the result of the comparison with its tag, or that it's still owed. *Not as published* stays for good: every command but `list`, `show` and `delete` is then refused, an earlier yes counts for nothing, and a pass that's open can only go on to `held` |
-| place | new issue, or comment on an issue; links; who picked it (table, person, decider); each candidate's number, the sum of its text as fetched and the comparer's words; the word on a weakness together |
+| place | new issue, or comment on an issue; links; who picked it (table, person, delegate); each candidate's number, the sum of its text as fetched and the comparer's words; the word on a weakness together |
 | reading | the answers and the digest they cover |
 | yes | the answer, whose, and the digest it covers |
 | pass | the token of the reporting run now working on it, the task's value in the session that runs it, and its count of rewrites and repeated readings |
@@ -764,8 +764,8 @@ What each approval covers, and for how long:
 | Mechanical check | the text, the present lists and names, and that form and links fit the place | nothing is kept as proof: the send runs it again on the bytes it posts |
 | Comparer's words | the full text, the texts of the issues it got, its sheet | its own pass. They choose or stop and approve nothing |
 | Reader's answer | the final text, both lists the reader got, the named shirabe file, the question sheet | its own pass |
-| Chosen place | the search terms of the text and the look it came from | its own pass; picked by a person or decider, until they change it or the text's subject changes |
-| The yes | text, place, account, confirmed or not, the line shown for each of the two repositories, if any (says *never*, gone or can't be read, not one of the three words), and for a task that says *never*, person or decider | one send |
+| Chosen place | the search terms of the text and the look it came from | its own pass; picked by a person or delegate, until they change it or the text's subject changes |
+| The yes | text, place, account, confirmed or not, the line shown for each of the two repositories, if any (says *never*, gone or can't be read, not one of the three words), and for a task that says *never*, person or delegate | one send |
 
 An automatic send never looks at a yes. It checks each condition of *always* itself,
 that the fault is confirmed among them, which is judged after this pass's reading, so a
@@ -836,8 +836,8 @@ report".
 | `answered <id> --task <value>` | Reads the person's pick from the harness's record and carries it out |
 | `lines --session <run>` | Prints the noted lines the closing question is about; `drop <id>` removes one that's dealt with |
 | `closing --session <run>` | For the gate and `skill-session.sh`: 3 passed by, 1 ask; prints fixed words and counts |
-| `list`, `show`, `edit`, `delete`, `move`, `place` | For the person or their decider, with `--as` as Decision 6 says |
-| `send-held <id> --task <value>` | Opens a pass over a held report: for the person or their decider, with `--as`, a decider also with the code `show` printed, or for nobody when it's tried again by itself |
+| `list`, `show`, `edit`, `delete`, `move`, `place` | For the person or their delegate, with `--as` as Decision 6 says |
+| `send-held <id> --task <value>` | Opens a pass over a held report: for the person or their delegate, with `--as`, a delegate also with the code `show` printed, or for nobody when it's tried again by itself |
 | `check <file>` | The mechanical check on any text, for someone who files an issue by hand |
 | `issue <ref> [--comments]` | Reads an issue for a session, marked where needed |
 | `accepted <ref>` | 0 accepted or not a report, 1 not accepted, 2 can't tell (treated as 1) |
@@ -968,7 +968,7 @@ to the reader like any other final text. If one of them refuses it, the session 
 the report's fields, never the comment, and the comparison and the comment are made
 anew. When both pass, that's the text that goes out.
 
-When a person or decider picked an issue, that one is the only candidate. The comparer's
+When a person or delegate picked an issue, that one is the only candidate. The comparer's
 other words then choose only the comment's fields, not the place, and `together` counts as
 always.
 
@@ -1031,7 +1031,7 @@ second question, and the comparer's to its last, do this inside `answer`, before
 returns, also when the answer comes late. Until an answer is there, the report counts as
 unread and can't be sent. No call to GitHub is made for a private finding.
 
-A decider's list and count leave them out, and an id of one gets a decider the same
+A delegate's list and count leave them out, and an id of one gets a delegate the same
 answer as an id that doesn't exist. `move` puts an *unsure* one back into `open/` with
 no approvals, for the person only, and refuses one whose cause is surely outside
 shirabe. Until it's moved, a private finding can be listed, shown and deleted, not
@@ -1123,7 +1123,7 @@ Deliverables:
   which both helpers read their packs
 - Tests of a held report whose own version's files turn out to be edited, lack one, or
   have no tag, also when shirabe was updated or put in again in between. The same report
-  is then tried by the person, by a decider, with a *Yes* given earlier and by itself
+  is then tried by the person, by a delegate, with a *Yes* given earlier and by itself
   with the next report, and each fails. The reason is "Fault not confirmed", the person
   is told why, `edit` and `place` are refused, and reading and deleting work
 - A test in which the list doesn't come at the send while a new issue is the picked
@@ -1139,11 +1139,11 @@ Deliverables:
   an update: it can't be sent. Moving one whose cause is in koto or another tool is
   refused, and so is editing any that hasn't been moved
 - Tests of a repository's value that can't be read, and of a misspelled one, at both
-  places: the person can send after the line, a decider can't, nothing goes out by
+  places: the person can send after the line, a delegate can't, nothing goes out by
   itself; and of a misspelled one while a report is written, which asks. A CLAUDE.md
   without the header and a repository without that file stop nothing. A task's
   misspelled value stops the automatic send only. One that says *never* lets the person
-  send after that line, refuses a decider and stops the automatic send, and the same
+  send after that line, refuses a delegate and stops the automatic send, and the same
   report in a session without that task isn't restricted by it. One held as
   "Couldn't be sent" that was written under a task that says *ask*, or whose value
   couldn't be read or was misspelled, isn't sent by itself from another session

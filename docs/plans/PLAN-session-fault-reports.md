@@ -163,7 +163,7 @@ may not come before it.
 - [ ] `note --private` notes the version and the checksums of the plugin's files beside
   the text (AC13, AC14)
 - [ ] Under *never* `note` keeps nothing, creates no folder and says so in one line,
-  while `note --private` works. A private line isn't shown to a decider (AC24)
+  while `note --private` works. A private line isn't shown to a delegate (AC24)
 - [ ] The run that will ask is found in the design's order: koto's parent,
   `chain/parent`, the owner of the request, `execute-...`, then the fixed pairs. Whether
   a skill has the question is read from the plugin in use: for a skill with a template
@@ -172,12 +172,12 @@ may not come before it.
   neither kind of plugin folder. A test covers each case, a parent that has ended, one
   that has no such question, a plugin folder of each kind, and a `/coordinate` parent in
   a folder whose `skill-session.sh` takes `--faults`: the child is asked
-- [ ] A decider named in the person's file can list, read, edit and delete. The same is
+- [ ] A delegate named in the person's file can list, read, edit and delete. The same is
   refused without the entry, with the entry only in a repository's file, and for the
-  session or run that wrote the text. An id of a private finding gets a decider the same
+  session or run that wrote the text. An id of a private finding gets a delegate the same
   answer as an id that doesn't exist (AC19)
 - [ ] `--as person` is refused for every command in a session that runs with nobody
-  there. A test shows that a decider's session can't reach a private finding that way
+  there. A test shows that a delegate's session can't reach a private finding that way
   (AC19)
 - [ ] `move` puts an *unsure* finding back with no approvals. It refuses a *clear* one
   and one whose cause is surely outside shirabe, which counts as no when nobody said so.
@@ -510,7 +510,7 @@ strangers' texts in, and the reader is the last check for a detail in plain word
 - [ ] A comment for a known issue is made by the program from the report's fields, one
   test each for version, script and circumstances. The mechanical check and the reader
   get it as it will be posted. None is made when nothing differs, or when the account
-  has commented there for this version, unless the person or their decider picked the
+  has commented there for this version, unless the person or their delegate picked the
   issue; the test for that uses a prepared record (AC1, AC10)
 - [ ] `agents/fault-reader.md` and `agents/fault-comparer.md` have reading tools only,
   and `scripts/check-fault-reports.sh` fails when either gets another
@@ -608,7 +608,7 @@ run.
 
 **Group**: held-report
 
-**Goal**: The person, a named decider and the session that started a run hear how many
+**Goal**: The person, a named delegate and the session that started a run hear how many
 reports are held and why, without a word of their text. A held report nobody hears of is
 lost, and a notice that says too much gives a private finding away.
 
@@ -619,7 +619,7 @@ lost, and a notice that says too much gives a private finding away.
 - [ ] `shirabe question pending` has the extra field, a whole sentence with the number,
   the reasons and the ids, also when nothing else is pending and when no session can be
   worked out. `skills/pending/SKILL.md` is unchanged (AC19)
-- [ ] Every reason is one from the list. Where the caller is a decider, or the program
+- [ ] Every reason is one from the list. Where the caller is a delegate, or the program
   can't tell, private findings are left out and the line says where the person finds the
   full number. The person's number includes them (AC19)
 - [ ] A notice about a private finding says that a report is waiting, and neither that
@@ -675,10 +675,10 @@ one for another text, would publish under the person's name.
 - [ ] Before a yes the recording `gh` shows only the reads of `look` and of the tag's
   list (AC7)
 - [ ] From a session, `send-held` for the person goes on only with a pick found in the
-  record. For a decider it goes on only with the code `show` printed for exactly this
+  record. For a delegate it goes on only with the code `show` printed for exactly this
   text and place. No pick, no code, a code from before an edit or a change of place, and
   a missing `--task` on `ask`, `answered` or `send-held` are each refused, one test
-  each. As decider, a caller the person's file doesn't name and the session or run that
+  each. As delegate, a caller the person's file doesn't name and the session or run that
   wrote the report are refused too. The writing session with the person's pick goes on
   (AC7, AC8, AC17, AC19)
 - [ ] The prompt comes at the run's next stop for the person or with its closing
@@ -689,18 +689,18 @@ one for another text, would publish under the person's name.
   sending, one now called a weakness becomes private, and one now fixed in an update
   stays held with the reason that fits. A pass over a held report never ends as
   `no_report` (AC17)
-- [ ] A table test looks at what `decide` records and crosses person, decider and
+- [ ] A table test looks at what `decide` records and crosses person, delegate and
   automatic with a repository that says *never*, says *ask*, is gone, can't be read, has
   a misspelled value or names none, for the place of writing and the place of sending.
   Where it says *never*, is gone, can't be read or has a misspelled value, only the
-  person may send, after a line that says which; a decider is refused and so is an
+  person may send, after a line that says which; a delegate is refused and so is an
   automatic send. One that says *ask*, at either place, and a task's *ask* or misspelled
   value stop the automatic send only. A task's *never* lets the person send after a line
-  that says it's this session's task, refuses a decider and stops the automatic send;
+  that says it's this session's task, refuses a delegate and stops the automatic send;
   the same report in a session without that task isn't restricted by it. One written
   under a task's *ask*, *never* or misspelled value isn't sent by itself from another
   session either. One that names none stops nothing. Where the repositories allow it,
-  person and decider may send under each value of the person's own setting, *never*
+  person and delegate may send under each value of the person's own setting, *never*
   included. A yes given with one of these lines doesn't cover another (AC17, AC19)
 - [ ] `place` picks the place of a report the table held, an issue the account already
   commented on included. The comparison still runs on the picked issue, and a weakness
@@ -713,7 +713,7 @@ one for another text, would publish under the person's name.
   send the report from elsewhere (AC17)
 - [ ] When shirabe was updated or put in again since, the files of the report's own
   version count while that comparison is owed. One written with edited files, or with a
-  version that has no tag, is tried by the person, by a decider and with a *Yes* given
+  version that has no tag, is tried by the person, by a delegate and with a *Yes* given
   earlier, and each is refused; it stays held as "Fault not confirmed", the person is
   told why, and `place`, `ask`, `answered` and `send-held` are refused on it. An
   *unsure* finding written with an edited copy fares the same after `move`. When only
@@ -749,7 +749,7 @@ and a post can't be recalled.
 - [ ] `send` follows the design's nine steps in 60 seconds, the wait for the lock
   included, and posts the bytes it checked. The template gains `send` and the endings
   `sent` and `added`, and the engine test walks to both
-- [ ] `send` called outside its step, without a pick or a decider's code where one is
+- [ ] `send` called outside its step, without a pick or a delegate's code where one is
   due, or without what the design requires of it gives no post. After two rounds of
   looking, comparing or reading again in one pass the report is held
 - [ ] Under *always* R9's six planted faults are sent and an unconfirmed one is held,
@@ -782,7 +782,7 @@ and a post can't be recalled.
   *unsure* of the comparer on a weakness, a move to private
 - [ ] The fourth new issue of a run, the sixth in 24 hours and the eleventh comment in
   24 hours are held, also across midnight; ten comments leave the five issues untouched.
-  One the person or their decider sends goes out with the limits used up and doesn't
+  One the person or their delegate sends goes out with the limits used up and doesn't
   count. A held report that goes out by itself counts for the run that sends it, not the
   one that wrote it (AC20)
 - [ ] Two sends of one report started together make one post, and two sessions with one

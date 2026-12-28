@@ -96,7 +96,7 @@ Words used below:
 | Run | One koto workflow run. The *calling run* is the one in which a fault was met |
 | Child run | A run that another run started. It works either in the same session or in a session of its own |
 | The person | Whoever the session works for |
-| Decider | Someone the person named to decide on held reports in their place (R15) |
+| Delegate | Someone the person named to decide on held reports in their place (R15) |
 | Reader | An agent, started for the check in R4, that didn't write the text and wasn't given the session's conversation. It's never given a text from the tracker |
 | Comparer | A second agent of that kind, started for R8, that compares the report with the issues found. It can read files and has no shell and no network |
 | Held | Not sent, and kept on the person's machine as R14 says |
@@ -366,7 +366,7 @@ Words used below:
   report, not even the person. The held copy stays with the reason "Fault not
   confirmed", isn't tried again, and can only be read or deleted. The person is
   told why. When it's only the copy of shirabe used for sending that differs,
-  the report stays held, and the person or their decider can send it once that
+  the report stays held, and the person or their delegate can send it once that
   copy is as published.
 
 - **R13. Trying again.** A report held as "Couldn't be sent" or "Limit reached"
@@ -376,7 +376,7 @@ Words used below:
   something else against it, and so has one that was ever held for a reason
   other than these two. That the reader hasn't judged the ground yet doesn't
   count against it; the send finds that out. Any other held report goes out only
-  when the person or their decider sends it. That's their yes, and it works
+  when the person or their delegate sends it. That's their yes, and it works
   under any value of the person's own setting. A report that R12 says nobody can
   send is the exception. Whoever sends a report that R8 held picks its place: a
   new issue, or a comment on an issue they name. That choice stands, also over
@@ -385,7 +385,7 @@ Words used below:
   Two repositories count for a held report: the one it was written in and the
   one it's sent from, each with the value it names at the time of sending. When
   either says *never*, only the person can send the report, after a line that
-  tells them so. A decider can't, and nothing goes out by itself. The same holds
+  tells them so. A delegate can't, and nothing goes out by itself. The same holds
   when a value can't be read by then, because the repository is gone for
   instance, and when it isn't one of the three words; the line then says which.
   A repository that names no value restricts nothing. A written task's value
@@ -400,14 +400,14 @@ Words used below:
   place the report was written as well as those from the place it's sent from. A
   line refused as copied stays refused until it's changed. What the fresh look
   finds decides:
-  - *Another place.* When R8 now names a place that the person or decider who
+  - *Another place.* When R8 now names a place that the person or delegate who
     sends the report hasn't been shown with it, they see the text and the place,
     and it goes out only on their yes to both. An automatic send goes to the new
     place.
   - *Nothing is sent.* Whoever sent it is told why. The held copy stays, with
     the reason that now fits, and isn't tried again by itself.
   - *A private finding.* It's kept as one. The person is told as R11 says, and a
-    decider who sent it gets only R11's notice.
+    delegate who sent it gets only R11's notice.
 
 - **R14. Where they're kept.** Held reports and private findings live in one
   folder that belongs to the person, outside any repository and readable only by
@@ -415,13 +415,13 @@ Words used below:
   - Each has a random id. Commands, koto's evidence, compaction notes, and
     messages and questions between sessions carry the id and never the text. The
     text is shown only to the session or helper that writes it, the reader, the
-    comparer, and a person or decider who opens it or is asked about it. koto
+    comparer, and a person or delegate who opens it or is asked about it. koto
     can copy its sessions to shared storage, so text that got into one could
     leave the machine.
   - The person can list, read, edit, send and delete held reports. A private
     finding, and a report that R12 says nobody can send, can be listed, read and
     deleted, never edited or sent.
-  - Each is deleted 90 days after the person or their decider was first shown
+  - Each is deleted 90 days after the person or their delegate was first shown
     its text. A number or a notice isn't showing it.
 
 - **R15. Who hears about them, and who decides.** The number of held reports and
@@ -439,21 +439,21 @@ Words used below:
   | Fault in reporting itself | R22, also when the shirabe used for sending isn't as published (R12) |
   | Noted, not looked into | R19 |
 
-  The person may name, in their own settings file, a decider: whoever decides on
-  held reports in their place. A decider can list, read, edit, send and delete
+  The person may name, in their own settings file, a delegate: whoever decides on
+  held reports in their place. A delegate can list, read, edit, send and delete
   them, but not send one where a repository, or the task of the session they send
   from, says *never*, or where a repository's value can't be read or isn't one of
   the three (R13), nor edit or send one that R12 says
   nobody can send. Without that entry it's the person alone. The session that
-  wrote a report, and any helper it started, can't be its decider. Private
-  findings are left out: a decider can't list, open, move or delete one. A
-  decider that also started the run gets R11's notice like any such session, and
+  wrote a report, and any helper it started, can't be its delegate. Private
+  findings are left out: a delegate can't list, open, move or delete one. A
+  delegate that also started the run gets R11's notice like any such session, and
   no more. The number of held reports includes private findings, except the
-  number a decider gets, also one that started the run.
+  number a delegate gets, also one that started the run.
 
 - **R16. Limits.** Automatic sends are limited, those of R13 included: three new
   issues per run, and in any 24 hours five new issues and ten comments per
-  machine. Whatever goes over is held. A report the person or their decider
+  machine. Whatever goes over is held. A report the person or their delegate
   sends isn't limited and doesn't count. One tried again by itself counts for
   the run that sends it.
 
@@ -730,7 +730,7 @@ tracker or starts an agent. The last two groups are checked as they say.
   one was missing, or that version turns out to have no tag, it isn't sent, also
   when the person sends it and answers *Yes*. The held copy is still there as
   "Fault not confirmed", the person is told why, and it can be read and deleted,
-  not edited. Sending it again is refused to the person and to a decider, and it
+  not edited. Sending it again is refused to the person and to a delegate, and it
   doesn't go out by itself with the next report. When only the copy used for
   sending has been edited, the report stays held as "Fault in reporting itself",
   doesn't go out by itself once that copy is repaired, and can then be sent by
@@ -743,7 +743,7 @@ tracker or starts an agent. The last two groups are checked as they say.
   can move an *unsure* finding to the held reports, and both checks run on it
   again. One written with an edited copy of shirabe can't be sent after the move
   either, and moving one whose cause is in koto or another tool is refused.
-  Moving a clear one is refused, and so is a session or decider moving either. A
+  Moving a clear one is refused, and so is a session or delegate moving either. A
   private finding in an edited shirabe file, in koto or in another tool is kept,
   though none of these gives a report.
 - [ ] **AC15 (R11):** Under each setting the person is told of a private finding,
@@ -768,10 +768,10 @@ tracker or starts an agent. The last two groups are checked as they say.
   GitHub was out of reach doesn't go out by itself. Neither does one written
   where *ask* applies, nor any when the other report is sent from such a place.
   The person can send a held report under each value of their own setting, and
-  so can their decider. Either picks the place of one R8 held, and an issue the
+  so can their delegate. Either picks the place of one R8 held, and an issue the
   account has already commented on is accepted. When the repository the report
   was written in or the one it's sent from says *never* at the time of sending,
-  the person first sees a line that says so and can then send it, a decider is
+  the person first sees a line that says so and can then send it, a delegate is
   refused, and nothing goes out by itself. That holds also when the repository
   began to say so after the report was written. When the repository it was
   written in is gone, or the value of either one can't be read or is misspelled,
@@ -782,7 +782,7 @@ tracker or starts an agent. The last two groups are checked as they say.
   couldn't be read or was misspelled, isn't sent by itself from another session
   either. Each send runs the reader
   again, and one that no longer passes isn't sent. One the reader now calls a
-  weakness becomes a private finding, and a decider who sent it is told only
+  weakness becomes a private finding, and a delegate who sent it is told only
   that a report is waiting. The search runs again unless the person picked a
   place. When the comparer calls the report a weakness together with the picked
   issue, it becomes a private finding. When the fault has an open issue by then,
@@ -798,16 +798,16 @@ tracker or starts an agent. The last two groups are checked as they say.
   nowhere in the calling run's koto store, the reporting workflow's store, the
   compaction note, or the messages and questions the run wrote; the id is. List,
   read, edit, send and delete work, and send and edit are refused for a private
-  finding. An entry first shown 91 days ago, to the person or to the decider, is
+  finding. An entry first shown 91 days ago, to the person or to the delegate, is
   gone. One of the same age that was never shown, only counted, is still there.
 - [ ] **AC19 (R15):** The session that started a run gets the number of held
   reports and the reasons, and `/shirabe:pending` shows the same; neither holds
-  any of the text. Every reason is one from the list. With a decider named in
-  the person's file, the decider can list, read, edit, send and delete held
+  any of the text. Every reason is one from the list. With a delegate named in
+  the person's file, the delegate can list, read, edit, send and delete held
   reports. Sending one where a repository says *never*, or its value can't be
   read or is misspelled, is refused to it. The same five are refused without the
   entry, with the entry in a repository's file, and for the session that wrote
-  the report or its helper. The decider's list and number leave private findings
+  the report or its helper. The delegate's list and number leave private findings
   out, and opening one by its id is refused to it. The number the person gets
   includes them.
 - [ ] **AC20 (R16):** Under *always*, the fourth new issue of a run, the sixth
@@ -856,7 +856,7 @@ tracker or starts an agent. The last two groups are checked as they say.
   back by the closing question. In a run that ended without the question, it's
   listed with the held reports and can be read and deleted, not sent. Under
   *never* an ordinary fault can't be noted and a private one can. A noted
-  private one isn't shown to a decider.
+  private one isn't shown to a delegate.
 - [ ] **AC25 (R20, R21):** In a run of each of the 17 skills other than
   `coordinate`, the closing question appears exactly once, on a finished ending
   and on an unfinished one the run reaches by its own answer. A run that waits,
@@ -1002,7 +1002,7 @@ Each of these could have gone another way.
 10. **A repository can make the setting stricter, never looser (R7).** A purely
     personal setting would leave a company no way to keep sessions from
     reporting in its repositories. The person can still send a held report
-    themselves, as they could file any issue. A decider can't, since it may be a
+    themselves, as they could file any issue. A delegate can't, since it may be a
     session. A value nobody can read any more, or that isn't one of the three
     words, is treated the same way, because it may have been meant as *never*.
 11. **The accepting session states that it didn't write the report (R18).** A
