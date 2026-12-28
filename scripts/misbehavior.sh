@@ -660,7 +660,7 @@ can_write() {
     [ -n "$2" ] || return 1
     [ "$2" = "$VIEWER" ] && return 0
     local key st
-    key=$(printf '%s_%s' "$1" "$2" | tr -c 'A-Za-z0-9_.-' '_')
+    key=$(printf '%s_%s' "$1" "$2" | tr -c 'A-Za-z0-9_.-' '_') || die_read "no key for $2's permission"
     if [ ! -f "$T/perm.$key" ]; then
         gh_get "repos/$1/collaborators/$2/permission" "$T/perm.json"
         st=$?
@@ -1676,7 +1676,8 @@ pick_own() {
     : >"$out" || die_read "no list of the run's own findings"
     total=$(awk 'END { print NR }' "$found") && [ -n "$total" ] || die_read "the findings can't be counted"
     while [ "$from" -le "$total" ]; do
-        sed -n "${from},$((from + OPENERS_AT_ONCE - 1))p" "$found" >"$T/chunk.tsv"
+        sed -n "${from},$((from + OPENERS_AT_ONCE - 1))p" "$found" >"$T/chunk.tsv" \
+            || die_read "the findings can't be split into requests"
         from=$((from + OPENERS_AT_ONCE))
         while IFS="$(printf '\t')" read -r r num; do
             valid_repo "$r" && valid_num "$num" || die_read "search returned $r#$num"
