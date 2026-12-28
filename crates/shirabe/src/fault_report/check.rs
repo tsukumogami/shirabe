@@ -2,7 +2,7 @@
 //! this machine, as far as a program can tell.
 //!
 //! It works on the canonical form and in a fixed order: characters, form,
-//! shapes, names. A [`Finding`] says which rule it breaks and in which line,
+//! shapes, names; [`super::copies`] comes last. A [`Finding`] says which rule it breaks and in which line,
 //! never the words. What a rule can't see, a detail in ordinary words above
 //! all, is for a reader.
 //!
@@ -13,7 +13,7 @@
 //! whole.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 
@@ -58,6 +58,7 @@ pub enum Rule {
     Form,
     Shapes,
     Names,
+    Copies,
 }
 
 impl Rule {
@@ -67,6 +68,7 @@ impl Rule {
             Rule::Form => "form",
             Rule::Shapes => "shapes",
             Rule::Names => "names",
+            Rule::Copies => "copies",
         }
     }
 }
@@ -134,6 +136,7 @@ impl Draft {
 /// What the check knows of the plugin in use: its files, what they name, and
 /// the two lists.
 pub struct Published {
+    root: PathBuf,
     files: BTreeSet<String>,
     skills: BTreeSet<String>,
     states: BTreeSet<String>,
@@ -181,6 +184,7 @@ impl Published {
         words.extend(skills.iter().cloned());
         words.sort_by_key(|e| std::cmp::Reverse(e.len()));
         Ok(Published {
+            root: plugin.to_path_buf(),
             exempt: words.iter().map(|w| run_together(w)).collect(),
             exempt_literals: words
                 .into_iter()
@@ -193,6 +197,73 @@ impl Published {
             commands,
             invented,
         })
+    }
+
+    pub(super) fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// The lines of `draft` that aren't fixed by the form, with their numbers.
+    pub(super) fn free_lines<'a>(&self, draft: &'a Draft) -> Vec<(usize, &'a str)> {
+        let fixed = form(draft, self, &mut Vec::new());
+        draft
+            .lines()
+            .filter(|l| !fixed.contains(&l.no))
+            .map(|l| (l.no, l.text.as_str()))
+            .collect()
+    }
+
+    /// Whether `text` is made only of exempt words, invented names and
+    /// shirabe's own names.
+    pub(super) fn only_own_words(&self, text: &str) -> bool {
+        let mut line = text.to_string();
+        for entry in self.invented.iter().chain(&self.exempt_literals) {
+            line = blank(&line, entry);
+        }
+        without_published(&line, self).split_whitespace().all(|w| {
+            let w = w.trim_matches(|c: char| !c.is_alphanumeric());
+            w.is_empty()
+                || self.exempt.contains(&run_together(w))
+                || self.states.contains(w)
+                || self.gates.contains(w)
+        })
+    }
+
+    /// The parts of `text` between the invented names in it.
+    pub(super) fn between_invented(&self, text: &str) -> Vec<String> {
+        const HERE: char = '\0';
+        let mut line = text.to_string();
+        for entry in &self.invented {
+            line = replace_whole(&line, entry, HERE);
+        }
+        line.split(HERE)
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// The published files as they were published, as far as this machine can
+    /// tell: in a checkout, those somebody changed are left out.
+    pub(super) fn unchanged_files(&self) -> std::io::Result<Vec<PathBuf>> {
+        let mut changed = BTreeSet::new();
+        if self.root.join(".git").symlink_metadata().is_ok() {
+            let out = git_in(&self.root)
+                .args(["diff", "--name-only", "--no-ext-diff", "-z", "HEAD"])
+                .output()?;
+            if !out.status.success() {
+                return Err(std::io::Error::other("git failed"));
+            }
+            let names = String::from_utf8_lossy(&out.stdout);
+            changed.extend(names.split('\0').map(str::to_string));
+        }
+        Ok(self
+            .files
+            .iter()
+            .filter(|f| !changed.contains(*f))
+            .map(|f| self.root.join(f))
+            .filter(|f| f.is_file())
+            .collect())
     }
 
     /// Whether `name` is a published `kind`, one of the words that may stand
@@ -261,14 +332,8 @@ fn files(plugin: &Path) -> Result<BTreeSet<String>, Fault> {
         walk(plugin, "", &mut found).map_err(|_| unread())?;
         return Ok(found);
     }
-    let out = Command::new("git")
-        .args(["-c", "core.fsmonitor=false", "-C"])
-        .arg(plugin)
+    let out = git_in(plugin)
         .args(["ls-files", "-z"])
-        .env_remove("GIT_DIR")
-        .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .stdin(Stdio::null())
         .output()
         .map_err(|_| unread())?;
     if !out.status.success() {
@@ -279,6 +344,18 @@ fn files(plugin: &Path) -> Result<BTreeSet<String>, Fault> {
         .filter(|p| !p.is_empty())
         .map(str::to_string)
         .collect())
+}
+
+/// Git in `dir`, whatever the environment says about another place.
+fn git_in(dir: &Path) -> Command {
+    let mut git = Command::new("git");
+    git.args(["-c", "core.fsmonitor=false", "-C"])
+        .arg(dir)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .stdin(Stdio::null());
+    git
 }
 
 fn walk(dir: &Path, below: &str, found: &mut BTreeSet<String>) -> std::io::Result<()> {
@@ -888,6 +965,10 @@ fn shapes(view: &str, published: &Published, mut add: impl FnMut(&'static str)) 
 /// whole one when a letter or digit, or one of `.-_/@+` and a few more signs,
 /// joins more text to it, or when an `@` before it calls somebody.
 fn blank(line: &str, entry: &str) -> String {
+    replace_whole(line, entry, ' ')
+}
+
+fn replace_whole(line: &str, entry: &str, with: char) -> String {
     const JOINS: &str = ".-_/@+\\%~?#&=:";
     let word = |c: char| c.is_alphanumeric() || c == '_';
     let joined = |mut outside: Box<dyn Iterator<Item = char> + '_>| match outside.next() {
@@ -908,7 +989,7 @@ fn blank(line: &str, entry: &str) -> String {
             continue;
         }
         out.push_str(&line[at..start]);
-        out.push(' ');
+        out.push(with);
         at = end;
     }
     out.push_str(&line[at..]);

@@ -114,10 +114,18 @@ For anything of yours, use an invented name from
 files at a release. If an invented name is also a real one on your machine, the
 check asks for another.
 
-It can't tell a private detail in ordinary words, and it doesn't find text that
-was copied from a file or a conversation. So read the text yourself too. When
-the names can't all be read, it says which are missing and ends with an error
-instead of a pass.
+It also refuses a line of 20 characters or more that was copied from a text
+file of the repository, those git ignores included, or from what the harness
+recorded of the session and its helpers. White space, capitals, list marks and
+quote marks make no difference, and a piece of a longer line counts too. Lines
+that shirabe publishes itself are allowed. The file you check isn't compared with
+itself, nor with the call that wrote it. It is compared with whatever else the
+session said before, so run it on a file the session wrote in one go.
+
+It can't tell a private detail in ordinary words. So read the text yourself too.
+When the names, the files or the record can't all be read, it says which are
+missing and ends with an error instead of a pass. The record is that of the
+session that runs the check, so the check never passes in a terminal of your own.
 
 ## Looking after what is kept
 

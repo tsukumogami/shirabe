@@ -24,6 +24,7 @@ use shirabe::fault_report::access::{
 };
 use shirabe::fault_report::asks::{self, Runs, Starters};
 use shirabe::fault_report::check::{check, Draft, Published};
+use shirabe::fault_report::copies::{copies, Places};
 use shirabe::fault_report::names::Names;
 use shirabe::fault_report::record::{
     id_ok, missing, root_from, Certainty, Held, Origin, Place, Private, Record, Store,
@@ -32,7 +33,7 @@ use shirabe::fault_report::settings::{self, session_name_ok, Delegate, Named, Pe
 use shirabe::fault_report::sums::{self, Sums};
 use shirabe::fault_report::text::{Text, MAX_BYTES};
 use shirabe::fault_report::{hidden_character, Fault};
-use shirabe::harness_record::harness_id;
+use shirabe::harness_record::{account_home, harness_id};
 
 use crate::question::{koto, run_mode, session, RunMode};
 
@@ -828,6 +829,10 @@ fn not_private(plugin: Option<&Path>, id: &str) -> Result<(), Fault> {
 /// command, so a large repository gets its time.
 const NAMES_LIMIT: Duration = Duration::from_secs(20);
 
+/// How long the search for copied lines may take. It reads the whole work tree
+/// and the session's record.
+const COPIES_LIMIT: Duration = Duration::from_secs(120);
+
 /// Check the text in `file` and print the rule and the line of each finding.
 /// A source that can't be read is a failure, never a pass.
 fn check_file(plugin: Option<&Path>, file: &Path) -> Result<(), Fault> {
@@ -841,20 +846,31 @@ fn check_file(plugin: Option<&Path>, file: &Path) -> Result<(), Fault> {
     let published = Published::read(plugin, published_commands())?;
     let cwd = std::env::current_dir()
         .map_err(|_| Fault::broken("the current folder is gone, so its names can't be read"))?;
-    if Repo::root_of(&cwd).is_none() {
-        say("this folder is in no repository, so the names of one aren't looked for");
+    let repository = Repo::root_of(&cwd);
+    if repository.is_none() {
+        say("this folder is in no repository, so the names and files of one aren't looked at");
     }
     let names = Names::collect(Some(&cwd), NAMES_LIMIT);
-    let found = check(&draft, &published, &names);
+    let mut found = check(&draft, &published, &names);
+    let places = Places {
+        repository,
+        home: account_home(),
+        session: harness_id(),
+        file: Some(file.to_path_buf()),
+        ..Places::default()
+    };
+    let copies = copies(&draft, &published, &places, COPIES_LIMIT);
+    found.extend(copies.found);
+    let missing = [names.missing, copies.missing].concat();
     let mut out = String::new();
     for f in &found {
         out.push_str(&format!("line {}: {}: {}\n", f.line, f.rule.name(), f.what));
     }
     print(&out)?;
-    if !names.missing.is_empty() {
+    if !missing.is_empty() {
         return Err(Fault::broken(format!(
             "the check isn't complete: {} couldn't be read",
-            names.missing.join(", ")
+            missing.join(", ")
         )));
     }
     if found.is_empty() {
