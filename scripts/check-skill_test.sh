@@ -1803,6 +1803,24 @@ else
     printf '%s\n' "$OUT" | sed 's/^/    /'
 fi
 
+# The same case with a name and no number.
+case_repo
+printf '%s\n' '{"evals": [{"name": "handoff-demo", "grader": "script", "handoff": "demo", "run": "scripts/cases/broken.sh"}]}' \
+    > "$ROOT/skills/caller/evals/evals.json"
+run_check
+expect "a failing case with no number fails the check by its name" 1 \
+    "FAIL: script case: caller handoff-demo" "script cases: 1 of 2 passed"
+case "$OUT" in
+    *$'\nFAIL: script case: caller handoff-demo\n    exited 1\n'*"$REASON"*$'\n  script case: caller handoff-demo') named=1 ;;
+    *) named=0 ;;
+esac
+if [ "$named" = 1 ]; then
+    pass "  ... with its reason under it and only its name in the closing list"
+else
+    fail "  ... the name, the reason or the closing list is wrong"
+    printf '%s\n' "$OUT" | sed 's/^/    /'
+fi
+
 case_repo
 SKILL_ARG=caller run_check
 expect "a case that targets the skill fails its check" 1 \
