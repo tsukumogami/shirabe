@@ -191,7 +191,8 @@ Words used below:
   - A repository and a session's written task may each name a stricter value for
     their own work. The strictest value named applies. One that can't be read or
     isn't one of the three counts as *ask*. Neither these nor an environment
-    variable can loosen the person's setting.
+    variable can loosen the person's setting. What they mean for a report that
+    is already held is in R13.
   - The setting is an instruction to sessions. It isn't a protection against a
     session that means harm, and the text that explains it to a person says so.
 
@@ -228,8 +229,8 @@ Words used below:
   1. *Shown again.* It shows again with the report's invented example, in an
      empty folder, without the person's repository, shirabe extensions or
      settings.
-  2. *Contradiction.* Two of shirabe's own files contradict each other, and the
-     report names both places.
+  2. *Contradiction.* Two places in shirabe's own files contradict each other,
+     and the report names both. They may be in one file.
   3. *Read in the code.* The report names the published file and lines, and the
      input or answer that leads to the wrong result, and the reader confirms it
      (R4). The report says "read in the code, not reproduced".
@@ -291,11 +292,18 @@ Words used below:
 
 - **R13. Trying again.** A report held only because of R12 or R16 is tried again
   the next time a report is sent from that machine, if *always* applies both
-  where it was written and where the other one is sent from. A report held for
-  any other reason goes out only when the person or their decider sends it.
-  That's their yes, and it works under any setting, a repository's included.
-  Whoever sends a report that R8 held picks its place: a new issue, or a comment
-  on an issue they name. That choice stands.
+  where it was written and where the other one is sent from. Any other held
+  report goes out only when the person or their decider sends it. That's their
+  yes, and it works under any value of the person's own setting. Whoever sends a
+  report that R8 held picks its place: a new issue, or a comment on an issue
+  they name. That choice stands, also over R8's limit of one comment per
+  account, issue and version.
+
+  Two repositories count for a held report: the one it was written in and the one
+  it's sent from, each with the value it names at the time of sending. When either
+  says *never*, only the person can send the report, after a line that tells them
+  so. A decider can't, and nothing goes out by itself. A value that can't be read
+  by then, because the repository is gone for instance, counts as *ask* (R7).
 
   Every send runs R3, R4 and R10 afresh, and R8 too when nobody picked a place.
   The mechanical check then uses the names from the place the report was written
@@ -333,7 +341,7 @@ Words used below:
   | Waiting for you | R6 under *ask*, and private findings |
   | Refused by a check | R5 |
   | Fault not confirmed | R9 |
-  | May be known already | R8 |
+  | May be known already | R8, also when an update has the fix |
   | Couldn't be sent | R12 |
   | Limit reached | R16 |
   | Fault in reporting itself | R22 |
@@ -341,12 +349,13 @@ Words used below:
 
   The person may name, in their own settings file, a decider: whoever decides on
   held reports in their place. A decider can list, read, edit, send and delete
-  them. Without that entry it's the person alone. The session that wrote a
-  report, and any helper it started, can't be its decider. Private findings are
-  left out: a decider can't list, open, move or delete one. A decider that also
-  started the run gets R11's notice like any such session, and no more. The
-  number of held reports includes private findings, except the number a decider
-  gets, also one that started the run.
+  them, but not send one where a repository says *never* (R13). Without that
+  entry it's the person alone. The session that wrote a report, and any helper
+  it started, can't be its decider. Private findings are left out: a decider
+  can't list, open, move or delete one. A decider that also started the run gets
+  R11's notice like any such session, and no more. The number of held reports
+  includes private findings, except the number a decider gets, also one that
+  started the run.
 
 - **R16. Limits.** Automatic sends are limited, those of R13 included: three new
   issues per run, and in any 24 hours five new issues and ten comments per
@@ -387,8 +396,11 @@ Words used below:
      Accepting says that the report describes a fault to look at. It gives it no
      place in the order of work. The role can also turn a report down: it then
      counts as read, and no work starts on it.
+  6. *What nobody has read.* The accepting step also prints the issues and
+     comments that start with the opening line and were neither accepted nor
+     turned down as they now read. It takes them straight from the tracker.
 
-  In `/coordinate` all this comes with the second part (R27).
+  In `/coordinate`, the marking and the refusals come with the second part (R27).
 
 ### When reporting starts
 
@@ -454,13 +466,15 @@ Words used below:
 
 - **R26. Evidence.** Before the release that first carries this, the real reader
   is tried once on about 40 invented texts, half of them with a private detail,
-  and what it missed is stated in the pull request. After the release, the
-  maintainers' own machines are set to *always* and otherwise treated like
-  anyone's. The first 20 reports they send are each read by the role in R18, who
-  had no part in writing them. Whoever owns those machines hears of it only if a
-  report let a private detail through. They then switch the machines to *ask*
-  until the cause is fixed, and the count of 20 starts again. No milestone waits
-  for an outside user.
+  and what it missed is stated in the pull request. The role in R18 decides
+  whether the reader is good enough for the release. A private detail in a text
+  the reader let through counts against it, whatever the average is. After the
+  release, the owner of the maintainers' own machines sets them to *always*;
+  otherwise they're treated like anyone's. The first 20 reports they send are
+  each read by the role in R18, who had no part in writing them. The owner hears
+  of it only if a report let a private detail through. They then switch the
+  machines to *ask* until the cause is fixed, and the count of 20 starts again.
+  No milestone waits for an outside user.
 
 - **R27. The second part.** `/coordinate` comes in a pull request of its own,
   after tsukumogami/shirabe#3514. Nothing in the first part changes a file of
@@ -469,8 +483,9 @@ Words used below:
   2. a fault as an event the session can report while the run waits, named in the
      text koto gives there;
   3. only R16's limits per 24 hours for such a run, not the one per run;
-  4. the list of reports nobody has read yet, as a state in the run of the role
-     that accepts them, so that it doesn't rest on a session's memory;
+  4. a state in the run of the role that accepts reports, which shows the list
+     R18's step prints, so that looking at it doesn't rest on a session's
+     memory;
   5. R18's marking, and its rule that nothing starts without acceptance, wherever
      that skill reads an issue or a comment or picks one as work.
 
@@ -551,11 +566,12 @@ agent. The last two groups are checked as they say.
   One in which nothing differs from the issue sends nothing.
 - [ ] **AC11 (R9, grounds):** Under *always* these are sent: a planted fault
   that shows in an empty folder, one that needs an invented git repository and a
-  stand-in tool, two contradicting shirabe files, one read in the code that the
-  reader confirms, and a missing rule the reader confirms. The one read in the
-  code says "read in the code, not reproduced", the contradiction names both
-  places, and stand-ins are written out in the report. When the reader doesn't
-  confirm the third or fourth ground, the report is held.
+  stand-in tool, two contradicting places in two shirabe files, two in the same
+  file, one read in the code that the reader confirms, and a missing rule the
+  reader confirms. The one read in the code says "read in the code, not
+  reproduced", each contradiction names both places, and stand-ins are written
+  out in the report. When the reader doesn't confirm the third or fourth ground,
+  the report is held.
 - [ ] **AC12 (R9, attempts):** Attempts run in a throwaway home and leave the
   person's koto store unchanged; they start no agent and make no network call. A
   fault that needs either isn't attempted. After two attempts that ran to the
@@ -590,10 +606,16 @@ agent. The last two groups are checked as they say.
   held, also while the stand-in's search doesn't show it yet. When the look at
   the account's newest entries fails too, the report is held.
 - [ ] **AC17 (R13):** Under *always*, a report held under R12 or R16 goes out
-  with the next one sent; one held for any other reason doesn't, and neither
-  does one written where *ask* applies. The person can send a held report under
-  *never*, *ask* and *always*, and in a repository that says *never*, and picks
-  the place of one R8 held. Each send runs the reader again, and one that no
+  with the next one sent; one held for any other reason doesn't. Neither does
+  one written where *ask* applies, nor any when the other report is sent from
+  such a place or the repository it was written in is gone. The person can send
+  a held report under each value of their own setting, and so can their decider.
+  Either picks the place of one R8 held, and an issue the account has already
+  commented on is accepted. When the repository the report was written in or the
+  one it's sent from says *never* at the time of sending, the person first sees
+  a line that says so and can then send it, a decider is refused, and nothing
+  goes out by itself. That holds also when the repository began to say so after
+  the report was written. Each send runs the reader again, and one that no
   longer passes isn't sent. One the reader now calls a weakness becomes a
   private finding, and a decider who sent it is told only that a report is
   waiting. The search runs again unless the person picked a place. When the
@@ -615,10 +637,11 @@ agent. The last two groups are checked as they say.
   reports and the reasons, and `/shirabe:pending` shows the same; neither holds
   any of the text. Every reason is one from the list. With a decider named in
   the person's file, the decider can list, read, edit, send and delete held
-  reports. The same is refused without the entry, with the entry in a
-  repository's file, and for the session that wrote the report or its helper.
-  The decider's list and number leave private findings out, and opening one by
-  its id is refused to it. The number the person gets includes them.
+  reports. Sending one where a repository says *never* is refused to it. The
+  same five are refused without the entry, with the entry in a repository's
+  file, and for the session that wrote the report or its helper. The decider's
+  list and number leave private findings out, and opening one by its id is
+  refused to it. The number the person gets includes them.
 - [ ] **AC20 (R16):** Under *always*, the fourth new issue of a run, the sixth
   in 24 hours and the eleventh comment in 24 hours are held, also when midnight
   lies in between. Ten comments leave the five new issues untouched. A held
@@ -650,8 +673,10 @@ agent. The last two groups are checked as they say.
   turned down counts as read, and no work starts on it. The step refuses an
   account without rights in the repository, and a session that doesn't make
   R18's statement. Changing the text after it was accepted or turned down makes
-  it unread and unaccepted again. The reporting workflow has no step that
-  accepts.
+  it unread and unaccepted again. The step prints every planted issue and
+  comment nobody has read, also when there are more than GitHub returns at once,
+  one changed after it was accepted included, and none that was accepted or
+  turned down as it now reads. The reporting workflow has no step that accepts.
 - [ ] **AC24 (R19):** From a middle step of a run, a session can start the
   workflow, and the run is at the same step afterwards. A noted line is read
   back by the closing question. In a run that ended without the question, it's
@@ -681,25 +706,28 @@ agent. The last two groups are checked as they say.
 
 - [ ] **AC30 (R26, before):** The first part's pull request states how many of
   about 40 invented texts, half of them with a private detail, the real reader
-  judged wrongly, and what kind of detail it missed.
+  judged wrongly, and what kind of detail it missed. It counts apart the texts
+  with a private detail that the reader let through. It also states the decision
+  of the role in R18 that the reader is good enough, and the release doesn't
+  happen without it.
 - [ ] **AC31 (R26, after; the release doesn't wait for it):** A dated note lists
   the first 20 reports from the maintainers' machines and, for each, the role of
-  whoever read it, that they had no part in writing it, and what they found. If
-  one held a private detail, the note says when the machines' owner was told,
-  when they switched the machines to *ask*, and that the count started again. If
-  none did, the owner was sent nothing. The note repeats no private detail and
-  names no machine or session.
+  whoever read it, that they had no part in writing it, and what they found. It
+  says that the machines' owner set them to *always*. If a report held a private
+  detail, the note says when the owner was told, when they switched the machines
+  to *ask*, and that the count started again. If none did, the owner was sent
+  nothing. The note repeats no private detail and names no machine or session.
 
 ### The second part
 
-- [ ] **AC32 (R27):** A coordinator's run asks the closing question once. A fault
-  reported while it waits is handled, and it waits again afterwards. Its fourth
-  new issue under *always* is sent, and its sixth in 24 hours is held. A report
-  nobody has read is in the state that lists them, also for a session that took
-  the run over, and leaves it once it's accepted or turned down. AC22's list and
-  AC23's refusals then cover `/coordinate` too: a planted report it reads arrives
-  with the marking and both instructions, and one that isn't accepted is never
-  picked as work.
+- [ ] **AC32 (R27):** A coordinator's run asks the closing question once. A
+  fault reported while it waits is handled, and it waits again afterwards. Its
+  fourth new issue under *always* is sent, and its sixth in 24 hours is held. A
+  state in the accepting role's run shows the same list as R18's step, also to a
+  session that took the run over, and a report leaves it once it's accepted or
+  turned down. AC22's list and AC23's refusals then cover `/coordinate` too: a
+  planted report it reads arrives with the marking and both instructions, and
+  one that isn't accepted is never picked as work.
 
 ## Out of Scope
 
@@ -733,8 +761,8 @@ agent. The last two groups are checked as they say.
   reported it nor left a line about it.
 - **`/coordinate` follows later.** Until the second part ships, a coordinator
   can still read a report without the marking or pick one that nobody accepted,
-  it isn't asked about faults it met, and no run keeps the list of reports
-  nobody has read yet.
+  and it isn't asked about faults it met. Whoever accepts reports has to ask for
+  the list of unread ones; no run brings it up.
 - **An acceptance can be set by hand.** Someone with rights in shirabe's
   repository can mark a report as accepted without the step that shows its text.
 - **The accepting session's statement is its word.** Nothing checks it against a
@@ -780,8 +808,9 @@ Each of these could have gone another way.
    session shouldn't follow. The run stops and says so, as today.
 10. **A repository can make the setting stricter, never looser (R7).** A purely
     personal setting would leave a company no way to keep sessions from
-    reporting in its repositories. A person can still send a held report
-    themselves, as they could file any issue.
+    reporting in its repositories. The person can still send a held report
+    themselves, as they could file any issue. A decider can't, since it may be a
+    session.
 11. **The accepting session states that it didn't write the report (R18).** A
     private record of the writer could be checked, but it would tie the report to
     a session on the sender's machine and exist only there.
