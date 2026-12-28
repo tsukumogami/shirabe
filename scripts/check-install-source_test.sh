@@ -15,7 +15,7 @@ unsourced() { grep -E 'tsuku install +(-[^ ]+ +)*(koto|shirabe)([^A-Za-z0-9_/-]|
 
 INSTALLS=$(cd "$REPO" && grep -rn --exclude='*_test.sh' 'tsuku install' \
     scripts skills references hooks koto-templates crates/shirabe/src docs/guides README.md install.sh)
-SCAN=$?
+SCAN=$?  # 1, nothing found, fails too: the folders above hold such commands
 FOUND=$(printf '%s\n' "$INSTALLS" | unsourced)
 if [ "$SCAN" -ne 0 ]; then
     echo "FAIL the search for install commands exited $SCAN"

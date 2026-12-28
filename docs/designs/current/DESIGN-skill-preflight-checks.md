@@ -864,7 +864,7 @@ exiting 2 with an unrecognized-subcommand error.
 
 Update to the newest koto:
 
-  tsuku install tsukumogami/koto && . ~/.tsuku/env
+  tsuku install tsukumogami/koto && . $HOME/.tsuku/env
 
 This check reads the installed binary's advertised surface and nothing
 else. It cannot tell you whether any released koto has `context
@@ -888,7 +888,7 @@ will fail as written.
 
 Update to the newest shirabe:
 
-  tsuku install tsukumogami/shirabe && . ~/.tsuku/env
+  tsuku install tsukumogami/shirabe && . $HOME/.tsuku/env
 
 This check reads the installed binary's advertised surface and nothing
 else. It cannot tell you whether any released shirabe has --no-issues.
@@ -1085,15 +1085,16 @@ adding a driver is a code change, not a data change. That is the property that
 lets the Security section call this file an emitted-command source with a bounded
 grammar.
 
-The koto, shirabe, niwa and `gh` records, with `gh` showing all four route kinds:
+The koto, shirabe, niwa and `gh` records, with `gh` showing all four route kinds.
+The file writes `$HOME` as `~` in every command:
 
 ```
 #schema	tool-routes/v1
-koto	tsuku	any	tsuku tsuku-source tsukumogami/koto	tsuku install tsukumogami/koto && . ~/.tsuku/env	-
-shirabe	tsuku	any	tsuku tsuku-source tsukumogami/shirabe	tsuku install tsukumogami/shirabe && . ~/.tsuku/env	-
-niwa	tsuku	any	tsuku tsuku-source tsukumogami/niwa	tsuku install tsukumogami/niwa && . ~/.tsuku/env	-
+koto	tsuku	any	tsuku tsuku-source tsukumogami/koto	tsuku install tsukumogami/koto && . $HOME/.tsuku/env	-
+shirabe	tsuku	any	tsuku tsuku-source tsukumogami/shirabe	tsuku install tsukumogami/shirabe && . $HOME/.tsuku/env	-
+niwa	tsuku	any	tsuku tsuku-source tsukumogami/niwa	tsuku install tsukumogami/niwa && . $HOME/.tsuku/env	-
 gh	tsuku	linux	never	-	tsukumogami/tsuku#2245
-gh	tsuku	darwin	tsuku tsuku-info	tsuku install gh@latest && . ~/.tsuku/env	-
+gh	tsuku	darwin	tsuku tsuku-info	tsuku install gh@latest && . $HOME/.tsuku/env	-
 gh	homebrew	darwin	brew -	brew install gh	-
 gh	apt-get	linux	apt-get -	sudo apt-get install -y gh	-
 ```
@@ -1785,7 +1786,9 @@ Decision Drivers section argues at length. That residual is accepted, named here
 so a future reader does not have to rediscover it.
 
 **Not applicable.** The check writes no files, holds no state across runs, opens
-no network connection, and reads no credentials. It parses and compares one
+no network connection of its own, and reads no credentials. The one lookup it
+causes is the `tsuku-source` probe's dry run, which tsuku makes when `info`
+refuses, inside the budget every probe gets. The check parses and compares one
 version, koto's, against shirabe's koto minimum
 (`DECISION-preflight-koto-minimum-2026-09-27.md` supersedes the earlier "never"
 for koto only). That surface is one line of `koto version` output, read through
