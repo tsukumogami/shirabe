@@ -686,9 +686,8 @@ check keeps nothing between runs, so a session that ignores the advice keeps
 getting it and is never stopped while its compactions leave it at or below the
 limit. A message that began before a compaction but was first written after it
 can't be told from a new one, so its old size counts as what that compaction
-left, and can help stop the session until that compaction is more than 30 turns
-old or another one follows. And the size of a replacement rests on two
-measurements.
+left for as long as the check judges that compaction, and no later message
+corrects it. And the size of a replacement rests on two measurements.
 
 **Reports across releases.** The two lines come last and are read together or
 not at all. Without them, three within 30 turns gives the advice and never a
