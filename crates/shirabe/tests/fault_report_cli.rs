@@ -603,6 +603,51 @@ fn a_delegate_that_isnt_clearly_named_sees_no_private_line() {
 }
 
 #[test]
+fn a_private_line_is_for_the_session_that_wrote_it_and_for_the_person() {
+    for setting in ["reports = ask\n", "delegate = anchor-boss\n"] {
+        let w = World::new();
+        w.setting(setting);
+        let lines = ["lines", "--run", "scope-x"];
+        // The answers when there are none.
+        let notice = w.run(Who::Alone("two"), &lines).all();
+        assert!(notice.contains("with list in a terminal"), "{notice}");
+        let nothing = w
+            .run(Who::Alone("two"), &["drop", "0123456789abcdef"])
+            .all();
+
+        let note = || {
+            let args = [&NOTE[1..], &["--private"]].concat();
+            w.note(Who::Alone("one"), &args, &format!("{MARKER}\n"))
+        };
+        let line = note();
+        for who in [
+            Who::Alone("two"),
+            Who::Unsaid("two"),
+            Who::Attended("two"),
+            Who::Alone("boss"),
+            Who::Attended("boss"),
+        ] {
+            assert_eq!(w.run(who, &lines).all(), notice, "{setting}");
+            assert_eq!(w.run(who, &["drop", &line]).all(), nothing, "{setting}");
+        }
+        // Outside a session, with nobody there.
+        for (args, want) in [(&lines[..], &notice), (&["drop", &line], &nothing)] {
+            let mut c = w.command(Who::Terminal, args);
+            c.env("KOTO_RUN_MODE", "unattended");
+            assert_eq!(&run(&mut c, "").all(), want, "{setting}");
+        }
+        assert_eq!(w.place(&line), Some(Place::Private));
+
+        for (who, line) in [(Who::Alone("one"), line), (Who::Terminal, note())] {
+            let said = w.run(who, &lines);
+            assert!(said.out.contains(&line) && said.out.contains(MARKER));
+            assert_eq!(w.run(who, &["drop", &line]).code, 0, "{setting}");
+            assert_eq!(w.place(&line), None);
+        }
+    }
+}
+
+#[test]
 fn a_misspelled_name_in_the_setting_is_said() {
     let w = World::new();
     for wrong in ["repots = never\n", "never\n"] {

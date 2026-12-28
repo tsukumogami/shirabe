@@ -123,13 +123,8 @@ pub fn allowed(held: &Held, id: &str, actor: &Actor, caller: &dyn Caller) -> Res
     Ok(place)
 }
 
-/// Whether the caller is the person's delegate or can't be told from it.
-/// Private lines are kept from such a caller, but for its own, and so they are
-/// from what runs unattended outside a session, which nobody can place.
-pub fn may_be_the_delegate(caller: &dyn Caller) -> Result<bool, Fault> {
-    if !caller.in_session() {
-        return Ok(caller.unattended());
-    }
+/// Whether this session is the person's delegate or can't be told from it.
+fn may_be_the_delegate(caller: &dyn Caller) -> Result<bool, Fault> {
     Ok(match caller.delegate()? {
         Delegate::Nobody => false,
         Delegate::Named(name) => caller.holds(&name) != Some(false),
@@ -148,10 +143,10 @@ pub fn delegate_here(caller: &dyn Caller) -> Result<Option<String>, Fault> {
     })
 }
 
-/// Whether a line is kept from the caller, where `hide` says that private
-/// lines are.
-pub fn hidden(record: &Record, hide: bool, caller: &dyn Caller) -> bool {
+/// Whether a line is kept from the caller: a private one is for the session
+/// that wrote it and for the person in a terminal of their own.
+pub fn hidden(record: &Record, caller: &dyn Caller) -> bool {
     let session = caller.session();
     let own = session.is_some() && record.origin.session == session;
-    record.private.is_some() && hide && !own
+    record.private.is_some() && !own && !own_terminal(caller)
 }

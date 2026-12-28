@@ -40,7 +40,8 @@ the line is kept without them. `note --private` works under every setting.
 
 `lines --run <run>` prints what was noted for a run, and `drop <id>` removes a
 line that's dealt with. Every session can do both, for an ordinary line of
-another session too.
+another session too. A private line is shown to, and can be dropped by, only you
+in your own terminal and the session that wrote it.
 
 When koto doesn't answer, `note` can take about ten seconds. It keeps the line
 all the same.
@@ -100,8 +101,7 @@ had a part in: one written by it, by a run it started, or for it to ask about.
 Only your own file can name one. The name stands alone on its line, without a
 comment behind it. When the line can't be read that way or stands there twice,
 or when it's missing and another line has an unknown name, nobody is your
-delegate, and private lines are shown only to you and to the session that
-wrote them. `--as person` is then refused in every session that doesn't say
+delegate. `--as person` is then refused in every session that doesn't say
 whether somebody is there.
 
 A repository can be stricter than you, with a header in its `CLAUDE.md`:

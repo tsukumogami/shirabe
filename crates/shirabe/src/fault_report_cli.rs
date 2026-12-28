@@ -20,7 +20,7 @@ use serde_json::Value;
 
 use shirabe::dashboard::time::Timestamp;
 use shirabe::fault_report::access::{
-    allowed, delegate_here, had_a_part, hidden, may_be_the_delegate, own_terminal, Actor, Caller,
+    allowed, delegate_here, had_a_part, hidden, own_terminal, Actor, Caller,
 };
 use shirabe::fault_report::asks::{self, Runs, Starters};
 use shirabe::fault_report::record::{
@@ -555,7 +555,6 @@ fn note(
 
 fn lines(run: &str) -> Result<(), Fault> {
     run_name(run)?;
-    let hide = may_be_the_delegate(&Here)?;
     let deciding = delegate_here(&Here)?;
     let mut out = String::new();
     let mut first_seen = Vec::new();
@@ -563,7 +562,7 @@ fn lines(run: &str) -> Result<(), Fault> {
         for entry in held.list()? {
             let Ok(record) = &entry.record else { continue };
             let of_run = record.origin.asks == run || record.origin.run == run;
-            if !record.line || !of_run || hidden(record, hide, &Here) {
+            if !record.line || !of_run || hidden(record, &Here) {
                 continue;
             }
             // The person or their delegate sees somebody else's text. A line
@@ -586,9 +585,9 @@ fn lines(run: &str) -> Result<(), Fault> {
             out.push_str(&format!("{}{mark}  {text}\n", entry.id));
         }
     }
-    if hide {
+    if !own_terminal(&Here) {
         // Said whether there are any or not.
-        say("private lines of other sessions, if there are any, aren't shown here");
+        say("private lines of other sessions, if there are any, aren't shown here; the person sees them with list in a terminal");
     }
     print(&out)?;
     start_days(&first_seen)
@@ -620,13 +619,12 @@ fn start_days(ids: &[String]) -> Result<(), Fault> {
 }
 
 fn drop_line(id: &str) -> Result<(), Fault> {
-    let hide = may_be_the_delegate(&Here)?;
     let held = held()?;
     let Some(held) = held else {
         return Err(no_line(id));
     };
     match held.get(id) {
-        Ok(Some((_, record))) if record.line && !hidden(&record, hide, &Here) => held.remove(id),
+        Ok(Some((_, record))) if record.line && !hidden(&record, &Here) => held.remove(id),
         Err(Fault::Usage(m)) => Err(Fault::Usage(m)),
         _ => Err(no_line(id)),
     }
