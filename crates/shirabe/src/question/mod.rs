@@ -31,6 +31,11 @@
 //!      `not_after_dispatch` or `text_too_long` when the turn doesn't name
 //!      the unit, isn't later than the unit's latest dispatch, or is longer
 //!      than koto takes; its `check` names the case
+//!   10 `answer` or `settle` stopped on a koto read before its write: nothing
+//!      was written and the answer is owed; code `not_recorded`
+//!   11 `raise`, or `provisional --review`: koto stored the question and its
+//!      content couldn't be read back. The question is open, so raising it
+//!      again would make a second one; code `raised_unconfirmed`
 //!
 //! `--in` may be left off any subcommand but `ruling`: the command then
 //! records in, or reads from, the session it resolves for the harness session
@@ -95,13 +100,14 @@ const READ_BUDGET: koto::Shared = koto::Shared::secs(20);
 /// `answer_owed` prints is. For a typed reply that retry is the last chance
 /// to record it, so every koto call before its write gets the whole time of
 /// one call, and none runs out because the others were slow too. The longest path
-/// makes ten: the version, whether koto takes a deadline, the history, the
-/// owner trust list, the stored content and the prompt header when --call is
-/// left off, the original's history for a question handed on once
-/// ([`held::check`]; each earlier hand-over is one more, in the same time),
-/// and the session list, its hierarchy and the anchor's opening when --in is
-/// left off. A call added before the write has to be counted here.
-const RETRY_READ_BUDGET: koto::Shared = koto::Shared::secs(100);
+/// makes eleven: the version, whether koto takes a deadline, the history, the
+/// owner trust list, the stored content, twice when koto doesn't find it at
+/// first, and the prompt header when --call is left off, the original's
+/// history for a question handed on once ([`held::check`]; each earlier
+/// hand-over is one more, in the same time), and the session list, its
+/// hierarchy and the anchor's opening when --in is left off. A call added
+/// before the write has to be counted here.
+const RETRY_READ_BUDGET: koto::Shared = koto::Shared::secs(110);
 
 /// How long the liveness reads of the walk to a run's dispatcher may take
 /// together ([`dispatcher_walk`]).
@@ -621,7 +627,7 @@ struct AnswerArgs {
     read_timeout: Option<u64>,
     /// How long one koto call of this run may take, in whole seconds (default:
     /// SHIRABE_KOTO_CALL_TIMEOUT, else 10). Given here, the reads before the
-    /// write share ten times it. The retry a not-recorded result prints
+    /// write share eleven times it. The retry a not-recorded result prints
     /// carries this limit, or a longer one when a call it bounds is what
     /// stopped.
     #[arg(long, value_name = "SECONDS", value_parser = clap::value_parser!(u64).range(1..=koto::FLEET_READ_TIMEOUT_MAX_SECS))]
@@ -821,6 +827,13 @@ impl Failure {
     fn with(mut self, key: &str, v: Value) -> Self {
         self.extra.insert(key.to_string(), v);
         self
+    }
+    /// `error.identity`, left out when it isn't known.
+    fn with_identity(self, known: Option<String>) -> Self {
+        match known {
+            Some(identity) => self.with("identity", json!(identity)),
+            None => self,
+        }
     }
     fn cause_kind(self, kind: CauseKind) -> Self {
         let kind = match kind {
@@ -1783,33 +1796,36 @@ fn check_recipient_resolves(recipient: &str) -> Result<(), Failure> {
 /// Whether the session or anchor a question waits on can still answer it:
 /// `live`; `stopped`, an anchor that has closed (koto holds its `-closed`
 /// record) or a koto session at a terminal state; or `missing`, a name koto
-/// holds nothing for. `None` for a person addressee. No cache here: the one
-/// caller, `read_standings`, reads each distinct addressee once.
+/// holds nothing for. An anchor is judged by its close record however the
+/// addressee names it: a dispatch link keeps it as `session:<name>`, and
+/// `koto status` reads an anchor as open after it has closed. `None` for a
+/// person addressee. No cache here: the one caller, `read_standings`, reads
+/// each distinct addressee once.
 fn addressee_standing(addressee: &str) -> Result<Option<&'static str>, Refused> {
-    let Some((name, anchor)) = recipient_name(addressee) else {
+    let Some((name, named_anchor)) = recipient_name(addressee) else {
         return Ok(None);
     };
-    let standing = match koto::run(&["session", "origin", "--", name]) {
-        Err(r) if r.not_found() => "missing",
+    let origin = match koto::run(&["session", "origin", "--", name]) {
+        Ok(origin) => origin,
+        Err(r) if r.not_found() => return Ok(Some("missing")),
         Err(r) => return Err(r),
-        Ok(_) if anchor => {
-            let closed = format!("{name}{ANCHOR_CLOSED}");
-            match koto::run(&["session", "origin", "--", &closed]) {
-                Ok(_) => "stopped",
-                Err(r) if r.not_found() => "live",
-                Err(r) => return Err(r),
-            }
-        }
-        Ok(_) => {
-            let st = koto::run(&["status", name])?;
-            if st.get("is_terminal").and_then(Value::as_bool) == Some(true) {
-                "stopped"
-            } else {
-                "live"
-            }
-        }
     };
-    Ok(Some(standing))
+    // koto gives an anchor's origin with `via` the anchor's own name, also
+    // when another session dispatched the anchor. For any other session `via`
+    // is null or the anchor that holds it.
+    let anchor = named_anchor || origin.get("via").and_then(Value::as_str) == Some(name);
+    let stopped = if anchor {
+        let closed = format!("{name}{ANCHOR_CLOSED}");
+        match koto::run(&["session", "origin", "--", &closed]) {
+            Ok(_) => true,
+            Err(r) if r.not_found() => false,
+            Err(r) => return Err(r),
+        }
+    } else {
+        let st = koto::run(&["status", name])?;
+        st.get("is_terminal").and_then(Value::as_bool) == Some(true)
+    };
+    Ok(Some(if stopped { "stopped" } else { "live" }))
 }
 
 /// The suffix of the session koto records when an anchor closes.
@@ -1937,18 +1953,22 @@ enum Stored {
     NeedsNewer(String),
 }
 
-/// A question's stored content. Only koto's own not-found answer makes it
-/// `Missing`, and only its refusal of the content as incomplete makes it the
-/// `Mismatch` the hash check here gives; a koto that did not answer (a
-/// timeout, any other failure) is an error, so a healthy question is never
-/// reported broken during a stall. An empty answer, or one of white space
-/// alone, is an error too ([`Refused::no_answer`]).
+/// A question's stored content. Only koto's own not-found answer, given on two
+/// reads in a row, makes it `Missing`, and only its refusal of the content as
+/// incomplete makes it the `Mismatch` the hash check here gives; a koto that
+/// did not answer (a timeout, any other failure) is an error, so a healthy
+/// question is never reported broken during a stall. An empty answer, or one
+/// of white space alone, is an error too ([`Refused::no_answer`]).
 fn read_stored(identity: &str, packet_want: Option<&str>) -> Result<Stored, Refused> {
     let Some(want) = packet_want else {
         return Ok(Stored::NoPacket);
     };
     let read = ["decisions", "content", "read", "--", identity];
-    match koto::run_raw(&read) {
+    let answer = match koto::run_raw(&read) {
+        Err(r) if r.not_found() => koto::run_raw(&read),
+        first => first,
+    };
+    match answer {
         Ok(bytes) if bytes.iter().all(u8::is_ascii_whitespace) => Err(koto::no_answer(&read)),
         Ok(bytes) => {
             if packet(&bytes) != want {
@@ -2037,13 +2057,16 @@ impl Drop for TempFile {
     }
 }
 
-/// The identity of the question `rec`, a recorded escalate `id`, holds.
+/// The identity of the question `rec`, a recorded escalate `id`, holds, or
+/// `None` when koto's record gives no session id.
+fn identity_in(rec: &Value, id: &str) -> Option<String> {
+    let sid = rec.pointer("/decision/session/id")?.as_str()?;
+    Some(format!("{sid}/{id}"))
+}
+
+/// How a message names that question.
 fn recorded_as(rec: &Value, id: &str) -> String {
-    let sid = rec
-        .pointer("/decision/session/id")
-        .and_then(Value::as_str)
-        .unwrap_or("<session id>");
-    format!("{sid}/{id}")
+    identity_in(rec, id).unwrap_or_else(|| format!("<session id>/{id}"))
 }
 
 /// What a message says of a question whose withdrawal failed.
@@ -2061,7 +2084,7 @@ fn cleaned_up(r: &koto::Refused, rec: &Value, in_: &str, id: &str, withdrawn: bo
         .with("id", json!(id));
     let named = recorded_as(rec, id);
     if !withdrawn {
-        f = f.with("identity", json!(named));
+        f = f.with_identity(identity_in(rec, id));
     }
     let what = r.stopped.as_ref().unwrap_or(&f.message);
     let done = if withdrawn {
@@ -2235,6 +2258,7 @@ enum ReadBack {
     Same,
     /// koto answered, and what it holds isn't what was written: other bytes,
     /// its refusal of the content as incomplete, or not found on both reads.
+    /// A write whose answer names no question counts here too.
     Different,
     /// koto gave no answer to go by, for the reason held.
     Unread(Refused),
@@ -2360,7 +2384,7 @@ fn record_question_with(
             "content_write",
             format!("the content could not be staged for koto ({e}); {done}"),
         )
-        .with("identity", json!(named))
+        .with_identity(identity_in(&rec, &id))
         .with("withdrawn", json!(withdrawn))
     })?;
     let path = file.0.to_string_lossy().to_string();
@@ -2396,19 +2420,20 @@ fn record_question_with(
         ReadBack::Same => {}
         ReadBack::Unread(r) => return Err(raised_unconfirmed(&r, &identity, in_, &id)),
         ReadBack::Different => {
-            let (named, what, why) = if identity.is_empty() {
+            let (known, what, why) = if identity.is_empty() {
                 (
-                    recorded_as(&rec, &id),
+                    identity_in(&rec, &id),
                     "is not confirmed: koto's answer to the write names no question",
                     "koto's answer to the content write named no question",
                 )
             } else {
                 (
-                    identity,
+                    Some(identity),
                     "does not read back as written",
                     "the stored content did not read back as written",
                 )
             };
+            let named = known.clone().unwrap_or_else(|| recorded_as(&rec, &id));
             let withdrawn = withdraw(in_, &id, why);
             let done = if withdrawn {
                 "the question was withdrawn".to_string()
@@ -2419,7 +2444,7 @@ fn record_question_with(
                 "content_mismatch",
                 format!("the content koto stored for {named} {what}; {done}"),
             )
-            .with("identity", json!(named))
+            .with_identity(known)
             .with("withdrawn", json!(withdrawn)));
         }
     }
@@ -2657,6 +2682,8 @@ fn store_items() -> Result<Vec<Value>, koto::Refused> {
             field: None,
             check: None,
             reason: None,
+            session: None,
+            machine: None,
             stopped: None,
             error: "koto decisions open --person owner printed no `questions` list".into(),
         });
@@ -5242,8 +5269,18 @@ fn withdraw_cmd(a: &WithdrawArgs, in_: &str) -> Result<Value, Failure> {
     }))
 }
 
+/// koto's refusals of a person's answer for where the asking session runs: in
+/// another koto home, or somewhere koto couldn't tell.
+const SESSION_ELSEWHERE: &str = "session_elsewhere";
+const SESSION_PLACE_UNREAD: &str = "session_place_unread";
+
+/// The reasons koto gives with [`SESSION_PLACE_UNREAD`] that a second try may
+/// not meet. Any other, one this list doesn't know included, is taken as one
+/// that waiting doesn't change.
+const PLACE_MAY_PASS: [&str; 3] = ["timeout", "unreachable", "throttled"];
+
 /// What `answer` has found before its write, for the not-recorded result
-/// when a read stops it.
+/// when a read stops it or koto refuses the answer over the session's place.
 #[derive(Default)]
 struct AnswerKnown {
     call: Option<(String, usize)>,
@@ -5390,7 +5427,7 @@ fn answer_retry(
 }
 
 /// What the owner chose (`chosen`) and when (`picked_at`), for a refusal or an
-/// error that prints a retry: from the record for the pick at `call`, and from --option
+/// error that names the choice: from the record for the pick at `call`, and from --option
 /// and the turn it was typed in for a typed reply. Each is left out when it
 /// isn't known, and a picked reply with the shape of a secret always is.
 fn owners_choice(
@@ -6495,6 +6532,78 @@ fn asked_here_hint(
     ))
 }
 
+/// koto refused the owner's answer because the asking session runs in another
+/// koto home, or because it couldn't tell where that session runs. Nothing
+/// was recorded, so `next` tells the owner that and what to do.
+///
+/// The answer is named in this error and nowhere else: nothing is kept, and
+/// nothing is run again here. A caller that wants a second try after a
+/// reason that may pass runs `retry_command` itself.
+fn place_refused(a: &AnswerArgs, r: &Refused, known: &AnswerKnown) -> Failure {
+    let choice = owners_choice(a, known, known.call.as_ref());
+    let open = if a.typed {
+        "The reply isn't recorded, and the question is still open."
+    } else {
+        "The answer isn't recorded and the question is still open."
+    };
+    let told = match choice.get("chosen").and_then(Value::as_str) {
+        Some(pick) if !a.typed => format!("{open} You picked: {pick}."),
+        _ => open.to_string(),
+    };
+    let mut f = Failure::koto(r);
+    f.message = format!("{}. {open}", f.message.trim_end_matches('.'));
+    f = f.with("session", json!(r.session));
+    if r.code == SESSION_ELSEWHERE {
+        let machine = r.machine.as_deref().filter(|m| !m.trim().is_empty());
+        let machine = machine.map(untrusted::name);
+        let place = match &machine {
+            Some(m) => format!("on machine '{m}', where the asking session runs."),
+            None => "on the machine where the asking session runs; koto doesn't know its name."
+                .to_string(),
+        };
+        f.extra.extend(choice);
+        return f
+            .with("machine", json!(machine))
+            .with("next", json!(format!("{told} Give that answer {place}")))
+            .cause_kind(CauseKind::Refused);
+    }
+    let passing = r.reason.as_deref().filter(|w| PLACE_MAY_PASS.contains(w));
+    f = f.with("reason", json!(r.reason));
+    let Some(reason) = passing else {
+        f.extra.extend(choice);
+        return f
+            .with("next", json!(format!("{told} koto says: {}", r.error)))
+            .cause_kind(CauseKind::Refused);
+    };
+    let turn = known.typed.as_ref().map(|t| t.0.as_str());
+    let through = a.unrelated_through.as_deref();
+    let limit = koto::call_timeout();
+    let (retry, _, whole) = answer_retry(a, known.call.as_ref(), turn, through, limit, None);
+    let line: Vec<String> = retry.iter().map(|w| shell_word(w)).collect();
+    let line = line.join(" ");
+    f.extra.extend(choice);
+    f = f
+        .with(
+            "next",
+            json!(format!("{told} koto couldn't tell where the asking session runs ({reason}). Run this command once more in this turn: {line}. Allow it {whole} seconds.")),
+        )
+        .with("identity", json!(a.identity))
+        .with("retry", json!(retry))
+        .with("retry_command", json!(line))
+        .with("retry_from", json!("harness_session"))
+        .with(
+            "harness_session",
+            json!(std::env::var("CLAUDE_CODE_SESSION_ID").unwrap_or_default()),
+        );
+    // A typed reply can be recorded only in the turn it was given in, so its
+    // refusal never says that a later run may record it.
+    if a.typed {
+        f
+    } else {
+        f.cause_kind(CauseKind::Unread)
+    }
+}
+
 fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
     let AnswerReady {
         raiser,
@@ -6547,6 +6656,15 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
         .map(|t| t.text.as_bytes());
     let rec = koto::run_input(&args, words);
     if let Err(r) = &rec {
+        // Before every other refusal: nothing below may keep this answer.
+        if r.code == SESSION_ELSEWHERE || r.code == SESSION_PLACE_UNREAD {
+            let known = AnswerKnown {
+                call: typed.is_none().then(|| (call.clone(), position)),
+                typed: typed.as_ref().map(|t| (t.turn.clone(), t.at)),
+                ..AnswerKnown::default()
+            };
+            return Err(discarded(place_refused(a, r, &known), &resolved));
+        }
         if let Some(hint) = asked_here_hint(r, &resolved, &raiser, &a.identity) {
             let mut f = Failure::koto(r);
             f.message = format!("{}. {hint}", f.message);
@@ -6845,7 +6963,7 @@ mod tests {
     fn every_shared_limit_grows_with_one_calls() {
         for (name, limit, default, at_30) in [
             ("answer, settle, render --person", &READ_BUDGET, 20, 60),
-            ("answer --call-timeout", &RETRY_READ_BUDGET, 100, 300),
+            ("answer --call-timeout", &RETRY_READ_BUDGET, 110, 330),
             ("pending", &LISTING_BUDGET, 20, 60),
             ("the dispatcher walk", &WALK_BUDGET, 10, 30),
             ("recheck", &ASKS_BUDGET, 10, 30),
@@ -6877,8 +6995,8 @@ mod tests {
         let secs = Duration::from_secs;
         let retry = |now, call, given| answer_retry_secs(secs(now), secs(call), given, false);
         // After a default run, by which read stopped.
-        assert_eq!(retry(10, 30, None), (80, 470));
-        assert_eq!(retry(10, 10, Some(320)), (320, 450));
+        assert_eq!(retry(10, 30, None), (80, 500));
+        assert_eq!(retry(10, 10, Some(320)), (320, 460));
         for now in 1..=10 {
             // Another read stopped, then the combined one with the limit
             // carried, each beside the longest combined read.
@@ -6895,9 +7013,9 @@ mod tests {
         // At nine the retry can't carry all 540, and the message names what
         // it does carry.
         let (read, _) = retry(9, 9, Some(540));
-        assert_eq!(read, 473);
+        assert_eq!(read, 464);
         let of = |had| ReadTime { had, retry: read }.advice();
-        assert!(of(140).contains("473 seconds instead of 140"));
+        assert!(of(140).contains("464 seconds instead of 140"));
         assert!(of(530).contains("only if koto is quicker"));
     }
 

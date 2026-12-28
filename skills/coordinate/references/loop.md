@@ -538,8 +538,14 @@ that a question asked again can always name it.
 A reply the owner typed (`--typed`) can be recorded only in the turn it is
 given in, and the script never runs one. So run its printed `retry_command`
 yourself, once, at once, before keeping anything, allowing the seconds its
-message names. Exit 0 or 7 records it and nothing is kept. Otherwise `--add`
-the error: the row is `ask_again` from the first `--retry`.
+message names. Exit 0 or 7 records it and nothing is kept. Exit 4 with
+`session_elsewhere` or `session_place_unread` keeps nothing either: do what the
+error's `next` says. Otherwise `--add` the error: the row is `ask_again` from
+the first `--retry`.
+
+The same holds when `answer` itself exits 4 with one of those two codes: koto
+didn't record the answer, the question stays open, and nothing is kept with
+`--add`.
 
 From then on an owed answer is retried at the start of every wait turn (in the
 background too when a row stands) and in every
@@ -584,6 +590,20 @@ command's own rules for a later turn (`references/question-procedure.md`, step
   another machine, the owner answers it there, or enrolls an owner key on this
   one before you ask here. The Next line has the command's own message; when it
   says that a new prompt changes nothing, only a new question helps.
+- `elsewhere`: the question's session runs on another machine, and koto records
+  the owner's answer only there. Nothing is retried and nothing sends the
+  answer on from here. The report lists the question under Blocked on you, and
+  the row names the machine when koto does. Tell the owner to give the answer
+  there, then end the row with `--end` and the reason. It ends by itself when
+  koto shows the question closed.
+- `place_unread`: koto couldn't tell where the question's session runs. For a
+  reason that may pass (`timeout`, `unreachable`, `throttled`) the answer stays
+  `owed` until three tries in a row end that way, and any other result starts
+  that count again. For any other reason it stops at the first. Nothing is
+  retried after that, and the report lists the question under Blocked on you.
+  The question is still open: tell the owner that the answer isn't recorded,
+  with koto's message when the row has one. They answer it again through
+  `/shirabe:pending`.
 - `kept`: koto refused the pick and it is kept on this machine. Nothing is
   retried. The session driving the root of the question's tree runs the relay
   command the row names, once.
@@ -800,16 +820,17 @@ request (one whose pull request merged is only counted), or whose worker named
 another beside the one it links, since the watcher can't wake the run for that
 one's checks: `untracked=<worker> why=<word>`.
 It names every pull request the worker's messages in this run named, as a URL
-or as `owner/repo#number`, except one a holding links, one in a repository the
-run has nothing in, one you set aside, and one that the open pull requests of
-its repository, read since the message, don't include. `pick` reads those
-lists. So an issue's number, or a pull request that has merged, can show until
-the run's next visit to `pick`, or longer when that visit was too slow to read
-the list, and no line there is a claim about whose it is.
+or as `owner/repo#number`, in the text of a `progress`, `report` or
+`misbehavior` tick or in its `pull_request`, except one a holding links, one in
+a repository the run has nothing in, one you set aside, and one that the open
+pull requests of its repository, read since the message, don't include. `pick`
+reads those lists. So an issue's number, or a pull request that has merged, can
+show until the run's next visit to `pick`, or longer when that visit was too
+slow to read the list, and no line there is a claim about whose it is.
 
 | `why=` | What it means | What to do |
 |---|---|---|
-| `named pr=<url>` | one of the worker's messages names this pull request, or an issue of that number; one line each, at most three | Read that message. The pull request can be a neighbour's, and GitHub can't tell. Leave one that has merged or closed: its line goes with the next `pick`. If it is open and the worker's own, tick `progress` with the `unit`, the message as `report` and the url as `pull_request`, whatever event the message had: a `report` from a worker on a request leg never links. Only a coordinate run takes `report`, since its `progress` never links; one on a request leg is never `named`. If it isn't, set it aside, which stops the line for this worker alone, and for a later worker of the same name: `state-holding.sh --session <run> --topic <worker> --not-its <url>`. When a `refused=` line for the same worker already refused this pull request, follow that line instead. |
+| `named pr=<url>` | one of the worker's messages names this pull request, or an issue of that number; one line each. Of more than three, the ones known to be open are shown first, then the ones named last | Read that message. A `misbehavior` tick's text can be your own, and a fix it names is often another session's. The pull request can be a neighbour's, and GitHub can't tell. Leave one that has merged or closed: its line goes with the next `pick`. If it is open and the worker's own, tick `progress` with the `unit`, the message as `report` and the url as `pull_request`, whatever event the message had: a `report` from a worker on a request leg never links. Only a coordinate run takes `report`, since its `progress` never links; one on a request leg is never `named`. If it isn't, set it aside, which stops the line for this worker alone, and for a later worker of the same name: `state-holding.sh --session <run> --topic <worker> --not-its <url>`. When a `refused=` line for the same worker already refused this pull request, follow that line instead. |
 | `named-more count=<n>` | this many more are named, below the three shown | Settle the three first; the next check shows the rest. |
 | `also-named pr=<url>`, `also-named-more count=<n>` | the holding links one pull request, and the worker named this one too | Read that message. If it is the worker's own, the unit has a second pull request that nothing watches: don't retire the unit or tick `off-path` for it before that one is settled too. Don't pass it now, as an answer is about the linked one until that merges. After that the line says `named`; link it then, which works when it is on the holding's Branch, and settle it with the worker when it isn't. If it isn't the worker's, set it aside, as for `named`. |
 | `taken-over by=<worker>` | another holding in flight for the same unit links the pull request | Nothing, as that holding is the one tracked, unless a message says this worker has another one open: then do the same with that one. |

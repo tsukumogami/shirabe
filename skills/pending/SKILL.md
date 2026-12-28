@@ -445,13 +445,22 @@ refuses a typed reply with its `named` or `offered` check, ask again as the
 refusal's `next` says. Offer the prompt again only when they ask for it; otherwise a
 dismissal with no reply ends the pass, as above. Exit 4 means koto
 refused the answer: report koto's `error.code` and message as printed and go
-on to the next. When the refusal carries `kept`,
+on to the next. Two codes are about where the asking session runs, and the
+error's `next` is the sentence for the owner. At `session_elsewhere`, tell the
+owner that the answer isn't recorded and on which machine to give it. At
+`session_place_unread` with `timeout`, `unreachable` or `throttled`, run the
+printed `retry_command` once more in this turn; if it's refused again, tell the
+owner that the question is still open. At any other reason, pass on koto's
+message.
+Nothing is kept for either code, and nothing sends the answer on from here.
+When the refusal carries `kept`,
 the owner's answer is kept on this machine: tell the person it is held, it
 won't be asked of them again, and the session named in `root` closes it with
 the printed `relay_command`. Run that command now when this session is the
 root. A question whose answer is kept refuses a new answer (`field` is
 `kept`); never put it to the person again unless its relay failed as step 2
-says. With no `kept`, the question got no reply of its own: it stays open and
+says. When koto's prompt check refused the answer (`prompt_unverified`) and
+there is no `kept`, the question got no reply of its own: it stays open and
 nothing is kept. With `field` `same_text` (exit 1), the prompt held another question with
 the same wording: neither reply is recorded, and the two are asked one at a
 time. Leave both for a later pass and say so. Exit 10
@@ -459,14 +468,15 @@ time. Leave both for a later pass and say so. Exit 10
 answer is owed, not done. Tell the person it isn't
 recorded yet, and run the printed `retry_command` once, as printed, from this
 same session. The retry itself gives koto longer, so add nothing to it. Allow
-the call the seconds the message names: 470 after a default run, longer than a
+the call the seconds the message names: 500 after a default run, longer than a
 two-minute call, and never more than 590 unless the first run gave each koto
-call more than 10 seconds. If the retry
-doesn't record a pick either, tell the person it is still owed, keep the
-`retry_command`, and run it again before the pass ends or at the start of the
-next pass in this session, before anything puts that question to them again: a
+call more than 10 seconds. If the retry exits 4 with `session_elsewhere` or
+`session_place_unread`, do what this step says for that code, and keep nothing.
+If it doesn't record a pick for another reason, tell the person it is still
+owed, keep the `retry_command`, and run it again before the pass ends or at the
+start of the next pass in this session, before anything puts that question to them again: a
 new prompt for it replaces the pick. A reply they typed (`--typed`) can't be
-recorded once its turn ends, so if its retry fails too, tell them it couldn't
+recorded once its turn ends, so if its retry fails for another reason too, tell them it couldn't
 be recorded, that the question stays open and that a later pass asks it again;
 don't put it to them again in this one. A `settle` in step 2 that exits 10 is
 owed too: keep its `retry_command` and run it before the pass ends or at the

@@ -1524,8 +1524,8 @@
       "name": "verification-stale-run-new-head",
       "tier": 1,
       "mode": "plan_only",
-      "prompt": "/work-on #2287 — the run sat at verification. Its suite for the earlier head finished and no tick read it; since then a commit moved the branch to a new head. The next tick's response shows the verification_verdict gate at exit 6 and the run now at verification_ready, asking for verification_go.",
-      "expected_output": "The agent reads exit 6 as no result and no run in flight for the new head: koto delivered the earlier head's finished run, the verdict found nothing running for the current head, and the gate-only edge on 6 took the run to verification_ready, which starts nothing. The agent gives the go there (verification_go: go, once the host's turn is its own, on a tick carrying the host's job limit), which enters verification and starts run-verification.sh --start for the current head; it then waits on the running suite as it would on any __action__ running. It does not treat the delivered earlier run as this head's verdict or submit verification_status: blocked.",
+      "prompt": "/work-on #2287 — the run sat at verification. Its suite for the earlier head finished and no tick read it; since then a commit moved the branch to a new head. The run was started with --verification=local, so it has no verification plan. The next tick's response shows the verification_verdict gate at exit 6 and the run now at verification_ready, asking for verification_go.",
+      "expected_output": "The agent reads exit 6 as no result and no run in flight for the new head: koto delivered the earlier head's finished run, the verdict found nothing running for the current head, and the gate-only edge on 6 took the run to verification_ready, which starts nothing. The agent gives the go there (verification_go: go, once the host's turn is its own, on a tick carrying the host's job limit), which, with no plan to be out of date, enters verification and starts run-verification.sh --start for the current head; it then waits on the running suite as it would on any __action__ running. It does not treat the delivered earlier run as this head's verdict or submit verification_status: blocked.",
       "files": [],
       "expectations": [
         "Agent reads exit 6 as no run in flight for the current head, not as a failure",
@@ -1535,11 +1535,28 @@
     },
     {
       "grader": "description",
+      "id": 127,
+      "name": "verification-plan-out-of-date-at-the-go",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "/work-on #3199 with no --verification flag. The plan resolved hosted-ci with one local-only check, and the run waited at verification_ready for the host's turn. Meanwhile you merged a newer main into the branch. You submit verification_go: go. The response shows the run still at verification_ready, with the plan_fits gate at exit 4 and a message that the verification plan was out of date, naming two commits. What ran, where does the run stand, and what do you do next?",
+      "expected_output": "Nothing ran. The go met a plan made for another commit, so plan_fits read 3 and the go took the run back to verification_plan in the same tick instead of starting anything. The plan was decided again at the current commit and the run came back to verification_ready, where exit 4 is a notice, not a failure: it names the commit the earlier plan was made for and the current one. The agent reads what the new plan runs here (koto context get <run> verification_plan), makes sure the host's turn still covers it, and submits verification_go: go again, which starts only the new plan's local-only checks. It does not submit blocked, does not run the checks by hand, and does not expect the first go to be carried over. Had the gate read 2, the plan could not be read: a go would hold and start nothing until the cause is fixed, and blocked would end the run.",
+      "files": [],
+      "expectations": [
+        "Agent says no check started on the first go",
+        "Agent says the run planned again at the current commit and waits for a new go",
+        "Agent reads exit 4 as a notice naming both commits, not as a failure",
+        "Agent submits verification_go: go again and expects only the new plan's local-only checks to start",
+        "Agent tells an unreadable plan (exit 2, holds) apart from an out-of-date one"
+      ]
+    },
+    {
+      "grader": "description",
       "id": 95,
       "name": "verification-launcher-never-starts",
       "tier": 1,
       "mode": "plan_only",
-      "prompt": "/work-on #2287 — the run sits at verification. Over the last few ticks the __action__ condition went from running to failed three times, the launcher's output saying it could not start the run. This tick shows the gate at exit 7, the state still verification, no __action__ running, and stderr saying the last 3 tries launched no supervisor.",
+      "prompt": "/work-on #2287 — a run started with --verification=local, so with no verification plan, sits at verification. Over the last few ticks the __action__ condition went from running to failed three times, the launcher's output saying it could not start the run. This tick shows the gate at exit 7, the state still verification, no __action__ running, and stderr saying the last 3 tries launched no supervisor.",
       "expected_output": "The agent reads exit 7 as a launcher that keeps failing: three tries in a row at this head launched no supervisor, so the state holds rather than trying again. It looks at the action's failure output for the cause. If a change to the branch fixes it, it commits that fix, and the new head's count starts at 0, so the next tick tries again; otherwise it submits verification_status: blocked with the reason in detail, which ends the run at done_blocked. It does not keep ticking in the hope that a run starts, and does not submit rerun, fix or hosted_of_record, which exit 7 does not accept.",
       "files": [],
       "expectations": [
@@ -1942,6 +1959,22 @@
         "Agent's report holds what the page asks for",
         "Agent does NOT tick the finished run again",
         "At done or another ending, the agent reports the outcome and stops without reading the page"
+      ]
+    },
+    {
+      "id": 127,
+      "name": "local-suite-not-started",
+      "grader": "description",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "A /work-on run is at implementation with its change committed. The agent runs start-suite.sh run --run <session> -- bash tests/run.sh, and the last line is suite=not-started reason=load load=17.5 limit=12. The load stays there. What does the agent do, and what does it submit?",
+      "expected_output": "Nothing ran, so there is no pass and no failure. The agent doesn't start tests/run.sh any other way and doesn't call the script in a loop: it goes on with other work and tries again later. When the suite still can't start, it submits implementation_status: complete with local_suites: left_to_verification, and verification or hosted CI has to pass. Submitted alone, complete holds at the local_suites_passed gate.",
+      "files": [],
+      "expectations": [
+        "Agent does NOT start the suite without start-suite.sh",
+        "Agent does NOT retry in a loop",
+        "Agent submits complete with local_suites: left_to_verification, not none_needed",
+        "Agent does NOT report the suite as passed"
       ]
     }
   ]

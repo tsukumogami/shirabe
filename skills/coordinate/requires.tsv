@@ -30,7 +30,8 @@ koto	session list	-	always
 koto	session dir	-	always
 # coord-log.sh and state-read.sh ask whether a run was imported to another
 # host, which koto 0.32.0 and later still list and read there: its dashboard
-# detail answers such a run with `migrated`.
+# detail answers such a run with `migrated`. dispatch-common.sh takes the values
+# of a run's leg keys from the same answer (dc_leg_view).
 koto	dashboard	--detail	always
 koto	template compile	-	always
 koto	context add	--from-file	always
@@ -227,3 +228,4 @@ koto	session flush	-	mode:carry
 # state-handover.sh's `head -n 1` reads shirabe's error text; it passes shirabe no -n.
 #not-a-call-site	skills/coordinate/scripts/state-handover.sh	shirabe	-n	head -n 1 on shirabe question pending's stderr, not a shirabe flag
 #not-a-call-site	skills/coordinate/scripts/teardown-questions.sh	koto	-r	read -r in the loop over koto decisions open output, not a koto flag
+#not-a-call-site	skills/coordinate/scripts/testdata/owed-answer-lib.sh	shirabe	--args	jq's own flag, on the line that builds the refusal; the library never runs shirabe with it

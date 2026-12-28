@@ -175,7 +175,8 @@
 #    claim_via?, pr_open?, last_activity?, age_hours?, silent?, claim_reason?}],
 #    unpaired (roadmap only), holdings: [{worker, unit, phase,
 #    dispatch_status, parked, merged, stopped, liveness, reason, session_name,
-#    branch, pull_request, pr_state, is_draft, stale, conflict, route, paused}],
+#    branch, pull_request, merged_pull_request?, pr_state, is_draft, stale,
+#    conflict, route, paused}],
 #    decisions: [{decision, question,
 #    state, round, verdict, reason, recommendation, target, owed, identity}], active,
 #    parked, cap, parked_bound, pauses, go_aheads, paused_all, orphans?}
@@ -863,7 +864,8 @@ jq -n --arg scope "$SCOPE" --arg name "$NAME" --arg host "$REPO" --arg login "$L
          session_name: ($sn[0][.worker] // null), branch: (.branch // ""), pull_request: (if .refresh.verdict | IN("link", "replace") then .refresh.pr else .pull_request end),
          pr_state: .refresh.pr_state, is_draft: .refresh.is_draft, stale: .refresh.stale,
          conflict: (if .refresh.verdict == "conflict" then [.refresh.candidates[] | "#\(.number)"] else null end),
-         route, paused: ($p.covers[.unit] // null)}],
+         route, paused: ($p.covers[.unit] // null)}
+         + (if (.merged_pull_request // "") == "" then {} else {merged_pull_request} end)],
      decisions: [$d[0].entries[] | select(.state != "settled")
                  | {decision, question, state, round, verdict: (.verdict // ""), reason: (.reason // ""),
                     recommendation: (.recommendation // ""), target: (.target // ""), owed: (.owed // ""),

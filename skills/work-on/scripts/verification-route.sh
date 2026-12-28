@@ -1498,7 +1498,7 @@ vr_base() {
 vr_base_run() {
     [ -n "$VR_BASE_SINCE" ] || return 0
     jq -e --arg at "$VR_BASE_SINCE" '(.created_at | fromdateiso8601) > ($at | fromdateiso8601)' <<<"$1" >/dev/null && return 0
-    VR_GH_ERR="the pull request's base changed at $VR_BASE_SINCE, and the run is not known to be newer; a new commit starts one"
+    VR_GH_ERR="the pull request's base changed at $VR_BASE_SINCE, and the run is not known to be newer; a new commit starts one, and so does closing and reopening the pull request when the workflow's pull_request trigger has the type reopened, as it does by default"
     return 1
 }
 

@@ -237,6 +237,23 @@ impl Standin {
     }
 }
 
+impl Standin {
+    /// Refuse the first `times` content reads of `identity` as not found, or
+    /// every one when `times` is None. Lines `not-found` holds are kept.
+    pub fn content_not_found(&self, identity: &str, times: Option<u32>) {
+        let mut lines = std::fs::read_to_string(self.data.join("not-found")).unwrap_or_default();
+        let times = times.map_or(String::new(), |n| format!("|{n}"));
+        lines.push_str(&format!("decisions content read {identity}{times}\n"));
+        self.write("not-found", lines);
+    }
+
+    /// How many times the stored content of `identity` was read.
+    pub fn content_reads(&self, identity: &str) -> usize {
+        let read = format!("decisions content read {identity}");
+        self.log().iter().filter(|l| l.starts_with(&read)).count()
+    }
+}
+
 /// The koto version the stand-in reports for a listing test: shirabe's koto
 /// minimum, which every combined read the listings make needs.
 pub const FLEET_KOTO: &str = "0.59.1";

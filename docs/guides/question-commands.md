@@ -64,8 +64,9 @@ command exits 6 on a timeout, or with the failure's own code (4) on any other
 koto failure, and prints no listing. It never reads that as a question with
 missing content, an unrecorded origin or an unheld dependency. Two of koto's
 own answers put a question under `incomplete`: not found
-(`decision_not_found`), and its refusal to print stored content that doesn't
-match its packet (`invalid_decision` with reason `content_mismatch`).
+(`decision_not_found`) on two reads in a row, and its refusal to print stored
+content that doesn't match its packet (`invalid_decision` with reason
+`content_mismatch`).
 `pending` and `render --person owner` stop this way only on the reads they
 must have; the reads past those degrade the listing instead, as the
 [pending](#shirabe-question-pending) section says.
@@ -173,14 +174,15 @@ before and between them. A session held by more than eight anchors can take
 longer, since at most eight trees are read at once.
 
 `answer` also takes the limit as a flag, `--call-timeout <seconds>`, 1 to 3600,
-ahead of the variable. With the flag, its reads before the write share ten
-times the limit rather than twice (300 seconds at 30). Ten is the most koto
-calls it makes there, with `--in` and `--call` both left off and a question
-handed on once, so each of them can take all of its own. (Each earlier session
-the question was handed on from is one read more, in the same time.) Allow a run
-given 30 seconds this way 470, or 500 with `--unrelated-through`. The retry it
-prints when a read stopped carries the flag, and gives the read that stopped
-longer, because a plain repeat would stop at the same read
+ahead of the variable. With the flag, its reads before the write share eleven
+times the limit rather than twice (330 seconds at 30). Eleven is the most koto
+calls it makes there: `--in` and `--call` are both left off, the question was
+handed on once, and its content isn't found on the first read. So each of them
+can take its whole time limit. (Each earlier session the question was handed on
+from is one read more, in the same time.) Allow a run given 30 seconds this way
+500, or 530 with `--unrelated-through`. The retry it prints when a read stopped
+carries the flag, and gives the read that stopped longer, because a plain
+repeat would stop at the same read
 ([What koto and the retry do](#what-koto-and-the-retry-do)).
 
 It has a variable of its own because `SHIRABE_KOTO_READ_TIMEOUT` is set for one
@@ -294,10 +296,10 @@ has to be asked again. What the retry needs is in it:
   other, it carries `--call-timeout` with three times that limit (3600 at
   most), and `--read-timeout` where you had set one, so the retry works from a
   shell without the variables. The message says how many seconds to allow the
-  retry as printed: 470 after a default run. When the run that stopped had a
+  retry as printed: 500 after a default run. When the run that stopped had a
   limit of 10 seconds or less for one call, it is never more than
   590, so a longer `SHIRABE_KOTO_READ_TIMEOUT` is brought back on the retry to
-  what fits, at the default 460, or 200 when the retry gives each call 30. With
+  what fits, at the default 450, or 170 when the retry gives each call 30. With
   `--unrelated-through` that is one call's time less, since storing what the
   owner typed takes one more call;
 - for `settle`, the identity, the session given or resolved before the stop
@@ -589,10 +591,9 @@ When the read-back fails, `raise` reads once more, unless the first read ran
 past its time bound. If the content still can't be read, the question is open
 and `raise` exits 11 (`code: raised_unconfirmed`) with its identity. `error`
 also holds its `session` and `id`, and `about` and `key_unchecked` when they
-apply. Don't raise
-it again: without `--key`, nothing ties the second question to the first, so
-look for the open one with `shirabe question pending` first. With `--key`, a
-second raise is refused and names it. `pending` lists it under
+apply. Don't raise it again: without `--key`, nothing ties the second question
+to the first, so look for the open one with `shirabe question pending` first.
+With `--key`, a second raise is refused and names it. `pending` lists it under
 `unread_questions` until its content can be read. If it's still there later,
 read it again; don't withdraw it for that. `provisional --review` exits 11 the
 same way, and keeps the attempt its question rests on, which `error` names in
@@ -732,13 +733,14 @@ of them as data.
 `addressee_standing` says whether the session or anchor a question waits on
 can still answer it: `live`; `stopped`, an anchor that has closed (koto holds
 its `<anchor>-closed` record) or a koto session at a terminal state; or
-`missing`, a name koto holds nothing for. A question whose addressee is
-`stopped` or `missing` has nobody left to answer it where it waits, so pass it
-up or withdraw it rather than wait. It is null for a person addressee, and
-when its read did not finish: each addressee is read once (`koto session
-origin`, then the closed record or `koto status`), under the deadline the
-optional reads share, and a failed read leaves only that question's standing
-null.
+`missing`, a name koto holds nothing for. An anchor reads the same whether the
+question lists it as `anchor:<name>` or `session:<name>`. A question whose
+addressee is `stopped` or `missing` has nobody left to answer it where it
+waits, so pass it up or withdraw it rather than wait. It is null for a person
+addressee, and when its read did not finish: each addressee is read once
+(`koto session origin`, then the closed record or `koto status`), under the
+deadline the optional reads share, and a failed read leaves only that
+question's standing null.
 
 `incomplete` lists a question whose `escalate` carries a `packet` with no
 content behind it, content that doesn't hash to it, or content this release
@@ -1188,6 +1190,20 @@ Refusals:
   elsewhere still sees it under `questions`. A relay that closed nothing ends
   this: the question can then be asked again
   ([below](#--relayed-closing-a-question-with-a-kept-answer));
+- exit 4 with code `session_elsewhere` when the asking session runs in another
+  koto home. Nothing is recorded or kept, and the question stays open. The
+  error has the `session`, the `machine` it runs on (null when koto doesn't
+  know its name) and `next`, which tells the owner what they picked and on
+  which machine to give that answer. It carries no `retry`, since the command
+  would be refused here every time;
+- exit 4 with code `session_place_unread` when koto can't tell where the asking
+  session runs. Nothing is recorded or kept, and the question stays open. The
+  error has the `session`, koto's `reason` and `next`. The reasons `timeout`,
+  `unreachable` and `throttled` may pass: `next` has the command to run once
+  more in the same turn, and the error carries it in the fields the exit-10
+  error has. `answer` never runs it again by itself. With any other reason
+  (`denied`, `unreadable`, `copied_home`, or one this version doesn't know)
+  waiting doesn't help: `next` has koto's message, and there is no `retry`;
 - exit 5 when the entry doesn't read `verified`, printing koto's `reading`;
 - exit 7 when koto recorded the answer but reading the entry back failed. The
   error names the `entry`; don't answer again, since the same call and
@@ -2138,8 +2154,9 @@ as `attempt`. koto 0.55.0 and later refuse a question to a person whose basis
 cites no undecided attempt of the raiser's own run (`attempt_required`); an
 older koto takes the attempt as one more judgment. When koto refuses the
 question, the attempt is reversed, so a retry leaves none behind; if koto
-refuses the reversal too, the error carries `attempt_left` naming it. While
-the review question
+refuses the reversal too, the error carries `attempt_left` naming it. Exit 11
+keeps the attempt: the review question is open and rests on it, and the error
+names it as `attempt`. While the review question
 is open, a second `--review` raises nothing, records no attempt and prints
 the same `identity` with `raised: false`. It is refused (exit 1, nothing
 written) when the entry isn't recorded, isn't a provisional judgment, isn't

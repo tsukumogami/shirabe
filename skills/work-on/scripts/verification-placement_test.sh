@@ -25,6 +25,11 @@
 #     two are local_only, as are its signoff_only rows, and the plan exits 1;
 #     skipped, saying so, outside a git checkout;
 #   - a signoff_only row whose unit a pull-request job runs stays local_only;
+#   - a list entry whose paths the change misses is started when the change
+#     touches a path the suite runner protects (the list, a file of its own, a
+#     directory of the workflows), and only for a tree whose runner has the
+#     rule; the paths the runner protects and those the lookup counts are the
+#     same;
 #   - the lookup's own command entry (ci-argv-jobs.sh model and jobs) finds
 #     the same job;
 #   - a declared twin whose job, or whose workflow, isn't at the head holds
@@ -74,6 +79,8 @@ pass() { printf 'PASS: %s\n' "$*"; PASS_COUNT=$((PASS_COUNT + 1)); }
 fail() { printf 'FAIL: %s\n' "$*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
 eq() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1: want [$2], got [$3]"; fi; }
 has() { case "$3" in *"$2"*) pass "$1" ;; *) fail "$1: [$2] not in [$3]" ;; esac; }
+
+hasnt() { case "$3" in *"$2"*) fail "$1: [$2] is in [$3]" ;; *) pass "$1" ;; esac; }
 
 for tool in git jq; do
     command -v "$tool" >/dev/null 2>&1 || { echo "$tool is required to run this suite" >&2; exit 2; }
@@ -441,6 +448,77 @@ eq "lists: the sign-off if gives a step that isn't a list step no leave" \
 eq "lists: a change far's paths match starts far too" '["plain","signed","signedexpr"]' \
     "$("$CIAJ" jobs "$WORKDIR/ciaj-lists" "$LIST_TARGETS" '["docs/a/b.md"]' main | jq -c '.[] | select(.key == "far") | [.jobs[].job]')"
 
+# The paths a change to which makes the runner skip nothing. They count when
+# the tree's own runner has the rule of the one beside the lookup.
+SR_LIB="$SCRIPT_DIR/../../../scripts/lib/suite-run.sh"
+# started <model dir> <changed json>: every entry some job runs for the change.
+started() {
+    "$CIAJ" jobs "$1" "$LIST_TARGETS" "$2" main | jq -r '[.[] | select(.jobs | length > 0) | .key] | join(" ")'
+}
+eq "protected: a tree whose runner has no such rule: a change to the list starts no more" "on-pr" \
+    "$(started "$WORKDIR/ciaj-lists" '["scripts/ci/t.list"]')"
+mkdir -p scripts/lib
+cp "$SR_LIB" scripts/lib/suite-run.sh
+git add -A && git commit -q -m runner
+"$CIAJ" model "$PWD" HEAD .claude/shirabe-extensions/verification-map.json "$WORKDIR/ciaj-same" >/dev/null 2>"$WORKDIR/ciaj.err"
+eq "protected: ci-argv-jobs.sh model: exit 0" 0 "$?"
+SAME="$WORKDIR/ciaj-same"
+eq "protected: a change to the list alone starts every entry but the push-only and ready-only ones" \
+    "on-pr far bracket crosses" "$(started "$SAME" '["scripts/ci/t.list"]')"
+eq "protected: only the jobs that run the list start them" '["plain","signed","signedexpr"]' \
+    "$("$CIAJ" jobs "$SAME" "$LIST_TARGETS" '["scripts/ci/t.list"]' main | jq -c '.[] | select(.key == "far") | [.jobs[].job]')"
+eq "protected: a change to neither such a path nor an entry's own paths starts only the entry of every change" "on-pr" \
+    "$(started "$SAME" '["scripts/ci/u.list", ".github/actionlint.yaml", ".github/workflows.md", "sub/.github/workflows/a.yml"]')"
+# The runner reads a diff in which git quotes such a name, so it sees neither
+# a directory it protects nor an entry's path.
+eq "protected: a name git quotes starts nothing" "on-pr" \
+    "$(started "$SAME" '[".github/workflows/\u00e9.yml", ".github/actions/a\"b", ".github/workflows/a\nb", "docs/\u00e9.md"]')"
+
+# The runner's own answer, over every file of this repository's scripts, skills
+# and .github and some paths that aren't there, against the lookup's.
+echo "--- the runner's protected paths and the lookup's are the same"
+(cd "$SCRIPT_DIR/../../.." && find scripts skills .github -type f 2>/dev/null; printf '%s\n' scripts/ci/t.list \
+    .github/actions/a/b/action.yml .github/workflows/deep/a.txt .github/workflows .github/CODEOWNERS README.md) \
+    | LC_ALL=C grep -v '[^ -~]' | LC_ALL=C sort -u > "$WORKDIR/paths"
+( # shellcheck source=../../../scripts/lib/suite-run.sh
+  . "$SR_LIB" || exit 1
+  while IFS= read -r p; do
+      if _sr_protected "$p" scripts/ci/t.list; then echo "$p" >&3; else echo "$p"; fi
+  done < "$WORKDIR/paths" > "$WORKDIR/unprotected" 3> "$WORKDIR/protected" ) || fail "drift: the runner's library could not be read"
+for p in scripts/lib/suite-run.sh scripts/ci/t.list .github/actions/a/b/action.yml .github/workflows/deep/a.txt; do
+    grep -Fqx -- "$p" "$WORKDIR/protected" || fail "drift: the runner does not protect $p, so the comparison is empty"
+done
+# 200 at a time: Linux allows one argument 128 KiB.
+EXTRA=""
+while IFS= read -r some; do
+    got=$(started "$SAME" "$some")
+    [ "$got" = on-pr ] || EXTRA="$EXTRA [$got] for $some"
+done <<EOF
+$(jq -Rnc '[inputs] | range(0; length; 200) as $i | .[$i:$i + 200]' "$WORKDIR/unprotected")
+EOF
+eq "drift: a change to every path the runner doesn't protect starts no more" "" "$EXTRA"
+MISSED=""
+while IFS= read -r p; do
+    [ "$(started "$SAME" "$(jq -cn --arg p "$p" '[$p]')")" = "on-pr far bracket crosses" ] || MISSED="$MISSED $p"
+done < "$WORKDIR/protected"
+eq "drift: a change to any one path the runner protects starts every entry" "" "$MISSED"
+
+# A tree whose runner skips by another rule: its job may skip what the runner
+# beside the lookup would run.
+sed 's|^SUITE_RUN_PROTECTED_DIRS=.*|SUITE_RUN_PROTECTED_DIRS=".github/actions/"|' "$SR_LIB" > scripts/lib/suite-run.sh
+git add -A && git commit -q -m "another rule"
+"$CIAJ" model "$PWD" HEAD .claude/shirabe-extensions/verification-map.json "$WORKDIR/ciaj-other" >/dev/null 2>"$WORKDIR/ciaj.err"
+eq "protected: a tree whose runner has another rule: a change under .github/workflows starts no more" "on-pr" \
+    "$(started "$WORKDIR/ciaj-other" '[".github/workflows/lists.yml", "scripts/ci/t.list"]')"
+eq "protected: a tree whose runner has another rule: an entry's own paths still count" "on-pr far" \
+    "$(started "$WORKDIR/ciaj-other" '["docs/a/b.md"]')"
+# An edit of the library outside the rule changes nothing.
+{ cat "$SR_LIB"; echo '# a comment'; } > scripts/lib/suite-run.sh
+git add -A && git commit -q -m "the same rule"
+"$CIAJ" model "$PWD" HEAD .claude/shirabe-extensions/verification-map.json "$WORKDIR/ciaj-comment" >/dev/null 2>"$WORKDIR/ciaj.err"
+eq "protected: a tree whose runner differs outside the rule: the paths count" "on-pr far bracket crosses" \
+    "$(started "$WORKDIR/ciaj-comment" '["scripts/ci/t.list"]')"
+
 # --- a declared twin missing at the head ---------------------------------------------
 
 # ci.yml has a plain job, a one-value matrix job and a reusable call;
@@ -745,6 +823,8 @@ again "hosted again, no result: lo alone" '["lo"]'
 LA_PLAN="$KOTO_STUB_STORE/lo-again/verification_plan"
 jq '.head = "0000000000000000000000000000000000000000"' "$LA_PLAN" > "$WORKDIR/la.json" && cp "$WORKDIR/la.json" "$LA_PLAN"
 again "a hosted plan made for another commit: both run here" '["lo","unit-a"]'
+has "a hosted plan made for another commit: --start warns" "WARNING: the verification plan is out of date" "$(cat "$WORKDIR/start.out")"
+has "a hosted plan made for another commit: the warning names the current commit" "$(git rev-parse HEAD)" "$(cat "$WORKDIR/start.out")"
 plan lo-again
 rm -rf "$(dirname "$RES")"
 again "planned here again, no result: lo alone" '["lo"]'
@@ -778,6 +858,133 @@ printf 'launch\nlaunch\nlaunch\n' > "$(dirname "$RES")/launches"
 eq "the launch cap, a whole result: exit 1" 1 "$?"
 eq "the launch cap, a whole result: it stays" '["lo","unit-a"]' "$(jq -c '[.commands[].check] | sort' "$RES" 2>/dev/null)"
 rm -f "$(dirname "$RES")/launches"
+
+echo "--- a plan made for another commit"
+# fits <session> [<PATH prefix>]: run --plan-fits; sets RC and OUT (stderr).
+fits() {
+    OUT=$(PATH="${2:+$2:}$PATH" "$RV" --plan-fits --session "$1" 2>&1 >"$WORKDIR/fits.out")
+    RC=$?
+}
+# start_fitting <session>: --start as the template's action runs it.
+start_fitting() {
+    "$RV" --start --require-fitting-plan --session "$1" >"$WORKDIR/start.out" 2>&1
+    RC=$?
+    RES=$("$RV" --locate --session "$1" | sed -n 3p)
+}
+# settled: wait until the result is there and its supervisor is gone.
+settled() {
+    k=0
+    while { [ ! -f "$RES" ] || [ -L "$(dirname "$RES")/lock" ]; } && [ "$k" -lt 150 ]; do sleep 0.2; k=$((k + 1)); done
+}
+# untouched <label>: nothing ran at the head, and nothing is running.
+untouched() {
+    if [ ! -e "$REC" ] && [ ! -e "$RES" ] && [ ! -L "$(dirname "$RES")/lock" ]; then
+        pass "$1: nothing started"
+    else
+        fail "$1: ran [$(cat "$REC" 2>/dev/null)], result [$(head -c 200 "$RES" 2>/dev/null)]"
+    fi
+}
+git checkout -q -B fits main
+change a/x.txt lo/x.txt
+FITS_STORE="$KOTO_STUB_STORE/fits"
+fits fits
+eq "fits: a session with no plan: exit 0, nothing said" "0 " "$RC $OUT"
+plan fits
+fits fits
+eq "fits: a plan made here: exit 0, nothing said" "0 " "$RC $OUT"
+[ ! -e "$FITS_STORE/verification_plan_outdated" ] && pass "fits: a plan made here records no move" \
+    || fail "fits: verification_plan_outdated is there for a plan that fits"
+PLAN_HEAD=$(git rev-parse HEAD)
+change a/x_test.txt
+NOW_HEAD=$(git rev-parse HEAD)
+fits fits
+eq "fits: a commit since: exit 3" 3 "$RC"
+has "fits: a commit since: it says out of date" "the verification plan is out of date" "$OUT"
+has "fits: a commit since: it names the plan's commit" "$PLAN_HEAD" "$OUT"
+has "fits: a commit since: it names the current commit" "$NOW_HEAD" "$OUT"
+eq "fits: a commit since: the key records both" "$PLAN_HEAD $NOW_HEAD" \
+    "$(jq -r '"\(.plan.head) \(.current.head)"' "$FITS_STORE/verification_plan_outdated" 2>/dev/null)"
+
+rm -f "$REC"
+start_fitting fits
+eq "fits: --start --require-fitting-plan on it: exit 0" 0 "$RC"
+untouched "fits: --start --require-fitting-plan on it"
+has "fits: --start says out of date" "the verification plan is out of date" "$(cat "$WORKDIR/start.out")"
+has "fits: --start names the plan's commit" "$PLAN_HEAD" "$(cat "$WORKDIR/start.out")"
+has "fits: --start names the current commit" "$NOW_HEAD" "$(cat "$WORKDIR/start.out")"
+"$SCRIPT_DIR/check-verification.sh" --verdict --session fits >"$WORKDIR/verdict.out" 2>&1
+eq "fits: the verdict then reads 6, the way back to the go point" 6 "$?"
+
+plan fits
+fits fits
+eq "fits: planned again: exit 4" 4 "$RC"
+has "fits: planned again: it names the earlier plan's commit" "$PLAN_HEAD" "$OUT"
+has "fits: planned again: it names the current commit" "$NOW_HEAD" "$OUT"
+has "fits: planned again: it asks for a go" "needs a go now" "$OUT"
+start_fitting fits
+settled
+eq "fits: planned again: --start runs the local-only check alone" "0 lo " "$RC $(cat "$REC" 2>/dev/null)"
+# The message shows on every later visit at this commit, so it has to stay true
+# after the new go was used, whatever an earlier go started.
+fits fits
+eq "fits: a visit after the new go: exit 4 still" 4 "$RC"
+has "fits: a visit after the new go: the message still holds" "No earlier go carries over" "$OUT"
+jq '.current.merge_base = "0000000000000000000000000000000000000000"' "$FITS_STORE/verification_plan_outdated" > "$WORKDIR/od.json" \
+    && cp "$WORKDIR/od.json" "$FITS_STORE/verification_plan_outdated"
+fits fits
+eq "fits: a move recorded for another commit is not repeated: exit 0" "0 " "$RC $OUT"
+jq '.merge_base = "0000000000000000000000000000000000000000"' "$FITS_STORE/verification_plan" > "$WORKDIR/od.json" \
+    && cp "$WORKDIR/od.json" "$FITS_STORE/verification_plan"
+fits fits
+eq "fits: only the merge-base differs: exit 3" 3 "$RC"
+has "fits: only the merge-base differs: it names that one" "0000000000000000000000000000000000000000" "$OUT"
+
+echo "--- a plan that can't be read is not out of date"
+rm -f "$REC" "$FITS_STORE/verification_plan_outdated"
+change a/y.txt
+for broken in 'not json' '[]' '{}' '{"head": 7, "merge_base": "abc"}' '{"head": "abc"}'; do
+    printf '%s\n' "$broken" > "$FITS_STORE/verification_plan"
+    fits fits
+    eq "unreadable [$broken]: exit 2" 2 "$RC"
+    has "unreadable [$broken]: it names the key" "verification_plan for session fits" "$OUT"
+    hasnt "unreadable [$broken]: it isn't called out of date" "out of date" "$OUT"
+    start_fitting fits
+    eq "unreadable [$broken]: --start --require-fitting-plan exits 2" 2 "$RC"
+    untouched "unreadable [$broken]: --start --require-fitting-plan"
+done
+[ ! -e "$FITS_STORE/verification_plan_outdated" ] && pass "unreadable: no move is recorded" \
+    || fail "unreadable: verification_plan_outdated was written"
+mkdir -p "$WORKDIR/badkoto"
+printf '#!/bin/sh\necho "the store is locked"\nexit 1\n' > "$WORKDIR/badkoto/koto"
+chmod +x "$WORKDIR/badkoto/koto"
+fits fits "$WORKDIR/badkoto"
+eq "unreadable: koto can't answer: exit 2" 2 "$RC"
+has "unreadable: koto can't answer: it says so" "could not read verification_plan" "$OUT"
+
+echo "--- a re-run and a run with no plan pass the check"
+plan fits
+rm -f "$REC"
+start_fitting fits
+settled
+# A failed attempt at this head, a request to run it again, and a plan that is
+# another commit's: the request is the agent's go, so the suite starts.
+jq '.commands[0].exit_status = 1 | .commands[0].outcome = "failed"' "$RES" > "$WORKDIR/od.json" && cp "$WORKDIR/od.json" "$RES"
+echo "a flake" > "$FITS_STORE/verification_rerun_request"
+jq '.head = "0000000000000000000000000000000000000000"' "$FITS_STORE/verification_plan" > "$WORKDIR/od.json" \
+    && cp "$WORKDIR/od.json" "$FITS_STORE/verification_plan"
+rm -f "$REC"
+start_fitting fits
+settled
+[ -s "$REC" ] && pass "a re-run taken: the suite starts" || fail "a re-run taken: nothing ran ($(cat "$WORKDIR/start.out"))"
+rm -f "$REC"
+start_fitting fits-none
+settled
+eq "no plan: --start --require-fitting-plan runs both" '0 ["lo","unit-a"]' "$RC $(jq -c '[.commands[].check] | sort' "$RES" 2>/dev/null)"
+"$RV" --plan --require-fitting-plan --session fits >/dev/null 2>&1
+eq "--require-fitting-plan is --start's alone: exit 2" 2 "$?"
+"$RV" --start --require-fitting-plan --require-fitting-plan --session fits >/dev/null 2>&1
+eq "--require-fitting-plan twice: exit 2" 2 "$?"
+git checkout -q lo-mixed
 
 echo "--- --start without a plan runs everything"
 rm -f "$REC"
