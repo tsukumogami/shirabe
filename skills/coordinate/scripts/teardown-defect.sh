@@ -127,7 +127,8 @@ if [ "$NEW" = 1 ]; then
     bash "$HERE/state-entry.sh" --session "$SESSION" --list --refuse-empty --written-since "$ARRIVED" </dev/null >"$T/entries.json" 2>"$T/entry.err" || {
         EMPTY=$(sed -n 's/.*\(record\/entries\/[0-9]*\) reads back with no entry in it.*/\1/p' "$T/entry.err" | head -n 1)
         [ -z "$EMPTY" ] || by_hand "$EMPTY"
-        die2 "cannot list the record's entries: $(tail -n 1 "$T/entry.err" | clean 200)"
+        # koto's one-line finding is this last line, so it points at the others.
+        die2 "cannot list the record's entries: $(tail -n 1 "$T/entry.err" | clean 200)${EMPTY:+; the lines before this one give the commands to go on by hand}"
     }
     HAVE=$(jq -r --arg t "Teardown defect: key $TOPIC|" --arg k "Teardown defect: key $KEY. " \
         '[.[].text | select(startswith($t))] | last // "" | startswith($k)' "$T/entries.json" 2>/dev/null) || die2 "the entry list is not JSON"

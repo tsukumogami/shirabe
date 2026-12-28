@@ -865,6 +865,8 @@ if to_reconciled unfinished "$(two_holdings unfinished)"; then
     # (empty) or fails (fails), always or only on the first read (once). A
     # list that can't be read isn't one without the entry, so no second is
     # written, and the takeover goes on.
+    # The text file a refusal leaves for its command stays in this test's folder.
+    export TMPDIR="$T"
     mkdir -p "$T/eshim"
     cat > "$T/eshim/koto" <<'EOF'
 #!/bin/sh

@@ -611,6 +611,8 @@ eq "  ... having read its own entry and none of the older ones" record/entries/0
 # koto answers it with nothing (empty), or its read or the list of the entries
 # fails. That isn't a record without the entry, so nothing is written and the
 # step stops; the run after that finds the entry.
+# The text file a refusal leaves for its command stays in this test's folder.
+export TMPDIR="$T"
 mkdir -p "$T/noentry"
 cat >"$T/noentry/koto" <<EOF
 #!/usr/bin/env bash
