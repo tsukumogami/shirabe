@@ -190,7 +190,8 @@ That is more than the unit's own entry:
   entries a command there. A list that is a symbolic link is read where the
   link leads. When either side's list is there but can't be read, because the
   suite runner would refuse it or the link leads out of the commit, every unit
-  of it counts as changed.
+  of it counts as changed. `/work-on` can't rest a unit of a linked list on its
+  hosted job.
 
 A unit the commit adds is compared too, since it would run here under the
 default branch's `local_ci.env` and pins; the command of its entry isn't,

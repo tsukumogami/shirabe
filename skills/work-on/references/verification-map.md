@@ -955,7 +955,8 @@ unit: one that passed is `passed`, one that failed is `failed`, and the changed 
 another unit failed. The changed unit isn't started in the working tree instead, since only
 the old definition could be run there. The exception is a run that exits 1 or 13 and leaves no
 readable record: nothing says then that a unit changed, and every unit of the call runs in the
-working tree, held to its old command. A unit whose suite-list entry has another command at
+working tree, held to its old command. A list that can't be read on either side counts as
+another command here. A unit whose suite-list entry has another command at
 the head than at the merge-base is held back even then, since the working tree would start the
 new one: it is `definition-changed` with no record, which no hosted job can settle.
 
@@ -990,7 +991,8 @@ asks for all of these, and says which wasn't met; anything it can't read counts 
 - for gained paths, the map changed in nothing but the `paths` of units. In each of them the
   old entries are all still there, in their order, and no new one starts with `!`. For a
   changed command, it changed in nothing but the `reason` of the units whose command changed;
-- the unit's `run` starts one entry of a suite list, and that list still has the same entries
+- the unit's `run` starts one entry of a suite list. The list is a file, not a symbolic link,
+  which the runner follows and this comparison doesn't. It still has the same entries
   in the same order, with the same events, flags and commands. Their paths may only have
   gained globs, none starting with `!`, and an entry that ran on every change (`*`) still does.
   For a changed command, the units' own entries have another command, and nothing else in the

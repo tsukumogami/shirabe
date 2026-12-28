@@ -600,7 +600,8 @@
 #     `local_ci: {fallback: <reason>}`. A sign-off-only command falls back
 #     here too: nobody knows whether this host could have signed it off. The
 #     exception is a unit that starts one entry of a suite list whose command
-#     differs between the merge-base and the head (entry_edited): the entry is
+#     differs between the merge-base and the head, or can't be read on one of
+#     them (entry_edited): the entry is
 #     read from the branch's list, so a run here would start the branch's
 #     command and report it as the merge-base's. It doesn't run: outcome
 #     definition-changed, exit_status null, and `local_ci.record` null, with

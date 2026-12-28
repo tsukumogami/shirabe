@@ -5,9 +5,9 @@
 #
 # Sourced, not run: by verification-route.sh for vc_check, and by
 # scripts/local-ci.sh and run-verification.sh for vc_list_blob and
-# vc_list_json. The local
-# runner takes a unit's definition from the default branch, so it never starts
-# a unit the commit changes: its record says `definition_changed`, and
+# vc_list_json. The local runner takes a unit's definition from the default
+# branch, so it never starts a unit the commit changes: its record says
+# `definition_changed`, and
 # run-verification.sh gives the unit the outcome definition-changed, which is
 # neither a pass nor a failure. Such a unit has no result at this head but the
 # hosted job's, which runs the commit's own definition. This library answers
@@ -132,14 +132,17 @@ vc_blob() {
 
 # vc_list_blob <commit> <path> <git command...>: the id of the file the suite
 # runner opens at that path of the commit, symbolic links followed as it
-# follows them; empty when the commit has nothing there; 1 when a link leads
-# out of the commit or to nothing, or it is no file.
+# follows them; empty when git finds nothing there, which it also says of a
+# path with a `.` part or inside a submodule; 1 when a link leads out of the
+# commit or to nothing, or it is no file.
 vc_list_blob() {
     local ref="$1:$2" e
     shift 2
     e=$(printf '%s\n' "$ref" | "$@" cat-file --batch-check='%(objectname) %(objecttype)' --follow-symlinks 2>/dev/null) || return 1
     case "$e" in
         "$ref missing") ;;
+        # A link out of the commit is answered with its target, on more lines.
+        *[!0-9a-f]*" blob"|" blob") return 1 ;;
         *" blob") printf '%s\n' "${e% blob}" ;;
         *) return 1 ;;
     esac
