@@ -594,6 +594,26 @@ round carry-unreadable '1s/^/a line the suite runner refuses\
 is "the list can't be read: the check isn't carried" '$r.inskill.outcome == "definition-changed"'
 rc_is "the list can't be read" 1
 
+echo "--- a fix round's first head found the unit changed, and its next head no longer touches the unit"
+mkround carry-found
+follow s-carry-found-fix-1 s-carry-found
+echo again > skills/foo/src/a.txt
+AS_IS=1 commit
+record 16 agree "$(changed inskill '["env"]')"
+verify s-carry-found-fix-1
+is "the round's first head: the runner reported the unit changed" '$r.inskill.outcome == "definition-changed"'
+echo change > skills/foo/src/a.txt
+printf '# a comment\n' >> "$SKILL_LIST"
+AS_IS=1 commit
+no_answer
+verify s-carry-found-fix-1
+is "the round's next head: the unit isn't carried from the pass before that" \
+    '$r.inskill.outcome == "definition-changed" and ($r.inskill | has("carried_from") | not)'
+rc_is "the round's next head" 1
+if grep -qF 'not carried: inskill (an earlier attempt found its definition changed' "$WORKDIR/start.out"; then
+    pass "the round's next head: --start says why it isn't carried"
+else fail "the round's next head: --start says [$(cat "$WORKDIR/start.out")]"; fi
+
 # The cases below go on in the first repository.
 cd "$WORKDIR/r-units" || exit 2
 

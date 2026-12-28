@@ -483,7 +483,9 @@
 #     whose suite list entry has another command at the head than at the
 #     merge-base, or can't be read on one of them (entry_edited): the parent's
 #     pass says nothing of the new command, so the unit isn't carried and goes
-#     to the local runner, and --start names it on stderr;
+#     to the local runner, and --start names it on stderr. It is the same with
+#     a unit that an earlier attempt recorded definition-changed and the runner
+#     hasn't passed since (changed_before);
 #   - the parent passed it and the round's diff selects it: it runs, and an
 #     `each` row's command (check `<row id>:<leaf>`) gets
 #     SHIRABE_VERIFY_BASE=<carry base> in its environment, so check-skill.sh
@@ -599,7 +601,9 @@
 # whose result is moved aside, so a later attempt that skips a check can tell
 # whether this one ran it, and a fix round's carry whether it ran anything
 # (verification-eligibility.sh's verification_held_skips and
-# verification_carry_history read it for a folder with no result.json). It is
+# verification_carry_history read it for a folder with no result.json).
+# changed_before reads every note, also beside a result and at other heads, and
+# takes one without a `commands` array as one it can't read. It is
 # {"head", "merge_base", "state", "commands": [the coverage units' records]},
 # `state` one of: waiting, written by --start, when nothing has run; running,
 # from before the runner's call until it has answered; answered. While it says
@@ -698,9 +702,10 @@
 #     null}. So is that of a unit whose newest record can't be read. A failure
 #     or a timed-out run is recorded as for any other command. The runner's own
 #     pass ends it, also when a later commit took the change back, since a run
-#     here can't show that it did. So does another merge-base, but not where a
-#     record or a key of the round can't be read: that one has to be repaired
-#     or moved aside. A unit the runner reports not run here gets no pass from
+#     here can't show that it did. So does another merge-base. A record that
+#     can't be read holds at any merge-base until it is moved aside or the
+#     runner passes the unit, and a key of the round that can't be read holds
+#     until it can. A unit the runner reports not run here gets no pass from
 #     it.
 # A unit that runs here after falling back has no GitHub sign-in, as it would
 # have none under the runner, so a test that reaches the real gh doesn't spend
@@ -1717,10 +1722,10 @@ entry_command() {
 # [<list>, <entry>]; nothing when it names none, 1 when that can't be read. An
 # entry counts when the unit's `run` names it, in the map at the merge-base or at
 # the head, or its `commands` row does: the row may start the check itself, and
-# then only `run` says what the hosted job starts. The form
-# is list_ref's in scripts/local-ci/units.sh, which is not here in a repository
-# without the local runner: a change to that form has to reach both, and the
-# stricter one vc_compare asks for (verification-changed.sh).
+# then only `run` says what the hosted job starts. The form is list_ref's in
+# scripts/local-ci/units.sh, which is not here in a repository without the local
+# runner: a change to that form has to reach both, and the stricter one
+# vc_compare asks for (verification-changed.sh).
 unit_entries() {
     local id=$1 row=$2 old new
     old=$(git -C "$ROOT" show "$MB:$MAP_PATH" | jq -c --arg id "$id" '.coverage[] | objects | select(.id == $id) | .run') \
@@ -2378,7 +2383,9 @@ note() {
 # earlier attempt with this merge-base recorded definition-changed. For each unit
 # the newest file that speaks of it decides: definition-changed says it is, a
 # pass the local runner gave says it isn't, and one that can't be read says it is
-# for every unit. A run in the working tree, a carry and a failure say nothing.
+# for every unit. An ordinary pass in the working tree, a carry and a failure say
+# nothing. A pass there that didn't count is recorded definition-changed, so the
+# finding stays with the unit from one record to the next.
 # The files are the results and notes of every head this session has a folder
 # for, and in a fix round of the runs before it (EARLIER_RUNS). When those
 # couldn't be read (EARLIER_UNREAD), every unit counts as changed.
@@ -2423,18 +2430,27 @@ coverage_ids() {
 
 # carry_unedited: take the carry back from each coverage unit entry_edited
 # names, since the parent's pass was of another command, or nothing shows that
-# it wasn't, and say so on stderr. Such a check gets `rerun`, as in
-# carry_history, and then goes the way of a unit the parent never passed.
+# it wasn't, and from each one changed_before names, since an attempt after that
+# pass found the unit changed. Say so on stderr. Such a check gets `rerun`, as
+# in carry_history, and then goes the way of a unit the parent never passed.
 carry_unedited() {
-    local units unit id why
-    why="its suite list entry has another command than at the merge-base, or one of the two can not be read"
-    units=$(jq -c --argjson units "$(coverage_ids)" \
-        '.[] | select(.carried != null and .check == .id) | select(.id as $i | $units | index([$i]) != null) | {id, argv}' \
+    local ids before units unit id why
+    ids=$(coverage_ids)
+    before=$(changed_before "$ids") || die "could not read what earlier attempts found of the coverage units"
+    units=$(jq -c --argjson units "$ids" --argjson before "$before" \
+        '.[] | select(.carried != null and .check == .id) | select(.id as $i | $units | index([$i]) != null)
+         | {id, argv, before: (.id as $i | $before | index([$i]) != null)}' \
         <<<"$INVOCATIONS") || die "could not read which coverage units the round carries"
     while IFS= read -r unit; do
         [ -n "$unit" ] || continue
         id=$(jq -r .id <<<"$unit")
-        entry_edited "$id" "$(jq -c .argv <<<"$unit")" || continue
+        if entry_edited "$id" "$(jq -c .argv <<<"$unit")"; then
+            why="its suite list entry has another command than at the merge-base, or one of the two can not be read"
+        elif [ "$(jq .before <<<"$unit")" = true ]; then
+            why="an earlier attempt found its definition changed, or that attempt can not be read"
+        else
+            continue
+        fi
         INVOCATIONS=$(jq -c --arg id "$id" --arg why "$why" \
             'map(if .check == $id and .carried != null then del(.carried) + {rerun: $why} else . end)' <<<"$INVOCATIONS") \
             || die "could not take the carry back from $id"
@@ -2489,9 +2505,12 @@ carry_unread() {
 }
 
 # carry: set what a fix round carries in INVOCATIONS, and the runs before it in
-# EARLIER_RUNS, one a line: the original and the rounds since.
+# EARLIER_RUNS, one a line: the original and the rounds since. EARLIER_UNREAD is
+# non-empty when those can't be known.
 carry() {
     local rc fr from round fresh base prev rounds sdir cbase d h parent_result round_changed round_sel round_checks shared out off=""
+    EARLIER_RUNS=""
+    EARLIER_UNREAD=""
     if ! command -v koto >/dev/null 2>&1; then
         # Nothing says then whether this is a fix round, so changed_before
         # reads this session's results alone.
@@ -4354,8 +4373,6 @@ fi
 #     applies.
 INVOCATIONS=$(printf '%s' "$SELECTION" | jq -c '.invocations') || die "could not read the selection"
 
-EARLIER_RUNS=""
-EARLIER_UNREAD=""
 carry
 
 # 5c. Coverage units (see the header): a plain row whose id is a unit of the

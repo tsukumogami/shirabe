@@ -1000,12 +1000,16 @@ like a `definition-changed` one. Only what was recorded `definition-changed` is 
 unit recorded `failed`, because another of its lines failed or the record couldn't be used,
 isn't.
 
+A fix round doesn't carry such a unit either, even when the run it follows had passed it. All
+this covers what runs on this host. A unit that a hosted plan leaves to its hosted job rests on
+that job.
+
 The way out is the runner's own pass: later attempts then start from it. That is so also when
 a later commit takes the change back, since a run in the working tree can't show that it did.
 A runner that reports the unit not run here, for want of a container runtime, say, gives no
-pass. On a host like that the hold lasts until the merge-base is another one. Where the cause is
-a record that can't be read, or a fix round whose keys don't say which runs came before it, that
-file or key has to be repaired or moved aside first.
+pass. On a host like that the hold lasts until the merge-base is another one. A record that can't
+be read holds at any merge-base, until it is moved aside or the runner passes the unit. A fix
+round whose keys don't say which runs came before it holds every unit until they do.
 
 At exit 16 nothing passes without a line that says so. With a record that can't be read,
 every unit of the call is `failed`; a unit the record has no line for is `failed`; and a

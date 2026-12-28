@@ -96,9 +96,11 @@
 # ran, and the fresh suite asks the runner about the skipped one again.
 #
 # The fifth kind is a changed unit: `outcome: definition-changed`, a coverage
-# unit the local runner won't start because the commit changes its definition.
-# Nothing ran, so it counts neither for nor against a re-run either, and a
-# fresh suite at the same head would refuse it again: alone, it is ineligible.
+# unit the local runner won't start because the commit changes its definition,
+# or one that ran in the working tree and passed after an earlier attempt found
+# it changed. Neither shows whether the changed unit passes, so it counts
+# neither for nor against a re-run either, and a fresh suite at the same head
+# would refuse it again unless the runner passes it: alone, it is ineligible.
 # As an earlier attempt's record it is no pass, so a check skipped after it is
 # held.
 #

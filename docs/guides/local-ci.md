@@ -132,7 +132,10 @@ the record, or a record that can't be read, never counts as passed. (At exit 1
 or 13 with no readable record, every unit runs in the working tree instead,
 with the command the map has at the merge-base, except a unit whose suite list
 entry has another command on the branch, or whose list can't be read: that one
-isn't run, and is recorded as `definition-changed`.) The run may then rest
+isn't run, and is recorded as `definition-changed`. A unit that an earlier
+attempt found changed does run, but its pass there is recorded as
+`definition-changed` too, until the local runner passes it: "A unit the
+commit changes" in `skills/work-on/references/verification-map.md`.) The run may then rest
 the changed unit, and only that one, on its hosted job at the same commit,
 for one of two changes, never both in one pull request:
 

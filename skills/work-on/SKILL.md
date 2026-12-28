@@ -1624,10 +1624,9 @@ merge-base's. A check the run failed, timed out or never ran runs as before, and
 so does one whose newest result at the fix head itself isn't a pass, was moved
 aside or can't be read, or that the newest attempt there was to run when that
 attempt was cut off, whether or not it had reached the check. An attempt stopped
-while it still waited to start is skipped, and the one before it decides, once
-no result of it is in place: a signal can leave one with no commands, which
-`--start` reuses until it is moved aside. An attempt stops waiting just before
-its first command starts.
+while it still waited to start is skipped, and the one before it decides. When a
+signal left it a result with no commands, `--start` reuses that result until it
+is moved aside. An attempt stops waiting just before its first command starts.
 The result still lists every check a full run would.
 
 A round that touches shared code reruns the full selection: when its diff

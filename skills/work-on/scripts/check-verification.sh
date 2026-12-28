@@ -371,11 +371,18 @@ cv_changed_names() {
 # this attempt. As in cv_held_message, a ledger that can't be read here only
 # offers no re-run.
 cv_changed_message() {
-    local elig="" lead ways here
+    local elig="" lead ways here again
     lead="check-verification: the commit changes the definition of $(cv_changed_names), or nothing shows that it doesn't, so no run of it here counts:"
     lead="$lead that is no pass and no failure, and the lines above say why its hosted job can't settle it either."
     ways="a change to the commit that answers those lines, landing the definition's change on the default branch first,"
     ways="$ways or implementation_status: blocked with the reason in rationale."
+    # A unit an earlier attempt found changed, which passed only in the working
+    # tree: a change to the commit isn't enough there, and the runner may still
+    # pass it at this head.
+    here=$(jq -r "$VE_CLEAN_JQ"' [.commands[] | select(.outcome == "definition-changed" and .local_ci.fallback != null)
+        | .check // .id | clean] | join(", ")' "$RESULT") || here=""
+    again="A re-run at this head would refuse it again."
+    [ -z "$here" ] || again="A re-run at this head would refuse it again, unless the local runner passes it."
     if cv_ledger_read; then
         elig=$(verification_eligibility "$RESULT" "$LEDGER_FILE")
     fi
@@ -390,16 +397,12 @@ cv_changed_message() {
                 "$(verification_attempts_at "$LEDGER_FILE" "$HEAD_SHA" "$MB") attempts are already archived at this" \
                 "head and merge-base. The ways out are $ways" >&2
             ;;
-        *) echo "$lead A re-run at this head would refuse it again. The ways out are $ways" >&2 ;;
+        *) echo "$lead $again The ways out are $ways" >&2 ;;
     esac
-    # A unit an earlier attempt found changed, which passed only in the working
-    # tree: a change to the commit isn't enough there.
-    here=$(jq -r "$VE_CLEAN_JQ"' [.commands[] | select(.outcome == "definition-changed" and .local_ci.fallback != null)
-        | .check // .id | clean] | join(", ")' "$RESULT") || here=""
     [ -z "$here" ] || echo "check-verification: $here ran and passed here, but the local runner did not pass it:" \
         "it counts once the local runner does, with this attempt's result moved aside if the head is the same," \
         "or once the merge-base is another. A commit that takes the change back isn't enough without one of the two." \
-        "If an earlier record or a key of the fix round can't be read, repair it or move it aside first." >&2
+        "An earlier record that can't be read also holds it, until that record is moved aside." >&2
 }
 
 # cv_held_closed_message: exit 4's line when the closed route leaves a held
