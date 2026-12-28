@@ -49,6 +49,8 @@ T=$(cd -P "$T" && pwd -P) || exit 1
 unset KOTO_STORE KOTO_COMPILED_HASH
 . "$HERE/testdata/engine-session.sh"
 . "$HERE/testdata/engine-tick.sh"    # pass_next: koto next, ticking on while reconcile_pass is pending
+. "$HERE/testdata/engine-why.sh"
+why_on_fail bad
 mkdir -p "$T/bin"
 ln -sf "$HERE/testdata/gh" "$T/bin/gh"
 ln -sf "$HERE/testdata/board/stand-in-shirabe" "$T/bin/shirabe"

@@ -66,6 +66,8 @@ STATES_FROM="$HERE/../koto-templates/coordinate.md"
 # It also puts testdata/ (the koto stand-in too) first on PATH; this suite
 # needs the real koto, so only the gh stand-in goes in front.
 . "$HERE/testdata/test-lib.sh"
+. "$HERE/testdata/engine-why.sh"
+why_on_fail bad
 T=$(cd -P "$T" && pwd -P) || exit 1
 # KEEP_T=1 keeps the scratch directory for a look after a failure.
 if [ -n "${KEEP_T-}" ]; then trap - EXIT; echo "keeping $T"; fi
@@ -201,7 +203,7 @@ new_run() {
         --var REPORTS_TO="${4-}" >/dev/null 2>"$T/init.err" ||
         { bad "session $1 starts" "$(cat "$T/init.err")"; return 1; }
     session_seed "$1" "$(record_json roadmap "$3")" || { bad "session $1 holds its record" ""; return 1; }
-    koto next "$1" --no-cleanup --with-data '{"go":"wait"}' > "$T/next.json" 2>&1
+    why_next "$1" --no-cleanup --with-data '{"go":"wait"}' > "$T/next.json"
     [ "$(at "$1")" = wait ] || { bad "session $1 reaches wait" "$(cat "$T/next.json")"; return 1; }
 }
 # edit_record <session> <jq program over the record> [jq args]: the session's
@@ -218,7 +220,7 @@ seed_decisions() { edit_record "$1" '.decisions = $d' --argjson d "$2"; }    # <
 # --- the driver --------------------------------------------------------------------------
 
 # Ticks on while report_questions reads in the background (testdata/coordinate-engine-lib.sh's tick).
-tick() { local s=$1; shift; (KTG_SETTLE_TRIES=1200; ktg_settle_background; koto next "$s" --no-cleanup "$@") > "$T/next.json" 2>&1; }
+tick() { local s=$1; shift; (KTG_SETTLE_TRIES=1200; ktg_settle_background; why_next "$s" --no-cleanup "$@") > "$T/next.json"; }
 at() { koto status "$1" | jq -r '.current_state // "gone"'; }
 section() { bash "$S/state-decision.sh" --session "$1" --list; }
 entry() { section "$1" | jq -c --arg n "$2" '.entries[] | select(.decision == $n)'; }

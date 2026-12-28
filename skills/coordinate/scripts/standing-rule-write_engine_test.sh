@@ -115,6 +115,8 @@ koto_legacy_env_enable
 # session_seed and koto_store_ready.
 . "$HERE/testdata/engine-session.sh"
 . "$HERE/testdata/engine-tick.sh"    # pass_next: koto next, ticking on while reconcile_pass is pending
+. "$HERE/testdata/engine-why.sh"
+why_on_fail bad
 # `gh` is testdata/gh, but for the mode $GH_MODE_FILE names: sleep 5 seconds
 # on a compare read, or answer acme/gadgets' visibility read, or a contents
 # read, with a body that isn't JSON, which gh's --jq then fails on.

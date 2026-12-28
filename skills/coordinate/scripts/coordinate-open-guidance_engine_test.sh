@@ -59,6 +59,8 @@ PASS=0 FAIL=0
 pass() { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
 fail() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n     %s\n' "$1" "${2-}"; }
 eq() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1" "want [$2], got [$3]"; fi; }
+. "$HERE/testdata/engine-why.sh"
+why_on_fail fail
 ln -s "$REPO_ROOT" "$T/plugin"
 WORDING="$REPO_ROOT/skills/coordinate/scripts/coordinate-open.wording.tsv"
 export GH_DB="$T/gh.json"
@@ -128,7 +130,7 @@ before_last() {
 no_block() { if grep -q '^coordinate-open guide: ' "$T/err"; then fail "$1" "$(cat "$T/err")"; else pass "$1"; fi; }
 # found_run <root> <run>: the run's first tick, its find sealing the record.
 found_run() {
-    koto next "$2" --no-cleanup > "$T/tick.out" 2>&1
+    why_next "$2" --no-cleanup > "$T/tick.out"
     bash "$1/skills/coordinate/scripts/coord-log.sh" run-facts --session "$2" > /dev/null 2>&1 \
         || fail "$2's find seals its record found" "$(head -c 600 "$T/tick.out")"
 }
