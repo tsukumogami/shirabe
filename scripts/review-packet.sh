@@ -79,7 +79,9 @@
 #       packet is read from the session's `<panel>_scope.json`, from the
 #       seat's own decision there. Its header says whether the decision
 #       carries the fix-diff review (`fix review:`) and, when it does, where
-#       that review's range starts (`review from:`). Sections:
+#       that review's range starts (`review from:`); when it doesn't, one line
+#       says a fault the re-verifier notices still goes in its findings.
+#       Sections:
 #         - findings to re-verify: the decision's `findings`, every field
 #           kept (id, summary, location, raiser, status, why it is due),
 #           pretty-printed by jq
@@ -87,7 +89,7 @@
 #           changes`): the edited tests due for the panel, each with the run's
 #           note and its hunks from the code packet's base, built as the code
 #           packet builds its edited-test blocks. The re-verifier judges each
-#           one in its verdict's `test_edits`, and no other
+#           one in its verdict's `test_edits`
 #         - when the decision lists `observation` among its `due_items`,
 #           observations (`## Observations`), as the code packet builds it;
 #           the re-verifier judges the pair in its verdict's `observations`
@@ -746,7 +748,7 @@ if [ "$KIND" = "recheck" ]; then
         resolve_base || die 64 "no base resolves to show the due tests' edits from"
         {
             echo "Due (edited since this panel last judged them; base $BASE, $BASE_SOURCE). Judge each one as"
-            echo "corrects or weakens in your verdict's test_edits, and no other test:"
+            echo "corrects or weakens in your verdict's test_edits:"
             echo
             sed 's/^/- /' "$WORK/due"
             edited_blocks "$WORK/due"
@@ -759,7 +761,11 @@ if [ "$KIND" = "recheck" ]; then
         echo "panel: $PANEL"
         echo "seat: $SEAT"
         echo "fix review: $FIX_REVIEW"
-        [ "$FIX_REVIEW" = no ] || echo "review from: $REVIEW_FROM ($REVIEW_SOURCE)"
+        if [ "$FIX_REVIEW" = yes ]; then
+            echo "review from: $REVIEW_FROM ($REVIEW_SOURCE)"
+        else
+            echo "findings: return any fault you notice, though no fix review is planned"
+        fi
         echo "fix diff from: $FROM ($FROM_SOURCE)"
         echo "head: $HEAD_SHA"
         echo "changed paths: $PATH_COUNT"

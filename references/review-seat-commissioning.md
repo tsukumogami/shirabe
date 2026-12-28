@@ -75,7 +75,12 @@ packet carries what this review needs. Read anything else only when a
 specific finding needs it, and list each such read under "Reads beyond
 packet" in your output, with the finding it served. You have a budget of
 <cap> tool calls. When you reach it, stop and return your verdict on what
-you have, and say the budget ran out.
+you have, and say the budget ran out. In any finding you return, the
+summary holds up to 1000 bytes and `lines` one range; when it needs more,
+return several findings, each with a summary worded differently, and
+shorten nothing. `path` is only for a file in the repository, written from
+its root: for anything outside it leave `path` and `lines` out and name the
+place in the summary.
 
 If you run koto as a test, give it a session store of its own; a temporary
 HOME or KOTO_HOME alone isn't enough. Make one folder with `mktemp -d`, and
@@ -141,16 +146,23 @@ as a new finding with `severity: blocking`, its location and a `category`:
 `security` when it weakens a trust boundary, `correctness` when the change
 does the wrong thing, `other` for anything else that must be fixed.
 
+In every round, whatever `fix review:` says, return any fault you notice
+in `findings`: `blocking`, with a `category`, if it has to be fixed before
+the change can land, `advisory` otherwise. If you noticed none, say so.
+With `fix review: no` you needn't go looking, but never hold back a fault
+you noticed.
+
 When the packet has a `## Test changes` section, it lists the edited
-tests that changed since this panel last judged them. Judge each one,
-and no other test: `corrects` if the edit fixes a test that checked the
+tests that changed since this panel last judged them. Judge each one
+(a judgment of another test isn't required, but is recorded if you return
+it): `corrects` if the edit fixes a test that checked the
 wrong thing, `weakens` if it checks less than before or something easier
 to pass, with a one-line reason. The run's note on an edit is its own
 claim; judge the hunks. A test the section names as cut counts as judged
 only if you read the file and list its path in `cited`.
 
 Return your answers as {"id", "record", "reason"} entries in an
-`answers` list, any new defects in `findings`, and one {"path",
+`answers` list, any fault you noticed in `findings`, and one {"path",
 "judgment", "reason"} entry per due test in `test_edits`.
 ```
 
