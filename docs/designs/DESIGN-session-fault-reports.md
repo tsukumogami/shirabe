@@ -431,14 +431,15 @@ that's still in its group, which counts as broken off.
 
 Whether shirabe's files are unchanged is read from GitHub's list of files and git
 checksums for the version's tag, one call, compared with the plugin's folder. The
-program works out the same checksums with `git hash-object --no-filters`; for the whole
-folder that took a quarter of a second on Linux, so every file is compared. For a
-symbolic link git's checksum is over its target path, and so is the program's. A file
-that differs or is missing means that there's no report. One that's there in addition
-isn't a change; it's no published file either, so a report can't name it. Only a version
-of three plain numbers is ever asked about. Any other, a development version or a
-company's own, counts as one without a tag and gives no report, without a call, so its
-name goes nowhere.
+program works out the same checksums itself, the ones `git hash-object --no-filters`
+gives, since git may be missing or be another program of that name. With git's own
+command the whole folder took a quarter of a second on Linux, so every file is compared.
+For a symbolic link git's checksum is over its target path, and so is the program's. A
+file that differs or is missing means that there's no report. One that's there in
+addition isn't a change; it's no published file either, so a report can't name it. Only
+a version of three plain numbers is ever asked about. Any other, a development version
+or a company's own, counts as one without a tag and gives no report, without a call, so
+its name goes nowhere.
 
 The folder in use is compared at every pass, since the lists and sheets come from it. A
 held report's pass does it on the way into `check_again`. While the comparison for the
@@ -505,6 +506,14 @@ values say later, since someone who switches to *always* hasn't agreed to report
 written before. A CLAUDE.md without the header, and a repository without that file,
 restrict nothing.
 
+The person's file has only these two names. Any other line in it, empty ones and those
+that start with `#` apart, may be a slip in one of them, such as `delegat = ...`. A name
+that's missing beside such a line is therefore unclear and not absent: `reports` counts
+as *ask*, as it does when it's missing, and for `delegate` somebody may be meant. Nobody
+is the delegate then, and `lines` prints private lines only to the person and to the
+session that wrote them. It's the same for the delegate when the file can't be read, or
+when the `delegate` line has another form or stands there twice.
+
 The answer at the prompt isn't taken from the session's word. The session asks with the
 harness's question tool, with the id in the question; the program then finds that call
 in the session's record, as `shirabe question answer` does today, and reads which of the
@@ -518,11 +527,12 @@ way sends, or changes the setting. Without such a record the report stays held.
 
 Other commands say for whom they act: nobody, `--as person`, or `--as delegate --session
 <name>`. Without a harness session in the environment, it's the person's own terminal.
-`--as person` is refused in a session that runs with nobody there. Inside a session it's
-enough to list, show, edit or delete. Sending a held report and moving an *unsure*
-finding need a pick found in the record as above, the same prompt or one for the move,
-and a place the person chose counts once their yes covers it. A delegate's yes is
-`send-held` with the code `show` printed, which stands for the text and place it was
+`--as person` is refused in a session that runs with nobody there, and, when nothing
+says whether somebody is, in one that is the delegate's or can't be told from it. Inside
+a session it's enough to list, show, edit or delete. Sending a held report and moving an
+*unsure* finding need a pick found in the record as above, the same prompt or one for
+the move, and a place the person chose counts once their yes covers it. A delegate's yes
+is `send-held` with the code `show` printed, which stands for the text and place it was
 shown. A delegate is refused when the file names no such session, or when the report's
 record names its session or its run as the writer. All this holds for honest sessions;
 the setting's own text says that it's no protection against others.
@@ -538,10 +548,10 @@ reasons and the ids, also when nothing else is pending. It covers everything in 
 person's folder, whichever session wrote it, since people look in the morning from a new
 session; for a delegate it leaves private findings out, and so it does when the file
 names one and the program can't tell whether the caller holds that session, a check it
-already has for answers. A clear *no* gives the full number. With the smaller number
-always comes the line that the person finds the full one with `list` in a terminal, also
-when it's zero. The field is printed too when no session can be worked out, where the
-command stops today.
+already has for answers, or when the file leaves unclear whether it names one. A clear
+*no* gives the full number. With the smaller number always comes the line that the
+person finds the full one with `list` in a terminal, also when it's zero. The field is
+printed too when no session can be worked out, where the command stops today.
 
 #### Alternatives Considered
 
@@ -687,7 +697,8 @@ a text in koto gives up privacy, a question in the endings gives up the answer.
 
 | Component | What it does |
 |---|---|
-| `crates/shirabe/src/fault_report/` | The command family. Modules: `record` (folder, locks, record), `text` (canonical form, form of R1's fields), `check` (names, shapes, copies), `settings`, `published` (the tag's list), `known` (search, table, fix version), `attempt`, `helpers` (packs and replies), `send`, `accept`, `notice` |
+| `crates/shirabe/src/fault_report/` | The rules of the command family, in the crate's library. Modules: `record` (folder, locks, record), `text` (canonical form, form of R1's fields), `asks` (which run will ask about a noted line), `sums` (version and checksums of the plugin's files), `check` (names, shapes, copies), `settings`, `published` (the tag's list), `known` (search, table, fix version), `attempt`, `helpers` (packs and replies), `send`, `accept`, `notice`. Who may see or handle an entry is decided in the library too, and the harness's session record is read there, so that every command uses the same code |
+| `crates/shirabe/src/fault_report_cli.rs` | The commands: reads the arguments and the text, and prints |
 | `scripts/fault-report.sh` | The one entry for sessions, templates and people. Finds the plugin's folder, probes the program, opens and ticks the reporting run, holds `issue` and the marking that work without the program |
 | `scripts/lib/fault-marking.sh` | Two functions other scripts use: does a text start with the opening line, and print it marked |
 | `koto-templates/fault-report.md` | The reporting workflow, beside `skill-session.md` |
@@ -738,9 +749,10 @@ written straight into the folder, never into a job's scratch folder, because han
 briefs copy that into koto.
 
 Every command first deletes what was first shown more than 90 days ago. The mark is set
-once, when a person or delegate is shown the text, which `ask` counts as, and an edit
-doesn't move it. Listing, counting, notices and the writer's and reader's own look don't
-set it.
+once, when a person or delegate is shown the text, and an edit doesn't move it. `ask`
+counts as showing it. So does `lines` when it prints a line that somebody else wrote, to
+the person in their own terminal or to their delegate. Listing, counting, notices and the
+writer's and reader's own look don't set it.
 
 ### The record
 
@@ -1079,15 +1091,18 @@ question before the sixth, when noting a fault and starting a report have long w
 
 ### Phase 1: Note a fault and keep it
 A session or a person can leave a line about a fault and find it later. Deliverables:
-- `crates/shirabe/src/fault_report/` with `record`, `text` and `settings`; `note`,
-  `lines`, `drop`, `list`, `show`, `edit`, `delete`, `not-private`, and the 90 days. Until
-  phase 5 reads picks, `not-private` works only in the person's own terminal
+- `crates/shirabe/src/fault_report/` with `record`, `text`, `settings`, `asks` and
+  `sums`; `note`, `lines`, `drop`, `list`, `show`, `edit`, `delete`, `not-private`, and
+  the 90 days. Until phase 5 reads picks, `not-private` works only in the person's own
+  terminal
 - `scripts/fault-report.sh`, `opening-line.txt`, and the guide's part on the setting
 - The rule that finds the run which will ask, which `note` needs already
 - Tests with a clock that can be set and a stop after each write
 
 ### Phase 2: Check a text
 Anyone can run the mechanical check on a text before they file it by hand. Deliverables:
+- First, the rule on who may see or handle an entry and the reader of the harness's
+  session record, moved from the command files into the library
 - `check` and the two lists in `scripts/fault-report/`
 - Tests with one sample of each kind in a title, a body and a comment
 
@@ -1294,13 +1309,16 @@ a comment. Nothing runs with more rights than the session has.
 
 ### Dependencies and published files
 
-No new library or service. Whether an installation is the published one is told by
-GitHub's list for its tag, so a copy that was edited together with a list beside it is
-found too. The two word lists and the helpers' sheets are published files and covered by
-the same comparison, so an edited list stops reporting instead of loosening the check.
-The list kept in the folder could be changed by someone with the person's rights; that's
-no worse than what they can do anyway. A tag that was moved gives wrong differences, and
-so no report; one that's held and still owes the comparison can then never be sent.
+One new direct dependency, the library `sha1`, and no new service. git's checksums are
+SHA-1, and with the program working them out itself they can be compared with a checkout
+and with the list for a tag. The digest an approval carries is SHA-256. Whether an
+installation is the published one is told by GitHub's list for its tag, so a copy that
+was edited together with a list beside it is found too. The two word lists and the
+helpers' sheets are published files and covered by the same comparison, so an edited
+list stops reporting instead of loosening the check. The list kept in the folder could
+be changed by someone with the person's rights; that's no worse than what they can do
+anyway. A tag that was moved gives wrong differences, and so no report; one that's held
+and still owes the comparison can then never be sent.
 
 ### Being flooded, or stuck
 
