@@ -70,6 +70,10 @@
 # and one with no message are refused, each naming the re-run that recovers
 # at surface.
 #
+# A long record (shirabe#3587): the call is looked for among the entries written
+# since a day before the pull request was opened, however many older ones there
+# are, and in the full list when GitHub gives no time to go by.
+#
 # Runs offline on the gh-board and koto stand-ins in a localized plugin tree.
 # Usage: bash skills/coordinate/scripts/land-check_test.sh
 set -uo pipefail
@@ -1009,6 +1013,34 @@ scenario "$PERMIT" "$PERMIT"; role_record director; align 1 "$H" fits acme/widge
 eq "calls on another pull request, or the same number elsewhere, don't count: uncalled" "uncalled 12 $H" "$(token)"
 scenario "$PERMIT" "$PERMIT"; role_record director "[$(hold align-widgets-12 acme/widgets#12 lifted)]"; align 1 "$H" diverges
 eq "a director's standing diverges hold reads held, before the call check" "held 12 $H" "$(token)"
+# The call is never older than the pull request, so the check reads the entries
+# from a day before it was created, however many older ones the record holds
+# (shirabe#3587).
+# older <n>: n entries of another kind, 000101 up, logged in January; created
+# <time>: when #12 was created; reads: the entries the last check read.
+older() {
+    local i
+    for ((i = 101; i <= 100 + $1; i++)); do
+        printf '{"n":%d,"stamp":"2026-01-01T00:00:00Z","kind":"entry","text":"note"}' "$i" > "$T/old.json"
+        "$KOTO_BIN" context add "$S" "record/entries/000$i" --from-file "$T/old.json" > /dev/null
+        bt_append "$S" context_added "{\"key\":\"record/entries/000$i\"}" 2026-01-01T00:00:00.000Z
+    done
+}
+created() { jq -c --arg c "$1" '.createdAt = $c' "$GH_BOARD_DIR/prview-12.out" > "$T/pv" && mv "$T/pv" "$GH_BOARD_DIR/prview-12.out"; }
+reads() { grep -c "^context get $S record/entries/" "$KOTO_BOARD_DIR/koto.calls"; }
+for n in 6 24; do
+    scenario "$PERMIT" "$PERMIT"; role_record director; align 1 "$H" fits; older "$n"; created 2026-09-26T08:00:00Z
+    : > "$KOTO_BOARD_DIR/koto.calls"
+    eq "on $n older entries: the call is found" "permit 12 $H" "$(token)"
+    eq "  ... reading only the entry since" 1 "$(reads)"
+done
+scenario "$PERMIT" "$PERMIT"; role_record director; align 1 "$H" fits; older 6
+bt_append "$S" context_added '{"key":"record/entries/000001"}' 2026-01-01T00:00:00.000Z
+eq "with no creation time every entry is read, so a call is never missed" "permit 12 $H" "$(token)"
+created 2099-01-01T00:00:00Z
+eq "  ... and with one that lies ahead" "permit 12 $H" "$(token)"
+created soon
+eq "  ... and with one that isn't a time" "permit 12 $H" "$(token)"
 scenario "$PERMIT" "$PERMIT"; role_record observer; align 1 "$H" fits
 eq "a role row reading neither role: unready" "unready 12 $H" "$(token)"
 eq "  ... for role-unreadable" role-unreadable "$(reason)"

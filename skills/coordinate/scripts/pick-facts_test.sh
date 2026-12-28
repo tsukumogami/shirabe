@@ -1179,7 +1179,7 @@ eq "  ... and then neither costs a read of the entries" "0 0" "$(entry_reads) $(
 
 echo "== roadmap: the first visit after a merge outside the run, on a long record (shirabe#3587) =="
 # The entry that tells of a merge is never older than the merge, so the visit
-# reads what was written since, less a day, however long the record is.
+# reads what was written since, less an hour, however long the record is.
 # long_run <n> [holdings]: told_run on n entries the log shows are months
 # older than the pull requests.
 long_run() {
@@ -1196,6 +1196,12 @@ done
 a=$(cat "$T/visit-reads-12") b=$(cat "$T/visit-reads-48")
 [ "$a" = "$b" ] && ok "the visit reads as many entries of 48 as of 12" \
     || bad "the visit reads as many entries of 48 as of 12" "$a of 12, $b of 48: its time grows with the number of entries"
+# Merged at 07:30: of the day's entries, only those of the hour before are read.
+long_run 12
+entry_at "$S" 13 2026-09-26T06:20:00; entry_at "$S" 14 2026-09-26T06:40:00
+visit
+eq "of two entries 70 and 50 minutes older than the merge, the visit reads the second" "0 1 14" \
+    "$RC $(told) $(sed -n "s|^context get $S record/entries/0*||p" "$T/mt.calls" | grep -x '1[34]' | sort -u | tr '\n' ' ' | sed 's/ $//')"
 
 echo "== roadmap: runs that ended badly (shirabe#3041) =="
 # bad_pick [stderr]: a background run of the state that ended badly, as koto logs it.

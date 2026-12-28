@@ -39,6 +39,11 @@
 # another shape or a topic no holding has, for a key that isn't a list (2), for
 # a write that fails (11), and by the guard every write has (10).
 #
+# A long record (shirabe#3587): --off-path and --withdraw read the entries
+# written since an hour before the check, however many older ones there are; one
+# of them that can't be read fails the write, named, and no entry is written
+# twice for it.
+#
 # Usage: bash skills/coordinate/scripts/state-holding_test.sh
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
@@ -1073,6 +1078,14 @@ for w in write withdraw; do
     [ "$a" = "$b" ] && ok "the $w reads as many entries of 48 as of 12" \
         || bad "the $w reads as many entries of 48 as of 12" "$a of 12, $b of 48: its time grows with the number of entries"
 done
+# Checked at 09:00:02: of the day's entries, only those of the hour before are read.
+op_margin() { sed -n "s|^context get $SO record/entries/0*||p" "$KOTO_STORE/calls" | grep -x '1[34]' | sort -u | tr '\n' ' ' | sed 's/ $//'; }
+op_db; op_run; old_entries "$SO" 12
+entry_at "$SO" 13 2026-12-01T07:50:00; entry_at "$SO" 14 2026-12-01T08:10:00
+op_counted --off-path
+eq "of two entries 70 and 50 minutes older than the check, --off-path reads the second" "0 14" "$? $(op_margin)"
+op_counted --off-path --withdraw
+eq "  ... and so does --withdraw" "0 14" "$? $(op_margin)"
 
 # An entry since the check that can't be read fails the write, naming it, and
 # the entry isn't written twice once it can be.

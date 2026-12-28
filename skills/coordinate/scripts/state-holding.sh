@@ -350,13 +350,17 @@ sh_in_roots() {
     return 1
 }
 
-# sh_entries <out>: the run's entries written since the OFF_PATH_FACTS capture
-# (UP_CAP_TIME), as state-entry.sh --list prints them. sh_have_entry takes none
-# stamped before it, and an entry is stamped before it is written, so the ones
-# left out unread can't be what it looks for. This keeps the read, which runs
-# before the GitHub reads and under their limit, from growing with the record.
+# sh_since <time>: an hour before it, to list the entries from; the time itself
+# when it can't be reckoned with.
+sh_since() { lib_before 3600 "$1" || printf '%s\n' "$1"; }
+# sh_entries <out>: the run's entries written since an hour before the
+# OFF_PATH_FACTS capture (UP_CAP_TIME), as state-entry.sh --list prints them.
+# sh_have_entry takes none stamped before the capture, and an entry is stamped
+# before it is written, so the ones left out unread can't be what it looks for.
+# This keeps the read, which runs before the GitHub reads and under their
+# limit, from growing with the record.
 sh_entries() {
-    bash "$HERE/state-entry.sh" --session "$SESSION" --list --written-since "$UP_CAP_TIME" > "$1" \
+    bash "$HERE/state-entry.sh" --session "$SESSION" --list --written-since "$(sh_since "$UP_CAP_TIME")" > "$1" \
         || lib_die2 "the entries can't be listed"
 }
 # sh_have_entry <entries-file> <text>: an `off-path` entry with exactly this
@@ -1175,7 +1179,7 @@ fi
 # at the end, may have read differently then). When the entries since can't be
 # told from the log, every entry is read, so that one is never missed.
 if [ "$RETIRE_RESUMED" = 1 ]; then
-    HAVE=$(bash "$HERE/state-entry.sh" "${ADDR_ARGS[@]}" --list --written-since "$RETIRE_AT" 2> /dev/null) \
+    HAVE=$(bash "$HERE/state-entry.sh" "${ADDR_ARGS[@]}" --list --written-since "$(sh_since "$RETIRE_AT")" 2> /dev/null) \
         || HAVE=$(bash "$HERE/state-entry.sh" "${ADDR_ARGS[@]}" --list) || lib_die2 "the entries can't be listed"
     BASE=$(jq -r 'if .outside_text != "" then .outside_text else (.entry | rtrimstr("\n")) end' "$T/retired.json") || lib_die2 "jq failed"
     if printf '%s' "$HAVE" | jq -e --arg b "$BASE" --arg at "$RETIRE_AT" \

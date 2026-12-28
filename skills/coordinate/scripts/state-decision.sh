@@ -719,11 +719,38 @@ refuse_reserved() {
     g=$(reserved_ground "$1" "$2") || exit 2
     [ -z "$g" ] || refuse "entry $1 carries the reserved ground $g, so the coordinator doesn't $3 it: pass it up (--escalate --grounds $g)"
 }
+# archive_entries <n>...: the `decisions` entries into $WD/entries.json, those
+# the record/archive/<n> markers name, read one by one (shirabe#1315). A record
+# from before the markers has none, and one that gained a marked entry since may
+# hold a wanted row only in an unmarked one: when a row is in none of the marked
+# entries, every entry is read instead.
+archive_entries() {
+    local s=${RS_SESSION:-$SESSION} m
+    rs_list "$s" record/archive/ "$WD/marks" \
+        || { lib_scrub < "$WD/marks.err" >&2; echo >&2; lib_die2 "cannot list the record's archive markers"; }
+    jq -r '.[] | select(test("^record/archive/[0-9]{6}$")) | ltrimstr("record/archive/")' "$WD/marks" | LC_ALL=C sort > "$WD/marked" \
+        || lib_die2 "the marker list is not JSON"
+    : > "$WD/entries.jsonl"
+    while IFS= read -r m <&3; do
+        rs_key "$s" "record/entries/$m" "$WD/entry"
+        case $? in
+            0) jq -c '{kind, text, edited: false}' "$WD/entry" >> "$WD/entries.jsonl" 2> /dev/null || lib_die2 "record/entries/$m is not JSON" ;;
+            1) ;;
+            *) lib_scrub < "$WD/entry.err" >&2; echo >&2; lib_die2 "cannot read record/entries/$m" ;;
+        esac
+    done 3< "$WD/marked"
+    jq -s -c . "$WD/entries.jsonl" > "$WD/entries.json" || lib_die2 "jq failed"
+    # The -- as in restore. A bad id fails here and is refused there.
+    jq -e -L "$HERE" 'include "state-schema";
+        [.[] | select(.kind == "decisions") | .text | d_archive_rows[] | .decision] as $held
+        | all($ARGS.positional[]; . as $n | $held | index($n) != null)' "$WD/entries.json" --args -- "$@" > /dev/null 2>&1 && return
+    bash "$HERE/state-entry.sh" --session "$SESSION" --list > "$WD/entries.json" 2> "$WD/ra.err" \
+        || { lib_scrub < "$WD/ra.err" >&2; echo >&2; lib_die2 "cannot read the record's entries"; }
+}
 # restore <n>...: the archived entries back into the section this write starts
 # from, each from the latest unedited `decisions` entry holding its row.
 restore() {
-    bash "$HERE/state-entry.sh" --session "$SESSION" --list > "$WD/entries.json" 2> "$WD/ra.err" \
-        || { lib_scrub < "$WD/ra.err" >&2; echo >&2; lib_die2 "cannot read the record's entries"; }
+    archive_entries "$@"
     # jq goes on reading options after --args, so the -- keeps a dash-leading
     # id an id, refused as a bad one, instead of taken as jq's own option.
     jq -c -L "$HERE" --argjson ids "$(jq -nc '$ARGS.positional | map(tonumber)' --args -- "$@")" --slurpfile es "$WD/entries.json" 'include "state-schema";
