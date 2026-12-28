@@ -579,7 +579,7 @@ late_at() {
 # straight on it.
 # Returns 1 when git could not say.
 late_merge_since() {
-    local at="$1" tip line c on off kind=none rc=0
+    local at="$1" tip line c on off parents kind=none rc=0
     tip=$(default_branch_tip) || return 1
     if [ -z "$tip" ]; then
         late_brought "$at" > "$WORK/late.brought" || return 1
@@ -598,8 +598,9 @@ late_merge_since() {
     # temporary file, and without it the loop would be skipped and a merge missed.
     git rev-list --merges --parents "$at..HEAD" "^$tip" > "$WORK/late.merge_commits" || return 1
     while IFS= read -r line; do
-        on="" off=0
+        on="" off=0 parents=0
         for c in ${line#* }; do
+            parents=$((parents + 1))
             rc=0
             ask_merge_base --is-ancestor "$c" "$tip" || rc=$?
             case "$rc" in 0) on=1; continue ;; 1) ;; *) return 1 ;; esac
@@ -607,8 +608,9 @@ late_merge_since() {
             ask_merge_base --is-ancestor "$at" "$c" || rc=$?
             case "$rc" in 0) ;; 1) off=$((off + 1)) ;; *) return 1 ;; esac
         done
-        # With one parent on the default branch, the other is this side of the merge.
-        [ "$off" -eq 0 ] || [ "$on$off" = 11 ] || { echo other; return 0; }
+        # Of two parents with one on the default branch, the other is this side of the
+        # merge. Of more, it can be another branch that was merged along with it.
+        [ "$off" -eq 0 ] || [ "$on:$off:$parents" = 1:1:2 ] || { echo other; return 0; }
         [ -z "$on" ] || kind=main
     done < "$WORK/late.merge_commits" || return 1
     # A merge base the commit doesn't have came in since, whatever brought it.
@@ -772,7 +774,8 @@ late_merged() {
         [ "$kind" = main ] || merge="another branch, or a default branch this clone has only an older copy of, was merged"
         why=$(late_switched_off "$at" "$item") || why=""
         # The reason comes first: test-change.sh cuts a long line at its end.
-        [ -z "$why" ] || why="; perhaps by the default branch's doing, $item $why"
+        # Which side did it isn't looked at, so the line names neither.
+        [ -z "$why" ] || why="; since then $item $why"
         printf 'no\t-\t%s since %s judged %s, and one reader can'"'"'t stand in for the panels: %s%s\n' \
             "$merge" "$p" "$item" "$OWN_DIFF_WHY" "$why"
     fi

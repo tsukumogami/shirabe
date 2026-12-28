@@ -73,24 +73,29 @@ fold_default_merge() {
     return 0
 }
 
-# ask_merge_base <arg>...: git merge-base with these arguments, for a caller that acts
-# on a `no`. Prints what git prints, and returns:
+# ask_merge_base [--is-ancestor|--all] <commit> <commit>: git merge-base with these
+# arguments, for a caller that acts on a `no`. Prints what git prints, and returns:
 #
 #   0       yes (--is-ancestor), or there is a merge base and it is printed
-#   1       no, and git had nothing else to say
-#   2       git could not say: it exited 1 with something on stderr
+#   1       no
+#   2       git could not say: its no came without reading the whole history
 #   other   git's own exit when it fails, 128 as a rule, which is no answer either
 #
 # When git can't read a commit on its way, it can say so on stderr and still exit 1,
-# the exit of its plain no. The words aren't looked at: a mere warning makes it 2 too,
-# which at worst asks once too often. What git wrote to stderr is passed on.
+# the exit of its plain no. It also writes to stderr with nothing wrong, on every call
+# in some repositories (a stale line in objects/info/alternates, a branch named HEAD),
+# so the words can't tell the two apart and aren't looked at. rev-list walks the whole
+# history of both commits and fails on one it can't read: where it ends well, the no
+# stands. What merge-base wrote to stderr is passed on.
 ask_merge_base() {
     local rc=0 said
     { said=$(git merge-base "$@" 2>&1 >&3 3>&-); } 3>&1 || rc=$?
     [ -n "$said" ] || return "$rc"
     printf '%s\n' "$said" >&2
-    [ "$rc" -ne 1 ] || rc=2
-    return "$rc"
+    [ "$rc" -eq 1 ] || return "$rc"
+    case "$1" in -*) shift ;; esac
+    git rev-list --count "$@" >/dev/null 2>&1 || return 2
+    return 1
 }
 
 # default_branch_tip: prints the commit the default branch is at, read from the
@@ -147,7 +152,9 @@ default_branch_tip() {
 # changed is `same` when it is the default branch's at both commits.
 #
 #   changed   difference  the lines differ
-#             moved       the same lines in other places (OWN_DIFF_LINES is 0)
+#             moved       the same lines in other places (OWN_DIFF_LINES is 0).
+#                         Said only when no other line differs: with any other
+#                         reason, lines can have moved too, and nothing says so
 #             replay      the same lines, but the merge puts them elsewhere (0)
 #             conflict    the merge conflicts in the file, so someone resolved it
 #             binary      a binary file whose contents differ

@@ -416,7 +416,41 @@ case_of skip_and_own_edit
 main_line
 late_edit
 at_pass_counting
-sent_back "skip_and_own_edit: a skip that came with the merge isn't called the branch's" "another one now (1 added or removed lines differ); perhaps by the default branch's doing, $T gained a line that may skip a test"
+sent_back "skip_and_own_edit: a skip that came with the merge isn't called the branch's" "another one now (1 added or removed lines differ); since then $T gained a line that may skip a test"
+case_done
+
+# One merge that takes in the default branch and another branch at once is a merge of that
+# other branch too, whose edit no panel saw. The default branch left the test alone, so
+# taken for a merge of it alone, one reader could settle the edit.
+# octopus <branch>: main, with a page of its own, and the branch merged in one commit.
+octopus() {
+    theirs
+    echo "a page" > page.md
+    ours "a page"
+    git merge -q --no-edit main "$1" >"$W/out" 2>&1 || fixture_bad "the merge is clean" "$(cat "$W/out")"
+    fixture_eq "the merge has three parents" 3 "$(git log -1 --format=%P | wc -w | tr -d ' ')"
+    git branch -q -D "$1"
+}
+case_of main_and_another_branch
+git checkout -q -b another "$BASE"
+line_after 1 "# another branch says so" "$T"
+ours "a line in the test"
+octopus another
+at_pass_counting
+sent_back "main_and_another_branch: the other branch's edit is the panels'" "another branch, or a default branch this clone has only an older copy of, was merged since qa judged $T"
+at_ci
+sent_back "main_and_another_branch: the same at ci_pass_counting" "another branch, or a default branch this clone has only an older copy of, was merged since qa judged $T"
+case_done
+
+# With a side branch that started from the judged commit, the same merge is one of the
+# default branch only, and the edit made there a late edit of the branch's own.
+case_of main_and_a_side_branch
+git checkout -q -b side
+late_edit
+git checkout -q "b-$S" && git commit -q --allow-empty -m "docs: nothing"
+octopus side
+at_ci
+is_open "main_and_a_side_branch: the branch's own late edit is one read"
 case_done
 
 case_of renamed_by_main

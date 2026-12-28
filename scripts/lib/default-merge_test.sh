@@ -101,20 +101,49 @@ asked() {
         bad "ask_merge_base: $name: exit $rc, printed [$got], expected $want and [$printed]"
     fi
 }
-# git_says <exit> <stderr line>: git, for the next questions, prints the line and exits so.
-git_says() { SAYS_RC=$1 SAYS=$2; git() { echo "$SAYS" >&2; echo "$BASE"; return "$SAYS_RC"; }; }
+# git_says <exit> <stderr line>: git merge-base, for the next questions, prints the line
+# and exits so. Every other call is git's own.
+git_says() {
+    SAYS_RC=$1 SAYS=$2
+    git() {
+        [ "$1" = merge-base ] || { command git "$@"; return; }
+        echo "$SAYS" >&2; echo "$BASE"; return "$SAYS_RC"
+    }
+}
 asked "yes" 0 "" --is-ancestor HEAD~1 HEAD
 asked "no" 1 "" --is-ancestor HEAD HEAD~1
 asked "the merge base" 0 "$(git -C "$R" rev-parse HEAD~1)" HEAD HEAD~1
-git_says 1 "error: Could not read $BASE"
-asked "git's no with an error on stderr is no answer" 2 "$BASE" HEAD main
-git_says 1 "warning: anything at all"
-asked "and with a mere warning neither" 2 "$BASE" HEAD main
 git_says 0 "warning: anything at all"
-asked "a yes with one stays a yes" 0 "$BASE" HEAD main
+asked "a yes with a warning stays a yes" 0 "$BASE" HEAD main
 git_says 128 "fatal: Not a valid object name"
 asked "git's own failure stays one" 128 "$BASE" HEAD main
+# A no with something on stderr is one when git can read the whole history, whatever the
+# words are, and no answer when a commit isn't there, as far back as it may be.
+git_says 1 "error: Could not read $BASE"
+asked "a no stands when every commit can be read" 1 "$BASE" HEAD main
+asked "and with --is-ancestor" 1 "$BASE" --is-ancestor HEAD main
+asked "and with --all" 1 "$BASE" --all HEAD main
+FIRST=$(command git -C "$R" rev-list --max-parents=0 HEAD | head -n 1)
+GONE="$R/.git/objects/$(printf '%s' "$FIRST" | cut -c1-2)/$(printf '%s' "$FIRST" | cut -c3-)"
+mv "$GONE" "$R/.git/gone" || exit 1
+git_says 1 "warning: anything at all"
+asked "a no is no answer when the first commit isn't there" 2 "$BASE" HEAD main
+asked "nor with --is-ancestor" 2 "$BASE" --is-ancestor HEAD main
+asked "nor with --all" 2 "$BASE" --all HEAD main
+mv "$R/.git/gone" "$GONE" || exit 1
 unset -f git
+# Repositories where git writes to stderr on every call, with nothing wrong.
+echo "$R/no-such-objects" > "$R/.git/objects/info/alternates"
+asked "a no with a stale line in alternates" 1 "" --is-ancestor HEAD HEAD~1
+rm "$R/.git/objects/info/alternates"
+GIT_TRACE=1 asked "a no with GIT_TRACE set" 1 "" --is-ancestor HEAD HEAD~1
+git -C "$R" update-ref refs/heads/HEAD "$BASE"
+asked "a no with a branch named HEAD" 1 "" --is-ancestor HEAD HEAD~1
+git -C "$R" update-ref -d refs/heads/HEAD
+mkdir -p "$R/.git/info"
+git -C "$R" rev-list --parents -n 1 HEAD > "$R/.git/info/grafts"
+asked "a no with a grafts file" 1 "" --is-ancestor HEAD HEAD~1
+rm "$R/.git/info/grafts"
 AHEAD=$(git -C "$R" commit-tree -m ahead -p HEAD~1 "HEAD^{tree}")
 git -C "$R" update-ref refs/remotes/origin/trunk "$AHEAD"
 tip_is "a default branch with a commit HEAD lacks" "$AHEAD" "$(git -C "$R" rev-parse HEAD~1)"

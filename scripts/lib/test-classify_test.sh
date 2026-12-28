@@ -375,6 +375,13 @@ if command -v jq >/dev/null 2>&1; then
     eq "with one: a lost line and a deletion are edits, a gained line isn't" \
         "added tests/grows_test.sh;edited tests/gone_test.sh;edited tests/own_test.sh;" "$(judged "$W/ledger.json")"
     eq "a recorded commit outside the history says nothing" "added tests/grows_test.sh;added tests/own_test.sh;" "$(judged "$W/ledger_outside.json")"
+    # The same for a commit that is there, on another line of history, where git writes to
+    # stderr on every call with nothing wrong.
+    printf '{"seats":{"scrutiny/completeness":{"judged_at":"%s"}}}\n' \
+        "$(git commit-tree -m aside -p "$J_BASE" "$J_BASE^{tree}")" > "$W/ledger_aside.json"
+    echo "$W/no-such-objects" > .git/objects/info/alternates
+    eq "nor does one aside, with a stale line in alternates" "added tests/grows_test.sh;added tests/own_test.sh;" "$(judged "$W/ledger_aside.json")"
+    rm .git/objects/info/alternates
     # A commit between the record and the head isn't in the object store, which git can
     # answer with the exit of its plain no, though the record is still in the history.
     # Another git may fail there, so exit 2 is right too.

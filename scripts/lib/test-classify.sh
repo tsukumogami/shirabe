@@ -412,10 +412,13 @@ _tc_since_judged() {
     while IFS="$tab" read -r panel at; do
         rc=0
         said=$(git merge-base --is-ancestor "$at" "$head" 2>&1) || rc=$?
-        # Exit 1 with something on stderr isn't git's no: it couldn't read a commit on
-        # the way. ask_merge_base in default-merge.sh has the same rule; not every
-        # script that sources this file sources that one.
-        [ "$rc:$said" != 1: ] || continue
+        # Exit 1 with something on stderr is git's no only when the whole history can
+        # be read. ask_merge_base in default-merge.sh has the same rule, and says why;
+        # not every script that sources this file sources that one.
+        if [ "$rc" = 1 ]; then
+            [ -n "$said" ] || continue
+            ! git rev-list --count "$at" "$head" >/dev/null 2>&1 || continue
+        fi
         # Neither yes nor no: a commit this clone doesn't hold is outside the
         # history too, and any other failure is no answer.
         if [ "$rc" != 0 ]; then

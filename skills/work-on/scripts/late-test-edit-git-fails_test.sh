@@ -265,6 +265,16 @@ at_ci
 not_passed "older_commit_gone: a commit judged at before isn't there (ci)" "$JUDGED"
 main_at "$BASE"
 
+# Git writes to stderr on every call here, with nothing wrong, and nothing was merged. A
+# hold on that would stay for good, since no judgment ends it.
+case_of stale_alternates
+echo "$W/no-such-objects" > .git/objects/info/alternates
+at_pass_counting
+counts "stale_alternates: what the panels judged is counted (pass_counting)"
+at_ci
+counts "stale_alternates: what the panels judged is counted (ci)"
+rm .git/objects/info/alternates
+
 echo
 echo "late-test-edit-git-fails: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
