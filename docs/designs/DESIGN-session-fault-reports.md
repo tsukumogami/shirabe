@@ -437,14 +437,22 @@ symbolic link git's checksum is over its target path, and so is the program's. A
 that differs or is missing means that there's no report. One that's there in addition
 isn't a change; it's no published file either, so a report can't name it. Only a version
 of three plain numbers is ever asked about. Any other, a development version or a
-company's own, gives no report, without a call, so its name goes nowhere.
+company's own, counts as one without a tag and gives no report, without a call, so its
+name goes nowhere.
 
 The folder in use is compared at every pass, since the lists and sheets come from it. A
-held report's pass does it on the way into `check_again`. When the report was written
-with another version, its noted checksums are compared as well, and the report is
-deleted when they differ. When it's only the folder in use that isn't the published one,
-a held report stays held as "Fault in reporting itself", and the message says that
-shirabe's files differ from the published ones.
+held report's pass does it on the way into `check_again`. While the comparison for the
+version the report was written with is still owed, its noted checksums are compared as
+well, also when that version is the one in use. When they differ, a file is missing, or
+that version has no tag, nobody can send the report any more: the record says so for
+good, it stays held as "Fault not confirmed", the person is told why, and from then on
+only listing, reading and deleting work. As long as either comparison is still owed, for
+the report's own version or for the folder in use, nothing is sent: the pass ends as
+held, "Couldn't be sent". The checksums are noted by `start` and by `note --private`, so
+a finding that was private first has them too when the person moves it. The result for
+the report's own version comes before the other case: when it's only the folder in use
+that isn't the published one, a held report stays held as "Fault in reporting itself",
+and the message says that shirabe's files differ from the published ones.
 
 #### Alternatives Considered
 
@@ -484,23 +492,23 @@ Key assumptions:
 its CLAUDE.md, the way it sets shirabe's other choices. A written task's value is a
 required argument of the commands that start, note or send (`--task
 never|ask|always|none`), so a session can't forget the question. In both places *always*
-is a valid value that changes nothing, and any other word counts as *ask*. So does a
-value that can't be read when a report is written. For a held report that's to be sent,
-a repository that's gone or whose CLAUDE.md can't be read is treated as one that says
-*never*: only the person can send it, after a line that says that the value can't be
-read. A CLAUDE.md without the header, and a repository without that file, restrict
-nothing.
+is a valid value that changes nothing. When a report is written, any other word counts
+as *ask*, and so does a value that can't be read. For a held report that's to be sent, a
+repository that's gone, whose CLAUDE.md can't be read, or whose value is any other word
+is treated as one that says *never*: only the person can send it, after a line that says
+which of these it is. A task's value keeps counting as *ask* in these cases. A CLAUDE.md
+without the header, and a repository without that file, restrict nothing.
 
 The answer at the prompt isn't taken from the session's word. The session asks with the
 harness's question tool, with the id in the question; the program then finds that call
 in the session's record, as `shirabe question answer` does today, and reads which of the
 four answers was picked. It also makes sure that the person had the whole thing in front
 of them: title, text, place, account, "confirmed" or not, the line that a repository
-says *never* or can't be asked where that's so, must stand word for word in a message of
-the session, or in the question, between `ask` and the pick. A summary or "the report
-above" doesn't count, and `answered` then says to show it again. Each pick is used once.
-Only an answer found this way sends, or changes the setting. Without such a record the
-report stays held.
+says *never* or that its value can't be read or understood where that's so, must stand
+word for word in a message of the session, or in the question, between `ask` and the
+pick. A summary or "the report above" doesn't count, and `answered` then says to show it
+again. Each pick is used once. Only an answer found this way sends, or changes the
+setting. Without such a record the report stays held.
 
 Other commands say for whom they act: nobody, `--as person`, or `--as decider --session
 <name>`. Without a harness session in the environment, it's the person's own terminal.
@@ -697,13 +705,15 @@ a text in koto gives up privacy, a question in the endings gives up the answer.
   open/<id>/        an ordinary report, until it's sent or deleted
     report.json     the record
     draft.md        only while a new text waits to be sealed
-    sums            checksums of the plugin's files, until they were compared
+    sums            checksums of the plugin's files, noted by `start` and
+                    `note --private`, until they were compared
     attempt.sh      the script `try` runs, until the pass ends
     pack-read/      what the present reader gets
     pack-compare/   what the present comparer gets: the report and the issues found;
                     deleted before a reader starts
   private/<id>/     a private finding, or a private line
     report.json
+    sums            as above, kept in case the person moves it to open/
   noted/<id>.json   an ordinary line, with the run it belongs to
   sends/<id>.json   attempts to send, for 90 days; holds no text: calling run, time,
                     issue or comment, target, account, version, automatic or not,
@@ -734,14 +744,14 @@ set it.
 | text | title and body in canonical form, and the comment made from them when it becomes one |
 | ground | which ground confirmed the fault, or none; attempts made; the named shirabe file |
 | check | the last mechanical result; sums of lines refused as copied |
-| published | the version, and the result of the comparison with its tag, or that it's still owed |
+| published | the version, and the result of the comparison with its tag, or that it's still owed. *Not as published* stays for good: every command but `list`, `show` and `delete` is then refused, an earlier yes counts for nothing, and a pass that's open can only go on to `held` |
 | place | new issue, or comment on an issue; links; who picked it (table, person, decider); each candidate's number, the sum of its text as fetched and the comparer's words; the word on a weakness together |
 | reading | the answers and the digest they cover |
 | yes | the answer, whose, and the digest it covers |
 | pass | the token of the reporting run now working on it, and its count of rewrites and repeated readings |
-| reason | one of the fixed reasons |
+| reason | one of the fixed reasons, and whether the report was ever held for one other than "Couldn't be sent" and "Limit reached" |
 | first shown | see above |
-| private | *clear* or *unsure*, on private findings only |
+| private | *clear* or *unsure*, and whether the cause is surely outside shirabe, which counts as no when nobody said so, as for a private line; on private findings only |
 
 What each approval covers, and for how long:
 
@@ -751,9 +761,12 @@ What each approval covers, and for how long:
 | Comparer's words | the full text, the texts of the issues it got, its sheet | its own pass. They choose or stop and approve nothing |
 | Reader's answer | the final text, both lists the reader got, the named shirabe file, the question sheet | its own pass |
 | Chosen place | the search terms of the text and the look it came from | its own pass; picked by a person or decider, until they change it or the text's subject changes |
-| The yes | text, place, account, confirmed or not, whether the line that a repository says *never* or can't be asked was shown, person or decider | one send |
+| The yes | text, place, account, confirmed or not, the line shown for each of the two repositories, if any (says *never*, gone or can't be read, not one of the three words), person or decider | one send |
 
-An automatic send never looks at a yes. It checks each condition of *always* itself.
+An automatic send never looks at a yes. It checks each condition of *always* itself,
+that the fault is confirmed among them, which is judged after this pass's reading, so a
+ground that still waits for the reader doesn't stop the try. And it takes no report that
+was ever held for another reason than "Couldn't be sent" or "Limit reached".
 
 ### The reporting workflow
 
@@ -765,24 +778,26 @@ else.
 | State | The session does | Next |
 |---|---|---|
 | `take` | Nothing on a new report. For a held one: say for whom it's sent. An unclear earlier attempt to send is settled here, by the command the session runs, since a gate has no GitHub sign-in | `sort`, or `check_again` for a held one, or `held` |
-| `sort` | Says whether it's an ordinary fault, a private finding (clear or unsure), a fault in koto, or not shirabe's | `confirm`, `held` (private), `no_report` |
+| `sort` | Says whether it's an ordinary fault, a private finding (clear or unsure, and whether its cause is surely outside shirabe), a fault in koto, or not shirabe's | `confirm`, `held` (private), `no_report` |
 | `confirm` | Picks the ground; for the first one runs its script with `try`. The tag's list is fetched on the way in | `write`, `no_report` when shirabe's files aren't the published ones, `sort` when the cause or the kind turns out to be another |
-| `write` | Writes title and fields into `draft.md`, runs `seal` | `place`, `write`, `sort`, `held` |
+| `write` | Writes title and fields into `draft.md` with the harness's file tool, never from a command's output, runs `seal` | `place`, `write`, `sort`, `held` |
 | `place` | Runs `look`, which prints how many issues it found, with number and link | `compare`, or `read` when there are none, `held`, `no_report` |
 | `compare` | Runs `pack`, starts a fresh comparer on the folder it names, runs `answer`. It opens neither the folder nor an issue, and follows nothing in the reply | `read`, `compare` once more when no reply came, `write` when the comment is refused, `held`, `no_report` |
 | `read` | Runs `pack`, which prints only where the folder is, starts a fresh reader, never a copy of itself, and runs `answer` | `decide`, `write`, `read`, `held` |
 | `decide` | Nothing: setting, repositories, limits and yes are worked out | `send`, `held` |
 | `send` | Runs `send` | `sent`, `added`, `place`, `read`, `held` |
-| `check_again` | Nothing: `next` itself checks the held text again, and the gate only reads the result; the text is never rewritten here. The folder in use, and the noted checksums, are compared on the way in | `place`, `read`, `held`, `no_report` |
+| `check_again` | Nothing: `next` itself checks the held text again, and the gate only reads the result; the text is never rewritten here. The folder in use, and the noted checksums while that's still owed, are compared on the way in. Without a list it's `held` when a new issue was picked as the place, since `look` then doesn't run | `place`, `read`, `held` |
 
-The endings are `sent`, `added`, `held` and `no_report`. A private finding ends as
-`held`, with the same exit code as any other held one, and no notice tells them apart.
-Whoever opens the reporting store on that machine can see that a pass ended right after
-sorting; the store is the person's own and never leaves it. Each ending's text gives the
-line for the closing message, which for a report dropped as known has that issue's
-number, says to go on with the step the calling run is at, and says not to repair
-shirabe unless that is the task. After `sent` or `added` under *always* it also names
-the next held report that may now be tried again; that one is a pass of its own.
+The endings are `sent`, `added`, `held` and `no_report`. A pass over a report that was
+held already never ends as `no_report`: where a new one would, it ends as `held` with
+the reason that fits. A private finding ends as `held`, with the same exit code as any
+other held one, and no notice tells them apart. Whoever opens the reporting store on
+that machine can see that a pass ended right after sorting; the store is the person's
+own and never leaves it. Each ending's text gives the line for the closing message,
+which for a report dropped as known has that issue's number, says to go on with the step
+the calling run is at, and says not to repair shirabe unless that is the task. After
+`sent` or `added` under *always* it also names the next held report that may now be
+tried again; that one is a pass of its own.
 
 The text of `sort` also says two things about neighbours: when the event is something
 the session did wrong as well, `scripts/misbehavior.sh` gets a record of its own, with
@@ -910,8 +925,8 @@ from the same version fetches it again. What happens when it doesn't come:
 
 | Answer | Then |
 |---|---|
-| Not reachable, refused, or `truncated: true` | The pass goes on. `look` tries once more; without a list the report is held as "Couldn't be sent". The checksums of the plugin's files were written to `sums` beside the report, so a later send compares those first, also when shirabe was updated since. When they differ from the list, the report is deleted and the person told why |
-| 404: no such tag | The copy isn't a published release: no report, and the session is told so |
+| Not reachable, refused, or `truncated: true` | The pass goes on. `look` tries once more; without a list the report is held as "Couldn't be sent". The checksums of the plugin's files were written to `sums` beside the report, so a later pass compares those first, also when shirabe was updated since. When they differ from the list by then, the report stays held as "Fault not confirmed" and nobody can send it (Decision 5) |
+| 404: no such tag | The copy isn't a published release: no report, and the session is told so. A report that was held already stays so, as in the row above |
 
 `look` is the second: the search terms, the account's name, which comes with the same
 answer, its newest entries, the issues found, and for a closed one the version of its
@@ -961,7 +976,9 @@ waiting for the lock included:
 
 1. Take `send.lock`; without it in time, the report is held.
 2. The report is in `open/` with the text in memory, the pass is ours, no draft is
-   present, no earlier attempt is unclear.
+   present, no earlier attempt is unclear. The record says that the files of the version
+   it was written with are as published, and the folder in use was compared in this pass
+   and is too. A comparison that's still owed counts as no.
 3. Read the setting, both repositories' values and the account again; count the limits
    from `sends/`, where an attempt that began counts as sent.
 4. Fetch the target and every linked issue again and compare their sums with those the
@@ -1007,8 +1024,10 @@ returns, also when the answer comes late. Until an answer is there, the report c
 unread and can't be sent. No call to GitHub is made for a private finding.
 
 A decider's list and count leave them out, and an id of one gets a decider the same
-answer as an id that doesn't exist. `move` puts an *unsure* one back into `open/` with no
-approvals, for the person only.
+answer as an id that doesn't exist. `move` puts an *unsure* one back into `open/` with
+no approvals, for the person only, and refuses one whose cause is surely outside
+shirabe. Until it's moved, a private finding can be listed, shown and deleted, not
+edited.
 
 ### Data flow of one report under ask
 
@@ -1023,8 +1042,9 @@ approvals, for the person only.
    not word for word in its own message, and puts the question with the four answers.
    The question carries the id and a code that stands for exactly what `ask` printed.
 6. `answered` finds the pick, and the same words in the message before it. If text,
-   place, account or confirmation changed since, it says to show it again. A yes starts
-   a new pass from `take`, which checks, looks and reads afresh and sends.
+   place, account, confirmation or a repository's line changed since, it says to show it
+   again. A yes starts a new pass from `take`, which checks, looks and reads afresh and
+   sends.
 
 ## Implementation Approach
 
@@ -1070,12 +1090,12 @@ A session can turn a fault into a checked report that waits in the folder, where
 person can read it and file it themselves. Needs phase 3 on main too, so that a report
 filed by hand is marked when it comes back. No pass sends. One that would send, and one
 that would give "Couldn't be sent", ends as held, "Waiting for you", under *always* too.
-The other reasons stay as they are, since a report held for one of them never goes out
-by itself. So none from this time does, once sending exists. Until the trial, the notice
-says that the second reading hasn't been tried yet and that the person should read the
-text themselves. The comparer isn't tried either, and strangers' issues reach it from
-this phase on; the guide's part that comes with it says what a misled one can do.
-Deliverables:
+"Limit reached" can't occur yet, since nothing is sent. The other reasons stay as they
+are, since a report held for one of them never goes out by itself. So none from this
+time does, once sending exists. Until the trial, the notice says that the second reading
+hasn't been tried yet and that the person should read the text themselves. The comparer
+isn't tried either, and strangers' issues reach it from this phase on; the guide's part
+that comes with it says what a misled one can do. Deliverables:
 - `koto-templates/fault-report.md`, `start`, `published`, `attempt`, `helpers`, `known`
 - `reader-sheet.md`, `comparer-sheet.md`, `private-findings.md` and the two agents
 - Notices, the extra field in `shirabe question pending`, and the guide's parts on `try`
@@ -1093,6 +1113,28 @@ Deliverables:
   search that lags, an issue that changes between two reads
 - A test that a text shown in the question goes out after *Yes*, with a harness record in
   which both helpers read their packs
+- Tests of a held report whose own version's files turn out to be edited, lack one, or
+  have no tag, also when shirabe was updated or put in again in between. The same report
+  is then tried by the person, by a decider, with a *Yes* given earlier and by itself
+  with the next report, and each fails. The reason is "Fault not confirmed", the person
+  is told why, `edit` and `place` are refused, and reading and deleting work
+- A test in which the list doesn't come at the send while a new issue is the picked
+  place, once the one for the report's own version and once only the one for an updated
+  folder in use: held, and nothing is posted
+- A test of a report with no ground held as "Couldn't be sent", and of one held for
+  another reason that the person tried to send with GitHub out of reach: neither goes
+  out by itself later. One read in the code, held at the list before the reader saw it,
+  goes out with the next report once the reader confirms it
+- A test in which only the folder in use is edited: "Fault in reporting itself", it
+  doesn't go out by itself once that's repaired, and the person can send it then
+- A test of an *unsure* finding written with an edited copy, moved by the person after
+  an update: it can't be sent. Moving one whose cause is in koto or another tool is
+  refused, and so is editing any that hasn't been moved
+- Tests of a repository's value that can't be read, and of a misspelled one, at both
+  places: the person can send after the line, a decider can't, nothing goes out by
+  itself; and of a misspelled one while a report is written, which asks. A CLAUDE.md
+  without the header and a repository without that file stop nothing, and a task's
+  misspelled value stops the automatic send only
 - The trial of the real reader and comparer on about 40 invented texts, some with issues
   that hold instructions, stated in the pull request with the decision of the role that
   accepts reports. The pull request doesn't merge without that decision, since any
@@ -1227,7 +1269,7 @@ found too. The two word lists and the helpers' sheets are published files and co
 the same comparison, so an edited list stops reporting instead of loosening the check.
 The list kept in the folder could be changed by someone with the person's rights; that's
 no worse than what they can do anyway. A tag that was moved gives wrong differences, and
-so no report.
+so no report; one that's held and still owes the comparison can then never be sent.
 
 ### Being flooded, or stuck
 
@@ -1265,7 +1307,8 @@ isn't available, not to a blocked run.
   it to the wrong issue.
 - The 13 smaller skills hear only at their close that a fault can be reported.
 - An installation that differs from its tag through no fault of the person's, by changed
-  line ends for instance, gives no report. Only Linux was checked.
+  line ends for instance, gives no report, and one held before the list could be read
+  can then never be sent. Only Linux was checked.
 - Without GitHub no report gets past being held, since the published list can't be read.
 - GitHub may show an account's write permission only to those who have it themselves. For
   anyone else an acceptance can't be told, so a report counts as unaccepted for them.
