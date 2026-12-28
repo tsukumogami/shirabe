@@ -540,8 +540,9 @@
 # or SHIRABE_VERIFY_FULL=1 a key that exists and can't be read doesn't stop the
 # start: every check runs, and changed_before treats every unit as one an
 # earlier attempt found changed. It does so too when fix_round.json names no
-# run, round or base. None of this runs a result already at this
-# head again: move it aside for that.
+# run, round or base, and in a second or later round when the original run has
+# no fix_rounds.jsonl. None of this runs a result already at this head again:
+# move it aside for that.
 #
 # When a result is reused, and when a run goes on with no hosted checks. Where
 # the answer isn't clear, the checks run here.
@@ -706,8 +707,8 @@
 #     can't be read holds at any merge-base until the runner passes the unit,
 #     or until it is moved aside with each result that recorded the unit
 #     definition-changed because of it. A key of the round that can't be read
-#     holds until it can, and so do the results made meanwhile. A unit the runner reports not run here gets no pass from
-#     it.
+#     holds until it can, and so do the results made meanwhile. A unit the
+#     runner reports not run here gets no pass from it.
 # A unit that runs here after falling back has no GitHub sign-in, as it would
 # have none under the runner, so a test that reaches the real gh doesn't spend
 # the account's hourly quota. The variables gh takes a token from are unset, and
@@ -746,8 +747,9 @@
 #                     whose definition the commit changes (above). Neither a
 #                     pass nor a failure: the verdict holds on it. With a
 #                     record of the runner's, its hosted job can settle it
-#                     (verification-changed.sh says when), and without one only
-#                     the runner's own pass; a fix round never carries it;
+#                     (verification-changed.sh says when), and without one it
+#                     holds until the runner answers in a later attempt or the
+#                     merge-base is another; a fix round never carries it;
 #   timed-out-limit   stopped at its timeout_secs (or the run's budget), with
 #                     no failure before the stop: none in its suite summary
 #                     and no failure line in its log;
@@ -1759,7 +1761,8 @@ entry_edited() {
             && new=$(vc_list_blob "$HEAD_SHA" "$list" git -C "$ROOT") \
             && printf '%s %s\n' "$old" "$new") || return 0
         old=$(entry_command "${blobs%% *}" "$entry")
-        # The same file on both sides is read once: --start has 30 seconds.
+        # The same file on both sides is read once: --start may have only 30
+        # seconds.
         if [ "${blobs%% *}" = "${blobs#* }" ]; then new=$old
         else new=$(entry_command "${blobs#* }" "$entry"); fi
         if [ "$old" != "$new" ] || [ "$old" = unreadable ]; then return 0; fi
