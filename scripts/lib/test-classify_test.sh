@@ -399,6 +399,11 @@ if command -v jq >/dev/null 2>&1; then
     eq "a test main renamed is no row" "tests/unit_test.sh" "$(dropped | cut -f 2 | grep -v theirs_test)"
     git rm -q tests/unit_test.sh && git commit -q -m "drop the unit's own"
     eq "the unit's own deleted test stays one" "edited	tests/unit_test.sh	deleted" "$(dropped)"
+    # On a head the default branch has, it holds the test then and not now, which
+    # looks as if the default branch had dropped it.
+    git branch -q -f main HEAD
+    eq "nor does it go when the default branch has the head" "edited	tests/unit_test.sh	deleted" \
+        "$(dropped | grep unit_test)"
     git checkout -q unit
 
     test_classify_unit "$J_BASE" "$J_HEAD" "$RULES" "" "$W/ledger_bad.json" >/dev/null 2>&1

@@ -131,8 +131,8 @@ default_branch_tip() {
 # borrows <repo>'s objects, with no user or system configuration or attributes
 # file and no GIT_* variable of the caller's, and sees the four versions of the
 # file under one fixed name, with no .gitattributes beside them. That leaves out
-# replaced objects and grafts too. Whatever git writes to stderr counts as a
-# failure, so history it can't read is never taken for history that isn't there.
+# replaced objects and grafts too. Whatever git writes to stderr while it reads
+# counts as a failure, so history it can't read is never taken for history that isn't there.
 
 OWN_DIFF=""
 OWN_DIFF_REASON=""

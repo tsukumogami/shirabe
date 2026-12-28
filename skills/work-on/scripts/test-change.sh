@@ -1117,7 +1117,7 @@ late_edits_view() {
     jq -r '(.late_edits // []) | if length == 0 then empty else "late edits judged in place:",
         (.[] | "  \(.run) at \(.head) (\(.state), resting on \(.basis.kind))\(if (.plans // 1) > 1 then ", planned \(.plans) times" else "" end), judged by \(.reader // "a helper with no id recorded" | gsub("[\n\r]"; " "))",
             (.items[] | "    \(.item) (\(.content)) \(.judgment): \(.reason | gsub("[\n\r]"; " "))",
-                (.stands_in_for[] | "      in place of \(.panel) (\(.seats | join(", "))), which judged \(.from_content) at \(.judged_at)\(if .merged then ", after the default branch was merged (\(.merged.from) to \(.merged.to))" else "" end)"))) end' \
+                (.stands_in_for[] | "      in place of \(.panel) (\(.seats | join(", "))), \(if .by == "reader" then "for which a reader judged" else "which judged" end) \(.from_content) at \(.judged_at)\(if .merged then ", after the default branch was merged (\(.merged.from) to \(.merged.to))" else "" end)"))) end' \
         "$TMP/verdicts" 2>>"$ERRLOG" || echo "late edits: verdict_ledger.json does not parse"
 }
 

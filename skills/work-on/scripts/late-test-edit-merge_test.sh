@@ -102,6 +102,39 @@ judged_as corrects
 counts "second_merge_after_reader: and that answer counts it"
 case_done
 
+# A late edit one reader has judged since the panels is judged as well, so main's
+# lines on top of it are one read, and another edit on top of them isn't.
+case_of merge_after_late_edit
+late_edit
+at_pass_counting
+judged_as corrects
+counts "merge_after_late_edit: a reader settled the late edit"
+main_line "# main says so"
+at_pass_counting
+is_open "merge_after_late_edit: main's lines on top of it are one read"
+judged_as corrects
+counts "merge_after_late_edit: and its corrects counts the test"
+"$TC" record "$S" >"$W/record" 2>"$W/err" || fixture_bad "test-change.sh record" "$(cat "$W/err")"
+says "the run's record says a reader had judged it" "for which a reader judged" "$W/record"
+printf '[ -n "$out" ] || exit 1\n' >> "$T"
+git commit -q -am "test: one more check"
+at_pass_counting
+sent_back "merge_after_late_edit: an edit nobody judged is the panels'" "one reader can't stand in for the panels: the branch's own change to it is another one now"
+case_done
+
+# An attribute that calls the tests binary hides no line from the reader.
+case_of shown_whole
+echo 'tests/*.sh -diff' > .gitattributes
+git add .gitattributes && git commit -q -m "chore: attributes"
+judged_here
+main_line
+at_pass_counting
+is_open "shown_whole: tests marked -diff"
+plan_read
+says "shown_whole: main's line is in the packet" "+[ -x ./greet.sh ] || exit 0" "$W/packet"
+says "shown_whole: and the change's own line" '+[ "$out" = "Hello, World" ]' "$W/packet"
+case_done
+
 case_of beside_code_change
 echo 'echo extra' > extra.sh
 git add extra.sh && git commit -q -m "feat: a script"
@@ -219,7 +252,7 @@ main_line "# main says so"
 awk 'NR == 4 { kept = $0; next } { print } NR == 5 { print kept }' "$T" > "$W/t" && cat "$W/t" > "$T"
 git commit -q -am "test: swap two lines"
 at_pass_counting
-sent_back "moved_after_merge: the branch's line at another place" "one reader can't stand in for the panels: the branch's own"
+sent_back "moved_after_merge: the branch's line at another place" "one reader can't stand in for the panels: the branch's own lines are the same, but they moved"
 case_done
 
 case_of moved_in_merge
@@ -230,7 +263,50 @@ git merge -q --no-commit main >"$W/out" 2>&1 || fixture_bad "the merge is clean"
 awk 'NR == 4 { kept = $0; next } { print } NR == 5 { print kept }' "$T" > "$W/t" && cat "$W/t" > "$T"
 git commit -q -am "merge main"
 at_pass_counting
-sent_back "moved_in_merge: the merge itself moved it" "one reader can't stand in for the panels: the branch's own"
+sent_back "moved_in_merge: the merge itself moved it" "one reader can't stand in for the panels: the branch's own lines are the same, but they moved"
+case_done
+
+# The branch's change reads the same line by line, but the merge put one of its
+# lines at another place, which only the replay tells.
+case_of placed_elsewhere
+awk 'NR == 3 { next } { print } NR == 5 { print "# mine" }' "$P" > "$W/t" && cat "$W/t" > "$P"
+git commit -q -am "test: one name less, and a remark"
+rejudged "$P"
+theirs
+line_after 1 "# main says so" "$P"
+ours "a line in the test"
+git merge -q --no-commit main >"$W/out" 2>&1 || fixture_bad "the merge is clean" "$(cat "$W/out")"
+awk '$0 == "# mine" { next } { print } /Lea/ { print "# mine" }' "$P" > "$W/t" && cat "$W/t" > "$P"
+git commit -q -am "merge main"
+PLACED="one reader can't stand in for the panels: the branch's own lines are the same, but not where merging the default branch puts them"
+at_pass_counting
+sent_back "placed_elsewhere: the merge isn't the one git makes" "$PLACED"
+at_ci
+sent_back "placed_elsewhere: the same at ci_pass_counting" "$PLACED"
+case_done
+
+# A git that has no `merge-tree --write-tree` can't replay the merge.
+case_of cant_tell
+main_line "# main says so"
+mkdir -p "$W/oldbin"
+cat > "$W/oldbin/git" <<SHIM
+#!/bin/sh
+for a in "\$@"; do
+    [ "\$a" != merge-tree ] || { echo "usage: git merge-tree <base-tree> <branch1> <branch2>" >&2; exit 129; }
+done
+exec "$(type -P git)" "\$@"
+SHIM
+chmod +x "$W/oldbin/git"
+CANT="one reader can't stand in for the panels: git can't replay the merge of the default branch (it needs git 2.38 or later)"
+NEWPATH=$PATH
+at_pass_counting
+PATH="$W/oldbin:$PATH"
+sent_back "cant_tell: the comparison can't be made, and the hold says why" "$CANT"
+PATH=$NEWPATH
+at_ci
+PATH="$W/oldbin:$PATH"
+sent_back "cant_tell: the same at ci_pass_counting" "$CANT"
+PATH=$NEWPATH
 case_done
 
 # Replaying the merge gives the very text at HEAD here, but less of it is the
@@ -258,6 +334,9 @@ git add -- "$T" && git commit -q -m "merge main"
 at_pass_counting
 sent_back "conflict_kept: a conflict in the test, put together by hand" \
     "one reader can't stand in for the panels: merging the default branch conflicts in it"
+at_ci
+sent_back "conflict_kept: the same at ci_pass_counting" \
+    "one reader can't stand in for the panels: merging the default branch conflicts in it"
 case_done
 
 case_of own_edit_after
@@ -273,7 +352,7 @@ case_of skip_and_own_edit
 main_line
 late_edit
 at_pass_counting
-sent_back "skip_and_own_edit: a skip that came with the merge isn't called the branch's" "which may be the default branch's doing; the default branch was merged"
+sent_back "skip_and_own_edit: a skip that came with the merge isn't called the branch's" "another one now (1 added or removed lines differ); perhaps by the default branch's doing, $T gained a line that may skip a test"
 case_done
 
 case_of renamed_by_main

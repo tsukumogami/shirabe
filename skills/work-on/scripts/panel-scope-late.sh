@@ -92,8 +92,8 @@ late_where() {
     LATE_WHERE=0
 }
 
-# late_judged <panel> <ledger-file>: the late judgments that stand in for the
-# panel, as due_items's `<item>\t<content>\t<commit>` rows. One counts when its
+# late_judged <panel> <ledger-file> [<past>]: the late judgments that stand in
+# for the panel, as due_items's `<item>\t<content>\t<commit>` rows. One counts when its
 # reader said corrects, with a reason, and it names the panel. What the head
 # rested on then decides for how long: with verification run on this machine
 # it counts only at that same HEAD until the run reaches pr_precheck, and with
@@ -104,7 +104,8 @@ late_where() {
 # before or after it (late_held), and none at all when those tests can't be
 # followed to HEAD because a read's head is no longer in its history.
 # due_items still checks that the commit is in HEAD's history and the content
-# is the test's now.
+# is the test's now. With <past> a judgment on verification run here counts at
+# any head: it answers what was judged before, not whether that is still enough.
 late_judged() {
     local settled=0 rc=0
     jq -e '((.late_edits // []) | length) > 0' "$2" >/dev/null || return 0
@@ -120,10 +121,10 @@ late_judged() {
             cascade_entry|cascade_run|closing_check|result_report|result_check|done|done_*) settled=1 ;;
         esac
     fi
-    jq -r --arg p "$1" --arg head "$HEAD" --argjson settled "$settled" --argjson shared "$LATE_SHARED" '
+    jq -r --arg p "$1" --arg head "$HEAD" --argjson settled "$settled" --argjson shared "$LATE_SHARED" --arg past "${3:-}" '
         .late_edits[] | select(type == "object") | . as $e
         | select((.head | type) == "string" and (.head | test("^[0-9a-f]{40}$")) and .basis.head == .head)
-        | select(if .basis.kind == "verification" then .head == $head or ($settled == 1 and $shared == 0)
+        | select(if .basis.kind == "verification" then .head == $head or $past != "" or ($settled == 1 and $shared == 0)
                  elif .basis.kind == "hosted_ci" or .basis.kind == "pull_request" then $shared == 0
                  else false end)
         | .items[] | select(.judgment == "corrects" and ((.reason // "") | test("[^[:space:]]")))
@@ -224,11 +225,17 @@ LATE_CASE_RE="$LATE_CASE_RE"'|#[[][^]]*(test|case)|@[a-z.]*(test|theory|case|par
 LATE_CASE_RE="$LATE_CASE_RE"'|^[[:space:]]*[a-z_][a-z0-9_:.-]*[[:space:]]*[(][)]|(^|[^a-z0-9_])"?(name|desc|description|title)"?[[:space:]]*[:=]'
 LATE_CASE_RE="$LATE_CASE_RE"'|(^|[^a-z0-9_])(t|b|s|suite)[.](run|step)[[:space:]]*[(]|[.]run[[:space:]]*[(].*[^a-z0-9_]func([^a-z0-9_]|$)|(^|[^a-z0-9_])(subtests?|subcase|section)[[:space:]]*[(]'
 
-# late_diff <from> <path> [<context-lines> [<to>]]: the path's diff to HEAD, or
-# to <to>, with no configured diff program or text conversion, and the path taken
-# literally.
+# late_diff <from> <path> [<context-lines>]: the path's diff to HEAD, with no
+# configured diff program or text conversion, and the path taken literally.
 late_diff() {
-    git --literal-pathspecs diff --no-color --no-ext-diff --no-textconv --no-renames --inter-hunk-context=0 --unified="${3:-3}" "$1" "${4:-HEAD}" -- "$2"
+    git --literal-pathspecs diff --no-color --no-ext-diff --no-textconv --no-renames --inter-hunk-context=0 --unified="${3:-3}" "$1" HEAD -- "$2"
+}
+
+# late_merge_diff <from> <to> <path>: the path's diff between the two, for a
+# test a merge changed. Its lines are always shown, since the reader has to see
+# them: an attribute that calls the file binary doesn't count.
+late_merge_diff() {
+    git --literal-pathspecs diff --no-color --no-ext-diff --no-textconv --no-renames --text --unified=3 "$1" "$2" -- "$3"
 }
 
 # late_has <regex> <file>: 0 when a line matches, 1 when none does, 2 when grep
@@ -603,27 +610,53 @@ late_merged() {
         printf 'late\t-\t-\n'
     else
         why=$(late_switched_off "$at" "$item") || why=""
-        [ -z "$why" ] || why="$item $why since $p judged, which may be the default branch's doing; "
-        printf 'no\t-\t%sthe default branch was merged since %s judged %s, and one reader can'"'"'t stand in for the panels: %s\n' \
-            "$why" "$p" "$item" "$OWN_DIFF_WHY"
+        # The reason comes first: test-change.sh cuts a long line at its end.
+        [ -z "$why" ] || why="; perhaps by the default branch's doing, $item $why"
+        printf 'no\t-\tthe default branch was merged since %s judged %s, and one reader can'"'"'t stand in for the panels: %s%s\n' \
+            "$p" "$item" "$OWN_DIFF_WHY" "$why"
     fi
+}
+
+# late_read_at <item>: sets LATE_READ_AT to the newest commit in HEAD's history
+# at which a reader judged the test as corrects in the panel's place, whose rows
+# are in $WORK/late.reads; empty when there is none.
+late_read_at() {
+    local item content at
+    while IFS=$'\t' read -r item content at; do
+        [ "$item" = "$1" ] && is_commit "$at" && git merge-base --is-ancestor "$at" HEAD || continue
+        printf '%s\n' "$at"
+    done < "$WORK/late.reads" > "$WORK/late.read_at"
+    LATE_READ_AT=$(pick_commit newest < "$WORK/late.read_at")
 }
 
 # late_merges <panel>...: writes a `<panel>\t<item>\t<answer>\t<bases>\t<why>`
 # row for each test due for a panel to $WORK/late.merged, the tests that are a
 # merge read for every panel to $WORK/late.merge_reads, and sets LATE_ONLY_MERGED
-# to 1 when every due test is one. A panel whose commit late_at refuses gets no
+# to 1 when every due test is one. A late edit a reader has judged in the panel's
+# place since is judged too, so a `no` is asked again from that reader's commit,
+# and only a merge read is taken from it: its <bases> then hold that commit as a
+# third. A panel whose commit late_at refuses gets no
 # row: late_panel closes on it.
 LATE_ONLY_MERGED=0
 late_merges() {
-    local p item content row
+    local p item content row again
     : > "$WORK/late.merged"
     for p in "$@"; do
         [ -s "$WORK/late.due.$p" ] || continue
         late_at "$p" || continue
+        late_judged "$p" "$WORK/ledger.json" past > "$WORK/late.reads" || { late_doubt "the late judgments made for $p could not be read"; return; }
         while IFS=$'\t' read -r item content; do
             row=$(late_merged "$p" "$item" "$LATE_AT") \
                 || { late_doubt "what was merged since $p judged $item could not be read"; return; }
+            LATE_READ_AT=""
+            case "$row" in no*) late_read_at "$item" ;; esac
+            if [ -n "$LATE_READ_AT" ]; then
+                again=$(late_merged "$p" "$item" "$LATE_READ_AT") \
+                    || { late_doubt "what was merged since $item was last judged could not be read"; return; }
+                case "$again" in
+                    read*) row=$(printf 'read\t%s %s\t-' "$(printf '%s\n' "$again" | cut -f 2)" "$LATE_READ_AT") ;;
+                esac
+            fi
             printf '%s\t%s\t%s\n' "$p" "$item" "$row" >> "$WORK/late.merged"
         done < "$WORK/late.due.$p"
     done
@@ -636,14 +669,18 @@ late_merges() {
     fi
 }
 
-# late_merged_row <panel> <item>: sets LATE_ANSWER, LATE_BASES and LATE_MERGE_WHY
-# from the row late_merges wrote.
+# late_merged_row <panel> <item>: sets LATE_ANSWER, LATE_BASES (two commits) and
+# LATE_MERGE_WHY from the row late_merges wrote, and LATE_READ_AT to the commit of
+# the reader the answer was taken from, empty when it was the panel.
 late_merged_row() {
-    local p item
+    local p item from to
     while IFS=$'\t' read -r p item LATE_ANSWER LATE_BASES LATE_MERGE_WHY; do
-        [ "$p" != "$1" ] || [ "$item" != "$2" ] || return 0
+        [ "$p" = "$1" ] && [ "$item" = "$2" ] || continue
+        read -r from to LATE_READ_AT <<<"$LATE_BASES"
+        [ -z "$LATE_READ_AT" ] || LATE_BASES="$from $to"
+        return 0
     done < "$WORK/late.merged"
-    LATE_ANSWER=late LATE_BASES=- LATE_MERGE_WHY=-
+    LATE_ANSWER=late LATE_BASES=- LATE_MERGE_WHY=- LATE_READ_AT=""
 }
 
 # late_label_at <commit> <item>: what the unit's own change to the test was at
@@ -665,9 +702,10 @@ late_unjudged() {
 
 # late_panel <panel>: whether the panel's due tests ($WORK/late.due.<panel>)
 # can be judged in its place, by what changed since its newest recorded
-# commit. Adds `<panel>\t<item>\t<content>\t<commit>\t<content there>\t<bases>`
+# commit. Adds `<panel>\t<item>\t<content>\t<commit>\t<content there>\t<bases>\t<by>`
 # rows to $WORK/late.rows, <bases> being `-` for a late edit and late_merged's two
-# commits for a merge read. What changed since a commit is read once, for the
+# commits for a merge read, and <by> `reader` when a reader judged at <commit> in
+# the panel's place, else `panel`. What changed since a commit is read once, for the
 # first panel that judged at it (LATE_CLEARED), and its paths are kept in
 # $WORK/late.since.<commit>. It is asked for every panel that has recorded, one
 # with nothing due included: a test that changed since any of them judged and
@@ -708,13 +746,18 @@ late_panel() {
         _tc_is_test "$item" "$globs" || { late_no "$item is not in the test class of the stored rules"; return; }
         c=$(git rev-parse -q --verify "$at:$item") || { late_no "$item was not there when $p judged"; return; }
         late_merged_row "$p" "$item"
+        if [ "$LATE_ANSWER" = read ] && [ -n "$LATE_READ_AT" ]; then
+            c=$(git rev-parse -q --verify "$LATE_READ_AT:$item") || { late_doubt "$item could not be read as a reader judged it"; return; }
+            printf '%s\t%s\t%s\t%s\t%s\t%s\treader\n' "$p" "$item" "$content" "$LATE_READ_AT" "$c" "$LATE_BASES" >> "$WORK/late.rows"
+            continue
+        fi
         if [ "$LATE_ANSWER" = read ]; then
             # The branch's own change is what it was, so it needs the panel's
             # judgment now only if it needed one then.
             label=$(late_label_at "$at" "$item") || { late_doubt "what the change did to $item when $p judged could not be read"; return; }
             [ "$label" != edited ] || ! late_unjudged "$p" "$item" "$c" \
                 || { late_no "$p never judged $item, though it was edited when $p judged"; return; }
-            printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$p" "$item" "$content" "$at" "$c" "$LATE_BASES" >> "$WORK/late.rows"
+            printf '%s\t%s\t%s\t%s\t%s\t%s\tpanel\n' "$p" "$item" "$content" "$at" "$c" "$LATE_BASES" >> "$WORK/late.rows"
             continue
         fi
         [ "$c" != "$content" ] || { late_no "$p never judged $item, though it was as it is now when $p judged"; return; }
@@ -731,7 +774,7 @@ late_panel() {
         # From the commit itself this time, with nothing set aside.
         why=$(late_switched_off "$at" "$item") || { late_doubt "the change to $item could not be read"; return; }
         [ -z "$why" ] || { late_no "$item $why since $p judged"; return; }
-        printf '%s\t%s\t%s\t%s\t%s\t-\n' "$p" "$item" "$content" "$at" "$c" >> "$WORK/late.rows"
+        printf '%s\t%s\t%s\t%s\t%s\t-\tpanel\n' "$p" "$item" "$content" "$at" "$c" >> "$WORK/late.rows"
     done < "$WORK/late.due.$p"
 }
 
@@ -830,11 +873,12 @@ late_question() {
     late_basis || return
     jq -Rn --slurpfile l "$WORK/ledger.json" '
         [inputs | split("\t") | {panel: .[0], item: .[1], content: .[2], judged_at: .[3], from_content: .[4]}
-            + (if .[5] == "-" then {} else {merged: (.[5] | split(" ") | {from: .[0], to: .[1]})} end)]
+            + (if .[5] == "-" then {} else {merged: (.[5] | split(" ") | {from: .[0], to: .[1]})} end)
+            + (if .[6] == "reader" then {by: "reader"} else {} end)]
         | group_by(.item) | map({item: .[0].item, content: .[0].content,
             stands_in_for: map(.panel as $p | {panel,
                 seats: [($l[0].seats // {}) | keys[] | select(startswith($p + "/")) | ltrimstr($p + "/")],
-                judged_at, from_content} + (if .merged then {merged} else {} end))})' "$WORK/late.rows" > "$WORK/late.items" \
+                judged_at, from_content} + (if .merged then {merged} else {} end) + (if .by then {by} else {} end))})' "$WORK/late.rows" > "$WORK/late.items" \
         || { late_doubt "the items could not be listed"; return; }
 }
 
@@ -861,7 +905,7 @@ late_shown() {
     if [ "$3" = - ]; then
         late_diff "$1" "$2"
     else
-        late_diff "${3% *}" "$2" 3 "${3#* }" && late_diff "${3#* }" "$2"
+        late_merge_diff "${3% *}" "${3#* }" "$2" && late_merge_diff "${3#* }" HEAD "$2"
     fi
 }
 
@@ -905,7 +949,7 @@ EOF_PACKET
     if jq -e 'any(.[].stands_in_for[]; .merged)' "$WORK/late.items" >/dev/null; then
         cat <<'EOF_MERGED'
 
-A test marked *merged* wasn't edited by the change since the panels judged it. A
+A test marked *merged* wasn't edited by the change since it was last judged. A
 merge of the default branch changed other lines of the same file, and those were
 reviewed where they came from: don't judge them for themselves. Judge what they do
 to the change's own lines. Read the case each of those lines is in, as the file is
@@ -919,12 +963,12 @@ EOF_MERGED
     fi
     while IFS=$'\t' read -r item at blob bases; do
         if [ "$bases" != - ]; then
-            printf '\n### Merged: %s\n\nThe panels judged it at %s, where its content was %s.\n\n' "$item" "$at" "$blob"
+            printf '\n### Merged: %s\n\nIt was last judged at %s, where its content was %s.\n\n' "$item" "$at" "$blob"
             printf 'What the default branch changed in it, from %s to %s:\n\n' "${bases% *}" "${bases#* }"
-            late_diff "${bases% *}" "$item" 3 "${bases#* }" > "$WORK/late.text" && [ -s "$WORK/late.text" ] || return 1
+            late_merge_diff "${bases% *}" "${bases#* }" "$item" > "$WORK/late.text" && [ -s "$WORK/late.text" ] || return 1
             late_fenced
-            printf "\nThe change's own lines in it, the same as when the panels judged:\n\n"
-            late_diff "${bases#* }" "$item" > "$WORK/late.text" || return 1
+            printf "\nThe change's own lines in it, the same as when it was judged:\n\n"
+            late_merge_diff "${bases#* }" HEAD "$item" > "$WORK/late.text" || return 1
             if [ -s "$WORK/late.text" ]; then late_fenced; else echo "[none]"; fi
             continue
         fi
