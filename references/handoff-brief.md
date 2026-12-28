@@ -1107,9 +1107,10 @@ after_tokens: 61204 58990
 An assistant turn is one message id. Claude Code writes a record per content
 block, so records sharing an id count as one turn, and the figure comes from
 that id's last record. A message counts as begun at its first record with usage
-the reader counts, so one that began before a compaction, but whose first such
-record comes after it, counts as new: its old size stands as what that
-compaction left and can help stop the session for as long as the check counts
+the reader counts, so one whose first such record comes late, after a
+compaction or after a newer message's, counts as newer than it is: what a
+compaction left can then read as the size from before it, another message's
+size or `noturn`, and can help stop the session for as long as the check counts
 that compaction.
 
 A sidechain record is never a turn or a boundary, and a `<synthetic>` assistant

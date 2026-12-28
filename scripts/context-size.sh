@@ -45,9 +45,10 @@
 #                   boundary, when the next one came before a new message.
 #
 # A message counts as begun at its first record with usage the reader counts,
-# so one that began before a compaction, but whose first such record comes
-# after it, counts as new: its old size stands as what that compaction left and
-# can help stop the session for as long as the check counts that compaction.
+# so one whose first such record comes late, after a compaction or after a
+# newer message's, counts as newer than it is: what a compaction left can then
+# read as the size from before it, another message's size or `noturn`, and can
+# help stop the session for as long as the check counts that compaction.
 #
 # turns and after_tokens come last, so a report without them is one an older
 # context-size.sh printed. An older thrash-check.sh doesn't know them and
@@ -67,12 +68,12 @@
 # report never holds a figure thrash-check.sh would refuse.
 # Sidechain records are never boundaries either.
 #
-# It reads only record types, those flags and the usage integers. It prints
-# no transcript text, not even a message id, and its error lines name only
-# the path it was given. A line that isn't a JSON object, such as a
-# half-written last line, is skipped. It reads nothing from the working
-# directory, so it gives the same report from any directory, the workspace
-# root included.
+# It reads only record types, those flags, model names, message ids and the
+# usage integers. It prints no transcript text, not even a message id, and its
+# error lines name only the path it was given. A line that isn't a JSON object,
+# such as a half-written last line, is skipped. It reads nothing from the
+# working directory, so it gives the same report from any directory, the
+# workspace root included.
 #
 # Exit codes:
 #   0  the report is printed

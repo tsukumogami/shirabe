@@ -20,8 +20,9 @@
 # limit counts as near the window, and so does one with no turn before the next
 # (`noturn` before the last entry of after_tokens).
 #
-# What the newest compaction left isn't known until a new message begins, and
-# that never stops a session on its pace. turns then equals the newest boundary,
+# While turns equals the newest boundary, what that compaction left isn't known,
+# and that never stops a session on its pace. The transcript shows no new
+# message yet (context-size.sh's header says which messages it takes for new),
 # and context-size.sh prints `noturn` as the last entry. An older one prints the
 # size from before the compaction there, which this check doesn't use.
 #

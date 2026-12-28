@@ -587,10 +587,10 @@ Code compares with its window within a few K.
   earlier entry can still hold the size from before its compaction, when the
   next one came before a new message.
 
-It reads only usage integers, record types and message ids, and prints no
-transcript text. It works from any directory, including the workspace root,
-since it takes the transcript path. With an empty or missing transcript it
-exits non-zero naming it.
+It reads only usage integers, record types, the sidechain flag, model names and
+message ids, and prints no transcript text. It works from any directory,
+including the workspace root, since it takes the transcript path. With an empty
+or missing transcript it exits non-zero naming it.
 
 `scripts/thrash-check.sh` reads that report, never a transcript. A supervisor
 on another host runs it on what the session sent. Only a session whose newest
@@ -608,11 +608,12 @@ session above the limit, an older compaction with room doesn't clear it.
 What the newest compaction left isn't known until a new message begins. A
 message that began before the compaction still writes its size from before it,
 and three or five judged on that would stop a session whose compaction had just
-freed the room. So until then neither row stops a session: three within 30 turns
-gives the advice, five within 240 a plain continue. The hard stop still fires
-on the last size written, which can then be the one from before the compaction.
-The next message corrects it, so a session runs the check on a later turn than
-the cut.
+freed the room. So until then neither row stops a session: three within 30
+turns gives the advice, five within 240 a plain continue. The known limits
+below name the messages the reader takes for new too soon. The hard stop still
+fires on the last size written, which can then be the one from before the
+compaction. The next message corrects it, so a session runs the check on a
+later turn than the cut.
 
 The advice tells the session to do its large reads through local agents that
 return short answers, and says when it ends. It is a second line under
@@ -687,10 +688,12 @@ that loads a heavy skill starts, so a stop just above it gains nothing. The
 check keeps nothing between runs, so a session that ignores the advice keeps
 getting it and is never stopped while its compactions leave it at or below the
 limit. A message counts as begun at its first record with usage the reader
-counts, so one that began before a compaction, but whose first such record
-comes after it, counts as new: its old size stands as what that compaction left
-and can help stop the session for as long as the check counts that compaction.
-And the size of a replacement rests on two measurements.
+counts, so one whose first such record comes late, after a compaction or after
+a newer message's, counts as newer than it is: what a compaction left can then
+read as the size from before it, another message's size or `noturn`, and can
+help stop the session for as long as the check counts that compaction. No local
+transcript showed one, so the reader doesn't handle it. And the size of a
+replacement rests on two measurements.
 
 **Reports across releases.** The two lines come last and are read together or
 not at all. Without them, three within 30 turns gives the advice and never a
