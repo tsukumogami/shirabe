@@ -103,7 +103,9 @@ default_branch_tip() {
 #   OWN_DIFF_LINES    for `changed`, how many added and removed lines are in one
 #                     difference and not in the other, a repeated line counted
 #                     each time; `unknown` when lines can't say (a binary file,
-#                     a changed mode); empty otherwise
+#                     a changed mode); empty otherwise. Decide by the answer. The
+#                     number only says how large a change is: `changed` with 0
+#                     lines is still a change.
 #   OWN_DIFF_MAIN     touched, untouched or unknown: whether the default branch
 #                     changed the file between the two merge bases
 #   OWN_DIFF_THEN     the merge base of <judged> with <main>, or empty
@@ -126,11 +128,14 @@ default_branch_tip() {
 #   unknown   on-main     a commit is on the default branch already
 #             merge-base  no merge base with the default branch, or several
 #             history     <judged> is not in <later>'s history
-#             missing     a commit, a file or part of the history isn't there
+#             missing     a commit or part of the history isn't there, or none of
+#                         the four versions has a file of exactly that name: a
+#                         name spelled otherwise, or quoted as git prints it
 #             kind        a directory or a submodule
 #             silent      git shows no difference between contents that differ
 #             merge-tree  git can't replay the merge (it needs git 2.38)
-#             git         any other failure
+#             git         any other failure, a temporary file that can't be
+#                         written among them
 #
 # Attributes and settings could change what git prints or how it merges, so
 # nothing of the kind is in reach: git runs in an empty bare repository that only
@@ -150,15 +155,23 @@ OWN_DIFF_NOW=""
 
 own_difference() {
     local out="" first
+    # First what holds when anything below fails, so that no answer about the file
+    # before can stand. Nothing here uses a here-string: bash 3.2 keeps one in a
+    # temporary file, and a `read` that can't have it leaves its variables alone.
+    OWN_DIFF=unknown OWN_DIFF_REASON=git OWN_DIFF_LINES="" OWN_DIFF_MAIN=unknown OWN_DIFF_THEN="" OWN_DIFF_NOW=""
+    OWN_DIFF_WHY="git failed while comparing it"
     out=$(_own_difference "$@" 2>/dev/null) || out=""
     first=${out%%
 *}
     case "$first" in
-        same\|*|changed\|*|unknown\|*) ;;
-        *) first="unknown|git||unknown||"; out="$first
-git failed while comparing it" ;;
+        same\|*\|*\|*\|*\|*|changed\|*\|*\|*\|*\|*|unknown\|*\|*\|*\|*\|*) ;;
+        *) return 0 ;;
     esac
-    IFS='|' read -r OWN_DIFF OWN_DIFF_REASON OWN_DIFF_LINES OWN_DIFF_MAIN OWN_DIFF_THEN OWN_DIFF_NOW <<<"$first"
+    OWN_DIFF_NOW=${first##*|};    first=${first%|*}
+    OWN_DIFF_THEN=${first##*|};   first=${first%|*}
+    OWN_DIFF_MAIN=${first##*|};   first=${first%|*}
+    OWN_DIFF_LINES=${first##*|};  first=${first%|*}
+    OWN_DIFF_REASON=${first##*|}; OWN_DIFF=${first%|*}
     OWN_DIFF_WHY=""
     [ "$OWN_DIFF" = same ] || OWN_DIFF_WHY=${out#*
 }
@@ -172,16 +185,26 @@ _od_say() { # <answer> <reason> <lines> <why>
     exit 0
 }
 
+# _od_unwritten: the answer when a temporary file can't be written, as on a full
+# disk. A file cut short could equal another one, so no write goes unchecked.
+_od_unwritten() { _od_say unknown git "" "a temporary file for comparing it can't be written"; }
+
+# _od_unnamed: the answer when git has no file of the name asked for, which leaves
+# what the default branch did to it unknown too.
+_od_unnamed() { _od_main=unknown; _od_say unknown missing "" "git has no file of exactly that name"; }
+
 # _od_git <file> <arg>...: one git call in the throwaway repository, its output
-# in <file>. Returns git's status, or 128 when git wrote to stderr. The repository's
+# in <file>. Returns git's status, or 128 when git wrote to stderr, which goes
+# through no file, or when <file> can't be made. The repository's
 # commit graph is a cache that can name a parent whose commit isn't there any more,
 # so it isn't read: history comes from the commits themselves.
 _od_git() {
-    local to="$1" rc=0
+    local to="$1" rc=0 err
     shift
-    git --git-dir="$_od_dir/repo" --literal-pathspecs -c core.commitGraph=false "$@" \
-        >"$_od_dir/$to" 2>"$_od_dir/err" </dev/null || rc=$?
-    [ ! -s "$_od_dir/err" ] || rc=128
+    : >"$_od_dir/$to" || return 128
+    err=$(git --git-dir="$_od_dir/repo" --literal-pathspecs -c core.commitGraph=false "$@" \
+        2>&1 >"$_od_dir/$to" </dev/null) || rc=$?
+    [ -z "$err" ] || rc=128
     return "$rc"
 }
 
@@ -210,13 +233,18 @@ _od_blob=()
 _od_tree=()
 
 # _od_file <n> <commit> <path>: reads version <n>'s mode and blob, both `none`
-# when the commit has no such file.
+# when the commit has no such file. git may answer about another name than the one
+# asked for, as about what is in `dir/`, and that says nothing about the file.
 _od_file() {
-    local mode=none kind=blob blob=none
+    local mode=none kind=blob blob=none entry
     _od_git entry ls-tree -z --full-tree "$2" -- "$3" \
         || _od_say unknown missing "" "one of its versions can't be read"
     if [ -s "$_od_dir/entry" ]; then
-        read -r mode kind blob _ <<<"$(tr '\000' '\n' <"$_od_dir/entry")"
+        IFS= read -r -d '' entry <"$_od_dir/entry" && [ "${entry#*$'\t'}" = "$3" ] \
+            || _od_unnamed
+        entry=${entry%%$'\t'*}
+        mode=${entry%% *} blob=${entry##* }
+        kind=${entry#* } kind=${kind%% *}
     fi
     [ "$kind" = blob ] || _od_say unknown kind "" "it is a directory or a submodule at one of the commits"
     _od_mode[$1]=$mode
@@ -226,10 +254,9 @@ _od_file() {
 # _od_alone <n>: makes the tree that holds version <n> and nothing else.
 _od_alone() {
     local tree
-    : >"$_od_dir/list"
-    [ "${_od_mode[$1]}" = none ] \
-        || printf '%s blob %s\tfile\n' "${_od_mode[$1]}" "${_od_blob[$1]}" >"$_od_dir/list"
-    tree=$(git --git-dir="$_od_dir/repo" mktree <"$_od_dir/list" 2>/dev/null) && [ -n "$tree" ] \
+    tree=$(set -o pipefail
+        { [ "${_od_mode[$1]}" = none ] || printf '%s blob %s\tfile\n' "${_od_mode[$1]}" "${_od_blob[$1]}"; } \
+            | git --git-dir="$_od_dir/repo" mktree 2>/dev/null) && [ -n "$tree" ] \
         || _od_say unknown missing "" "one of its versions can't be read"
     _od_tree[$1]=$tree
 }
@@ -241,9 +268,9 @@ _od_alone() {
 _od_own() {
     local m1="${_od_mode[$2]}" m2="${_od_mode[$3]}" b1="${_od_blob[$2]}" b2="${_od_blob[$3]}" size=1
     if [ "$m1" = "$m2" ]; then
-        printf 'mode unchanged\n' >"$_od_dir/$1"
+        printf 'mode unchanged\n' >"$_od_dir/$1" || _od_unwritten
     else
-        printf 'mode %s %s\n' "$m1" "$m2" >"$_od_dir/$1"
+        printf 'mode %s %s\n' "$m1" "$m2" >"$_od_dir/$1" || _od_unwritten
         [ "$m1" = none ] || [ "$m2" = none ] || _od_chmod=1
     fi
     [ "$b1" != "$b2" ] || return 0
@@ -273,8 +300,7 @@ _od_own() {
         !hunk    { next }
         /^\\/    { held = substr(held, 1, 1) "\\" substr(held, 3); next }
                  { flush(); held = substr($0, 1, 1) " " substr($0, 2) }
-        END      { flush() }' "$_od_dir/patch" >>"$_od_dir/$1" \
-        || _od_say unknown git "" "git failed while comparing it"
+        END      { flush() }' "$_od_dir/patch" >>"$_od_dir/$1" || _od_unwritten
 }
 
 # _od_commit_tree <tree> [-p <parent>]: prints a commit of that tree.
@@ -321,7 +347,9 @@ _own_difference() {
 
     _od_dir=$(mktemp -d "${TMPDIR:-/tmp}/own-difference.XXXXXX") \
         || _od_say unknown git "" "no temporary directory could be made"
-    trap 'rm -rf "$_od_dir"' EXIT
+    # The name goes into the trap itself: bash 3.2 runs it when the local is gone.
+    # shellcheck disable=SC2064
+    trap "rm -rf -- $(printf '%q' "$_od_dir")" EXIT
     export HOME="$_od_dir/home" XDG_CONFIG_HOME="$_od_dir/home" GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1
     export GIT_AUTHOR_NAME=work-on GIT_AUTHOR_EMAIL=work-on@localhost GIT_AUTHOR_DATE='2000-01-01T00:00:00+0000'
     export GIT_COMMITTER_NAME=work-on GIT_COMMITTER_EMAIL=work-on@localhost GIT_COMMITTER_DATE='2000-01-01T00:00:00+0000'
@@ -347,6 +375,8 @@ _own_difference() {
     [ "${_od_mode[1]} ${_od_blob[1]}" != "${_od_mode[3]} ${_od_blob[3]}" ] || _od_main=untouched
     _od_file 2 "$judged" "$path"
     _od_file 4 "$later" "$path"
+    [ "${_od_mode[1]}${_od_mode[2]}${_od_mode[3]}${_od_mode[4]}" != nonenonenonenone ] \
+        || _od_unnamed
     for v in 1 2 3 4; do _od_alone "$v"; done
     _od_own before 1 2
     _od_own after 3 4
@@ -354,10 +384,10 @@ _own_difference() {
         # No lines to compare: the same change is the same two contents.
         v=unchanged
         [ "${_od_blob[1]}" = "${_od_blob[2]}" ] || v="${_od_blob[1]} ${_od_blob[2]}"
-        printf 'binary %s\n' "$v" >>"$_od_dir/before"
+        printf 'binary %s\n' "$v" >>"$_od_dir/before" || _od_unwritten
         v=unchanged
         [ "${_od_blob[3]}" = "${_od_blob[4]}" ] || v="${_od_blob[3]} ${_od_blob[4]}"
-        printf 'binary %s\n' "$v" >>"$_od_dir/after"
+        printf 'binary %s\n' "$v" >>"$_od_dir/after" || _od_unwritten
     fi
     replay=$(_od_replay)
     # Where a merge base lacks the file, the branch has no mode to change from, so

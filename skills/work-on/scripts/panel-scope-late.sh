@@ -567,7 +567,7 @@ late_at() {
 # straight on it.
 # Returns 1 when git could not say.
 late_merge_since() {
-    local at="$1" tip merges line c on off kind=none rc=0
+    local at="$1" tip line c on off kind=none rc=0
     tip=$(default_branch_tip)
     if [ -z "$tip" ]; then
         late_brought "$at" > "$WORK/late.brought" || return 1
@@ -582,9 +582,10 @@ late_merge_since() {
         1) ;;
         *) return 1 ;;
     esac
-    merges=$(git rev-list --merges --parents "$at..HEAD" "^$tip") || return 1
+    # Through a file whose write git checks, not a here-string: bash 3.2 keeps one in a
+    # temporary file, and without it the loop would be skipped and a merge missed.
+    git rev-list --merges --parents "$at..HEAD" "^$tip" > "$WORK/late.merge_commits" || return 1
     while IFS= read -r line; do
-        [ -n "$line" ] || continue
         on="" off=0
         for c in ${line#* }; do
             rc=0
@@ -597,14 +598,14 @@ late_merge_since() {
         # With one parent on the default branch, the other is this side of the merge.
         [ "$off" -eq 0 ] || [ "$on$off" = 11 ] || { echo other; return 0; }
         [ -z "$on" ] || kind=main
-    done <<<"$merges"
+    done < "$WORK/late.merge_commits" || return 1
     # A merge base the commit doesn't have came in since, whatever brought it.
     git merge-base --all HEAD "$tip" > "$WORK/late.bases" || return 1
     while IFS= read -r c; do
         rc=0
         git merge-base --is-ancestor "$c" "$at" || rc=$?
         case "$rc" in 0) ;; 1) kind=main ;; *) return 1 ;; esac
-    done < "$WORK/late.bases"
+    done < "$WORK/late.bases" || return 1
     echo "$kind"
 }
 
@@ -619,7 +620,7 @@ late_brought() {
         for c in ${line#* }; do
             rc=0
             git merge-base --is-ancestor "$1" "$c" || rc=$?
-            case "$rc" in 0) ;; 1) printf '%s\n' "$c" ;; *) return 1 ;; esac
+            case "$rc" in 0) ;; 1) printf '%s\n' "$c" || return 1 ;; *) return 1 ;; esac
         done
     done < "$WORK/late.parents"
 }
@@ -743,23 +744,24 @@ late_touched() {
     kind=$(late_merge_since "$at") || return 1
     [ "$kind" != none ] || return 0
     tip=$(default_branch_tip)
-    printf '%s\n' "$tip" > "$WORK/late.tips"
-    ! late_tip_silent "$tip" || : > "$WORK/late.tips"
+    printf '%s\n' "$tip" > "$WORK/late.tips" || return 1
+    if late_tip_silent "$tip"; then : > "$WORK/late.tips" || return 1; fi
     if [ "$kind" = other ] || [ ! -s "$WORK/late.tips" ]; then
-        late_brought "$at" > "$WORK/late.brought" || { printf '%s\tall\t\n' "$at"; return 0; }
-        cat "$WORK/late.brought" >> "$WORK/late.tips"
+        late_brought "$at" > "$WORK/late.brought" || { printf '%s\tall\t\n' "$at"; return; }
+        cat "$WORK/late.brought" >> "$WORK/late.tips" || return 1
     fi
     while IFS= read -r c; do
         from=$(git merge-base --all "$at" "$c") && to=$(git merge-base --all HEAD "$c") && [ -n "$from" ] \
-            || { printf '%s\tall\t\n' "$at"; continue; }
+            || { printf '%s\tall\t\n' "$at" || return 1; continue; }
         # With more than one base before, a file counts when it differs from any, and
         # late_merged decides. Two after are two lines, which diff-tree refuses.
         : > "$WORK/late.names"
         for base in $from; do
             git diff-tree -r -z --no-renames --name-only "$base" "$to" >> "$WORK/late.names" 2>"$WORK/late.git" \
-                || { printf '%s\tall\t\n' "$at"; continue 2; }
+                || { printf '%s\tall\t\n' "$at" || return 1; continue 2; }
         done
-        tr '\0' '\n' < "$WORK/late.names" | LC_ALL=C awk -v at="$at" '!seen[$0]++ { print at "\tfile\t" $0 }'
+        tr '\0' '\n' < "$WORK/late.names" | LC_ALL=C awk -v at="$at" '!seen[$0]++ { print at "\tfile\t" $0 }' \
+            || return 1
     done < "$WORK/late.tips"
 }
 
@@ -791,7 +793,7 @@ late_undone() {
         "$WORK/late.asked" "$WORK/late.touched" "$WORK/late.matching" > "$WORK/late.ask" || return 1
     while IFS=$'\t' read -r at item content; do
         row=$(late_merged "$1" "$item" "$at") || return 1
-        printf '%s\t%s\t%s\t%s\n' "$at" "$item" "$content" "${row%%$'\t'*}" >> "$WORK/late.asked"
+        printf '%s\t%s\t%s\t%s\n' "$at" "$item" "$content" "${row%%$'\t'*}" >> "$WORK/late.asked" || return 1
     done < "$WORK/late.ask"
     LC_ALL=C awk -F '\t' 'FILENAME == ARGV[1] { if ($4 == "no") gone[$2 "\t" $3 "\t" $1]; next } !($0 in gone)' \
         "$WORK/late.asked" "$WORK/judged" > "$WORK/late.standing" && cp "$WORK/late.standing" "$WORK/judged"
@@ -865,7 +867,9 @@ late_merges() {
                     read*) row=$(printf 'read\t%s %s\t-' "$(printf '%s\n' "$again" | cut -f 2)" "$LATE_READ_AT") ;;
                 esac
             fi
-            printf '%s\t%s\t%s\n' "$p" "$item" "$row" >> "$WORK/late.merged"
+            # A row that is missing would read as `late`.
+            printf '%s\t%s\t%s\n' "$p" "$item" "$row" >> "$WORK/late.merged" \
+                || { late_doubt "what was merged since $p judged $item could not be kept"; return; }
         done < "$WORK/late.due.$p"
     done
     # A row whose <bases> hold a third commit rests on a reader's judgment, not the
@@ -884,11 +888,13 @@ late_merges() {
 # LATE_MERGE_WHY from the row late_merges wrote, and LATE_READ_AT to the commit of
 # the reader the answer was taken from, empty when it was the panel.
 late_merged_row() {
-    local p item from to
+    local p item
     while IFS=$'\t' read -r p item LATE_ANSWER LATE_BASES LATE_MERGE_WHY; do
         [ "$p" = "$1" ] && [ "$item" = "$2" ] || continue
-        read -r from to LATE_READ_AT <<<"$LATE_BASES"
-        [ -z "$LATE_READ_AT" ] || LATE_BASES="$from $to"
+        LATE_READ_AT=""
+        case "$LATE_BASES" in
+            *' '*' '*) LATE_READ_AT=${LATE_BASES##* } LATE_BASES=${LATE_BASES% *} ;;
+        esac
         return 0
     done < "$WORK/late.merged"
     LATE_ANSWER=late LATE_BASES=- LATE_MERGE_WHY=- LATE_READ_AT=""
@@ -904,9 +910,9 @@ late_label_at() {
 }
 
 # late_unjudged <panel> <item> <content>: 0 when the panel's own record holds no
-# judgment of the test at that content.
+# judgment of the test at that content, or when that can't be asked.
 late_unjudged() {
-    printf '%s\t%s\n' "$2" "$3" > "$WORK/late.before"
+    printf '%s\t%s\n' "$2" "$3" > "$WORK/late.before" || return 0
     due_items "$1" "$WORK/ledger.json" "$WORK/late.unjudged" "$WORK/late.before"
     [ -s "$WORK/late.unjudged" ]
 }

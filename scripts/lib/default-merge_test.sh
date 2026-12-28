@@ -23,6 +23,8 @@ bad() { FAIL_COUNT=$((FAIL_COUNT + 1)); echo "FAIL: $1"; }
 ROOT=$(mktemp -d "${TMPDIR:-/tmp}/default-merge-test.XXXXXX") || exit 1
 trap 'rm -rf "$ROOT"' EXIT
 export HOME="$ROOT/home"
+# git would read its attributes and settings from there instead of $HOME.
+unset XDG_CONFIG_HOME
 export GIT_CONFIG_NOSYSTEM=1
 mkdir -p "$HOME"
 git config --global user.name t
@@ -170,7 +172,8 @@ read -r fb fd <<<"$(fold "")"
 # changed line 10, and that commit is the one that was judged (J). main then
 # changes the file away from it, unless the case says otherwise.
 
-export TMPDIR="$ROOT/tmp"
+# A name the shell has to quote, as own_difference removes a directory in it.
+export TMPDIR="$ROOT/tmp dir's"
 mkdir -p "$TMPDIR"
 
 # branch <name>: the repository of a case, at J on `work`.
@@ -614,6 +617,74 @@ standin init "exit 1"
 with_standin
 answers "no throwaway repository" unknown git "" unknown
 
+# A name none of the four versions has. main left the file itself alone, or changed
+# it, and neither may stand for an answer about another name.
+branch names
+on_work sh -c 'mkdir d && echo in > d/in.txt && echo accent > "$1"' sh "$(printf '\303\251.txt')"
+J=$(git -C "$R" rev-parse HEAD)
+on_main edit_line t.txt 1 "main's line"
+merge_main
+compare "$(printf '\303\251.txt')"
+answers "a name with a letter beyond ASCII" same "" "" untouched
+compare '"\303\251.txt"'
+answers "that name quoted as git prints it" unknown missing "" unknown
+compare T.txt
+answers "a name in other letter case" unknown missing "" unknown
+compare no-such-file.txt
+answers "a name no version has" unknown missing "" unknown
+compare d/
+answers "a directory's name with a slash, which git answers with what is in it" unknown missing "" unknown
+
+# What can't be written may not end in `same`. A write that is lost leaves a file
+# empty, and main has the branch's very change here, so nothing but these lines tells
+# the two differences apart.
+# lost_writes <format>: compare, with each printf whose format starts so failing.
+lost_writes() {
+    local lost="$1"
+    # shellcheck disable=SC2059,SC2329  # called by the function under test
+    printf() {
+        case "$1" in "$lost"*) return 1 ;; esac
+        builtin printf "$@"
+    }
+    compare
+    unset -f printf
+}
+branch lostbinary
+on_work sh -c 'printf "a\000b" > t.txt'
+J=$(git -C "$R" rev-parse HEAD)
+on_main sh -c 'printf "a\000b" > t.txt'
+merge_main
+compare
+answers "a binary file main changed the same way" changed binary unknown
+lost_writes binary
+answers "a binary file whose contents can't be noted" unknown git ""
+branch lostmode
+on_work chmod +x t.txt
+J=$(git -C "$R" rev-parse HEAD)
+on_main chmod +x t.txt
+merge_main
+compare
+answers "a mode main changed the same way" changed mode unknown
+lost_writes mode
+answers "a mode that can't be noted" unknown git ""
+
+# Nothing can be written at all, right after another file was `same`. bash 3.2 keeps a
+# here-string in a file, so a `read` from one would leave that answer standing.
+beside full
+LATER=$(git -C "$R" rev-parse HEAD) MAIN=$(git -C "$R" rev-parse main)
+compare
+answers "before the disk is full" same "" ""
+(trap '' XFSZ; ulimit -f 0; own_difference "$R" "$J" "$LATER" "$MAIN" t.txt
+    [ "$OWN_DIFF|$OWN_DIFF_REASON|$OWN_DIFF_MAIN" = "unknown|git|unknown" ] && [ -n "$OWN_DIFF_WHY" ]) 2>/dev/null \
+    && ok "own_difference: a full disk" || bad "own_difference: a full disk leaves the answer before it standing"
+if (trap '' XFSZ; ulimit -f 0; read -r _ <<<y) 2>/dev/null; then
+    echo "SKIP: own_difference: a full disk for a here-string: bash $BASH_VERSION keeps none in a file; bash 3.2 does"
+fi
+! grep -n '<<<' "$HERE/default-merge.sh" \
+    && ok "default-merge.sh reads nothing through a here-string" || bad "default-merge.sh reads through a here-string"
+
+[ "${BASH_VERSINFO[0]}" -le 3 ] \
+    || echo "SKIP: own_difference: a trap run when its local is gone: bash $BASH_VERSION still has it; bash 3.2 doesn't"
 [ -z "$(ls -A "$TMPDIR")" ] \
     && ok "own_difference: leaves no temporary directory behind" || bad "own_difference: left $(ls -A "$TMPDIR")"
 

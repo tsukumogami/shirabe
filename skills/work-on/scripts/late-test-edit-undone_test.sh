@@ -482,6 +482,76 @@ at_both counts "never_own: a test only main changed holds nothing"
 gone "never_own: and nothing is named" ""
 main_at "$BASE"
 
+# --------------------------------------------------- a write that is lost ---
+#
+# On a full disk a row can be missing from a file the next step reads, and a missing
+# row reads as nothing to hold. No answer may come of that.
+
+# undecided <name>: status passes nothing and offers no reader.
+undecided() {
+    status "$S"
+    [ "$FIXTURE_BAD" -eq 0 ] || return
+    if [ "$RC" != 0 ] && [[ $OUT != *--late-plan* ]]; then ok "$1"; else bad "$1" "exit $RC: [$OUT] $(cat "$W/err")"; fi
+}
+# lost_row <format> <pattern> <name>: undecided, with each printf of that format whose
+# last argument matches failing.
+lost_row() {
+    export LOST_FORMAT="$1" LOST_LAST="$2"
+    # shellcheck disable=SC2059,SC2329  # called by the script under test
+    printf() {
+        # shellcheck disable=SC2254  # a pattern
+        [ "$1" != "$LOST_FORMAT" ] || case "${!#}" in $LOST_LAST) return 1 ;; esac
+        builtin printf "$@"
+    }
+    export -f printf
+    undecided "$3"
+    unset -f printf
+    unset LOST_FORMAT LOST_LAST
+}
+
+# An older branch with a page of its own is merged before main, so what is lost about
+# main is never the last thing read, whose failure the reader would notice anyway.
+case_of lost_rows
+git checkout -q -b "older-$S" "$BASE"
+cp greet.sh older.md
+side_commit "a page"
+git checkout -q "b-$S"
+git merge -q --no-ff --no-edit "older-$S" >"$W/out" 2>&1 || fixture_bad "the older branch merges" "$(cat "$W/out")"
+on_main "a check" add_check "$T"
+settled ours
+CAME_IN=$(git rev-parse main)
+lost_row '%s\t%s\t%s\t%s\n' no "lost_rows: the answer that undoes a judgment"
+main_at "$BASE"
+lost_row '%s\n' "$CAME_IN" "lost_rows: a commit that was merged, and this clone's main is behind"
+# The list of files that names the test can't be written; the others can.
+REAL_AWK=$(command -v awk)
+cat > "$BIN/awk" <<SH
+#!/usr/bin/env bash
+case "\$*" in
+    *'print at "\\tfile\\t"'*)
+        names=\$(cat)
+        case "\$names" in *"$T"*) exit 2 ;; esac
+        printf '%s\\n' "\$names" | "$REAL_AWK" "\$@"
+        exit ;;
+esac
+exec "$REAL_AWK" "\$@"
+SH
+chmod +x "$BIN/awk"
+undecided "lost_rows: the files that came in with a merge"
+rm "$BIN/awk"
+
+case_of lost_answer
+on_main "a line" comment "$T"
+merged
+late_edit
+at_ci
+lost_row '%s\t%s\t%s\n' 'no*' "lost_answer: that the branch's own change is another one now"
+main_at "$BASE"
+
+! grep -n '<<<' "$HERE/panel-scope-late.sh" \
+    && ok "panel-scope-late.sh reads nothing through a here-string, which bash 3.2 keeps in a file" \
+    || bad "panel-scope-late.sh reads through a here-string"
+
 echo
 echo "late-test-edit-undone: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
