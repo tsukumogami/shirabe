@@ -6393,8 +6393,8 @@ Record it, with the reason in one line of your own words:
   --reserved none|authority|owner-words|lost-work --reason '<why>'
 ```
 
-On `refused=scan`, correct the reason as the refusal says and run the command
-again before you submit.
+On `refused=scan` or `refused=security`, correct the reason and run the
+command again before you submit; never repeat the refused text anywhere.
 
 Then submit `class` and `reason` as you gave them.
 

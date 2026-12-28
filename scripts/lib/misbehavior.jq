@@ -497,7 +497,8 @@ def mb_manager_step($c; $pending):
 #             the reader's own judgment can't settle it
 #   manager   whether the reader recorded the finding and isn't its subject
 # In this order: closable, stopgap-live, ask-expired, ask-owed, judge-owed,
-# person-owed, ask-pending, fix-pending, settled.
+# person-owed, ask-pending, fix-pending, settled. closable on the reader's own
+# judgment stands where judge-owed does (mb_manager_step).
 def mb_owed($c):
   . as $v
   | ($c.now | mb_epoch) as $now

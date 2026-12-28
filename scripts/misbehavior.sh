@@ -72,11 +72,13 @@
 # It also carries `owed`, the step the finding owes with no tick input
 # (lib/misbehavior.jq's mb_owed), in this order: closable, stopgap-live,
 # ask-expired, ask-owed, judge-owed, person-owed, ask-pending, fix-pending,
-# settled; `person_answer` ({decision, choice}, or null), a person's answer
-# that binds to the finding's latest question to a person; `judged`, the
-# judgment on record of whether the finding is reserved for a person ({seq,
-# by, reserved, reason, at}, or null); and `stopgaps`, the stopgaps lines of a
-# product-closed finding (null otherwise). An ask that went out (`sent` or
+# settled. A finding the manager judged `none` reads closable where it read
+# judge-owed, so an expired or owed ask comes before it. `person_answer`
+# ({decision, choice}, or null) is a person's answer that binds to the
+# finding's latest question to a person; `judged`, the judgment on record of
+# whether the finding is reserved for a person ({seq, by, reserved, reason,
+# at}, or null); and `stopgaps`, the stopgaps lines of a product-closed
+# finding (null otherwise). An ask that went out (`sent` or
 # `self`) and that no account answers is ask-pending for 24 hours from its
 # time and ask-expired from then on; one `refused`, or whose session
 # is gone, is ask-expired at once. A fix that merged but fails the product
