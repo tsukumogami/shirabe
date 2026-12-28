@@ -760,6 +760,263 @@ test_a_build_that_never_works_exits_2() {
     fi
 }
 
+# -- a run stopped while its container is going --------------------------------
+#
+# A daemon's container outlives the docker client that started it, so a runner
+# that only goes away leaves the container behind (shirabe#3503). This stand-in
+# keeps that apart: a container is a file in $LIVE_DIR, there until something
+# removes it, and the `docker run` client only waits for its file to go. Like
+# the real client, it doesn't end on INT or TERM. LIVE_MODE picks what differs:
+#   slow-create   the client asks for the container a second after it started
+#   late-create   the client asks at once, and the daemon makes the container
+#                 a second later, whether or not the client is still there
+#   rm-refused    the daemon can't end the container
+#   rm-hangs      `docker rm` never answers
+#   rm-slow       `docker rm` takes a second
+# $LIVE_LOG gets one line per container asked for and per call to end one.
+
+LIVE_BIN="$STUB_ROOT/live-bin"
+mkdir -p "$LIVE_BIN"
+cat >"$LIVE_BIN/docker" <<'STUB'
+#!/usr/bin/env bash
+case "${1:-}" in
+    info) echo '["name=rootless"]' ;;
+    build) cat >/dev/null ;;
+    run)
+        trap '' INT TERM
+        name="unnamed-$$"
+        while [ $# -gt 1 ]; do
+            case "$1" in --name) name=$2 ;; esac
+            shift
+        done
+        echo "run $name $$" >>"$LIVE_LOG"
+        case "${LIVE_MODE:-}" in
+            slow-create) sleep 1; : >"$LIVE_DIR/$name" ;;
+            late-create) (sleep 1; : >"$LIVE_DIR/$name") >/dev/null 2>&1 & sleep 1.5 ;;
+            *) : >"$LIVE_DIR/$name" ;;
+        esac
+        while [ -e "$LIVE_DIR/$name" ]; do sleep 0.1; done
+        ;;
+    rm)
+        shift
+        [ "$1" != -f ] || shift
+        echo "rm $1" >>"$LIVE_LOG"
+        case "${LIVE_MODE:-}" in
+            rm-refused) echo "Error response from daemon: cannot remove container: permission denied" >&2; exit 1 ;;
+            rm-hangs) exec sleep 60 ;;
+            rm-slow) sleep 1 ;;
+        esac
+        # Docker says this and exits 0 or 1, depending on its version.
+        [ -e "$LIVE_DIR/$1" ] || { echo "Error response from daemon: No such container: $1" >&2; exit 0; }
+        rm "$LIVE_DIR/$1"
+        echo "$1"
+        ;;
+    *) echo "stub docker: unexpected $*" >&2; exit 127 ;;
+esac
+STUB
+chmod +x "$LIVE_BIN/docker"
+
+# live_reset [mode]: an empty daemon.
+LIVE_MODE=""
+# The containers a run that never ended still had when live_end took them away.
+LIVE_KEPT=""
+live_reset() {
+    LIVE_MODE="${1:-}"
+    LIVE_KEPT=""
+    LIVE_DIR=$(mktemp -d "$STUB_ROOT/live.XXXXXX")
+    LIVE_LOG="$LIVE_DIR.log"
+    : >"$LIVE_LOG"
+}
+
+# live_start <output file>: starts the runner on the canary against that
+# daemon and sets LIVE_PID. Under job control, since a shell without it starts
+# a background command with INT ignored, and an ignored signal can't be trapped.
+LIVE_PID=""
+live_start() {
+    set -m
+    env PATH="$LIVE_BIN:$PATH" LIVE_DIR="$LIVE_DIR" LIVE_LOG="$LIVE_LOG" LIVE_MODE="$LIVE_MODE" \
+        "$FIX_MAIN/scripts/check-bash-floor.sh" --backend docker canary >"$1" 2>&1 </dev/null &
+    LIVE_PID=$!
+    set +m
+}
+
+# live_until <tenths of a second> <command>...: waits until the command holds.
+live_until() {
+    local left="$1"
+    shift
+    until "$@"; do
+        left=$((left - 1))
+        [ "$left" -gt 0 ] || return 1
+        sleep 0.1
+    done
+}
+live_count_is() { [ "$(ls "$LIVE_DIR" | wc -l)" -eq "$1" ]; }
+live_asked() { grep -q '^run ' "$LIVE_LOG"; }
+live_rm_asked() { grep -q '^rm ' "$LIVE_LOG"; }
+live_gone() { ! kill -0 "$1" 2>/dev/null; }
+
+# live_end <pid>: waits for a runner to end and sets LIVE_RC. One that hasn't
+# ended in 20 seconds reads `never ended`; its containers are then taken away,
+# which ends it.
+LIVE_RC=""
+live_end() {
+    local rc=0 late=""
+    if ! live_until 200 live_gone "$1"; then
+        late="never ended"
+        LIVE_KEPT=$(ls "$LIVE_DIR")
+        rm -f "$LIVE_DIR"/*
+    fi
+    wait "$1" 2>/dev/null || rc=$?
+    LIVE_RC=${late:-$rc}
+}
+live_left() { printf '%s' "$LIVE_KEPT"; ls "$LIVE_DIR"; }
+
+test_a_stopped_run_ends_its_container() {
+    local sig want name out="$STUB_ROOT/live.out"
+    for sig in TERM INT HUP; do
+        case "$sig" in TERM) want=143 ;; INT) want=130 ;; HUP) want=129 ;; esac
+        name="a run stopped by $sig ends its container and exits $want"
+        live_reset
+        live_start "$out"
+        live_until 100 live_count_is 1 || echo "(no container started: $(cat "$out"))" >&2
+        kill -s "$sig" "$LIVE_PID" 2>/dev/null || true
+        live_end "$LIVE_PID"
+        if [ -n "$(live_left)" ]; then
+            fail "$name" "the container goes on: $(live_left) (exit: $LIVE_RC)"
+        elif [ "$LIVE_RC" != "$want" ] || ! live_asked; then
+            fail "$name" "exit: $LIVE_RC; calls: $(cat "$LIVE_LOG")"
+        else
+            pass "$name"
+        fi
+        rm -f "$LIVE_DIR"/*
+    done
+}
+
+test_a_stopped_run_leaves_other_containers() {
+    local name="a stopped run ends no container but its own, with a second run going"
+    local first second others
+    live_reset
+    : >"$LIVE_DIR/somebody-elses"
+    live_start "$STUB_ROOT/live.second"
+    second=$LIVE_PID
+    live_until 100 live_count_is 2 || true
+    others=$(ls "$LIVE_DIR")
+    live_start "$STUB_ROOT/live.first"
+    first=$LIVE_PID
+    live_until 100 live_count_is 3 || true
+    kill -s TERM "$first"
+    live_end "$first"
+    if [ "$(printf '%s\n' "$others" | wc -l)" -ne 2 ]; then
+        fail "$name" "the second run's container never started: $(cat "$STUB_ROOT/live.second")"
+    elif [ "$(live_left)" != "$others" ]; then
+        fail "$name" "wanted [$others] left, got [$(live_left)]"
+    elif live_gone "$second"; then
+        fail "$name" "the second run ended too: $(cat "$STUB_ROOT/live.second")"
+    else
+        pass "$name"
+    fi
+    # The second run's container ends by itself, and so does that run.
+    rm -f "$LIVE_DIR"/*
+    live_end "$second"
+    name="the run that wasn't stopped ends as usual"
+    if [ "$LIVE_RC" = 0 ]; then pass "$name"; else fail "$name" "exit: $LIVE_RC; $(cat "$STUB_ROOT/live.second")"; fi
+}
+
+test_a_container_that_cannot_be_ended_is_named() {
+    local mode name asked out="$STUB_ROOT/live.out"
+    for mode in rm-refused rm-hangs; do
+        name="a container that can't be ended ($mode) is named, and the run still exits"
+        live_reset "$mode"
+        live_start "$out"
+        live_until 100 live_count_is 1 || true
+        asked=$(sed -n 's/^run \([^ ]*\) .*/\1/p' "$LIVE_LOG")
+        kill -s TERM "$LIVE_PID"
+        live_end "$LIVE_PID"
+        if [ "$LIVE_RC" = 143 ] && [ -n "$asked" ] \
+            && grep -qF "check-bash-floor: could not end the container $asked" "$out"; then
+            pass "$name"
+        else
+            fail "$name" "exit: $LIVE_RC; container: $asked; output: $(cat "$out")"
+        fi
+        rm -f "$LIVE_DIR"/*
+    done
+}
+
+# Between `docker run` starting and the daemon having made the container there
+# is nothing to end yet, and a client left alone would go on to start it.
+test_a_run_stopped_before_its_container_exists() {
+    local mode name out="$STUB_ROOT/live.out"
+    for mode in slow-create late-create; do
+        name="a run stopped before its container exists ($mode) leaves none behind"
+        live_reset "$mode"
+        live_start "$out"
+        live_until 100 live_asked || true
+        kill -s TERM "$LIVE_PID"
+        live_end "$LIVE_PID"
+        # Longer than either mode takes to make the container.
+        sleep 1.5
+        if [ "$LIVE_RC" = 143 ] && [ -z "$(live_left)" ]; then
+            pass "$name"
+        else
+            fail "$name" "exit: $LIVE_RC; left: $(live_left); calls: $(cat "$LIVE_LOG")"
+        fi
+        rm -f "$LIVE_DIR"/*
+    done
+}
+
+test_a_run_stopped_twice_still_ends_its_container() {
+    local name="a second signal while the container is being ended doesn't cut that short"
+    local out="$STUB_ROOT/live.out"
+    live_reset rm-slow
+    live_start "$out"
+    live_until 100 live_count_is 1 || true
+    kill -s TERM "$LIVE_PID"
+    live_until 50 live_rm_asked || true
+    kill -s TERM "$LIVE_PID" 2>/dev/null || true
+    kill -s INT "$LIVE_PID" 2>/dev/null || true
+    live_end "$LIVE_PID"
+    if [ "$LIVE_RC" = 143 ] && [ -z "$(live_left)" ]; then
+        pass "$name"
+    else
+        fail "$name" "exit: $LIVE_RC; left: $(live_left); calls: $(cat "$LIVE_LOG")"
+    fi
+    rm -f "$LIVE_DIR"/*
+}
+
+# The client can go alone: killed, or cut off when nobody reads its output any
+# more. The run goes on, so the container has to end there and then.
+test_a_client_that_dies_alone_takes_its_container() {
+    local name="a docker client killed on its own leaves no container, and the harness fails"
+    local client out="$STUB_ROOT/live.out"
+    live_reset
+    live_start "$out"
+    live_until 100 live_count_is 1 || true
+    client=$(sed -n 's/^run [^ ]* //p' "$LIVE_LOG")
+    kill -s KILL "$client"
+    live_end "$LIVE_PID"
+    if [ "$LIVE_RC" = 1 ] && [ -z "$(live_left)" ]; then
+        pass "$name"
+    else
+        fail "$name" "exit: $LIVE_RC; left: $(live_left); output: $(cat "$out")"
+    fi
+    rm -f "$LIVE_DIR"/*
+}
+
+test_a_run_that_ends_normally_ends_no_container() {
+    local name="a run whose container ends by itself asks docker to end none"
+    local out="$STUB_ROOT/live.out"
+    live_reset
+    live_start "$out"
+    live_until 100 live_count_is 1 || true
+    rm -f "$LIVE_DIR"/*
+    live_end "$LIVE_PID"
+    if [ "$LIVE_RC" = 0 ] && ! live_rm_asked && grep -q '^check-bash-floor: PASS - canary$' "$out"; then
+        pass "$name"
+    else
+        fail "$name" "exit: $LIVE_RC; calls: $(cat "$LIVE_LOG"); output: $(cat "$out")"
+    fi
+}
+
 # The registry is one list per suite under scripts/bash-floor/ (shirabe#907).
 # Each list has to say which workflow runs it and name at least one script,
 # and every line has to be a comment, a known directive or a script that
@@ -1484,6 +1741,13 @@ test_real_container_reads_a_worktree_and_cannot_write_it
 test_image_recipe
 test_a_build_that_fails_once_is_tried_again
 test_a_build_that_never_works_exits_2
+test_a_stopped_run_ends_its_container
+test_a_stopped_run_leaves_other_containers
+test_a_container_that_cannot_be_ended_is_named
+test_a_run_stopped_before_its_container_exists
+test_a_run_stopped_twice_still_ends_its_container
+test_a_client_that_dies_alone_takes_its_container
+test_a_run_that_ends_normally_ends_no_container
 test_system_backend_runs_every_harness_after_a_stdin_reader
 test_docker_backend_runs_every_harness_after_a_stdin_reader
 test_a_suite_that_runs_short_fails

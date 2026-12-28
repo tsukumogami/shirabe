@@ -110,7 +110,7 @@ ln -sf "$HERE/testdata/board/stand-in-shirabe" "$T/bin/shirabe"
 PATH="$T/bin:$ORIG_PATH"
 export PATH
 export HOME="$T/home" GIT_CEILING_DIRECTORIES="$T"
-mkdir -p "$HOME"
+ktg_git_home "$HOME"
 
 # koto refuses a --var value outside its allowlist (a `+` in this checkout's
 # path, for one), so PLUGIN_ROOT is a symlink to the repository.
