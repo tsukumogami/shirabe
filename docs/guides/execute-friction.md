@@ -241,7 +241,7 @@ new enough koto, before the skill does any work. What 0.14.0 added (a failure
 terminal keeps its session, and a child delivers its result under
 `--no-cleanup`) is behaviour with no flag to probe, so the preflight also
 compares koto's version with the minimum and, below it, tells you to upgrade
-with `tsuku install koto@latest` before the skill runs.
+with `tsuku install tsukumogami/koto` before the skill runs.
 
 Before you upgrade from a koto older than v0.13.0, finish any `/scope` or `/execute` run
 that's still in flight on the old koto, or remove its session with

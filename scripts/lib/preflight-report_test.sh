@@ -701,6 +701,25 @@ assert_has "shipped table: niwa from an unregistered source gets its install com
     "$ROUTE_OUT" "  tsuku install tsukumogami/niwa && . ~/.tsuku/env"
 assert_lacks "shipped table: niwa from an unregistered source is not a no-route report" \
     "$(prose "$ROUTE_OUT")" "No install route is available"
+
+# So are the shipped koto and shirabe records (#1471). This tsuku has no source
+# registered: it refuses every `info`, and resolves a dry run only when the
+# install names the source.
+NOSRC=$(mktmp)
+{
+    printf '#!/bin/bash\n'
+    printf 'if [ "$1" = "info" ]; then exit 3; fi\n'
+    printf 'case "$*" in "install --dry-run tsukumogami/koto"|"install --dry-run tsukumogami/shirabe") exit 0 ;; esac\n'
+    printf 'exit 6\n'
+} >"$NOSRC/tsuku"
+chmod +x "$NOSRC/tsuku"
+for TOOL in koto shirabe; do
+    route_case linux "$NOSRC" "$TOOL" install
+    assert_has "shipped table: $TOOL on a tsuku with no source registered gets its install command" \
+        "$ROUTE_OUT" "  tsuku install tsukumogami/$TOOL && . ~/.tsuku/env"
+    assert_lacks "shipped table: $TOOL on a tsuku with no source registered is not a no-route report" \
+        "$(prose "$ROUTE_OUT")" "No install route is available"
+done
 PREFLIGHT_LIB="$ROUTEDIR"
 
 echo
@@ -893,7 +912,7 @@ assert_has "absent: the impact is stated at declaration granularity" \
     "$(prose "$RUN_OUT")" "/absent-routed declares koto. Every call to it will fail as written."
 assert_has "absent: exactly one command, on its own indented line" \
     "$RUN_OUT" "
-  tsuku install koto@latest && . ~/.tsuku/env"
+  tsuku install tsukumogami/koto && . ~/.tsuku/env"
 assert_eq "absent: one indented line, so one command and no choice" "1" "$(indented_lines "$RUN_OUT")"
 assert_lacks "absent: the block is not the off-PATH block" "$RUN_OUT" "nothing needs installing"
 assert_lacks "absent: nothing points at a second, more verbose run" \
@@ -940,7 +959,7 @@ assert_has "subcommand gap: the advertised list sits on its own line" "$RUN_OUT"
 assert_has "subcommand gap: the impact names the declared call" \
     "$(prose "$RUN_OUT")" "/subgap declares \`koto context remove\`. That call will fail as written, exiting 2 with an unrecognized-subcommand error."
 assert_has "subcommand gap: one command, on its own indented line" "$RUN_OUT" "
-  tsuku install koto@latest && . ~/.tsuku/env"
+  tsuku install tsukumogami/koto && . ~/.tsuku/env"
 assert_eq "subcommand gap: two indented lines, the list and the one command" \
     "2" "$(indented_lines "$RUN_OUT")"
 assert_has "subcommand gap: the block closes on the bound a surface probe has" \
@@ -965,7 +984,7 @@ assert_has "flag gap: the advertised list carries the level's real flags" \
 assert_has "flag gap: the impact names the declared call" \
     "$(prose "$RUN_OUT")" "/flaggap declares \`shirabe roadmap populate --no-issues\`. That call will fail as written."
 assert_has "flag gap: one command, on its own indented line" "$RUN_OUT" "
-  tsuku install shirabe@latest && . ~/.tsuku/env"
+  tsuku install tsukumogami/shirabe && . ~/.tsuku/env"
 assert_eq "flag gap: two indented lines, the list and the one command" \
     "2" "$(indented_lines "$RUN_OUT")"
 assert_has "flag gap: the block closes on the same bound" \
@@ -1119,7 +1138,7 @@ assert_has "slow tsuku end to end: koto below the floor is reported" \
     "$(prose "$RUN_OUT")" "koto 0.30.0 is installed."
 assert_has "slow tsuku end to end: koto's upgrade command is named" \
     "$RUN_OUT" "
-  tsuku install koto@latest && . ~/.tsuku/env"
+  tsuku install tsukumogami/koto && . ~/.tsuku/env"
 assert_has "slow tsuku end to end: niwa's install command is named" \
     "$RUN_OUT" "
   tsuku install tsukumogami/niwa && . ~/.tsuku/env"
