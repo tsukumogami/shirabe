@@ -1150,7 +1150,9 @@ that a successor would need the story of: what you dispatched and why, what a
 person told you, what you decided and on what evidence.
 
 `state-entry.sh --session <session> --list` reads the stream back as JSON,
-oldest first, with each entry's stamp, kind and text. When a person tells you
+oldest first, with each entry's stamp, kind and text. It reads every entry, so
+on a long record it takes a while; `--written-since <time>` reads only those
+written since that time. When a person tells you
 something, write it into the record yourself.
 
 Anything a check or a successor acts on stays in the state; an entry is

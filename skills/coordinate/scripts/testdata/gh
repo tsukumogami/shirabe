@@ -723,6 +723,7 @@ case "$W1 $W2" in
            headRepositoryOwner: (if has("headOwner") then (if .headOwner == null then null else {login: .headOwner} end)
                                  else {login: (.repo | split("/")[0])} end)}
           + (if .mergedAt then {mergedAt} else {} end)
+          + (if .createdAt then {createdAt} else {} end)
           + (if .mergeCommit then {mergeCommit: {oid: .mergeCommit}} else {} end)]
         | if $n == null then . else .[0:$n] end' "$GH_DB")
     emit "$(project "$j")"
