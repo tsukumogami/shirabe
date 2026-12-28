@@ -219,3 +219,18 @@ jobs:
 
       - name: Run work-on's shared suites on the bash 3.2 floor (macOS, system bash)
         run: scripts/check-bash-floor.sh --backend system work-on-shared
+
+  # Ubuntu 24.04 ships bash 5.2, where a signal during a command substitution
+  # could end start-suite.sh with a syntax error. ubuntu-latest and macOS have
+  # other versions of bash, so the suite that sends such signals runs here too.
+  start-suite-bash-5-2:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run start-suite_test.sh on bash 5.2
+        run: |
+          echo "bash $BASH_VERSION"
+          [ "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}" = 5.2 ]
+          bash skills/work-on/scripts/start-suite_test.sh

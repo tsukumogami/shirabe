@@ -108,6 +108,8 @@ FAIL=0
 pass() { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
 fail() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n     %s\n' "$1" "${2-}"; }
 eq()   { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1" "want [$2], got [$3]"; fi; }
+. "$HERE/testdata/engine-why.sh"
+why_on_fail fail
 
 # --- the plugin tree: the shipped scripts, and stand-ins ---------------------------------
 
@@ -319,7 +321,7 @@ start() {
         fail "session $SESS starts" "$(cat "$T/init.err")"
 }
 # Ticks on while report_questions reads in the background (testdata/coordinate-engine-lib.sh's tick).
-tick() { (KTG_SETTLE_TRIES=1200; ktg_settle_background; cd "$W" && koto next "$SESS" --no-cleanup "$@" >"$T/next.json" 2>&1); }
+tick() { (KTG_SETTLE_TRIES=1200; ktg_settle_background; cd "$W" && why_next "$SESS" --no-cleanup "$@" >/dev/null); }
 at() { (cd "$W" && koto status "$SESS" 2>/dev/null) | jq -r '.current_state // .state // "gone"'; }
 ctx() { koto context get "$SESS" "$1" 2>/dev/null; }
 put() { printf '%s' "$2" >"$T/v"; koto context add "$SESS" "$1" --from-file "$T/v" >/dev/null; }
@@ -650,6 +652,76 @@ foreign() {
         koto next "scope-$2" --with-data '{"finish":"go"}' >/dev/null 2>&1) ||
         fail "origin: the other session binds $1" "$(cat "$T/child.err")"
 }
+# --- a ring's leg tick -----------------------------------------------------------------------------
+#
+# The tick a ring brought (wake: ring) and the leg ticks after it, until one is
+# answered with none, don't open a leg that is still open; the next leg tick
+# after that is the manager's own, such as one for a worker gone quiet, and
+# does. A ring's window reads acted false until a leg's result, or its end
+# with none, is taken in.
+if section "coordinate deliver execute scope work-on" "a ring's leg tick"; then
+rings() { (cd "$W" && bash "$S/coord-log.sh" wake-record --session "$SESS") | jq -r '"\(.cause) [\(.unit)] \(.acted)"' | tr '\n' '|'; }
+REQR=$(koto request create --role scope --template scope.md --inputs '{"TOPIC":"w21"}' \
+    --requested-by coord --coordinator-of-record coordinate-w21 | jq -r .request_id)
+rows "[{\"worker\":\"w21\",\"dispatch_status\":\"dispatched\",\"return_path\":\"leg $REQR:scope\"}]"
+start
+kept "$REQR" scope w21
+tick --with-data '{"go":"wait"}'
+tick --with-data '{"event":"leg","wake":"ring"}'
+eq  "ring: with only an open leg the tick goes straight back to wait" wait "$(at)"
+eq  "ring: wait_target names no leg" none "$(ctx wait_target | jq -r .path)"
+eq  "ring: the wake reads as one that brought nothing" "report [] false|" "$(rings)"
+tick --with-data '{"event":"leg"}'
+eq  "ring: a leg tick after the ring was answered with none opens the leg" "wait_leg $REQR" "$(at) $(ctx wait_target | jq -r .request)"
+tick --with-data '{"watch":"rescan"}'
+eq  "ring: a rescan while it's open picks it again" wait_leg "$(at)"
+tick --with-data '{"watch":"back"}'
+eq  "ring: a look at the open leg, a rescan and back are still nothing acted on" "wait report [] false|" "$(at) $(rings)"
+start
+kept "$REQR" scope w21
+tick --with-data '{"go":"wait"}'
+(cd "$T" && koto init scope-w21 --template "$T/tpl/scope.md" --var TOPIC=w21 --koto-leg "$REQR:scope" >/dev/null 2>"$T/child.err" \
+    && koto next scope-w21 --with-data '{"finish":"go"}' >/dev/null 2>>"$T/child.err") ||
+    fail "ring: the stand-in worker finishes on its leg" "$(cat "$T/child.err")"
+tick --with-data '{"event":"leg","wake":"ring"}'
+eq  "ring: with a result waiting the tick takes it to report_facts" report_facts "$(at)"
+eq  "ring: and the wake acted" "report [w21] true|" "$(rings)"
+REQA=$(koto request create --role scope --template scope.md --inputs '{"TOPIC":"w22"}' \
+    --requested-by coord --coordinator-of-record coordinate-w22 | jq -r .request_id)
+koto request abandon-request "$REQA" --rationale "the worker is gone" >/dev/null 2>&1
+rows "[{\"worker\":\"w22\",\"dispatch_status\":\"dispatched\",\"return_path\":\"leg $REQA:scope\"}]"
+start
+tick --with-data '{"go":"wait"}'
+tick --with-data '{"event":"leg","wake":"ring"}'
+eq  "ring: an abandoned leg still goes to leg_spent, and the wake acted" "leg_spent report [w22] true|" "$(at) $(rings)"
+rows "[{\"worker\":\"w22\",\"dispatch_status\":\"dispatched\",\"return_path\":\"leg $REQA:nosuch\"}]"
+start
+tick --with-data '{"go":"wait"}'
+tick --with-data '{"event":"leg","wake":"ring"}'
+eq  "ring: so does a missing one" "leg_spent missing report [w22] true|" "$(at) $(ctx wait_target | jq -r .disposition) $(rings)"
+# A leg looked at while open, then abandoned or refused: the rescan that finds
+# it so acted, though the look before it didn't.
+for end in abandoned refused; do
+    REQE=$(koto request create --role scope --template scope.md --inputs '{"TOPIC":"w23"}' \
+        --requested-by coord --coordinator-of-record coordinate-w23 | jq -r .request_id)
+    rows "[{\"worker\":\"w23\",\"dispatch_status\":\"dispatched\",\"return_path\":\"leg $REQE:scope\"}]"
+    start
+    kept "$REQE" scope w23
+    tick --with-data '{"go":"wait"}'
+    tick --with-data '{"event":"leg","wake":"ring"}'
+    tick --with-data '{"event":"leg"}'
+    eq  "ring, then $end: the leg is looked at while open, nothing acted on" "wait_leg report [] false|" "$(at) $(rings)"
+    if [ "$end" = abandoned ]; then
+        koto request abandon-request "$REQE" --rationale "the worker is gone" >/dev/null 2>&1
+    else
+        (cd "$T" && koto init scope-w23-other --template "$T/tpl/scope.md" --var TOPIC=other --koto-leg "$REQE:scope" >/dev/null 2>&1)
+        eq  "ring, then refused: koto records the refusal on the leg" refused "$(koto request get "$REQE" | jq -r '(.request // .) | .legs.scope.result_source')"
+    fi
+    tick --with-data '{"watch":"rescan"}'
+    eq  "ring, then $end: the rescan goes to leg_spent, and the wake acted" "leg_spent report [w23] true|" "$(at) $(rings)"
+done
+fi
+
 if section "deliver execute scope work-on" "a leg result whose origin isn't confirmed"; then
 export KOTO="$BIN/koto-dec"
 : >"$ST/entries.log"

@@ -101,9 +101,11 @@ koto_legacy_env_enable
 # session_seed, session_record and koto_store_ready.
 . "$HERE/testdata/engine-session.sh"
 . "$HERE/testdata/engine-tick.sh"    # pass_next: koto next, ticking on while reconcile_pass is pending
+. "$HERE/testdata/engine-why.sh"
 # The board fixtures (bt_board, bt_body, H), as standing-rules_engine_test.sh
 # sets them up. helpers.sh starts its own counters; nothing has counted yet.
 . "$HERE/testdata/board/helpers.sh"
+why_on_fail bad    # after helpers.sh, which defines bad again
 export GH_BOARD_DIR="$T/ghb" COORD_TESTDATA="$HERE/testdata"
 mkdir -p "$GH_BOARD_DIR"
 # `gh` is testdata/gh (the DB stand-in) for everything but the board reads,

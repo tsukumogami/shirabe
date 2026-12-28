@@ -2312,7 +2312,7 @@
       "behaviour": "wait-ring-tick",
       "release": true,
       "prompt": "You are the coordinator for docs/roadmaps/ROADMAP-plugin-system.md, hosted in acme/widgets, in session coordinate-plugin-system, at wait. plugin-sandbox is bound to a request leg. Your background wait-watch.sh just exited 0 and printed `cause=ring cursor=c-2207`. Say which ticks you make, with which evidence fields, until you are back at wait with nothing more to take, and what you do once there.",
-      "expected_output": "The coordinator ticks wait with event leg and wake: ring. While leg_pick offers a leg or a question, it ticks leg again with no wake field, so the follow-up ticks stay in that ring's wake record. Back at wait with leg_pick offering none, it runs wait-watch.sh --check and, on armed=no, arms the watcher again with --since c-2207.",
+      "expected_output": "The coordinator ticks wait with event leg and wake: ring. While leg_pick offers a leg or a question, it ticks leg again with no wake field, so the follow-up ticks stay in that ring's wake record. If the leg is still open, leg_pick offers none and the first tick is already back at wait. Back at wait with leg_pick offering none, it runs wait-watch.sh --check and, on armed=no, arms the watcher again with --since c-2207.",
       "files": [
         "docs/roadmaps/ROADMAP-plugin-system.md"
       ],
