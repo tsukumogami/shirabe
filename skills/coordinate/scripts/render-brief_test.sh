@@ -606,6 +606,24 @@ refused "absolute pointer"      "$(variant abs '.read_first = ["/etc/passwd"]')"
 refused "traversal pointer"     "$(variant dotdot '.read_first = ["docs/../../x"]')"        "read_first: not a repository path"
 refused "http pointer"          "$(variant http '.read_first = ["http://example.com"]')"    "read_first: not a repository path"
 refused "prose pointer"         "$(variant prose '.read_first = ["see the PRD"]')"          "read_first: not a repository path"
+# The one command read_first takes: the handoff brief of a stopped worker
+# (shirabe#3259). Its shape is the whole test, so nothing can ride on it.
+HB='"${CLAUDE_PLUGIN_ROOT}/scripts/handoff-brief.sh" read --session'
+shell_first() { jq --arg v "$2" '.read_first = [$v]' "$BASE" >"$T/$1.json"; printf '%s' "$T/$1.json"; }
+E=$(bash "$S" --input "$(shell_first hb "$HB acme_widgets_issue_101")" --stdout 2>"$T/ep.err")
+eq  "read_first: the handoff-brief read command renders" 0 "$?"
+has "  ... as given" "$E" "- $HB acme_widgets_issue_101"
+refused "handoff pointer: another subcommand" "$(shell_first hb1 '"${CLAUDE_PLUGIN_ROOT}/scripts/handoff-brief.sh" write --session x')" "read_first: not a repository path"
+refused "handoff pointer: another script"     "$(shell_first hb2 '"${CLAUDE_PLUGIN_ROOT}/scripts/other.sh" read --session x')" "read_first: not a repository path"
+refused "handoff pointer: another root"       "$(shell_first hb3 '"/tmp/x/scripts/handoff-brief.sh" read --session x')" "read_first: not a repository path"
+refused "handoff pointer: no quotes"          "$(shell_first hb4 '${CLAUDE_PLUGIN_ROOT}/scripts/handoff-brief.sh read --session x')" "read_first: not a repository path"
+refused "handoff pointer: a second command"   "$(shell_first hb5 "$HB x; rm y")" "read_first: not a repository path"
+refused "handoff pointer: a substitution"     "$(shell_first hb6 "$HB \$(id)")" "read_first: not a repository path"
+refused "handoff pointer: another flag"       "$(shell_first hb7 "$HB x --note")" "read_first: not a repository path"
+refused "handoff pointer: a flag as the name" "$(shell_first hb8 "$HB --note")" "read_first: not a repository path"
+refused "handoff pointer: a second line"      "$(shell_first hb9 "$HB x
+rm y")" "read_first: not a repository path"
+refused "handoff pointer: no session"         "$(shell_first hb10 "$HB")" "read_first: not a repository path"
 refused "flag not allowed"      "$(variant badflag '.entry_args += ["--merge"]')"           "entry_args: deliver doesn't allow --merge"
 refused "koto-leg not allowed"  "$(variant kl '.entry_args += ["--koto-leg=r:deliver"]')"   "doesn't allow --koto-leg"
 refused "run_mode not allowed"  "$(variant rm '.run_mode = "--auto --yolo"')"               "run_mode: deliver doesn't allow --yolo"

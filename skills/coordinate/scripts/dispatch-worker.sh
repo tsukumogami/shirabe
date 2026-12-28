@@ -3058,8 +3058,7 @@ leg_end() {
         request_view "$1" || die 2 "cannot read request $1"
         [ "$(jq -r --arg l "$2" '(.request // .) | .legs[$l].result.status // ""' <<<"$VIEW")" != success ] || st=succeeded
     fi
-    printf '%s
-' "$st"
+    printf '%s\n' "$st"
 }
 
 handover_check() {

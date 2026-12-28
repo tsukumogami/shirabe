@@ -132,6 +132,9 @@ command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 T=$(mktemp -d "${TMPDIR:-/tmp}/dispatch-worker-test.XXXXXX") || exit 1
 T=$(cd -P "$T" && pwd -P) || exit 1
 ktg_on_exit 'case "$T" in */dispatch-worker-test.*) rm -rf "$T" ;; esac'
+# dispatch-worker.sh reads koto's sessions and Claude's jobs under the home
+# when a row's worker stopped; none of this host's is this suite's.
+export HOME="$T/home"; mkdir -p "$HOME"
 
 # The scripts run from a copy of the skill under $T/plugin, laid out as the
 # repository is, so the dispatched event reaches the stand-in helper at

@@ -144,7 +144,9 @@ Reversals only grow.
 A Holdings row outlives its pull request's merge: a confirmed merge empties
 its `pull_request` and keeps its `verified_head`, and the row goes when the
 worker is torn down. A message-path worker whose unit you dispatch again
-after it went quiet is `stranded` (`state-holding.sh --strand`); its row
+after it went quiet is `stranded` (`state-holding.sh --strand`), and so is a
+leg-bound one whose unit goes to a new worker, once its leg has ended with no
+success (`dispatch-worker.sh` does both); its row
 goes once the dispatch whose brief input names its topic in `continues` is
 dispatched (`--retire`, which dispatch-worker.sh runs). A dispatch with no
 `continues` takes no stranded row, so another topic's stranded row on the

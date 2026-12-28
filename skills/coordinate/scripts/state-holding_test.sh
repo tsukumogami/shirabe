@@ -290,6 +290,28 @@ seed "$(record_json roadmap plugin-system | jq -c --argjson a "$(holding alpha)"
     --argjson c "$(holding gamma '{"dispatch_status": "dispatching"}')" '.holdings = [$a, $b, $c]')"
 hw --topic beta --strand >/dev/null 2>"$T/err"; eq "--strand refuses a holding off the message path" 65 $?
 grep -q 'only a holding on the message path is stranded' "$T/err" && ok "  ... and says why" || bad "  ... and says why" "$(cat "$T/err")"
+# A leg-bound holding is stranded once koto shows its leg ended with no
+# success (shirabe#3259); beta's is on req_1:deliver.
+leg_view() { # leg_view <request_state> <disposition> <result status>
+    mkdir -p "$KOTO_STORE/requests"
+    jq -nc --arg r "$1" --arg d "$2" --arg s "${3-}" '{request_id: "req_1", request_state: $r,
+        legs: {deliver: {name: "deliver", disposition: $d, result: (if $s == "" then null else {status: $s} end)}}}' >"$KOTO_STORE/requests/req_1.json"
+}
+leg_view open open ""
+hw --topic beta --strand >/dev/null 2>"$T/err"; eq "--strand refuses one whose leg is still open" 65 $?
+leg_view open resolved success
+hw --topic beta --strand >/dev/null 2>"$T/err"; eq "  ... or holds a success" 65 $?
+leg_view closed resolved success
+hw --topic beta --strand >/dev/null 2>"$T/err"; eq "  ... or holds a success on a closed request" 65 $?
+SEEDED=$(live)
+for v in "open resolved failure" "closed open "; do
+    # shellcheck disable=SC2086 # three words, the last of them empty on purpose
+    leg_view ${v% } ${v##*[a-z]}
+    hw --topic beta --strand >/dev/null 2>"$T/err"; eq "--strand marks a leg-bound holding whose leg ended with no success (${v% })" 0 $?
+    eq "  ... stranded, its Return path as it was" "stranded leg req_1:deliver" "$(live | jq -r '.holdings[] | select(.worker == "beta") | "\(.dispatch_status) \(.return_path)"')"
+    seed "$SEEDED"
+done
+rm -f "$KOTO_STORE/requests/req_1.json"
 hw --topic gamma --strand >/dev/null 2>"$T/err"; eq "--strand refuses a holding that isn't dispatched" 65 $?
 hw --topic nobody --strand >/dev/null 2>"$T/err"; eq "--strand refuses a topic with no holding" 65 $?
 SNAP=$(session_snapshot "$SR")
@@ -548,7 +570,7 @@ cat "$NIWA_OUT"
 EOF
 chmod +x "$T/niwa-stand-in.sh"
 hf() { (cd "$WS" && export NIWA="$T/niwa-stand-in.sh" NIWA_OUT NIWA_FAIL DC_CLAUDE_HOME="$T/claude" && hw "$@"); }
-job() { mkdir -p "$T/claude/jobs/$1" && jq -nc --arg n "$2" --arg s "$3" '{name: $n, state: $s}' >"$T/claude/jobs/$1/state.json"; }
+job() { mkdir -p "$T/claude/jobs/$1" && jq -nc --arg n "$2" --arg s "${3-}" '{name: $n, state: $s}' >"$T/claude/jobs/$1/state.json"; }
 rawjob() { mkdir -p "$T/claude/jobs/$1" && printf '%s' "$2" >"$T/claude/jobs/$1/state.json"; }
 nojob() { rm -rf "$T/claude/jobs/$1"; }
 seed "$(record_json roadmap plugin-system | jq -c --argjson a "$(holding alpha)" --argjson d "$(holding delta '{"dispatch_status": "dispatch-failed"}')" \

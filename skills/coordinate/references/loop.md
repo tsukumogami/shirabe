@@ -1328,11 +1328,17 @@ over only for a reason above.
 A worker never dispatches its own continuation: it runs the closing step,
 writes its brief with `handoff-brief.sh write --event stop`, and reports
 `cant_continue`. In `wait`, send that report to `failure` at once with a
-redispatch: tick `redispatch` with its unit (no quiet check first), then
-submit `move: redispatch` at `failure`. The redispatch input's `read_first`
-names `"${CLAUDE_PLUGIN_ROOT}/scripts/handoff-brief.sh" read --session <the
-worker's koto session>`, so the next worker starts from the stopped one's
-brief.
+redispatch: tick `redispatch` with its topic as `unit` (no quiet check
+first), then submit `move: redispatch` at `failure`, which says how the unit
+goes to a new worker. The redispatch input's `read_first`
+holds exactly `"${CLAUDE_PLUGIN_ROOT}/scripts/handoff-brief.sh" read --session <the
+worker's koto session>`, quotes included, so the next worker starts from the
+stopped one's brief. For `/deliver` and `/execute` the new worker starts a run
+of its own, since koto refuses to attach the old one from another instance
+(`origin_mismatch`), its recorded directory changed or not. Don't run
+`/deliver` again from the old checkout instead: that removes the stopped
+`deliver-<topic>` session with its record, or stops at `failed=cleanup` while
+a question is open in it.
 
 ## More Worked Examples
 
