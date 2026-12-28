@@ -138,8 +138,8 @@
 # --retire also removes a merged holding (lib_row_merged) at destroy, once
 # `teardown-pass.sh check --session S --topic T` confirms the run's done
 # teardown pass for T: one the pass tore down itself (shirabe#1148) or one torn
-# down outside it, `removed yes` (shirabe#1593). A leg-bound holding whose
-# leg holds a success is never stranded, so without it the row would stay. The check is read-only;
+# down outside it, `removed yes` (shirabe#1593). --strand refuses a merged
+# holding, so without this its row would stay. The check is read-only;
 # STATE_HOLDING_TEARDOWN_PASS names a stand-in for it (tests).
 #
 # A unit torn down outside the run's land path keeps a row that may never read

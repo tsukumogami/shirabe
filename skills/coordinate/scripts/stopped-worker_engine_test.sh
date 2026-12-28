@@ -446,7 +446,7 @@ if q_have; then
         bad "a question on a person: raise it" "$(cat "$T/q.err")"
     fi
 else
-    echo "the two cases of a question the old worker left need a shirabe with the question commands (SHIRABE_BIN): $(cat "$T/q.err" 2> /dev/null)"
+    echo "every case with a question the old worker left is left out: they need a shirabe with the question commands (SHIRABE_BIN): $(cat "$T/q.err" 2> /dev/null)"
 fi
 
 echo "== a handover cut part way is run again, and ends with one worker =="
@@ -692,6 +692,13 @@ if from wait; then
         cmp -s "$T/q-before.json" "$T/q-history.json" && ok "deliver, a live run: the question didn't move" \
             || bad "deliver, a live run: the question didn't move" "$(cat "$T/q-history.json")"
     fi
+    # No session of it here: the way on goes past this check, so it names them.
+    rm -rf "$HOME/.claude/jobs"
+    dispatch_deliver
+    exits "deliver, a live run, no session found: exit 10" 10
+    said "deliver, a live run, no session found: the message names the run too" "stand: its live runs: deliver-first."
+    said "deliver, a live run, no session found: ... and still says to stop it there first" "Stop it there first."
+    job stopped
     # The reviewer has the run ended.
     koto cancel deliver-first > /dev/null 2> "$T/w.err" || bad "deliver: end the old run" "$(cat "$T/w.err")"
     if q_have; then

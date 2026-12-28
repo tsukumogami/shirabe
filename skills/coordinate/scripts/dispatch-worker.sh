@@ -197,18 +197,21 @@
 #      is `<request-id>:<leg>`, and `--koto-leg=<request-id>:<leg>` joins the
 #      worker's invocation. Otherwise the return path is `message`.
 #   4a. The handover, when `continues` names a holding still `dispatched` on
-#      a leg (shirabe#3259). Before anything is written it's checked that the
-#      leg holds no success, that the old worker's session on this machine
-#      has finished (a holding that pairs with no session here may run on
-#      another machine, so it doesn't count), and that each open question its
-#      koto runs left can move here: one that waits on a person can't, since
-#      the answer would go to the stopped session. For an entry point other
-#      than /work-on and /coordinate it's checked too that no live run and no
-#      open question of the old worker stands, whatever its name, since any of
-#      them could be one the new worker's skills open again (hand_names).
-#      Otherwise exit 10. Just
-#      before the new leg opens, the questions are carried to this run
-#      (teardown-questions.sh), the old request is abandoned as superseded
+#      a leg (shirabe#3259). Before anything is written it's checked that no
+#      other holding of the unit may have a worker (unit_held, for every
+#      redispatch), that koto here has the leg and it holds no success that
+#      `wait` hasn't taken in, that no other live holding is on its request,
+#      that GitHub can show the unit's pull request and it isn't merged, that
+#      the old worker's session on this machine has finished (a holding that
+#      pairs with no session here may run on another machine, so it doesn't
+#      count), that every koto session here can be read, and that each open
+#      question the old worker's koto runs left can move here: one that waits
+#      on a person can't, since the answer would go to the stopped session.
+#      For an entry point other than /work-on and /coordinate it's checked too
+#      that no live run and no open question of the old worker stands, whatever
+#      its name, since any of them could be one the new worker's skills open
+#      again (hand_names). Otherwise exit 10. Just before the new leg opens, the
+#      questions are carried to this run (teardown-questions.sh), the old request is abandoned as superseded
 #      and the old row is stranded. The old koto runs' names are kept in
 #      coord/handover/<topic>.json, so that when the new worker is replaced
 #      too, a question or a person's answer from an earlier one is still
@@ -3037,7 +3040,10 @@ hand_stopped() {
         0) return 0 ;;
         1) [ "$WJ_JOBS_SEEN" = 0 ] ||
                hand_refused "the session of $CONTINUES still runs on this machine, or two sessions could be it. One that ended its turn and sits idle counts as running: stop it with niwa stop <its session name>, or let it finish, then choose redispatch again"
-           hand_refused "no session of $CONTINUES is found on this machine, and it may still run on another one. Stop it there first. Once you know that it's stopped, $([ "$HAND_TAKEN" = 1 ] || printf 'end its leg with koto request abandon-request %s --rationale superseded, ' "${HAND_RP%%:*}")mark the holding with state-holding.sh --session $SESSION --topic $CONTINUES --strand, and choose redispatch again" ;;
+           # The redispatch of a stranded holding doesn't look for these.
+           HAND_STANDS=""
+           if hand_sessions; then hand_questions --check || :; hand_standing; fi
+           hand_refused "no session of $CONTINUES is found on this machine, and it may still run on another one. Stop it there first. Once you know that it's stopped, $([ "$HAND_TAKEN" = 1 ] || printf 'end its leg with koto request abandon-request %s --rationale superseded, ' "${HAND_RP%%:*}")mark the holding with state-holding.sh --session $SESSION --topic $CONTINUES --strand, and choose redispatch again${HAND_STANDS:+. Before that, a new worker can't open the work while these of the old one stand:$HAND_STANDS Ending a run you didn't open is for your reviewer to decide}" ;;
         *) hand_refused "whether the session of $CONTINUES still runs can't be read on this machine. Choose redispatch again once claude agents --json --all answers" ;;
     esac
 }
@@ -3159,10 +3165,12 @@ hand_questions() {
 # to do, so the refusal sends that to its reviewer. A new /work-on worker is
 # told in its brief to name its run `<the old run>_2` when the name is taken
 # (the line added with the stranded branch, below), and /coordinate's opener
-# takes its run over, so neither is held here. A holding stranded before this doesn't come through
-# here and is dispatched as it always was.
-hand_names() {
+# takes its run over, so neither is held here. A holding stranded before this
+# doesn't come through here and is dispatched as it always was. hand_standing
+# only names what stands, in HAND_STANDS.
+hand_standing() {
     local s v log live="" open
+    HAND_STANDS=""
     case "$(jq -r '.entry_point // "" | strings | ltrimstr("/shirabe:")' "$INPUT")" in work-on | coordinate) return 0 ;; esac
     while IFS= read -r s; do
         [ -n "$s" ] || continue
@@ -3180,8 +3188,12 @@ hand_names() {
     done <"$WORK/hand.sessions"
     open=$(sed -n -e 's/^open \([^ ]*\) waiting on .*/\1/p' -e 's/^left \([^ ]*\) waiting on .*/\1/p' "$WORK/questions.out" 2>/dev/null | sort -u | tr '\n' ' ')
     open=${open% }
-    [ -n "$live$open" ] || return 0
-    hand_refused "a new worker can't open the work while these of the old one stand:${live:+ its live runs: $live.}${open:+ its open questions: $open.} Ending a run you didn't open is for your reviewer to decide: put that need to them, naming each, and run this again, or choose redispatch again, once none stands${HAND_WHY:+. About the questions: $HAND_WHY}"
+    HAND_STANDS="${live:+ its live runs: $live.}${open:+ its open questions: $open.}"
+}
+hand_names() {
+    hand_standing
+    [ -n "$HAND_STANDS" ] || return 0
+    hand_refused "a new worker can't open the work while these of the old one stand:$HAND_STANDS Ending a run you didn't open is for your reviewer to decide: put that need to them, naming each, and run this again, or choose redispatch again, once none stands${HAND_WHY:+. About the questions: $HAND_WHY}"
 }
 
 # hand_set: the holding CONTINUES names, as the reads below take it.

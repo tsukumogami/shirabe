@@ -4688,9 +4688,10 @@ dispatch-failed (submit `failed`; the unit is dispatched again under a new
 topic, but after the script's exit 11 never with a wider grant), 2 the record
 couldn't be read. The script's own exit codes are in its
 header; 10 with `nobody was launched` means the stopped worker's unit can't
-be handed on yet: its session still runs or can't be seen from this machine,
-its leg holds a success, it left a question a person has to answer, or a
-new worker can't open the runs it left. The
+be handed on yet: another holding has the unit, the worker's session still
+runs or can't be seen from this machine, its leg holds a success `wait` hasn't
+taken in, its pull request is merged or can't be read, it left a question a
+person has to answer, or a new worker can't open the runs it left. The
 message names which, and the record keeps it as an entry; 5 means a live session already uses the topic, niwa is still making
 an instance for it (wait and run the script again), niwa lists a half-removed
 instance for it (use another topic), or niwa lists something for
@@ -6921,7 +6922,9 @@ quotes and variable included:
 so the next worker starts from the stopped one's brief.
 
 A leg-bound worker whose session is stopped needs nothing before
-`redispatch`. The check gives the unit a new topic, and `dispatch-worker.sh`
+`redispatch`, unless its entry point is neither `/work-on` nor `/coordinate`
+and it left a live run or an open question: `dispatch-worker.sh` names those,
+and your reviewer decides on ending them first. The check gives the unit a new topic, and `dispatch-worker.sh`
 does the rest before it launches the new worker: it makes sure that the old
 session has finished, carries the old run's open questions here, ends the old
 leg, strands the old row and puts the old branch and last pushed head in the
