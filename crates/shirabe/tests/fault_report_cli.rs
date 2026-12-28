@@ -733,6 +733,32 @@ fn a_value_that_is_no_value_is_said() {
 }
 
 #[test]
+fn a_folder_that_is_gone_makes_always_an_ask() {
+    let w = World::new();
+    w.setting("reports = always\n");
+    let always = |w: &World, id: &str| {
+        let held = w.store().open().ok().unwrap().unwrap();
+        held.get(id).ok().unwrap().unwrap().1.origin.always
+    };
+    let id = w.note(Who::Alone("one"), &NOTE[1..], "a line\n");
+    assert!(always(&w, &id));
+
+    let gone = w.at("gone");
+    fs::create_dir(&gone).unwrap();
+    let inner = w.command(Who::Alone("one"), &NOTE);
+    let mut c = Command::new("/bin/sh");
+    c.args(["-c", "cd \"$0\" && rmdir \"$0\" && exec \"$@\""])
+        .arg(&gone)
+        .arg(inner.get_program())
+        .args(inner.get_args())
+        .env_clear()
+        .envs(inner.get_envs().filter_map(|(k, v)| Some((k, v?))));
+    let said = run(&mut c, "a line\n");
+    assert_eq!(said.code, 0, "{}", said.all());
+    assert!(!always(&w, &id_in(&said.out)));
+}
+
+#[test]
 fn no_line_can_pass_for_another() {
     let w = World::new();
     let id = w.note(Who::Alone("one"), &NOTE[1..], "a line\n");
@@ -792,6 +818,12 @@ fn the_person_moves_an_unsure_finding_and_no_other() {
         w.keep(Place::Private, by("one", "scope-x"), Some(private))
     };
     let unsure = finding(Certainty::Unsure, false);
+    // Marked as unattended, a terminal without a session isn't the person's.
+    for args in [&["not-private", &unsure][..], &["show", &unsure]] {
+        let mut c = w.command(t, args);
+        assert_ne!(run(c.env("KOTO_RUN_MODE", "unattended"), "").code, 0);
+    }
+    assert_eq!(w.place(&unsure), Some(Place::Private));
     assert_eq!(w.run_with(t, &["edit", &unsure], "new\n").code, 1);
     assert_eq!(w.run(t, &["not-private", &unsure]).code, 0);
     assert_eq!(w.place(&unsure), Some(Place::Open));

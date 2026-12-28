@@ -685,7 +685,8 @@ fn a_clock_that_is_far_behind_for_a_while_deletes_nothing() {
     };
     at(NOW).mark_shown(&id).ok().unwrap();
     assert!(at(0).get(&id).ok().unwrap().is_some());
-    assert!(at(NOW).get(&id).ok().unwrap().is_some());
+    // Right again ten days on: the days still count from the first showing.
+    assert!(at(NOW + 10 * DAY).get(&id).ok().unwrap().is_some());
     assert!(at(NOW + 91 * DAY).get(&id).ok().unwrap().is_none());
 
     // First shown while the clock was behind: the days start when it's right.
