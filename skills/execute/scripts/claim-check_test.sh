@@ -171,6 +171,9 @@ for own in '[]' '["me"]'; do
         has "spawn: verdict $verdict: the report is named" "left-out issue=acme/widgets#1 claim=not-accepted holders=" "$(cat "$T/left")"
     done
 done
+gh_issue_report "$GHD" 1 1 judged
+bash "$CC" read --session "$S" --tasks "$T/three.json" > "$T/out" 2> "$T/err"
+eq "read: a judged fault report without its opening line: not-accepted" "not-accepted" "$(claims | jq -r '.[0].claim')"
 gh_issue_report "$GHD" 1 0
 bash "$CC" read --session "$S" --tasks "$T/three.json" > /dev/null 2>&1
 eq "read: an accepted fault report keeps its claim, with no next" "own|" "$(claims | jq -r '.[0] | "\(.claim)|\(.next)"')"
@@ -186,6 +189,14 @@ eq "read: free and own recorded" "free own" "$(claims | jq -r '[.[].claim] | joi
 bash "$CC" spawn --session "$S" --tasks "$T/two.json" > "$T/kept" 2> "$T/left"
 eq "spawn: free and own are both spawned" "issue-1 issue-6" "$(jq -r '[.[].name] | join(" ")' "$T/kept")"
 eq "spawn: nothing left out" "" "$(cat "$T/left")"
+# An issue the claims don't name was never checked: it isn't spawned, and
+# neither is a task that waits on it.
+jq '[.[0], .[5], (.[7] | .waits_on = ["issue-1"] | .vars.ISSUE_SOURCE = "plan_outline")]' "$T/tasks.json" > "$T/more.json"
+jq 'map(select(.task != "issue-1"))' "$T/ctx/$S/exec_claims.json" > "$T/claims.cut" && cp "$T/claims.cut" "$T/ctx/$S/exec_claims.json"
+bash "$CC" spawn --session "$S" --tasks "$T/more.json" > "$T/kept" 2> "$T/left"
+eq "spawn: an issue the claims don't name is left out, with the task that waits on it" issue-6 "$(jq -r '[.[].name] | join(" ")' "$T/kept")"
+has "spawn: it is named with the way forward" "left-out issue=1 claim=unread holders= next=" "$(cat "$T/left")"
+has "spawn: the task that waits on it is named" "left-out task=issue-8 waits-on=issue-1" "$(cat "$T/left")"
 
 # A plan-outline run: tasks with no GitHub issue, as plan-to-tasks.sh prints
 # a single-pr PLAN's outlines and a plan/v2 PLAN's steps.

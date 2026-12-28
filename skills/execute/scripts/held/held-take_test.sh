@@ -430,6 +430,10 @@ done
 take_case take-report-other '.here = "x/r" | .issues["o/r#5"].body = "'"$REPORT"'"'
 take on --topic export --repo x/r
 check "take: a fault report in another repository is a bail the same way" eval 'rc_is 3 && has held=bail && grep -q "pass it to the role that accepts fault reports$" <<<"$OUT"'
+export VERDICT=1
+take_case take-report-judged '.here = "o/r" | .issues["o/r#5"].comments = [{body: "Fault report accepted: issue 5, SHA-256 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}]'
+take on --topic export --repo o/r
+check "take: a judged fault report without its opening line is a bail" eval 'rc_is 3 && has held=bail && not_called "pr create" && not_called "issue edit"'
 export VERDICT=0
 take_case take-report-accepted '.here = "o/r" | .issues["o/r#5"].body = "'"$REPORT"'"'
 take on --topic export --repo o/r

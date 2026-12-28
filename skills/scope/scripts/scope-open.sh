@@ -322,18 +322,20 @@ case "$?" in
         ;;
 esac
 
-if [ -n "$HELD_ISSUE" ]; then
+# refuse_unaccepted <issue>: stop the open when the issue is a fault report
+# nobody accepted.
+refuse_unaccepted() {
+    local may=0 refusal
     # shellcheck source=../../../scripts/lib/fault-marking.sh
     . "$HERE/../../../scripts/lib/fault-marking.sh"
-    MAY=0
-    fault_may_start "$HELD_ISSUE" || MAY=$?
-    if [ "$MAY" -ne 0 ]; then
-        REFUSAL=$(fault_refusal "$MAY" "$HELD_ISSUE")
-        printf 'next=%s\n' "$REFUSAL"
-        printf '/scope: %s\n' "$REFUSAL" >&2
-        exit 2
-    fi
-fi
+    fault_may_start "$1" || may=$?
+    [ "$may" -ne 0 ] || return 0
+    refusal=$(fault_refusal "$may" "$1")
+    printf 'next=%s\n' "$refusal"
+    printf '/scope: %s\n' "$refusal" >&2
+    exit 2
+}
+[ -z "$HELD_ISSUE" ] || refuse_unaccepted "$HELD_ISSUE"
 
 # --- tokens to pairs, in jq ----------------------------------------------------
 
@@ -655,14 +657,21 @@ continue_waiting() {
 # session is never replaced; --attach-live joins it or koto refuses. A waiting
 # one is continued or left as it is, first, and a continued one is attached
 # without --replace-terminal, so it is never replaced.
+#
+# The finished run's held issue, carried across a replace as its fleet id is,
+# below. Without --issue= the new run starts on that issue, so it is asked
+# about first, while nothing has changed. A live session keeps its own.
+PRIOR_ISSUE=$(bash "$HELD_ISSUE_SH" get "$SESSION" 2>/dev/null | sed -n 's/^issue=//p')
+if [ -z "$HELD_ISSUE" ] && [ -n "$PRIOR_ISSUE" ] \
+    && [ "$("${KOTO_BIN:-koto}" status "$SESSION" </dev/null 2>/dev/null | jq -r .is_terminal 2>/dev/null)" != false ]; then
+    refuse_unaccepted "$PRIOR_ISSUE"
+fi
 continue_waiting
 read_prior_round "$SESSION"
 # The finished run's fleet id, kept the same way: read before the open (a read
 # only), written into the new session after opened=replaced, so a replaced
 # run stays in its fleet. No session or no key reads as none.
 PRIOR_FLEET=$(bash "$FLEET_ID_SH" get "$SESSION" 2>/dev/null | sed -n 's/^fleet_id=//p')
-# The finished run's held issue, carried across a replace the same way.
-PRIOR_ISSUE=$(bash "$HELD_ISSUE_SH" get "$SESSION" 2>/dev/null | sed -n 's/^issue=//p')
 set -- "$SESSION" "$PLUGIN_ROOT/skills/scope/koto-templates/scope.md" "$VARS_FILE" --attach-live
 [ "$CONTINUED" -eq 1 ] || set -- "$@" --replace-terminal
 set -- "$@" --wording "$WORDING"

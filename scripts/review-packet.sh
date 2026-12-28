@@ -234,7 +234,7 @@ emit_capped() {
     ' "$file")
     # The source of a marked text is an issue, which gh would show unmarked.
     if [ "$(head -c 13 "$file")" = "FAULT REPORT:" ]; then
-        printf '[truncated: kept %s of %s bytes; read the rest with "%s/fault-report.sh" issue '"'%s'"', which marks it]\n' \
+        printf '[truncated: kept %s of %s bytes; read the rest with "%s/fault-report.sh" issue '"'%s'"' --for-work, which marks it]\n' \
             "$kept" "$total" "$SCRIPT_DIR" "${ISSUE_REF:-<ref>}"
         return 0
     fi
@@ -807,16 +807,17 @@ elif [ -n "$ISSUE" ]; then
     # repository wherever the packet names it.
     if [ -n "$ISSUE_REPO" ]; then
         ISSUE_REF="$ISSUE_REPO#$ISSUE"
-        gh issue view "$ISSUE" --repo "$ISSUE_REPO" --json body -q .body > "$WORK/body" 2>"$WORK/gh.err" \
+        gh issue view "$ISSUE" --repo "$ISSUE_REPO" --json body,comments > "$WORK/issue" 2>"$WORK/gh.err" \
             || die 66 "gh issue view $ISSUE --repo $ISSUE_REPO failed: $(cat "$WORK/gh.err")"
     else
         ISSUE_REF="#$ISSUE"
-        gh issue view "$ISSUE" --json body -q .body > "$WORK/body" 2>"$WORK/gh.err" \
+        gh issue view "$ISSUE" --json body,comments > "$WORK/issue" 2>"$WORK/gh.err" \
             || die 66 "gh issue view $ISSUE failed: $(cat "$WORK/gh.err")"
     fi
+    jq -r '.body // ""' "$WORK/issue" > "$WORK/body" 2>/dev/null || die 66 "gh printed no issue for $ISSUE_REF"
     # A fault report reaches a reviewer only as it was accepted.
     MAY=0
-    fault_for_work "$WORK/body" "$ISSUE_REF" || MAY=$?
+    fault_for_work "$WORK/body" "$ISSUE_REF" "$WORK/issue" || MAY=$?
     [ "$MAY" -eq 0 ] || die 66 "$(fault_refusal "$MAY" "$ISSUE_REF")"
     # The section under an `Acceptance Criteria` or `Done when` heading, up to
     # the next heading at the same level or above. No such heading: the body.
@@ -837,7 +838,7 @@ elif [ -n "$ISSUE" ]; then
         AC_SOURCE="issue $ISSUE_REF, whole body (no acceptance-criteria heading)"
     fi
     # Only the whole body shows whether it is a fault report.
-    fault_mark "$WORK/section" "$WORK/body" > "$WORK/ac" \
+    fault_mark "$WORK/section" "$FAULT_WHOLE" > "$WORK/ac" \
         || die 66 "could not tell whether issue $ISSUE_REF is a fault report, or mark it as one"
 else
     : > "$WORK/ac"

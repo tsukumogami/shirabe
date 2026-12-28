@@ -406,10 +406,13 @@ main() {
     STATUS="degraded"
 
     # Use issue body as context, read from the issue's own repository.
-    local issue_body
+    local issue_body issue_json
     local -a repo_args=()
     [ -z "$ISSUE_REPO" ] || repo_args=(--repo "$ISSUE_REPO")
-    issue_body=$(gh issue view "$issue" ${repo_args[@]+"${repo_args[@]}"} --json body --jq '.body' 2>/dev/null) || {
+    {
+      issue_json=$(gh issue view "$issue" ${repo_args[@]+"${repo_args[@]}"} --json body,comments) \
+        && issue_body=$(jq -r '.body // ""' <<<"$issue_json")
+    } 2>/dev/null || {
       json_failed "Failed to fetch issue${ISSUE_REPO:+ from $ISSUE_REPO}"
       exit 0
     }
@@ -417,24 +420,25 @@ main() {
     # A stranger's report is no task until it is accepted: it goes on marked
     # and as it was accepted, or not at all. The file is looked for first:
     # under set -e, bash 3.2 ends at a missing one.
-    local marking="$SCRIPT_DIR/../../../../scripts/lib/fault-marking.sh" ref="${ISSUE_REPO}#${issue}" held may=0
+    local marking="$SCRIPT_DIR/../../../../scripts/lib/fault-marking.sh" ref="${ISSUE_REPO}#${issue}" held may=0 rc=0
     {
-      [ -r "$marking" ] && . "$marking" && held=$(mktemp) \
-        && printf '%s\n' "$issue_body" > "$held"
+      [ -r "$marking" ] && . "$marking" && held=$(mktemp -d) \
+        && printf '%s\n' "$issue_body" > "$held/body" && printf '%s\n' "$issue_json" > "$held/issue"
     } 2>/dev/null || {
       json_failed "Could not tell whether the issue is a fault report"
       exit 0
     }
-    fault_for_work "$held" "$ref" || may=$?
-    rm -f "$held"
+    fault_for_work "$held/body" "$ref" "$held/issue" || may=$?
+    issue_body=$(fault_mark_text "$issue_body" "$FAULT_WHOLE" 2>/dev/null) || rc=$?
+    rm -rf "$held"
     if [ "$may" -ne 0 ]; then
       json_failed "$(fault_refusal "$may" "$ref")"
       exit 0
     fi
-    issue_body=$(fault_mark_text "$issue_body" 2>/dev/null) || {
+    if [ "$rc" -ne 0 ]; then
       json_failed "Could not tell whether the issue is a fault report, or mark it as one"
       exit 0
-    }
+    fi
 
     # Store in koto, then display, show warnings, output JSON
     store_context "$issue_body"

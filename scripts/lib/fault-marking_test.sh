@@ -187,12 +187,20 @@ cat >"$T/bin/shirabe" <<'STUB'
 printf '%s\n' "$*" >>"$T/asked"
 cat >"$T/judged"
 echo "a word from the program" >&2
+printf '%s\n' "$WORD"
 exit "$VERDICT"
 STUB
 chmod +x "$T/bin/gh" "$T/bin/shirabe"
-export VERDICT=0
-# holds <title> <body file>: the issue as GitHub has it
-holds() { jq -n --arg t "$1" --rawfile b "$2" '{title: $t, body: $b}' >"$T/issue.json"; }
+export VERDICT=0 WORD=accepted
+# holds <title> <body file> [<comment>...]: the issue as GitHub has it. Its
+# comments alone go to $T/comments, as a reader hands them on.
+holds() {
+    local title=$1 body=$2
+    shift 2
+    jq -n --arg t "$title" --rawfile b "$body" '{title: $t, body: $b, comments: [$ARGS.positional[] | {body: .}]}' \
+        --args -- ${1+"$@"} >"$T/issue.json"
+    jq '{comments}' "$T/issue.json" >"$T/comments"
+}
 # may <want> <what> <function> <argument...>
 may() {
     local want=$1 what=$2 rc=0
@@ -205,7 +213,7 @@ holds 'A title' "$T/plain"
 VERDICT=1 may 0 "work starts on an ordinary issue" fault_may_start acme/widgets#7
 check "the program isn't asked about an ordinary issue" "$(cat "$T/asked")" [ ! -s "$T/asked" ]
 check "gh is asked once, for that issue" "$(cat "$T/gh.log")" \
-    [ "$(cat "$T/gh.log")" = 'issue view 7 --repo acme/widgets --json title,body' ]
+    [ "$(cat "$T/gh.log")" = 'issue view 7 --repo acme/widgets --json title,body,comments' ]
 holds 'A title' "$T/bad"
 may 0 "work starts on an accepted report" fault_may_start acme/widgets#7
 check "the program judges the text that was read" "$(cat "$T/judged")" cmp -s "$T/issue.json" "$T/judged"
@@ -213,9 +221,9 @@ check "the program is asked for that issue" "$(cat "$T/asked")" \
     [ "$(cat "$T/asked")" = 'fault-report is-accepted acme/widgets#7 --text' ]
 may 0 "an address goes to gh as it is" fault_may_start https://github.com/acme/widgets/issues/7
 check "an address: gh is asked for it" "$(cat "$T/gh.log")" \
-    [ "$(cat "$T/gh.log")" = 'issue view https://github.com/acme/widgets/issues/7 --json title,body' ]
+    [ "$(cat "$T/gh.log")" = 'issue view https://github.com/acme/widgets/issues/7 --json title,body,comments' ]
 may 0 "a number is this repository's issue" fault_may_start '#7'
-check "a number: gh is asked for it" "$(cat "$T/gh.log")" [ "$(cat "$T/gh.log")" = 'issue view 7 --json title,body' ]
+check "a number: gh is asked for it" "$(cat "$T/gh.log")" [ "$(cat "$T/gh.log")" = 'issue view 7 --json title,body,comments' ]
 VERDICT=1 may 1 "no work starts on a report nobody accepted" fault_may_start 7
 for VERDICT in 2 5 64 101 127; do
     may 2 "the program exits $VERDICT: that can't be told" fault_may_start 7
@@ -236,29 +244,76 @@ mv "$T/kept" "$T/bin/shirabe"
 
 # --- a text read again for work ---------------------------------------------
 
-VERDICT=1 may 0 "an ordinary text goes on" fault_for_work "$T/plain" 7
+VERDICT=1 may 0 "an ordinary text goes on" fault_for_work "$T/plain" 7 "$T/comments"
 check "an ordinary text costs no call" "$(cat "$T/gh.log" "$T/asked")" [ ! -s "$T/gh.log" -a ! -s "$T/asked" ]
 holds 'A title' "$T/bad"
-may 0 "an accepted text goes on" fault_for_work "$T/bad" 7 'A title'
-VERDICT=1 may 1 "a text nobody accepted doesn't" fault_for_work "$T/bad" 7 'A title'
+may 0 "an accepted text goes on" fault_for_work "$T/bad" 7 "$T/comments" 'A title'
+VERDICT=1 may 1 "a text nobody accepted doesn't" fault_for_work "$T/bad" 7 "$T/comments" 'A title'
 printf '%s\n' "$(cat "$T/bad")" >"$T/bad-nl"
-may 0 "a line end more at the end is the same text" fault_for_work "$T/bad-nl" 7
-may 2 "another title is another text" fault_for_work "$T/bad" 7 'Another title'
-may 2 "a text that has changed since isn't judged" fault_for_work "$T/report" 7
+may 0 "a line end more at the end is the same text" fault_for_work "$T/bad-nl" 7 "$T/comments"
+may 2 "another title is another text" fault_for_work "$T/bad" 7 "$T/comments" 'Another title'
+may 2 "a text that has changed since isn't judged" fault_for_work "$T/report" 7 "$T/comments"
 holds 'A title' "$T/plain"
-may 2 "nor one that is no report any more" fault_for_work "$T/bad" 7
-may 2 "a text that can't be read" fault_for_work "$T/nothing-here" 7
+may 2 "nor one that is no report any more" fault_for_work "$T/bad" 7 "$T/comments"
+may 2 "a text that can't be read" fault_for_work "$T/nothing-here" 7 "$T/comments"
+may 2 "comments that can't be read" fault_for_work "$T/plain" 7 "$T/nothing-here"
+printf '{"title": "A title"}\n' >"$T/no-comments"
+may 2 "an answer without comments" fault_for_work "$T/plain" 7 "$T/no-comments"
+
+# A verdict in the comments keeps a text a report without the opening line. The
+# program says whether it counts.
+sum=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+printf 'The widget breaks.\n' >"$T/bare"
+: >"$T/empty"
+printf ' %s\n' "$(cat "$T/bad")" >"$T/altered"
+for said in accepted 'turned down'; do
+    for text in "$T/bare" "$T/empty" "$T/altered"; do
+        what="$said, then ${text##*/}"
+        holds 'A title' "$text" 'I see it too.' "Fault report $said: issue 7, SHA-256 $sum"
+        VERDICT=1 may 1 "$what: no work starts" fault_may_start acme/widgets#7
+        check "$what: the program judges it" "$(cat "$T/judged")" cmp -s "$T/issue.json" "$T/judged"
+        check "$what: gh is asked once" "$(cat "$T/gh.log")" [ "$(wc -l <"$T/gh.log" | tr -d ' ')" = 1 ]
+        VERDICT=2 may 2 "$what: that can't be told" fault_may_start 7
+        VERDICT=1 may 1 "$what: it isn't handed on" fault_for_work "$text" 7 "$T/comments" 'A title'
+        may 0 "$what, then accepted again: work starts" fault_may_start 7
+        may 0 "$what, then accepted again: it is handed on" fault_for_work "$text" 7 "$T/comments" 'A title'
+        fault_mark "$text" "$FAULT_WHOLE" >"$T/out"
+        check "$what, then accepted again: marked" "$(cat "$T/out")" \
+            [ "$text" = "$T/empty" -o "$(grep -c '^FAULT REPORT' "$T/out")" = 1 ]
+        WORD='no report' may 0 "$what by an outsider: it is handed on" fault_for_work "$text" 7 "$T/comments" 'A title'
+        fault_mark "$text" "$FAULT_WHOLE" >"$T/out"
+        check "$what by an outsider: as it is" "$(cat "$T/out")" cmp -s "$text" "$T/out"
+    done
+done
+VERDICT=1
+for other in "Fault report accepted: issue 8, SHA-256 $sum" "Fault report accepted: comment 7, SHA-256 $sum" \
+    "Fault report accepted: issue 7, SHA-256 ${sum%f}" "> Fault report accepted: issue 7, SHA-256 $sum" \
+    "Fault report accepted: issue 7, SHA-256 $sum
+"; do
+    holds 'A title' "$T/plain" "$other"
+    may 0 "no verdict on it: $other" fault_may_start 7
+    may 0 "no verdict on it, handed on: $other" fault_for_work "$T/plain" 7 "$T/comments"
+    check "the program isn't asked for it" "$(cat "$T/asked")" [ ! -s "$T/asked" ]
+done
+VERDICT=0
+holds 'A title' "$T/bad"
 
 url=https://github.com/acme/widgets/issues/7#issuecomment-1
-VERDICT=1 may 0 "an ordinary comment goes on" fault_comment_for_work "$T/plain" "$url"
+VERDICT=1 may 0 "an ordinary comment goes on" fault_comment_for_work "$T/plain" "$url" "$T/comments"
 check "the program isn't asked about an ordinary comment" "$(cat "$T/asked")" [ ! -s "$T/asked" ]
-may 0 "an accepted comment goes on" fault_comment_for_work "$T/bad" "$url"
+may 0 "an accepted comment goes on" fault_comment_for_work "$T/bad" "$url" "$T/comments"
 check "the program is asked for that comment" "$(cat "$T/asked")" \
     [ "$(cat "$T/asked")" = "fault-report is-accepted $url --text" ]
 check "the program judges the comment's text" "$(cat "$T/judged")" \
     [ "$(jq -c . "$T/judged")" = "$(jq -nc --rawfile b "$T/bad" '{body: $b}')" ]
-VERDICT=1 may 1 "a comment nobody accepted doesn't" fault_comment_for_work "$T/bad" "$url"
-VERDICT=2 may 2 "a comment that can't be judged" fault_comment_for_work "$T/bad" "$url"
+VERDICT=1 may 1 "a comment nobody accepted doesn't" fault_comment_for_work "$T/bad" "$url" "$T/comments"
+VERDICT=2 may 2 "a comment that can't be judged" fault_comment_for_work "$T/bad" "$url" "$T/comments"
+holds 'A title' "$T/plain" "Fault report accepted: comment 1, SHA-256 $sum"
+VERDICT=1 may 1 "a judged comment without its opening line" fault_comment_for_work "$T/plain" "$url" "$T/comments"
+VERDICT=1 may 0 "a verdict on a comment is none on the issue" fault_for_work "$T/plain" 7 "$T/comments"
+may 0 "a judged comment, accepted again" fault_comment_for_work "$T/plain" "$url" "$T/comments"
+fault_mark "$T/plain" "$FAULT_WHOLE" >"$T/out"
+check "a judged comment, accepted again: marked" "$(cat "$T/out")" grep -q '^FAULT REPORT' "$T/out"
 
 for rc in 1 2; do
     out=$(fault_refusal "$rc" acme/widgets#7)

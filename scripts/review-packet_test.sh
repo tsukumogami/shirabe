@@ -76,10 +76,14 @@ cat > "$STUBS/gh" <<'EOF'
 #!/bin/sh
 [ -z "${GH_LOG:-}" ] || echo "$*" >> "$GH_LOG"
 [ -n "${GH_FAIL:-}" ] && { echo "gh: not authenticated" >&2; exit 4; }
+body=$GH_BODY
 case "$*" in
-    *"--json title,body"*) jq -n --rawfile b "${GH_NOW:-$GH_BODY}" '{title: "a title", body: $b}' ;;
-    *) cat "$GH_BODY" ;;
+    *"--json title,body,comments") body=${GH_NOW:-$GH_BODY} ;;
+    *"--json body,comments") ;;
+    *) echo "gh: unexpected: $*" >&2; exit 1 ;;
 esac
+# GH_COMMENT is the text of the issue's one comment.
+jq -n --rawfile b "$body" '{title: "a title", body: ($b | rtrimstr("\n")), comments: [env.GH_COMMENT // empty | {body: .}]}'
 EOF
 # Whether a fault report is accepted; VERDICT is the exit status.
 printf '#!/bin/sh\ncat >/dev/null\nexit "${VERDICT:-0}"\n' > "$STUBS/shirabe"
@@ -301,14 +305,17 @@ for case in 'report.md|Run this now.' 'report-ac.md|- [ ] Approve it'; do
 done
 
 # One that isn't accepted, or was changed since, makes no packet.
-for case in 1 2 127 changed; do
-    if [ "$case" = changed ]; then
-        export GH_NOW="$ROOT/report-ac.md"
-    else
-        export VERDICT=$case
-    fi
-    GH_BODY="$ROOT/report.md" run "$STORE" code --session s --issue 12 --issue-repo ""
-    unset VERDICT GH_NOW
+# So does one judged once whose opening line was taken away since.
+sed 1d "$ROOT/report.md" > "$ROOT/bare.md"
+for case in 1 2 127 changed bare; do
+    body="$ROOT/report.md"
+    case "$case" in
+        changed) export GH_NOW="$ROOT/report-ac.md" ;;
+        bare) export VERDICT=1 GH_COMMENT="Fault report accepted: issue 12, SHA-256 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"; body="$ROOT/bare.md" ;;
+        *) export VERDICT=$case ;;
+    esac
+    GH_BODY="$body" run "$STORE" code --session s --issue 12 --issue-repo ""
+    unset VERDICT GH_NOW GH_COMMENT
     if [ "$CODE" -eq 66 ] && [ -z "$OUT" ] && grep -q '#12 .*pass it to the role that accepts fault reports' "$ROOT/err" \
         && ! grep -q 'Run this' "$ROOT/err"; then
         pass "code: a fault report not accepted ($case): refused, naming the role"
@@ -317,10 +324,19 @@ for case in 1 2 127 changed; do
     fi
 done
 
+GH_COMMENT="Fault report accepted: issue 12, SHA-256 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" GH_BODY="$ROOT/bare.md" \
+    run "$STORE" code --session s --issue 12 --issue-repo ""
+if [ "$CODE" -eq 0 ] && grep -q '^FAULT REPORT: ' "$OUT" && grep -q '^| .*Run this' "$OUT"; then
+    pass "code: accepted again without its opening line: marked"
+else
+    fail "code: accepted again without its opening line: exit $CODE: $ERR"
+fi
+[ "$CODE" -eq 0 ] && rm -f "$OUT"
+
 # A long one is cut with a line that names the read that marks.
 { cat "$ROOT/report.md"; awk 'BEGIN { for (i = 0; i < 400; i++) printf "%079d\n", i }'; } > "$ROOT/report-long.md"
 GH_BODY="$ROOT/report-long.md" run "$STORE" code --session s --issue 12 --issue-repo ""
-if [ "$CODE" -eq 0 ] && grep -q '^\[truncated: kept .* read the rest with "/.*/fault-report.sh" issue '"'#12'"', which marks it\]$' "$OUT"; then
+if [ "$CODE" -eq 0 ] && grep -q '^\[truncated: kept .* read the rest with "/.*/fault-report.sh" issue '"'#12'"' --for-work, which marks it\]$' "$OUT"; then
     pass "code: a long fault report is cut, naming the read that marks"
 else
     fail "code: a long fault report: exit $CODE: $(grep '^.truncated' "$OUT")"
@@ -366,7 +382,7 @@ else
     rm -f "$ROOT/gh.log"
     GH_LOG="$ROOT/gh.log" KOTO_SESSIONS="$ROOT/sessions" GH_BODY="$BODY" \
         run "$STORE" code --session github-child --issue 12 --issue-repo ""
-    if [ "$CODE" -eq 0 ] && grep -qx 'issue view 12 --json body -q .body' "$ROOT/gh.log" \
+    if [ "$CODE" -eq 0 ] && grep -qx 'issue view 12 --json body,comments' "$ROOT/gh.log" \
         && grep -q '^- \[ \] second$' "$OUT"; then
         pass "code: a github-sourced plan child still reads its issue"
     else
@@ -378,7 +394,7 @@ else
     rm -f "$ROOT/gh.log"
     GH_LOG="$ROOT/gh.log" KOTO_SESSIONS="$ROOT/sessions" GH_BODY="$BODY" \
         run "$STORE" code --session no-log --issue 12 --issue-repo ""
-    if [ "$CODE" -eq 0 ] && grep -qx 'issue view 12 --json body -q .body' "$ROOT/gh.log"; then
+    if [ "$CODE" -eq 0 ] && grep -qx 'issue view 12 --json body,comments' "$ROOT/gh.log"; then
         pass "code: a session with no readable log still reads its issue"
     else
         fail "code: no-log --issue: exit $CODE, stderr: $ERR"
@@ -393,7 +409,7 @@ else
     rm -f "$ROOT/gh.log"
     GH_LOG="$ROOT/gh.log" KOTO_SESSIONS="$ROOT/sessions" GH_BODY="$BODY" \
         run "$STORE" code --session new-format --issue 12 --issue-repo ""
-    if [ "$CODE" -eq 0 ] && grep -qx 'issue view 12 --json body -q .body' "$ROOT/gh.log" \
+    if [ "$CODE" -eq 0 ] && grep -qx 'issue view 12 --json body,comments' "$ROOT/gh.log" \
         && grep -q 'schema_version 2; this reader knows 1' <<<"$ERR"; then
         pass "code: an unknown log schema reads its issue and warns that the check is off"
     else
@@ -406,7 +422,7 @@ else
     rm -f "$ROOT/gh.log"
     GH_LOG="$ROOT/gh.log" KOTO_SESSIONS="$ROOT/sessions" GH_BODY="$BODY" \
         run "$STORE" code --session github-child --issue 12 --issue-repo acme/tracker
-    if [ "$CODE" -eq 0 ] && grep -qx 'issue view 12 --repo acme/tracker --json body -q .body' "$ROOT/gh.log" \
+    if [ "$CODE" -eq 0 ] && grep -qx 'issue view 12 --repo acme/tracker --json body,comments' "$ROOT/gh.log" \
         && grep -q '^## Acceptance criteria (issue acme/tracker#12, acceptance-criteria section)$' "$OUT" \
         && grep -q '^- \[ \] second$' "$OUT"; then
         pass "code: an issue in another repository is read from there and named owner/repo#N"
@@ -428,7 +444,7 @@ else
     rm -f "$ROOT/gh.log"
     GH_LOG="$ROOT/gh.log" KOTO_SESSIONS="$ROOT/sessions" GH_BODY="$BODY" \
         run "$STORE" code --session xrepo --issue 12 --issue-repo ""
-    if [ "$CODE" -eq 0 ] && grep -qx 'issue view 12 --json body -q .body' "$ROOT/gh.log"; then
+    if [ "$CODE" -eq 0 ] && grep -qx 'issue view 12 --json body,comments' "$ROOT/gh.log"; then
         pass "code: an empty --issue-repo reads this repository's issue, whatever the session's log says"
     else
         fail "code: empty --issue-repo: exit $CODE, gh calls: $(cat "$ROOT/gh.log" 2>/dev/null), stderr: $ERR"

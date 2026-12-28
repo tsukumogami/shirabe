@@ -301,7 +301,7 @@ snapshot_report() {
     if [ -n "$fr" ]; then
         printf '%s\n' "$fr" > "$WORK/report"; src=fix_report
     elif [ -s "$body" ]; then
-        fault_mark "$body" > "$WORK/report" || return 1
+        fault_mark "$body" "${FAULT_WHOLE:-$body}" > "$WORK/report" || return 1
         src=issue
     elif [ -n "$log" ] && [ -r "$log" ] \
         && jq -Rr 'fromjson? | select(type == "object" and .type == "evidence_submitted" and .payload.state == "entry")
@@ -378,10 +378,10 @@ cmd_resolve() {
     : > "$WORK/body"
     if [ -n "$issue" ]; then
         if [ -n "$repo" ]; then
-            gh issue view "$issue" --repo "$repo" --json labels,body > "$WORK/issue.json" 2>"$WORK/gh.err" \
+            gh issue view "$issue" --repo "$repo" --json labels,body,comments > "$WORK/issue.json" 2>"$WORK/gh.err" \
                 || die 66 "could not read issue $issue with gh: $(head -c 300 "$WORK/gh.err")"
         else
-            gh issue view "$issue" --json labels,body > "$WORK/issue.json" 2>"$WORK/gh.err" \
+            gh issue view "$issue" --json labels,body,comments > "$WORK/issue.json" 2>"$WORK/gh.err" \
                 || die 66 "could not read issue $issue with gh: $(head -c 300 "$WORK/gh.err")"
         fi
         jq -r '.labels[]?.name // empty' "$WORK/issue.json" > "$WORK/labels" 2>>"$ERRLOG" \
@@ -389,7 +389,7 @@ cmd_resolve() {
         jq -r '.body // ""' "$WORK/issue.json" > "$WORK/body" 2>>"$ERRLOG" || true
         # A fault report changed since it was accepted is no report to fix.
         local rc=0
-        fault_for_work "$WORK/body" "$repo#$issue" || rc=$?
+        fault_for_work "$WORK/body" "$repo#$issue" "$WORK/issue.json" || rc=$?
         [ "$rc" -eq 0 ] || die 66 "$(fault_refusal "$rc" "$repo#$issue")"
     fi
 

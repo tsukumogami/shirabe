@@ -113,15 +113,25 @@ print_issue() {
     issue_gh "$WORK/issue" "$@"
     grep -qx -- '--' "$WORK/issue" || issue_failed 5 "gh's answer isn't an issue"
     sed '1,/^--$/d' "$WORK/issue" >"$WORK/body" || issue_failed 5 "the text can't be read"
+    # gh's own answer has the number of comments: with none there is nothing
+    # more to ask GitHub for.
+    n=$(awk -F '\t' '$0 == "--" { exit } $1 == "comments:" { print $2; exit }' "$WORK/issue")
+    if [ -n "$comments" ] || { [ -n "$for_work" ] && [ "$n" != 0 ]; }; then
+        issue_gh "$WORK/comments" "$@" --json comments
+    else
+        printf '{"comments": []}\n' >"$WORK/comments"
+    fi
     if [ -n "$for_work" ]; then
         rc=0
-        fault_for_work "$WORK/body" "$ref" "$(head -n 1 "$WORK/issue" | cut -f 2-)" || rc=$?
+        fault_for_work "$WORK/body" "$ref" "$WORK/comments" "$(head -n 1 "$WORK/issue" | cut -f 2-)" || rc=$?
         [ "$rc" -eq 0 ] || issue_failed 1 "$(fault_refusal "$rc" "$ref")"
+    elif ! fault_is_report "$WORK/body" && [ -n "$comments" ]; then
+        # Here an answer that can't be had only marks the text.
+        fault_for_work "$WORK/body" "$ref" "$WORK/comments" || :
     fi
-    fault_show "$WORK/issue" "$WORK/body" >"$WORK/out" || issue_failed 5 "the text can't be marked"
+    fault_show "$WORK/issue" "${FAULT_WHOLE:-$WORK/body}" >"$WORK/out" || issue_failed 5 "the text can't be marked"
 
     if [ -n "$comments" ]; then
-        issue_gh "$WORK/comments" "$@" --json comments
         n=$(jq -r '.comments | length' "$WORK/comments" 2>/dev/null)
         case "$n" in
             '' | *[!0-9]*) issue_failed 5 "the comments can't be read" ;;
@@ -130,9 +140,10 @@ print_issue() {
         while [ "$i" -lt "$n" ]; do
             jq -j --argjson i "$i" '.comments[$i].body // ""' "$WORK/comments" >"$WORK/body" 2>/dev/null \
                 || issue_failed 5 "the comments can't be read"
-            if [ -n "$for_work" ]; then
-                url=$(jq -r --argjson i "$i" '.comments[$i].url' "$WORK/comments" 2>/dev/null)
-                if ! fault_comment_for_work "$WORK/body" "$url"; then
+            url=$(jq -r --argjson i "$i" '.comments[$i].url' "$WORK/comments" 2>/dev/null)
+            FAULT_WHOLE=$WORK/body
+            if [ -n "$for_work" ] || ! fault_is_report "$WORK/body"; then
+                if ! fault_comment_for_work "$WORK/body" "$url" "$WORK/comments" && [ -n "$for_work" ]; then
                     printf -- '--\nA fault report that is not accepted, so none of its text is here: %s\n\n' "$url" >>"$WORK/out"
                     i=$((i + 1))
                     continue
@@ -142,7 +153,7 @@ print_issue() {
                 printf -- '--\n'
                 jq -r --argjson i "$i" '.comments[$i] | "comment by \(.author.login // "ghost")"
                     + " (\(.authorAssociation // "none" | ascii_downcase)), \(.createdAt), \(.url)\n"' "$WORK/comments" \
-                    && fault_show "$WORK/body" \
+                    && fault_show "$WORK/body" "$FAULT_WHOLE" \
                     && printf '\n'
             } >>"$WORK/out" 2>/dev/null || issue_failed 5 "a comment can't be marked"
             i=$((i + 1))

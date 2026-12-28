@@ -80,7 +80,8 @@ case "$1 $2" in
             exit 1
         fi
         case "$*" in
-            *"--json title,body"*) printf '%s\n' "${STUB_NOW:-$STUB_ISSUE}" | jq '{title, body}' ;;
+            *"--json title,body,comments") printf '%s\n' "${STUB_NOW:-$STUB_ISSUE}" | jq '{title, body, comments: (.comments // [])}' ;;
+            *,comments) printf '%s\n' "$STUB_ISSUE" | jq 'if type == "object" then .comments //= [] else . end' 2>/dev/null || printf '%s\n' "$STUB_ISSUE" ;;
             *) printf '%s\n' "$STUB_ISSUE" ;;
         esac
         ;;
@@ -240,6 +241,10 @@ not_accepted() {
 not_accepted "turned down or unread" STUB_VERDICT=1
 not_accepted "can't be told" STUB_VERDICT=2
 not_accepted "no program" STUB_VERDICT=127
+BARE=$(printf '%s' "$PLAIN" | jq -c '.comments = [{body: "Fault report accepted: issue 7, SHA-256 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}]')
+run_check STUB_ISSUE="$BARE"
+expect_json "accepted again without its opening line: marked" '.issue.fault_report | test("description to check")'
+REPORT=$BARE not_accepted "judged once, without its opening line since" STUB_VERDICT=1
 not_accepted "another title since" STUB_NOW="$OTHER_TITLE"
 not_accepted "another text since" STUB_NOW="$OTHER_BODY"
 

@@ -125,7 +125,7 @@ ERR="$TMP_DIR/err"
 
 # --- The issue (gh call 1) ---------------------------------------------------
 
-if ! ISSUE_JSON=$(gh issue view "$ISSUE" --json number,title,createdAt,body,milestone 2>"$ERR"); then
+if ! ISSUE_JSON=$(gh issue view "$ISSUE" --json number,title,createdAt,body,milestone,comments 2>"$ERR"); then
     unavailable "gh issue view failed: $(sanitize_error "$ERR")"
 fi
 
@@ -139,16 +139,15 @@ TITLE=$(printf '%s' "$ISSUE_JSON" | jq -r '.title // ""')
 BODY=$(printf '%s' "$ISSUE_JSON" | jq -r '.body // ""') || unavailable "issue response has no readable body"
 MILESTONE=$(printf '%s' "$ISSUE_JSON" | jq -r '.milestone.title // ""')
 MARKING=""
-printf '%s' "$BODY" >"$TMP_DIR/body" || unavailable "could not write a temporary file"
-fault_is_report "$TMP_DIR/body"
+printf '%s' "$BODY" >"$TMP_DIR/body" && printf '%s' "$ISSUE_JSON" >"$TMP_DIR/issue" \
+    || unavailable "could not write a temporary file"
+# One that has changed since it was accepted hands on not even a title.
+MAY=0
+fault_for_work "$TMP_DIR/body" "#$ISSUE" "$TMP_DIR/issue" "$TITLE" || MAY=$?
+[ "$MAY" -eq 0 ] || unavailable "$(fault_refusal "$MAY" "#$ISSUE")"
+fault_is_report "$FAULT_WHOLE"
 case $? in
-    0)
-        MARKING=$FAULT_MARKING
-        # One that has changed since it was accepted hands on not even a title.
-        MAY=0
-        fault_for_work "$TMP_DIR/body" "#$ISSUE" "$TITLE" || MAY=$?
-        [ "$MAY" -eq 0 ] || unavailable "$(fault_refusal "$MAY" "#$ISSUE")"
-        ;;
+    0) MARKING=$FAULT_MARKING ;;
     1) ;;
     *) unavailable "could not tell whether the issue is a fault report" ;;
 esac

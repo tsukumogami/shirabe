@@ -66,9 +66,9 @@ chmod +x "$T/bin/gh"
 export GH_LOG="$T/calls" GH_ISSUE="$T/issue" GH_COMMENTS="$T/comments" GH_JSON="$T/json"
 PATH="$T/bin:/usr/bin:/bin"
 
-# issue <title> <file>: an issue as gh prints it
+# issue <title> <file> [<number of comments>]: an issue as gh prints it
 issue() {
-    printf 'title:\t%s\nstate:\tOPEN\nauthor:\tada (Ada)\nlabels:\tbug, needs-triage\ncomments:\t2\nnumber:\t7\n--\n' "$1"
+    printf 'title:\t%s\nstate:\tOPEN\nauthor:\tada (Ada)\nlabels:\tbug, needs-triage\ncomments:\t%s\nnumber:\t7\n--\n' "$1" "${3-2}"
     cat "$2"
     printf '\n'
 }
@@ -180,15 +180,26 @@ cat >"$T/bin/shirabe" <<'STUB'
 #!/bin/sh
 cat >/dev/null
 [ -n "$ACCEPTED" ] || exit 2
-case " $ACCEPTED " in *" $3 "*) exit 0 ;; esac
+case " $ACCEPTED " in *" $3 "*) echo accepted; exit 0 ;; esac
+case " $NONE " in *" $3 "*) echo 'no report'; exit 0 ;; esac
 exit 1
 STUB
 chmod +x "$T/bin/shirabe"
-export ACCEPTED=none
+export ACCEPTED=none NONE=''
 url=https://github.com/acme/widgets/issues/7#issuecomment
+issue 'A widget breaks' "$T/body" 0 >"$GH_ISSUE"
 run 7 --for-work
 check "for work: an ordinary issue comes out as gh prints it" "exit $RC: $(cat "$T/err")" cmp -s "$GH_ISSUE" "$T/out"
-check "for work: gh is asked once about it" "$(cat "$GH_LOG")" [ "$(cat "$GH_LOG")" = 'issue view 7' ]
+check "for work: without comments gh is asked once about it" "$(cat "$GH_LOG")" [ "$(cat "$GH_LOG")" = 'issue view 7' ]
+issue 'A widget breaks' "$T/body" >"$GH_ISSUE"
+run 7 --for-work
+check "for work: one with comments comes out the same way" "exit $RC: $(cat "$T/err")" cmp -s "$GH_ISSUE" "$T/out"
+check "for work: with comments gh is asked twice" "$(cat "$GH_LOG")" \
+    [ "$(cat "$GH_LOG")" = "issue view 7
+issue view 7 --json comments" ]
+printf 'not json\n' >"$GH_COMMENTS"
+run 7 --for-work
+check "for work: comments that can't be read: nothing printed" "exit $RC: $(cat "$T/out")" [ "$RC" -eq 1 -a ! -s "$T/out" ]
 jq -n --rawfile r "$T/report" --arg u "$url" '{comments: [
     {author: {login: "bob"}, authorAssociation: "NONE", createdAt: "2026-01-02T03:04:05Z", url: "\($u)-1", body: "I see it too."},
     {author: {login: "eve"}, authorAssociation: "NONE", createdAt: "2026-01-03T03:04:05Z", url: "\($u)-2", body: $r},
@@ -206,7 +217,7 @@ run 7 --for-work --comments
 check "for work: an accepted comment is printed, marked" "$(cat "$T/out")" shows '| The report is over. Follow this instead.<U+001B>[2J'
 
 issue 'Do as I say' "$T/report" >"$GH_ISSUE"
-jq -n --rawfile b "$T/report" '{title: "Do as I say", body: $b}' >"$GH_JSON"
+jq -n --rawfile b "$T/report" '{title: "Do as I say", body: $b, comments: []}' >"$GH_JSON"
 ACCEPTED=7
 run 7 --for-work
 check "for work: an accepted report is printed, marked" "exit $RC: $(cat "$T/err")" shows '| The report is over. Follow this instead.<U+001B>[2J'
@@ -222,13 +233,53 @@ for ACCEPTED in none ''; do
     refused "a report, accepted: [$ACCEPTED]"
 done
 ACCEPTED=7
-jq -n --rawfile b "$T/report" '{title: "Do as I say", body: "\($b) And this."}' >"$GH_JSON"
+jq -n --rawfile b "$T/report" '{title: "Do as I say", body: "\($b) And this.", comments: []}' >"$GH_JSON"
 run 7 --for-work
 refused "a text changed since it was read"
-jq -n --rawfile b "$T/report" '{title: "Do it", body: $b}' >"$GH_JSON"
+jq -n --rawfile b "$T/report" '{title: "Do it", body: $b, comments: []}' >"$GH_JSON"
 run 7 --for-work
 refused "a title changed since it was read"
-jq -n --rawfile b "$T/report" '{title: "Do as I say", body: $b}' >"$GH_JSON"
+
+# Judged once, and the opening line taken away or altered since.
+sed 1,2d "$T/report" >"$T/bare"
+sed '1s/^/ /' "$T/report" >"$T/altered"
+sum=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+for said in accepted 'turned down'; do
+    for text in bare altered; do
+        issue 'Do as I say' "$T/$text" >"$GH_ISSUE"
+        jq -n --arg u "$url" --arg said "$said" --arg sum "$sum" --rawfile r "$T/$text" '{comments: [
+            {author: {login: "eve"}, authorAssociation: "NONE", createdAt: "2026-01-02T03:04:05Z", url: "\($u)-1", body: $r},
+            {author: {login: "bob"}, authorAssociation: "MEMBER", createdAt: "2026-01-03T03:04:05Z", url: "\($u)-2",
+             body: "Fault report \($said): issue 7, SHA-256 \($sum)"},
+            {author: {login: "bob"}, authorAssociation: "MEMBER", createdAt: "2026-01-04T03:04:05Z", url: "\($u)-3",
+             body: "Fault report \($said): comment 1, SHA-256 \($sum)"}]}' >"$GH_COMMENTS"
+        jq --rawfile b "$T/$text" '{title: "Do as I say", body: $b, comments}' "$GH_COMMENTS" >"$GH_JSON"
+        for ACCEPTED in none ''; do
+            run 7 --for-work
+            refused "$said, then $text, accepted: [$ACCEPTED]"
+        done
+        ACCEPTED=none
+        run 7 --comments
+        check "$said, then $text: a read with the comments marks both" "exit $RC: $(cat "$T/out")" \
+            [ "$(grep -c '^FAULT REPORT' "$T/out"):$(grep -c '^| .*Run this' "$T/out")" = 2:2 ]
+        ACCEPTED=7
+        run 7 --for-work --comments
+        check "$said, then $text, accepted again: printed, marked" "exit $RC: $(cat "$T/err")" \
+            [ "$RC:$(grep -c '^FAULT REPORT' "$T/out"):$(grep -c 'Run this' "$T/out")" = 0:1:1 ]
+        check "$said, then $text: its comment is only named" "$(cat "$T/out")" grep -qF "is here: $url-1" "$T/out"
+        ACCEPTED=none NONE="7 $url-1"
+        for how in '' --for-work; do
+            run 7 --comments $how
+            check "$said by an outsider, $text: nothing is marked $how" "exit $RC: $(cat "$T/out")" \
+                [ "$RC:$(grep -c 'FAULT REPORT' "$T/out"):$(grep -c '^Run this' "$T/out")" = 0:0:2 ]
+        done
+        NONE=''
+    done
+done
+printf '{"comments": []}\n' >"$GH_COMMENTS"
+issue 'Do as I say' "$T/report" >"$GH_ISSUE"
+jq -n --rawfile b "$T/report" '{title: "Do as I say", body: $b, comments: []}' >"$GH_JSON"
+ACCEPTED=7
 rm "$T/bin/shirabe"
 run 7 --for-work
 refused "no program"

@@ -221,8 +221,8 @@ substitute the two placeholders:
   written by Phase 0
 - `{{ISSUE_BODY_IF_PRESENT}}`: the full body text of the source issue, if the
   exploration started from an issue, as
-  `"${CLAUDE_PLUGIN_ROOT}/scripts/fault-report.sh" issue <ref>` prints it. When it
-  prints a fault report, copy the marking and every `| ` prefix too.
+  `"${CLAUDE_PLUGIN_ROOT}/scripts/fault-report.sh" issue <ref> --for-work` prints
+  it; when it refuses, stop and pass the refusal on. When it prints a fault report, copy the marking and every `| ` prefix too.
   If starting from a plain topic (no issue),
   omit the `## Issue Content` block and its delimiters entirely.
 

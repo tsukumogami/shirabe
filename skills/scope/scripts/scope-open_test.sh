@@ -735,7 +735,7 @@ BAD
 printf 'gh %s\n' "\$*" >>"$T/ghgit.log"
 [ -t 0 ] || cat >>"$T/ghgit.log"
 case "\$*" in
-    "issue view "*" --json title,body") cat "$T/issue.json" 2>/dev/null || echo '{"title":"An issue","body":"Plain text."}' ;;
+    "issue view "*" --json title,body,comments") cat "$T/issue.json" 2>/dev/null || echo '{"title":"An issue","body":"Plain text.","comments":[]}' ;;
 esac
 exit 0
 LOGGH
@@ -839,7 +839,7 @@ LOGGIT
     done
     # A fault report opens no session until it is accepted: 1 not accepted, 2
     # the verdict can't be read, 127 no shirabe program.
-    jq -Rs '{title: "REPORT-TITLE", body: (. + "REPORT-TEXT")}' "$REPO/scripts/fault-report/opening-line.txt" >"$T/issue.json"
+    jq -Rs '{title: "REPORT-TITLE", body: (. + "REPORT-TEXT"), comments: []}' "$REPO/scripts/fault-report/opening-line.txt" >"$T/issue.json"
     for verdict in 1 2 127; do
         printf '#!/bin/sh\nexit %s\n' "$verdict" >"$LOGBIN/shirabe"
         chmod +x "$LOGBIN/shirabe"
@@ -849,6 +849,11 @@ LOGGIT
         eq "a fault report, verdict $verdict: nothing of it is printed" "" "$(printf '%s\n' "$STDOUT" "$STDERR" | grep REPORT-T)"
         if no_session t-hib; then ok "a fault report, verdict $verdict: no session opened"; else bad "a fault report, verdict $verdict: no session opened"; fi
     done
+    jq -n --arg c "Fault report accepted: issue 1, SHA-256 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" '{title: "REPORT-TITLE", body: "REPORT-TEXT", comments: [{body: $c}]}' >"$T/issue.json"
+    printf '#!/bin/sh\nexit 1\n' >"$LOGBIN/shirabe"
+    held_open on '["t-hib","--issue=acme/widgets#1"]'
+    eq "a judged fault report without its opening line: exit 2" "2" "$RC"
+    if no_session t-hib; then ok "a judged fault report without its opening line: no session"; else bad "a judged fault report without its opening line: no session"; fi
     printf '#!/bin/sh\nexit 0\n' >"$LOGBIN/shirabe"
     held_open on '["t-hia","--issue=acme/widgets#1"]'
     eq "an accepted fault report: the open succeeds" "0" "$RC"
@@ -858,6 +863,15 @@ LOGGIT
     if no_session t-hib; then ok "--issue given twice: no session opened"; else bad "--issue given twice: no session opened"; fi
     held_open on '["t-hir","--issue=acme/widgets#7"]'
     k next scope-t-hir --no-cleanup --with-data '{"pick":"clean"}' >/dev/null 2>&1
+    # The issue a finished run held is checked like a given one before the new
+    # run takes it over.
+    jq -Rs '{title: "REPORT-TITLE", body: (. + "REPORT-TEXT"), comments: []}' "$REPO/scripts/fault-report/opening-line.txt" >"$T/issue.json"
+    printf '#!/bin/sh\nexit 1\n' >"$LOGBIN/shirabe"
+    held_open on '["t-hir"]'
+    eq "a replaced run whose issue is a fault report: exit 2" "2" "$RC"
+    has "a replaced run whose issue is a fault report: the next= line" "next=acme/widgets#7 is a fault report" "$STDOUT"
+    eq "a replaced run whose issue is a fault report: the finished run stays" "true" "$(k status scope-t-hir 2>/dev/null | jq -r .is_terminal)"
+    rm -f "$T/issue.json" "$LOGBIN/shirabe"
     held_open on '["t-hir"]'
     eq "a replaced run: the replace is reported" "opened=replaced" "$(printf '%s\n' "$STDOUT" | sed -n 1p)"
     eq "a replaced run: the new session's held_issue equals the old one's" "acme/widgets#7" "$(issue_of t-hir)"

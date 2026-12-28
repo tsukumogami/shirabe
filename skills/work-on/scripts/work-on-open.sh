@@ -586,15 +586,28 @@ fi
 
 # The claim read (see the header): decline an issue held elsewhere before any
 # session exists.
+CLAIM_NUM=""
+CLAIM_REPO=""
+for v in ${VARS[@]+"${VARS[@]}"}; do
+    case "$v" in
+        ISSUE_NUMBER=*) CLAIM_NUM=${v#ISSUE_NUMBER=} ;;
+        ISSUE_REPO=*) CLAIM_REPO=${v#ISSUE_REPO=} ;;
+    esac
+done
+# refuse_unaccepted <issue>: status 1, with the refusal printed, when the issue
+# is a fault report nobody accepted. The caller cleans up and stops.
+refuse_unaccepted() {
+    local may=0 refusal
+    # shellcheck source=../../../scripts/lib/fault-marking.sh
+    . "$PLUGIN_DIR/scripts/lib/fault-marking.sh"
+    fault_may_start "$1" || may=$?
+    [ "$may" -ne 0 ] || return 0
+    refusal=$(fault_refusal "$may" "$1")
+    printf 'refused=not-accepted\nissue=%s\nnext=%s\n' "$1" "$refusal"
+    echo "$PROG: $refusal; no session was opened" >&2
+    return 1
+}
 if [ "$CONTINUE" -eq 0 ]; then
-    CLAIM_NUM=""
-    CLAIM_REPO=""
-    for v in ${VARS[@]+"${VARS[@]}"}; do
-        case "$v" in
-            ISSUE_NUMBER=*) CLAIM_NUM=${v#ISSUE_NUMBER=} ;;
-            ISSUE_REPO=*) CLAIM_REPO=${v#ISSUE_REPO=} ;;
-        esac
-    done
     # A value that isn't a number is koto's to refuse (invalid_var), as before.
     if [[ "$CLAIM_NUM" =~ ^[1-9][0-9]*$ ]]; then
         CLAIM_ISSUE="$CLAIM_NUM"
@@ -604,18 +617,7 @@ if [ "$CONTINUE" -eq 0 ]; then
         claim_line() { sed -n "/^$1=/{s/^$1=//p;q;}" <<<"$CLAIM_OUT"; }
         case "$CLAIM_RC" in
             0)
-                # shellcheck source=../../../scripts/lib/fault-marking.sh
-                . "$PLUGIN_DIR/scripts/lib/fault-marking.sh"
-                CLAIM_ISSUE=$(claim_line issue)
-                MAY=0
-                fault_may_start "$CLAIM_ISSUE" || MAY=$?
-                if [ "$MAY" -ne 0 ]; then
-                    remove_tokens
-                    REFUSAL=$(fault_refusal "$MAY" "$CLAIM_ISSUE")
-                    printf 'refused=not-accepted\nissue=%s\nnext=%s\n' "$CLAIM_ISSUE" "$REFUSAL"
-                    echo "$PROG: $REFUSAL; no session was opened" >&2
-                    exit 2
-                fi
+                refuse_unaccepted "$(claim_line issue)" || { remove_tokens; exit 2; }
                 ;;
             10|11)
                 remove_tokens
@@ -783,6 +785,11 @@ if [ "$CONTINUE" -eq 1 ]; then
             finish_continue 2
             ;;
     esac
+    # The claim isn't read again, but the issue may have become a fault report
+    # while the run waited, or lost its verdict.
+    if [[ "$CLAIM_NUM" =~ ^[1-9][0-9]*$ ]]; then
+        refuse_unaccepted "$CLAIM_REPO#$CLAIM_NUM" || finish_continue 2
+    fi
     if [ "$HAVE_DISPATCHER" -eq 1 ]; then
         ORIGIN_OUT=$("$KOTO" session origin "$HEAD") \
             || { printf 'failed=origin_unreadable\n'; echo "$PROG: could not read $HEAD's dispatcher" >&2; finish_continue 2; }

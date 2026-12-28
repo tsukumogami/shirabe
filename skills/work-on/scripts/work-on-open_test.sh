@@ -52,7 +52,7 @@
 #     each exits 2 with no koto call, one gh read and no gh write, with and
 #     without --koto-leg; a free issue, the login's own, and one whose closing
 #     pull request is the login's open as before; --continue-waiting reads
-#     nothing
+#     no claim
 #
 #   engine-backed (the real koto; skipped, loudly, when koto is absent):
 #     an issue-backed run opened under --koto-leg is bound to the leg, driven
@@ -952,6 +952,7 @@ for spec in '{}' '{"assignees":["me"]}' '{"closing":[{"author":"me"}]}'; do
         *) pass "the claim $spec is not declined" ;; esac
     eq "the claim $spec: koto init is reached" 1 "$(grep -c '^init issue_7' "$WORK/stub.log")"
     eq "the claim $spec: one claim read, no write" "1|" "$GH_READS|$GH_WRITES"
+    eq "the claim $spec: the text is read once" 1 "$(grep -c '^issue view' "$CLAIM_GH/calls.log")"
 done
 
 # A fault report starts no work until it is accepted: turned down or without a
@@ -971,6 +972,9 @@ issue=acme/widgets#7
 next=acme/widgets#7 may be a fault report, and whether it is accepted cannot be told now, so no work starts from it; pass it to the role that accepts fault reports"
     done
 done
+gh_issue_report "$CLAIM_GH" 7 1 judged
+claim_open
+eq "a judged fault report without its opening line starts no work" "2|refused=not-accepted|" "$RC|$(sed -n 1p <<<"$OUT")|$KOTO_CALLS"
 case "$(cat "$WORK/stderr")$OUT" in *REPORT-T*) fail "the refusal prints the report" ;;
     *) pass "the refusal prints nothing of the report" ;; esac
 gh_issue_text_fail "$CLAIM_GH" 7

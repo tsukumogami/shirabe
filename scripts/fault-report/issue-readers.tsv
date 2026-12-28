@@ -23,7 +23,7 @@ scripts/misbehavior.sh	api-issues	2	shared-none	-	-	only the finding record in t
 scripts/misbehavior.sh	pr-comments	1	shared-none	-	-	reviews are counted by state and head
 scripts/misbehavior.sh	search-issues	1	shared-none	-	-	numbers and labels of findings are taken; no title or body is printed
 scripts/review-packet.sh	issue-view	3	marks	-	for-work	the packet's issue section, which a reviewer reads
-scripts/review-packet.sh	verb	1	marks	-	reads	nothing is read here: the line under a cut report names the verb for the rest
+scripts/review-packet.sh	verb-work	1	marks	-	for-work	nothing is read here: the line under a cut report names the verb for the rest
 scripts/unit-claim.sh	graphql	1	shared-none	skills/roadmap/scripts/roadmap-issues.sh,skills/execute/scripts/claim-check.sh,skills/execute/SKILL.md,skills/execute/koto-templates/execute.md,skills/work-on/scripts/issue-take.sh,skills/work-on/scripts/work-on-open.sh,skills/work-on/SKILL.md	starts:skills/execute/scripts/claim-check.sh,skills/work-on/scripts/issue-take.sh,skills/work-on/scripts/work-on-open.sh,skills/roadmap/scripts/roadmap-issues.sh=reads	-
 skills/decision/references/phases/phase-0-context.md	verb	1	marks	-	reads	what the verb prints: the issue, and the comments when asked for
 skills/deliver/scripts/deliver-open.sh	may-start	1	none	-	starts	no session is opened for the issue --issue= names
@@ -32,9 +32,11 @@ skills/execute/scripts/held/held-open.sh	issue-view	1	shared	skills/execute/scri
 skills/execute/scripts/held/held-read.sh	graphql	1	shared-none	skills/execute/scripts/held/held-open.sh,skills/execute/scripts/held/held-take.sh,skills/execute/scripts/held/held-check.sh,skills/work-on/scripts/issue-take.sh	starts:skills/execute/scripts/held/held-take.sh,skills/work-on/scripts/issue-take.sh,skills/execute/scripts/held/held-open.sh=reads,skills/execute/scripts/held/held-check.sh=reads	-
 skills/execute/scripts/held/held-take.sh	may-start	1	none	-	starts	no held pull request is opened
 skills/execute/scripts/merge-verdict.sh	graphql	1	none	-	-	-
-skills/explore/SKILL.md	verb	3	marks	-	reads	what the verb prints: the issue, and the comments when asked for
-skills/explore/references/phases/phase-0-setup.md	verb	2	marks	-	reads	what the verb prints: the issue, and the comments when asked for
-skills/explore/references/phases/phase-1-scope.md	verb	2	marks	-	reads	what the verb prints: the issue, and the comments when asked for
+skills/explore/SKILL.md	verb-work	3	marks	-	for-work	what the verb prints: the issue, and the comments when asked for
+skills/explore/references/phases/phase-0-setup.md	verb	1	marks	-	reads	a linked issue, read for context
+skills/explore/references/phases/phase-0-setup.md	verb-work	1	marks	-	for-work	what the verb prints: the issue, and the comments when asked for
+skills/explore/references/phases/phase-1-scope.md	verb	1	marks	-	reads	any issue the researcher looks at, with its comments
+skills/explore/references/phases/phase-1-scope.md	verb-work	1	marks	-	for-work	the issue the exploration started from
 skills/plan/SKILL.md	issue-list	1	titles	-	-	the titles of a design's filed issues, to find them again
 skills/plan/references/phases/phase-1-analysis.md	issue-list	1	titles	-	-	the titles of a design's filed issues, to find them again
 skills/plan/references/phases/phase-3-decomposition.md	issue-list	1	titles	-	-	names the search for a design's filed issues

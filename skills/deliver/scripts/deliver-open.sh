@@ -335,18 +335,20 @@ case "$?" in
         ;;
 esac
 
-if [ -n "$HELD_ISSUE" ]; then
+# refuse_unaccepted <issue>: stop the open when the issue is a fault report
+# nobody accepted.
+refuse_unaccepted() {
+    local may=0 refusal
     # shellcheck source=../../../scripts/lib/fault-marking.sh
     . "$HERE/../../../scripts/lib/fault-marking.sh"
-    MAY=0
-    fault_may_start "$HELD_ISSUE" || MAY=$?
-    if [ "$MAY" -ne 0 ]; then
-        REFUSAL=$(fault_refusal "$MAY" "$HELD_ISSUE")
-        printf 'next=%s\n' "$REFUSAL"
-        printf '/deliver: %s\n' "$REFUSAL" >&2
-        exit 2
-    fi
-fi
+    fault_may_start "$1" || may=$?
+    [ "$may" -ne 0 ] || return 0
+    refusal=$(fault_refusal "$may" "$1")
+    printf 'next=%s\n' "$refusal"
+    printf '/deliver: %s\n' "$refusal" >&2
+    exit 2
+}
+[ -z "$HELD_ISSUE" ] || refuse_unaccepted "$HELD_ISSUE"
 
 # The repository's `## Execution Mode:` header, used only when neither mode
 # flag was given. Anything but auto or interactive is ignored.
@@ -577,6 +579,13 @@ PRIOR_FLEET=""
 [ "$LISTED" = yes ] && PRIOR_FLEET=$(bash "$FLEET_ID_SH" get "$SESSION" 2>/dev/null | sed -n 's/^fleet_id=//p')
 PRIOR_ISSUE=""
 [ "$LISTED" = yes ] && PRIOR_ISSUE=$(bash "$HELD_ISSUE_SH" get "$SESSION" 2>/dev/null | sed -n 's/^issue=//p')
+# Without --issue= a run that replaces a finished one starts on its issue, so
+# that is asked about before the probe replaces anything. A live session keeps
+# its own.
+if [ -z "$HELD_ISSUE" ] && [ -n "$PRIOR_ISSUE" ] \
+    && [ "$("${KOTO_BIN:-koto}" status "$SESSION" </dev/null 2>/dev/null | jq -r .is_terminal 2>/dev/null)" != false ]; then
+    refuse_unaccepted "$PRIOR_ISSUE"
+fi
 if [ "$LISTED" != no ]; then
     PROBE_VARS=$(write_vars '[["TOPIC", .topic], ["PLUGIN_ROOT", $root]]') \
         || stop "error=usage" "could not write the probe's vars file" 64

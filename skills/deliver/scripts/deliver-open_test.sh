@@ -697,7 +697,7 @@ cat >"$LOGBIN/gh" <<LOGGH
 printf 'gh %s\n' "\$*" >>"$T/ghgit.log"
 [ -t 0 ] || cat >>"$T/ghgit.log"
 case "\$*" in
-    "issue view "*" --json title,body") cat "$T/issue.json" 2>/dev/null || echo '{"title":"An issue","body":"Plain text."}' ;;
+    "issue view "*" --json title,body,comments") cat "$T/issue.json" 2>/dev/null || echo '{"title":"An issue","body":"Plain text.","comments":[]}' ;;
 esac
 exit 0
 LOGGH
@@ -764,7 +764,7 @@ for badi in '--issue=o/r#0' '--issue=o/r' '--issue=-o/r#5'; do
 done
 # A fault report opens no session until it is accepted: 1 not accepted, 2 the
 # verdict can't be read, 127 no shirabe program.
-jq -Rs '{title: "REPORT-TITLE", body: (. + "REPORT-TEXT")}' "$REPO/scripts/fault-report/opening-line.txt" >"$T/issue.json"
+jq -Rs '{title: "REPORT-TITLE", body: (. + "REPORT-TEXT"), comments: []}' "$REPO/scripts/fault-report/opening-line.txt" >"$T/issue.json"
 for verdict in 1 2 127; do
     printf '#!/bin/sh\nexit %s\n' "$verdict" >"$LOGBIN/shirabe"
     chmod +x "$LOGBIN/shirabe"
@@ -774,6 +774,10 @@ for verdict in 1 2 127; do
     eq "a fault report, verdict $verdict: nothing of it is printed" "" "$(printf '%s\n' "$STDOUT" "$STDERR" | grep REPORT-T)"
     eq "a fault report, verdict $verdict: no session" none "$(state_of t-hib)"
 done
+jq -n --arg c "Fault report accepted: issue 5, SHA-256 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" '{title: "REPORT-TITLE", body: "REPORT-TEXT", comments: [{body: $c}]}' >"$T/issue.json"
+printf '#!/bin/sh\nexit 1\n' >"$LOGBIN/shirabe"
+held_open on '["t-hib","--issue=o/r#5"]'
+eq "a judged fault report without its opening line: exit 2, no session" "2 none" "$RC $(state_of t-hib)"
 printf '#!/bin/sh\nexit 0\n' >"$LOGBIN/shirabe"
 held_open on '["t-hia","--issue=o/r#5"]'
 eq "an accepted fault report: exit 0" 0 "$RC"
@@ -783,6 +787,15 @@ eq "two --issue: exit 2" 2 "$RC"
 eq "two --issue: no session" none "$(state_of t-hib)"
 # A finished run replaced keeps its held issue; a new one given replaces it.
 to_terminal t-his
+# The issue it held is checked like a given one before the new run takes it.
+FINISHED=$(state_of t-his)
+jq -Rs '{title: "REPORT-TITLE", body: (. + "REPORT-TEXT"), comments: []}' "$REPO/scripts/fault-report/opening-line.txt" >"$T/issue.json"
+printf '#!/bin/sh\nexit 1\n' >"$LOGBIN/shirabe"
+held_open on '["t-his"]'
+eq "a replaced run whose issue is a fault report: exit 2" 2 "$RC"
+has "a replaced run whose issue is a fault report: the next= line" "next=o/r#5 is a fault report" "$STDOUT"
+eq "a replaced run whose issue is a fault report: the finished run stays" "$FINISHED" "$(state_of t-his)"
+rm -f "$T/issue.json" "$LOGBIN/shirabe"
 held_open on '["t-his"]'
 eq "a replaced run: the held_issue carried across" "o/r#5" "$(ctx_get t-his held_issue)"
 to_terminal t-his

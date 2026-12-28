@@ -172,8 +172,8 @@ accepted isn't printed at all, only its reference or, for a comment, its link.
 shirabe's skills read issues this way.
 
 No work starts from a report before it's accepted. `/work-on`, `/execute`,
-`/scope` and `/deliver` refuse such an issue before they open a session or a
-pull request for it, and say to pass it to the role that accepts reports. They
+`/scope`, `/deliver` and `/explore` refuse such an issue before they open a
+session or a pull request for it, and say to pass it to the role that accepts reports. They
 also refuse when they can't tell, for instance when GitHub can't be read or the
 `shirabe` program is missing. An ordinary issue starts as before.
 
@@ -215,7 +215,12 @@ A verdict counts only when all of this holds:
 - The text is still the one that was judged. After an edit the report is unread
   again. An issue and each comment on it are judged separately.
 
-Of several verdicts on the same text the newest counts.
+Of the verdicts on a text, only those by accounts that can write now count, the
+newest first.
+
+A text that somebody with that permission has decided on stays a report, even
+when its first line is changed or removed afterwards. Like any other edit, that
+makes it unread again.
 
 GitHub may show an account's write permission only to those who have it
 themselves. Without it you may not be able to tell whether a report was

@@ -30,7 +30,8 @@
 #       array) that may be spawned, as a JSON array on stdout: every task
 #       whose issue exec/claims.json reads held, contested, done,
 #       needs-assignment, not-accepted or unreadable
-#       is left out, and so is every task that waits on a left-out task other
+#       is left out, so is a GitHub issue's task exec/claims.json doesn't name
+#       (claim=unread), and so is every task that waits on a left-out task other
 #       than a done one, transitively. A done issue's name is dropped from the
 #       waits_on of the tasks after it: its work is finished. One line per
 #       left-out task goes to stderr, for the run's report:
@@ -107,7 +108,11 @@ if [ "$MODE" = spawn ]; then
     # a left-out task is left out in turn, until nothing changes.
     jq -c --slurpfile c "$T/claims.json" '
         . as $tasks
-        | [$c[0][] | select(.claim | IN("held", "contested", "done", "unreadable", "needs-assignment", "not-accepted"))] as $bad
+        | [$tasks[] | select(.vars.ISSUE_SOURCE == "github") | . as $t
+            | select(any($c[0][]; .task == $t.name) | not)
+            | {task: .name, issue: "\(.vars.ISSUE_NUMBER)", claim: "unread", holders: [],
+               next: "read the claims again: claim-check.sh read"}] as $unread
+        | ($unread + [$c[0][] | select(.claim | IN("held", "contested", "done", "unreadable", "needs-assignment", "not-accepted"))]) as $bad
         | [$bad[] | select(.claim == "done") | .task] as $done
         | def blocker($o): [.waits_on[]? | select(. as $w | ($done | index($w) | not) and ($o | index($w)))][0];
           def grow: [.[].task] as $o

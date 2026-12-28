@@ -123,10 +123,11 @@ codebase. Then proceed to Phase 1.
 
 ### 0.4 Entry Assessment
 
-Read the issue (`"${CLAUDE_PLUGIN_ROOT}/scripts/fault-report.sh" issue <N>`)
-and record what it looks like before any research has run. The
-assessment is an input to the crystallize step, not a decision: whatever it
-says, this step ends at Phase 1. Nothing here edits a label, stops the skill, or
+Read the issue (`"${CLAUDE_PLUGIN_ROOT}/scripts/fault-report.sh" issue <N> --for-work`)
+and record what it looks like before any research has run. When the command
+refuses, the issue is a fault report nobody accepted: pass the refusal on and end
+the exploration here. Otherwise the assessment is an input to the crystallize
+step, not a decision: whatever it says, this step ends at Phase 1. Nothing here edits a label, stops the skill, or
 sends the author to another command.
 
 Launch 3 agents in parallel, each arguing for one category:

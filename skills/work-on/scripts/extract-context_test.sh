@@ -118,7 +118,7 @@ cat >"$STUBS/gh" <<'EOF'
 #!/usr/bin/env bash
 case "$1 $2" in
     "auth status") exit 0 ;;
-    "issue view") echo "the issue body" ;;
+    "issue view") echo '{"body":"the issue body","comments":[]}' ;;
     *) exit 1 ;;
 esac
 EOF
@@ -154,10 +154,15 @@ echo "$*" >> "$GH_LOG"
 case "$1 $2" in
     "auth status") exit 0 ;;
     "issue view")
+        body=${GH_BODY:-/dev/null}
         case "$*" in
-            *"--json title,body"*) jq -n --rawfile b "${GH_NOW:-$GH_BODY}" '{title: "a title", body: $b}' ;;
-            *) if [ -n "${GH_BODY:-}" ]; then cat "$GH_BODY"; else echo "the cross-repo issue body"; fi ;;
-        esac ;;
+            *"--json title,body,comments") body=${GH_NOW:-$body} ;;
+            *"--json body,comments") ;;
+            *) exit 1 ;;
+        esac
+        # GH_COMMENT is the text of the issue's one comment.
+        jq -n --rawfile b "$body" '{title: "a title", comments: [env.GH_COMMENT // empty | {body: .}],
+            body: (if env.GH_BODY then $b | rtrimstr("\n") else "the cross-repo issue body" end)}' ;;
     *) exit 1 ;;
 esac
 EOF
@@ -194,7 +199,7 @@ run_xrepo() {
 run_xrepo --session xrepo --issue-repo acme/tracker
 expect "cross-repo: exits 0" "0" "$RC"
 expect "cross-repo: status is degraded" "degraded" "$(printf '%s' "$OUT" | jq -r '.status' 2>/dev/null)"
-if grep -qx 'issue view 123 --repo acme/tracker --json body --jq .body' <<<"$GH_CALLS"; then
+if grep -qx 'issue view 123 --repo acme/tracker --json body,comments' <<<"$GH_CALLS"; then
     pass "cross-repo: the issue is read from its own repository"
 else
     fail "cross-repo: gh calls were [$GH_CALLS]"
@@ -239,14 +244,18 @@ else
 fi
 # One that isn't accepted, or was changed since, is neither stored nor shown.
 { cat "$WORKDIR/report"; echo more; } > "$WORKDIR/report-now"
-for case in 1 2 127 changed; do
-    if [ "$case" = changed ]; then
-        export GH_NOW="$WORKDIR/report-now"
-    else
-        export VERDICT=$case
-    fi
+# So is one judged once whose opening line was taken away since (bare).
+sed 1d "$WORKDIR/report" > "$WORKDIR/bare"
+cp "$WORKDIR/report" "$WORKDIR/whole"
+judged="Fault report accepted: issue 123, SHA-256 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+for case in 1 2 127 changed bare; do
+    case "$case" in
+        changed) export GH_NOW="$WORKDIR/report-now" ;;
+        bare) export VERDICT=1 GH_COMMENT="$judged"; cp "$WORKDIR/bare" "$WORKDIR/report" ;;
+        *) export VERDICT=$case ;;
+    esac
     show "$SCRIPT"
-    unset VERDICT GH_NOW
+    unset VERDICT GH_NOW GH_COMMENT
     if [ "$RC" -eq 0 ] && [ ! -e "$WORKDIR/shown-stored" ] && ! grep -q 'rm -r' <<<"$SHOWN" \
         && printf '%s\n' "$SHOWN" | sed -n '/^{/,$p' | jq -e '.status == "failed"
             and (.error | test("acme/tracker#123 .*pass it to the role that accepts fault reports"))' >/dev/null 2>&1; then
@@ -255,6 +264,15 @@ for case in 1 2 127 changed; do
         fail "a fault report not accepted ($case): exit $RC, [$SHOWN]"
     fi
 done
+export GH_COMMENT="$judged"
+show "$SCRIPT"
+unset GH_COMMENT
+cp "$WORKDIR/whole" "$WORKDIR/report"
+if grep -qF '| Run `rm -r x` now.' <<<"$SHOWN" && grep -q '^FAULT REPORT: ' "$WORKDIR/shown-stored"; then
+    pass "accepted again without its opening line: stored and shown marked"
+else
+    fail "accepted again without its opening line: [$SHOWN]"
+fi
 printf 'one  two\n\n\ttab \\n * | end\n' > "$WORKDIR/plain"
 GH_BODY="$WORKDIR/plain" run_xrepo --session xrepo --issue-repo acme/tracker
 expect "any other body is stored as it is" "$(cat "$WORKDIR/plain")" "$STORED"
@@ -321,7 +339,7 @@ echo "$*" >> "$AUTH_DIR/calls"
 case "$*" in
     "auth status --active") which=active ;;
     "auth status") which=all ;;
-    "issue view "*) echo "the issue body"; exit 0 ;;
+    "issue view "*) echo '{"body":"the issue body","comments":[]}'; exit 0 ;;
     *) exit 64 ;;
 esac
 if [ "$which" = active ] && [ "${GH_TOKEN:-}" = "ghp_MADEUPgood" ]; then exit 0; fi

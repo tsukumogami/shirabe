@@ -27,7 +27,7 @@
 #       The same, with control characters in any other text written as codes
 #       too. A text without any comes out byte for byte.
 #
-#   fault_mark_text <text>
+#   fault_mark_text <text> [<whole file>]
 #       fault_mark for a text held in a variable.
 #
 #   fault_may_start <ref>
@@ -36,13 +36,22 @@
 #       which counts as not accepted. Reads the issue once with gh. Only here
 #       and in the next two is `shirabe` needed, and only for a report.
 #
-#   fault_for_work <file> <ref> [<title>]
+#   fault_for_work <file> <ref> <comments> [<title>]
 #       The same for an issue's text a caller has read and is about to hand to
 #       running work, so that a report changed since it was accepted isn't
-#       handed on. A text that is no report is 0 with nothing asked.
+#       handed on. <comments> is a file with the issue's comments as gh gives
+#       them, a JSON object with `comments`. A text that is no report is 0
+#       with nothing asked.
 #
-#   fault_comment_for_work <file> <address>
+#   fault_comment_for_work <file> <address> <comments>
 #       The same for one comment.
+#
+#       Both leave in $FAULT_WHOLE the <whole file> to mark the text with.
+#
+#   A text without the opening line is a report too when a comment holds a
+#   verdict that names it: the line was taken away or altered after somebody
+#   judged it. fault_has_verdict finds such a comment, and the program says
+#   whether the verdict counts.
 #
 #   fault_refusal <status> <what>
 #       One line for 1 or 2 from these three.
@@ -53,6 +62,7 @@
 #
 # bash 3.2 floor.
 
+FAULT_SAID='' FAULT_WHOLE=''
 FAULT_OPENING_LINE_FILE=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)/fault-report/opening-line.txt
 
 # For a place that has room for one line only, such as a JSON field.
@@ -131,13 +141,39 @@ fault_show() {
     esac
 }
 
-# fault_mark_text <text>: fault_mark for a text a script holds in a variable.
+# fault_mark_text <text> [<whole file>]: fault_mark for a text a script holds
+# in a variable.
 fault_mark_text() {
     local file rc=0
     file=$(mktemp "${TMPDIR:-/tmp}/fault-marking.XXXXXX") || return 2
-    printf '%s' "$1" >"$file" && fault_mark "$file" || rc=2
+    printf '%s' "$1" >"$file" && fault_mark "$file" ${2+"$2"} || rc=2
     rm -f "$file"
     return "$rc"
+}
+
+# fault_has_verdict <ref> <comments>: 0 a comment has the form of a verdict on
+# the issue, or on the comment when <ref> is a comment's address; 1 none has;
+# 2 that can't be told. Whether it counts is the program's to say.
+fault_has_verdict() {
+    local id=${1##*[!0-9]} what=issue
+    case "$1" in *'#issuecomment-'*) what=comment ;; esac
+    [ -n "$id" ] || return 2
+    case "$(jq --arg what "$what $id" 'if (.comments | type) != "array" then error else
+        any(.comments[]; .body | tostring | test("\\AFault report (accepted|turned down): " + $what
+            + ", SHA-256 [0-9a-f]{64}\\z")) end' "$2" 2>/dev/null)" in
+        true) return 0 ;;
+        false) return 1 ;;
+        *) return 2 ;;
+    esac
+}
+
+# fault_known <file> <ref> <comments>: whether a text may be a report, by its
+# opening line or by a verdict: 0, 1 or 2 as fault_is_report has them.
+fault_known() {
+    local rc=0
+    fault_is_report "$1" || rc=$?
+    [ "$rc" -eq 1 ] || return "$rc"
+    fault_has_verdict "$2" "$3"
 }
 
 # fault_verdict <ref> [<held text> [<title>]]: read the issue and have a report
@@ -155,7 +191,7 @@ fault_verdict() {
         && { [ $# -lt 3 ] || [ "$3" = "$(jq -r .title "$dir/issue")" ]; }
     then
         rc=0
-        fault_is_report "$dir/body" || rc=$?
+        fault_known "$dir/body" "$ref" "$dir/issue" || rc=$?
         case "$rc" in
             0) fault_accepted "$ref" "$dir/issue" || rc=$? ;;
             1) rc=0 ;;
@@ -165,22 +201,24 @@ fault_verdict() {
     return "$rc"
 }
 
-# fault_gh_issue <ref>: the issue's title and text as gh prints them in JSON.
+# fault_gh_issue <ref>: the issue's title, text and comments as gh prints them
+# in JSON.
 fault_gh_issue() {
     case "$1" in
         https://*) set -- "$1" ;;
         */*#*) set -- "${1##*#}" --repo "${1%%#*}" ;;
         *) set -- "${1#\#}" ;;
     esac
-    env -u GH_FORCE_TTY gh issue view "$@" --json title,body </dev/null
+    env -u GH_FORCE_TTY gh issue view "$@" --json title,body,comments </dev/null
 }
 
 # fault_accepted <ref> <file>: what the program says of the text in the file, a
 # JSON object with body and, for an issue, title. A missing or older program
-# can't say.
+# can't say. Its word is left in $FAULT_SAID: `no report` when no verdict
+# counts for a text without the opening line.
 fault_accepted() {
     local rc=0
-    shirabe fault-report is-accepted "$1" --text <"$2" >/dev/null 2>&1 || rc=$?
+    FAULT_SAID=$(shirabe fault-report is-accepted "$1" --text <"$2" 2>/dev/null) || rc=$?
     case "$rc" in
         0 | 1) return "$rc" ;;
         *) return 2 ;;
@@ -191,25 +229,33 @@ fault_may_start() { fault_verdict "$1"; }
 
 fault_for_work() {
     local rc=0
-    fault_is_report "$1" || rc=$?
+    # The opening line's own file starts with it, so with that one any text is
+    # marked.
+    FAULT_WHOLE=$FAULT_OPENING_LINE_FILE
+    fault_known "$1" "$2" "$3" || rc=$?
     case "$rc" in
-        0) fault_verdict "$2" "$1" ${3+"$3"} ;;
-        1) return 0 ;;
+        0)
+            fault_verdict "$2" "$1" ${4+"$4"} || return
+            [ "$FAULT_SAID" != 'no report' ] || FAULT_WHOLE=$1
+            ;;
+        1) FAULT_WHOLE=$1 ;;
         *) return 2 ;;
     esac
 }
 
 fault_comment_for_work() {
     local rc=0 file
-    fault_is_report "$1" || rc=$?
+    FAULT_WHOLE=$FAULT_OPENING_LINE_FILE
+    fault_known "$1" "$2" "$3" || rc=$?
     case "$rc" in
         0) ;;
-        1) return 0 ;;
+        1) FAULT_WHOLE=$1; return 0 ;;
         *) return 2 ;;
     esac
     file=$(mktemp "${TMPDIR:-/tmp}/fault-verdict.XXXXXX") || return 2
     if jq -Rs '{body: .}' "$1" >"$file" 2>/dev/null; then
         fault_accepted "$2" "$file" || rc=$?
+        [ "$FAULT_SAID" != 'no report' ] || FAULT_WHOLE=$1
     else
         rc=2
     fi
