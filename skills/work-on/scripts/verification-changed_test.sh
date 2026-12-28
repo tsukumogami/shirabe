@@ -495,8 +495,8 @@ rc_is "a list git has no file for at its path, with no answer from the runner" 1
 is "a list git has no file for: none of its units ran" 'all($r[]; .outcome == "definition-changed")'
 git checkout -q main
 git reset -q --hard HEAD~1
-# The same behind a link, on both sides: git gives the link's target path for
-# its text, which is the same on both.
+# A list behind a link, unchanged and then with a changed command: git gives the
+# link's target path for its text, which is the same on both sides.
 git checkout -q main
 git mv "$LIST" scripts/ci/real.list
 ln -s real.list "$LIST"
@@ -512,7 +512,8 @@ is "a command changed behind a link: only that unit is held back" \
     '$r.alpha.outcome == "definition-changed" and $r.beta.outcome == "passed" and $r.gamma.outcome == "passed"'
 git checkout -q main
 rm -f "$LIST"
-# git's answer for it ends in the link's target, here as its answer for a file does.
+# The name ends in ` blob` on purpose: git's answer for a link out of the tree
+# ends in the link's target, and its answer for a file ends in ` blob`.
 ln -s "$WORKDIR/outside blob" "$LIST"
 AS_IS=1 commit "a suite list behind a link out of the tree"
 fresh linked-outside

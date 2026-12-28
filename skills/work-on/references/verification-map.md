@@ -817,7 +817,7 @@ before it.
   | `passed` | The command exited 0 inside its limit. |
   | `carried` | It didn't run: the session is a fix round, the run it follows passed this check (same `check`, same `argv`) at the carry base, the round's own diff doesn't select it, and that diff touches no shared code. See **A fix round's carry**. |
   | `skipped-no-signoff` | It didn't run: the row is `signoff_only`, its id is a coverage unit, and the local runner reported the unit not run here (exit 0, 1, 13 or 16, a readable record whose lines for the unit hold no failure and no pass). `exit_status` is `null`, `log` is the runner's log, and `local_ci.reason` holds the runner's reasons. |
-  | `definition-changed` | It didn't run: it is a coverage unit whose definition the commit changes, so the local runner started it under neither definition (exit 16, or 1 when another unit failed); or the runner gave no answer for it and its suite-list entry has another command at the head, and then `local_ci.record` is `null`. `exit_status` is `null`, `log` is the runner's log, and `local_ci.reason` names what changed. See [A unit the commit changes](#a-unit-the-commit-changes). |
+  | `definition-changed` | It didn't run: it is a coverage unit whose definition the commit changes, so the local runner started it under neither definition (exit 16, or 1 when another unit failed); or the runner gave no answer for it and its suite-list entry has another command at the head, or the list can't be read, and then `local_ci.record` is `null`. `exit_status` is `null`, `log` is the runner's log, and `local_ci.reason` names what changed. See [A unit the commit changes](#a-unit-the-commit-changes). |
   | `timed-out-limit` | The supervisor stopped it at its `timeout_secs` (or at the run's budget), and nothing shows a failure before the stop: its suite summary, if it wrote one, lists no failed suite, and its log has no failure line. `timed_out` is `true`. |
   | `timed-out-inside` | It exited nonzero inside its limit, its row declares `timeout_form`, its log reports at least one failure line, and every failure line matches the form. `timed_out` is `false`. |
   | `failed` | Anything else: a nonzero exit that isn't `timed-out-inside`, a stop at the limit whose summary lists a failed suite or whose log has a failure line, a runaway, or a command that never started. The `runaway` and `not_started` flags still say which of the last two it was, and neither is ever a timeout. |
@@ -884,7 +884,7 @@ existed) ranks by its flags, and the route stays closed for it.
 
 A coverage unit the local runner couldn't answer for falls back to the working tree, and its
 record holds the runner's reason in `local_ci.fallback`. One whose suite-list entry has another
-command at the head doesn't: it is `definition-changed` (see
+command at the head, or whose list can't be read, doesn't: it is `definition-changed` (see
 [A unit the commit changes](#a-unit-the-commit-changes)). The command that falls back runs without the
 caller's GitHub sign-in: the variables `gh` takes a token from, `GH_HOST`, `BASH_ENV` and
 `ENV` are unset, and `GH_CONFIG_DIR` is an empty directory. A token in the system keyring
@@ -1056,7 +1056,7 @@ skip closes the route, and so does a branch shared with other work items (a chil
 | changes the command of one unit's entry, and beside it the `paths` of another unit or the command of an entry no changed unit names | exit 1: a pull request for each |
 | removes an entry from `paths`, or reorders them | exit 1. So a renamed script that the unit's `paths` name can be settled only while its old path stays in. Taking that path out is this exit in any pull request, with the ways out below the table |
 | changes the unit's `run`, `env`, tools or any other field | exit 1 |
-| empties the unit's `run`, or adds an exclusion (`!`) to its `paths` | the runner refuses the whole map (exit 2), so every unit of the call runs in the working tree, with the command the merge-base's map gives it. That command reads the suite list as the branch has it, so a unit whose entry has another command there isn't run: it is `definition-changed`, and exits 1 |
+| empties the unit's `run`, or adds an exclusion (`!`) to its `paths` | the runner refuses the whole map (exit 2), so every unit of the call runs in the working tree, with the command the merge-base's map gives it. That command reads the suite list as the branch has it, so a unit whose entry has another command there, or whose list can't be read, isn't run: it is `definition-changed`, and exits 1 |
 | removes the unit | exit 1 |
 | deletes, renames or switches off one of several jobs that run the unit's entry | exit 1 |
 | goes into a base other than the default branch, or its base changed after the job's run | the hosted read refuses it |

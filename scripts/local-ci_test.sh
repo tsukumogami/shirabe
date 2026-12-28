@@ -703,7 +703,8 @@ else fail "a command changed behind a link: rc $RC [$(entry_fields)] [$OUT]"; fi
 
 # A link out of the tree: nothing in the two commits says what it starts, so
 # the two sides are never called the same.
-# git's answer for this one ends in the link's target, as its answer for a file does.
+# The name ends in ` blob` on purpose: git's answer for a link out of the tree
+# ends in the link's target, and its answer for a file ends in ` blob`.
 cp "$WORK/scripts/ci/real.list" "$WORKDIR/outside blob"
 q "$WORK" checkout main
 rm -f "$WORK/$ENTRY_LIST"

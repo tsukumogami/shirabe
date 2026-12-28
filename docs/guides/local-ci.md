@@ -189,9 +189,11 @@ That is more than the unit's own entry:
   check holds those to the unit. A list a side doesn't have gives none of its
   entries a command there. A list that is a symbolic link is read where the
   link leads. Every unit of a list counts as changed when either side's list
-  can't be read: the suite runner would refuse it, the link leads out of the
-  commit, or the unit names it by an absolute path or one with a `.` or `..`
-  part. `/work-on` can't rest a unit of a linked list on its hosted job.
+  can't be read: the suite runner would refuse it, its link leads out of the
+  commit or to nothing, or the unit names it by an absolute path or by one with
+  an empty, `.` or `..` part after any leading `./`. A list inside a submodule
+  isn't seen at all, so keep suite lists in the repository itself. `/work-on`
+  can't rest a unit of a linked list on its hosted job.
 
 A unit the commit adds is compared too, since it would run here under the
 default branch's `local_ci.env` and pins; the command of its entry isn't,

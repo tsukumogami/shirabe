@@ -47,9 +47,10 @@
 #      none of the new ones is an exclusion (`!`). For changed commands it
 #      differs only in the `reason` of those units.
 #   4. Each unit's `run` starts one entry of a suite list, by the runner's own
-#      name. That list has the same entries in the same order, each with the
-#      same events, flags and command; its paths may only have gained globs, as
-#      in 3, and one that ran on every change (`*`) still does. For changed
+#      name. That list is a file on both sides, no symbolic link, and has the
+#      same entries in the same order, each with the same events, flags and
+#      command; its paths may only have gained globs, as in 3, and one that ran
+#      on every change (`*`) still does. For changed
 #      commands the units' own entries have another command, and everything
 #      else in the list is the same, paths included.
 #   5. A job the pull request starts runs the entry (ci-argv-jobs.sh), and
