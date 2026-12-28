@@ -36,6 +36,8 @@
 # 120-second window both ways, a sibling branch, an unreadable pull request,
 # no dispatch, more than 100, a private repository on a public host, a
 # budget spent mid-way, and hostile links and branches that no read names);
+# the duplicate check reading only the entries since the unit's dispatch
+# (shirabe#3587);
 # niwa's dispatch id from teardown.json, or, when it holds none, from the
 # removal record for the archive's instance path (not another path's, not a
 # removals directory that isn't mode 0700); a pull request file naming none,
@@ -726,6 +728,24 @@ capture; eq "a failed list posts anyway" "0 3" "$? $(cost_bodies | jq length)"
 POSTED=$((POSTED + 1))
 eq "  ... a second entry for the key, which readers report as a repeat" 2 \
     "$(cost_bodies | jq --arg k "$KEY" '[.[] | split("\n") | .[6] | fromjson | select(.key == $k)] | length')"
+
+# The unit's cost entry is written after its dispatch, so the check for one reads
+# the entries since, however many older ones there are (shirabe#3587).
+entry_gets() { grep -c "^context get $S record/entries/" "$KOTO_STORE/calls"; }
+SLOG="$KOTO_STORE/sessions/$S/koto-$S.state.jsonl"
+cp "$SLOG" "$T/slog"
+for n in 12 48; do
+    seed; fresh; prs "acme/widgets#21 $MERGE"; old_entries "$S" "$n"
+    capture; eq "on $n older entries: a capture posts" "0 1" "$? $(cost_bodies | jq length)"
+    POSTED=$((POSTED + 1))
+    : > "$KOTO_STORE/calls"
+    capture; eq "  ... and a second posts nothing" "0 1" "$? $(cost_bodies | jq length)"
+    capture; entry_gets > "$T/gets-$n"
+done
+eq "  ... reading as many entries of 48 as of 12" "$(cat "$T/gets-12")" "$(cat "$T/gets-48")"
+# The stand-in logs no write of its own, and the older entries' lines outlive a
+# seed, so the next case's entry would look as old as they are.
+cp "$T/slog" "$SLOG"
 
 echo "== the post lock =="
 # The list and the post run under .post-lock in the removals directory (under

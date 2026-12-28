@@ -147,7 +147,9 @@
 # prints what reading them in turn would. A read that fails, or half an entry,
 # fails the whole list with exit 2, naming the entry, rather than leaving it
 # out. A key koto answers with nothing isn't a failed read: it adds no entry.
-# The time still grows with the record and with how slow each read is.
+# The time still grows with the record and with how slow each read is, so a
+# step with a time limit should ask for what it needs with --written-since
+# (below) rather than read the whole list inside that limit (shirabe#3587).
 # --refuse-empty is for a caller that writes an entry when the list shows none
 # like it, as the teardown pass does for a person's question
 # (teardown-pass.sh, person_entries), teardown-defect.sh for its defect and
@@ -160,8 +162,12 @@
 # list as it is.
 # --written-since T (an ISO-8601 UTC time) leaves out, unread, the entries
 # koto's log shows were last written before T (coord-log.sh keys-before), for
-# a step that asks what was written since then inside that limit. An entry
-# whose write the log doesn't show is read and listed.
+# a step that asks what was written since then inside that limit. Each entry
+# is judged by its own latest write, wherever it stands in the sequence, so
+# an older one between newer ones ends nothing. An entry whose write the log
+# doesn't show is read and listed. A session whose log can't be read fails
+# the list with exit 2: a caller may read the full list then, or fail, but never
+# take it for a list with no entry.
 #
 # An append prints the entry's key, record/entries/<n>, or, for an outward
 # kind posted on an item, the comment's URL. A post that fails keeps the
