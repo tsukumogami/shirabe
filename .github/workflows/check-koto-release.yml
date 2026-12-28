@@ -1,0 +1,56 @@
+name: Check koto release
+
+# Puts a result for scripts/check-koto-release.sh on every commit of main, for
+# the release to read. The check fails while a template lets a decider answer
+# act on a route that tests a gate. prepare-release.yml lists this job under
+# required-checks, so a release whose commit has no green result here is
+# refused before anything is tagged.
+#
+# Pull requests run the same check, on the same koto, as the
+# entry-floor@check-koto-release entry of scripts/ci/entry-floor.list. That
+# job runs for half an hour in slices and never on main, so the release can't
+# read it.
+#
+# skills/release/scripts/required-checks_test.sh fails when this workflow
+# stops running on every push to main, when the release can't dispatch it, or
+# when the job no longer runs the check as the pull requests do.
+on:
+  # No paths filter: a commit it left out would have no result to release on.
+  push:
+    branches: [main]
+  # The release dispatches this on its ref when the release commit lacks the
+  # check (prepare-release.yml).
+  workflow_dispatch:
+  # Only a pull request that changes the job itself, so the job is seen working
+  # before a release depends on it.
+  pull_request:
+    paths:
+      - '.github/workflows/check-koto-release.yml'
+      - '.github/actions/setup-floor-koto/**'
+
+permissions:
+  contents: read
+
+# A newer push to the same pull request supersedes this run, so it is
+# cancelled. The group is this workflow plus the pull request; any other
+# event groups on its own run and is never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # The release matches a check by its job's name alone, so no other job may
+  # take this one.
+  check-koto-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      # The lowest koto shirabe supports, read from assert-koto-floor.sh. A
+      # download that fails, after its retries, fails the job.
+      - name: Install koto at the floor
+        uses: ./.github/actions/setup-floor-koto
+
+      - name: Check the decider declarations on the floor koto
+        run: bash scripts/ci/floor-koto.sh --floor-only bash scripts/check-koto-release.sh
