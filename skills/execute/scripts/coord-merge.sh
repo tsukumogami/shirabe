@@ -55,8 +55,10 @@
 # `merge-refused:nodes-unmerged`, one `waiting=<owner/repo#n>` line per node
 # still open and one `next=` line, records merge-refused, and makes no ready,
 # edit or merge call. Once all have merged, a draft is marked ready (`gh pr
-# ready`; a failure is `merge-refused:not-ready` with a `next=` line) just
-# before merge-exec.sh, and a merge the confirm read sees is marked in the
+# ready`; a failure is `merge-refused:not-ready` with a `next=` line) and the
+# step ends with `made-ready:<pull request URL>`: the checks that start on ready
+# haven't run yet, so the next round judges them and calls this again. No merge
+# is tried and no attempt recorded. A merge the confirm read sees is marked in the
 # fleet's record (`held/held-mark.sh --state merged`). Off, none of this runs.
 #
 # Every merge passes a squash message: merge-message.sh builds it from the
@@ -95,7 +97,8 @@
 # `merge-refused:body-full` (the coordination body couldn't be brought up to
 # date), `merge-refused:merge-gate`, `merge-refused:squash-message`, with held
 # pull requests on `merge-refused:nodes-unmerged` (then its waiting= and
-# next= lines) or `merge-refused:not-ready` (then a next= line), or, for a
+# next= lines), `merge-refused:not-ready` (then a next= line) or, not a
+# refusal, `made-ready:<pull request URL>`, or, for a
 # follow-up, `merge-refused:predecessor-unmerged` or
 # `merge-refused:follow-up-<base|author|closed>`; a follow-up already MERGED
 # prints `merged` and the render's lines.
@@ -413,15 +416,16 @@ case $? in
 esac
 [ -f "$MSG" ] || { echo "$PROG: merge-message.sh named no message file" >&2; exit 72; }
 
-# The held draft, marked ready only now that every node PR has merged.
+# The held draft, marked ready only now that every node PR has merged. The
+# step ends there: the next round waits for the checks that start on ready.
 if [ "$HELD" = on ]; then
     DRAFT=""
-    coord_gh_read DRAFT pr view "$PR" --repo "$REPO" --json isDraft --jq .isDraft || {
+    coord_gh_read DRAFT pr view "$PR" --repo "$REPO" --json isDraft,url --jq '"\(.isDraft) \(.url)"' || {
         rm -f "$MSG"
         echo "$PROG: could not read whether $REPO#$PR is a draft; nothing was merged" >&2
         exit 72
     }
-    if [ "$DRAFT" = true ]; then
+    if [ "${DRAFT%% *}" = true ]; then
         gh pr ready "$PR" --repo "$REPO" </dev/null >&2 || {
             rm -f "$MSG"
             echo "$PROG: gh pr ready failed for $REPO#$PR; nothing was merged" >&2
@@ -430,6 +434,9 @@ if [ "$HELD" = on ]; then
             record_attempt merge-refused
             exit 0
         }
+        rm -f "$MSG"
+        printf 'made-ready:%s\n' "${DRAFT#* }"
+        exit 0
     fi
 fi
 
