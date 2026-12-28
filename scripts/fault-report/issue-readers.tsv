@@ -24,7 +24,7 @@ scripts/misbehavior.sh	pr-comments	1	shared-none	-	reviews are counted by state 
 scripts/misbehavior.sh	search-issues	1	shared-none	-	numbers and labels of findings are taken; no title or body is printed
 scripts/review-packet.sh	issue-view	3	marks	-	the packet's issue section, which a reviewer reads
 scripts/unit-claim.sh	graphql	1	shared-none	skills/roadmap/scripts/roadmap-issues.sh,skills/execute/scripts/claim-check.sh,skills/execute/SKILL.md,skills/execute/koto-templates/execute.md,skills/work-on/scripts/issue-take.sh,skills/work-on/scripts/work-on-open.sh,skills/work-on/SKILL.md	-
-skills/execute/scripts/held/held-open.sh	issue-view	1	shared	skills/execute/scripts/held/held-take.sh=mentions	the title becomes the title of the draft pull request it opens; it prints none of it
+skills/execute/scripts/held/held-open.sh	issue-view	1	shared	skills/execute/scripts/held/held-take.sh=mentions	the title goes onto the draft pull request it opens, and it prints none of it; /coordinate's take-check.sh and roadmap-held.sh call it directly too, and nothing marks the title there
 skills/execute/scripts/held/held-read.sh	graphql	1	shared-none	skills/execute/scripts/held/held-open.sh,skills/execute/scripts/held/held-take.sh,skills/execute/scripts/held/held-check.sh,skills/work-on/scripts/issue-take.sh	-
 skills/execute/scripts/merge-verdict.sh	graphql	1	none	-	-
 skills/explore/SKILL.md	verb	3	marks	-	what the verb prints: the issue, and the comments when asked for
