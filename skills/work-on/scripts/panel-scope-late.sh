@@ -553,23 +553,27 @@ late_at() {
 # or can't be told, the panels judge the test again.
 
 # late_merge_since <commit>: what was merged into the branch since the commit:
-# `none`, `main` (the default branch only) or `other` (a merge none of whose
-# parents is on the default branch as this clone has it, which another branch is,
-# and so is the default branch when the clone's copy is behind). On a HEAD that is
-# in the default branch already there is no line between the two, so any merge
-# counts as one of it, and with none the work was committed straight on it.
+# `none`, `main` (the default branch only) or `other` (a merge that brought in what
+# isn't on the default branch as this clone has it, which another branch is,
+# and so is the default branch when the clone's copy is behind). A side branch that
+# started from the commit or later is the branch's own work, so its merge counts as
+# none, and a merge made on that side counts for itself. On a HEAD that is
+# in the default branch already there is no line between the two, so any merge that
+# brought something in counts as one of it, and with none the work was committed
+# straight on it.
 # Returns 1 when git could not say.
 late_merge_since() {
-    local at="$1" tip merges line c on kind=none rc=0
+    local at="$1" tip merges line c on off kind=none rc=0
     tip=$(default_branch_tip)
-    merges=$(git rev-list --merges --parents "$at..HEAD") || return 1
     if [ -z "$tip" ]; then
-        [ -z "$merges" ] || kind=other
+        late_brought "$at" > "$WORK/late.brought" || return 1
+        [ ! -s "$WORK/late.brought" ] || kind=other
         echo "$kind"; return 0
     fi
     git merge-base --is-ancestor HEAD "$tip" || rc=$?
     case "$rc" in
-        0)  [ -z "$merges" ] || kind=main
+        0)  late_brought "$at" > "$WORK/late.brought" || return 1
+            [ ! -s "$WORK/late.brought" ] || kind=main
             echo "$kind"; return 0 ;;
         1) ;;
         *) return 1 ;;
@@ -577,13 +581,18 @@ late_merge_since() {
     merges=$(git rev-list --merges --parents "$at..HEAD" "^$tip") || return 1
     while IFS= read -r line; do
         [ -n "$line" ] || continue
-        kind=main on=""
+        on="" off=0
         for c in ${line#* }; do
             rc=0
             git merge-base --is-ancestor "$c" "$tip" || rc=$?
-            case "$rc" in 0) on=1 ;; 1) ;; *) return 1 ;; esac
+            case "$rc" in 0) on=1; continue ;; 1) ;; *) return 1 ;; esac
+            rc=0
+            git merge-base --is-ancestor "$at" "$c" || rc=$?
+            case "$rc" in 0) ;; 1) off=$((off + 1)) ;; *) return 1 ;; esac
         done
-        [ -n "$on" ] || { echo other; return 0; }
+        # With one parent on the default branch, the other is this side of the merge.
+        [ "$off" -eq 0 ] || [ "$on$off" = 11 ] || { echo other; return 0; }
+        [ -z "$on" ] || kind=main
     done <<<"$merges"
     # A merge base the commit doesn't have came in since, whatever brought it.
     git merge-base --all HEAD "$tip" > "$WORK/late.bases" || return 1
@@ -597,30 +606,39 @@ late_merge_since() {
 
 # late_brought <commit>: the commits the merges since then brought in, one per line:
 # of each merge on the way from the commit to HEAD, the parents that aren't on that
-# way. Returns 1 when git could not say, or when a merge has two parents on it, so
-# that neither is known to be what came in.
+# way. A side branch that started from the commit or later is on it, and so is a
+# merge made there. Returns 1 when git could not say.
 late_brought() {
-    local line c rc on
+    local line c rc
     git rev-list --merges --parents --ancestry-path "$1..HEAD" > "$WORK/late.parents" || return 1
     while IFS= read -r line; do
-        on=""
         for c in ${line#* }; do
             rc=0
             git merge-base --is-ancestor "$1" "$c" || rc=$?
-            case "$rc:$on" in 0:) on=1 ;; 1:*) printf '%s\n' "$c" ;; *) return 1 ;; esac
+            case "$rc" in 0) ;; 1) printf '%s\n' "$c" ;; *) return 1 ;; esac
         done
     done < "$WORK/late.parents"
 }
 
-# late_kept <commit> <item>: 0 when the branch's own change to the test is the same as
-# at the commit, asked of own_difference with each commit a merge brought in since
-# in the default branch's place. It is for when the default branch can't answer:
-# this clone's copy is behind what was merged, or has HEAD already. Otherwise
-# OWN_DIFF_WHY says what differs.
+# late_tip_silent <tip>: 0 when the default branch can't say anything about what was
+# merged: this clone has none, or it holds HEAD already.
+late_tip_silent() { [ -z "$1" ] || git merge-base --is-ancestor HEAD "$1"; }
+
+# late_kept <commit> <item> [<tip>]: 0 when the branch's own change to the test is the
+# same as at the commit, asked of own_difference with each commit a merge brought in
+# since in the default branch's place. It is for when the default branch can't answer:
+# this clone's copy is behind what was merged, or has HEAD already. With <tip>, only
+# the commits the default branch doesn't hold and that changed the test are asked
+# about, since it answered for the others. Otherwise OWN_DIFF_WHY says what differs.
 late_kept() {
-    local c
+    local c base
     late_brought "$1" > "$WORK/late.brought" || { OWN_DIFF_WHY="what was merged can't be read"; return 1; }
     while IFS= read -r c; do
+        if [ -n "${3:-}" ]; then
+            ! git merge-base --is-ancestor "$c" "$3" || continue
+            # Two merge bases are two lines, which name no commit.
+            base=$(git merge-base --all "$1" "$c") && git diff --quiet --no-renames "$base" "$c" -- ":(literal,top)$2" 2>"$WORK/late.git" && continue
+        fi
         own_difference . "$1" "$HEAD" "$c" "$2"
         [ "$OWN_DIFF" = same ] || return 1
     done < "$WORK/late.brought"
@@ -651,8 +669,8 @@ late_came_in() {
 #          is the same; <bases> are the default branch's commits before and after
 #   no     it isn't the same, or can't be told, and <why> says so
 #
-# This is the one place that asks own_difference. Returns 1 when git could not
-# say what was merged.
+# This and late_kept, for the commits that came in, are what ask own_difference.
+# Returns 1 when git could not say what was merged.
 late_merged() {
     local p="$1" item="$2" at="$3" kind why merge tip was now kept="" behind=1
     kind=$(late_merge_since "$at") || return 1
@@ -663,7 +681,13 @@ late_merged() {
     if [ -n "$behind" ] && was=$(git rev-parse -q --verify "$at:$item") \
         && now=$(git rev-parse -q --verify "HEAD:$item") && [ "$was" = "$now" ]; then
         kept=no
-        ! late_kept "$at" "$item" || kept=yes
+        # What the default branch here does hold counts too.
+        if [ "$OWN_DIFF" = same ] || [ "$OWN_DIFF_MAIN" = untouched ] || late_tip_silent "$tip"; then
+            ! late_kept "$at" "$item" || kept=yes
+        fi
+    elif [ "$kind:$OWN_DIFF" = other:same ] && ! late_kept "$at" "$item" "$tip"; then
+        # A later merge than the default branch here knows of changed the test too.
+        kept=no
     fi
     if [ "$kept" = yes ]; then
         printf 'late\t-\t-\n'
@@ -687,16 +711,19 @@ late_merged() {
 # late_touched <commit>: what the default branch changed since the commit, on
 # stdout: `<commit><TAB>file<TAB><path>` rows, or one `all` row when that can't be
 # told, so that every test is asked about. With no merge since, neither. Behind what
-# was merged, or with HEAD on it already, the default branch can't say, and each
-# commit that came in does. Returns 1 when git could not say what was merged.
+# was merged, the default branch doesn't know everything, and with HEAD on it already,
+# nothing: each commit that came in is asked about too. Returns 1 when git could not
+# say what was merged.
 late_touched() {
     local at="$1" kind tip c from to
     kind=$(late_merge_since "$at") || return 1
     [ "$kind" != none ] || return 0
     tip=$(default_branch_tip)
     printf '%s\n' "$tip" > "$WORK/late.tips"
-    if [ "$kind" = other ] || git merge-base --is-ancestor HEAD "$tip"; then
-        late_brought "$at" > "$WORK/late.tips" || { printf '%s\tall\t\n' "$at"; return 0; }
+    ! late_tip_silent "$tip" || : > "$WORK/late.tips"
+    if [ "$kind" = other ] || [ ! -s "$WORK/late.tips" ]; then
+        late_brought "$at" > "$WORK/late.brought" || { printf '%s\tall\t\n' "$at"; return 0; }
+        cat "$WORK/late.brought" >> "$WORK/late.tips"
     fi
     while IFS= read -r c; do
         # Two merge bases come out as two lines, which diff-tree refuses.

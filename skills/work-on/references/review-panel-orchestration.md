@@ -112,7 +112,8 @@ that panel matches its content now: a later commit changed it. Lines a merge of 
 default branch brought into such a test change its content too. The counting states tell
 them from the branch's own, and ask one reader rather than the panel when the branch's
 own change is still the one judged (`red-first.md`, A late edit, judged once in place);
-a test only the default branch changed isn't due, unless it is a fix's reproducing test.
+a test only the default branch changed isn't due, unless it is a fix's reproducing test
+or this clone's default branch can't say whose the change is.
 A merge can also undo a judgment: when it keeps the text the panel judged and drops what
 the default branch changed in the test, the test is due again (`red-first.md`). Outside a full round,
 `--plan` lists the panel's due tests on the re-verifier's decision as `due_items`, and

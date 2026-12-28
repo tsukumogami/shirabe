@@ -163,9 +163,9 @@ main_at "$BASE"
 # As it is today, not as a goal: a test only main changed is still due when this
 # clone's main can't say so, and one reader settles it.
 NOT_THEIRS="The default branch as this clone has it doesn't hold that commit"
-# one_reader <name>: status names the commands, and a reader's corrects counts.
+# one_reader <name> [<test>]: status names the commands, and a reader's corrects counts.
 one_reader() {
-    is_open "$1" "$U"
+    is_open "$1" "${2:-$U}"
     judged_as corrects
     counts "$1: and one reader settles it"
     cp "$W/ledger.kept" "$STORE/$S/verdict_ledger.json"
@@ -220,6 +220,168 @@ main_at "$BASE"
 same_text
 at_both sent_back "behind_strategy_ours: merge -s ours drops main's line and this clone's main is behind" "$BY_DIFFERENCE"
 at_both sent_back "behind_strategy_ours: and the way out is named" "if this clone's default branch is behind what was merged, run git fetch, then this step again"
+
+# This clone's main has the first merge and not the second. It answers for the first.
+case_of behind_by_one
+on_main "a line" comment "$T"
+FIRST=$(git rev-parse main)
+merged
+on_main "a check" add_check "$T"
+settled ours
+main_at "$FIRST"
+at_both sent_back "behind_by_one: the merge this clone's main doesn't have dropped main's check" "$BY_CONFLICT"
+
+case_of behind_by_one_beside
+on_main "a line" comment "$T"
+FIRST=$(git rev-parse main)
+merged
+on_main "a page" cp greet.sh page.md
+merged
+main_at "$FIRST"
+cp "$STORE/$S/verdict_ledger.json" "$W/ledger.kept"
+at_both one_reader "behind_by_one_beside: the merge this clone's main doesn't have left the test alone" "$T"
+
+case_of behind_by_one_reader
+on_main "a line" comment "$T"
+FIRST=$(git rev-parse main)
+merged
+at_pass_counting
+judged_as corrects
+counts "behind_by_one_reader: a reader has judged main's line"
+on_main "a check" add_check "$T"
+settled ours
+main_at "$FIRST"
+at_both sent_back "behind_by_one_reader: the next merge dropped main's check" "$BY_CONFLICT"
+
+# The other order: the merge this clone's main knows of is the one that dropped it.
+case_of behind_by_one_first
+on_main "a check" add_check "$T"
+FIRST=$(git rev-parse main)
+settled ours
+on_main "a page" cp greet.sh page.md
+merged
+main_at "$FIRST"
+at_both sent_back "behind_by_one_first: the merge this clone's main has dropped main's check" "$BY_CONFLICT"
+
+# --------------------------------------------- a side branch of the branch's own ---
+
+# side_start: a side branch from the judged commit. side_end <args>: the case's branch
+# gets a commit of its own, and the side is merged into it.
+side_start() { git checkout -q -B "side-$S" "$JUDGED"; }
+side_end() {
+    git checkout -q "b-$S"
+    unrelated beside
+    git merge -q --no-ff --no-edit "$@" "side-$S" >"$W/out" 2>&1 || fixture_bad "the side merges" "$(cat "$W/out")"
+}
+side_commit() { git add -A && git commit -q -m "side: $1" || fixture_bad "the side commits" "$1"; }
+# side_main <command>...: main changed, and merged on the side.
+side_main() {
+    git checkout -q main
+    "$@"
+    git add -A && git commit -q -m "main: for the side" || fixture_bad "main commits" "for the side"
+    git checkout -q "side-$S"
+}
+
+case_of side_branch
+side_start
+cp greet.sh side.md
+side_commit "a page"
+side_end
+at_both counts "side_branch: merging the branch's own side branch undoes no judgment"
+
+case_of side_dropped
+side_start
+comment "$T"
+side_commit "a line in the test"
+side_end -s ours
+same_text
+at_both counts "side_dropped: nor does it when that side's own edit of the test was dropped"
+
+case_of side_branch_on_main
+side_start
+cp greet.sh side.md
+side_commit "a page"
+side_end
+main_at HEAD
+at_both counts "side_branch_on_main: nor once main has the head"
+main_at "$BASE"
+
+# Main merged beside it is judged as it is without the side.
+case_of side_beside_main
+side_start
+cp greet.sh side.md
+side_commit "a page"
+side_end
+on_main "a line" comment "$T"
+merged
+cp "$STORE/$S/verdict_ledger.json" "$W/ledger.kept"
+at_both one_reader "side_beside_main: main's line came in with a merge of its own" "$T"
+main_at "$BASE"
+
+# With no default branch in this clone, what was merged is asked about by itself.
+case_of side_no_default
+side_start
+cp greet.sh side.md
+side_commit "a page"
+side_end
+git branch -q -m main elsewhere
+at_both counts "side_no_default: the side undoes nothing in a clone without a default branch"
+git branch -q -m elsewhere main
+
+case_of dropped_no_default
+on_main "a check" add_check "$T"
+settled ours
+git branch -q -m main elsewhere
+at_both sent_back "dropped_no_default: a dropped check is still due in a clone without a default branch" "$BY_CONFLICT"
+git branch -q -m elsewhere main
+main_at "$BASE"
+
+# Main merged on the side is a merge of main.
+case_of side_took_main
+side_start
+side_main add_check "$T"
+settled ours
+side_end
+CAME=$(git rev-parse main)
+same_text
+at_both sent_back "side_took_main: main merged on the side, its check dropped there" "the default branch was merged since qa judged $T, $BY_CONFLICT"
+main_at "$BASE"
+at_both sent_back "side_took_main: and this clone's main is behind" "$BY_CONFLICT"
+main_at HEAD
+at_both sent_back "side_took_main: and main has the head already" "$BY_CONFLICT"
+main_at "$BASE"
+
+case_of side_took_main_kept
+side_start
+side_main comment "$T"
+merged
+side_end
+cp "$STORE/$S/verdict_ledger.json" "$W/ledger.kept"
+at_both one_reader "side_took_main_kept: main's line came in through the side" "$T"
+main_at "$BASE"
+
+# The side has main's line, and the merge of the side dropped it.
+case_of side_took_main_dropped
+side_start
+side_main comment "$T"
+merged
+side_end -s ours
+same_text
+at_both sent_back "side_took_main_dropped: the merge of the side dropped main's line" "$BY_DIFFERENCE"
+main_at "$BASE"
+at_both sent_back "side_took_main_dropped: and this clone's main is behind" "$BY_DIFFERENCE"
+
+# A side branch from before the judged commit is no work of this branch that was judged.
+case_of older_side_took_main
+git checkout -q -B "side-$S" "$BASE"
+cp greet.sh side.md
+side_commit "a page"
+side_main add_check "$T"
+git merge -q -s ours --no-edit main
+side_end
+same_text
+at_both sent_back "older_side_took_main: a side from before the judgment dropped main's check" "$BY_CONFLICT"
+main_at "$BASE"
 
 case_of behind_mains_side
 on_main "a check" add_check "$T"

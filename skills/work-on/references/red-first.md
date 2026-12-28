@@ -301,8 +301,9 @@ replays the merge from the judged commit. `own_difference` in
 
 - **The default branch didn't touch the file.** Nothing new is asked. A test only
   the default branch changed, deleted or renamed isn't the change's at all, and
-  isn't held. The one exception is a fix's reproducing test: it is held once its
-  content isn't the one the red was recorded with, whoever changed it.
+  isn't held. There are two exceptions. A fix's reproducing test is held once its
+  content isn't the one the red was recorded with, whoever changed it. And a default
+  branch that is behind, or already has HEAD, can't say whose the change is (below).
 - **It did, and both match.** One reader looks at that file, as above. When every
   due test is such a one, it doesn't matter what else changed since: a new shipping
   file, a long merge or a conflict in another file doesn't close the way. With an
@@ -321,7 +322,7 @@ replays the merge from the judged commit. `own_difference` in
   change is another one now, the replayed merge gives another text, the merge
   conflicted in the file, or what couldn't be read. A merge of some other branch,
   or of a default branch this clone has only an older copy of, ends here too when it
-  changed the file.
+  changed the file, unless one reader can settle it as said below.
 
 A merge can also leave the test's text just as it was judged and drop what the
 default branch changed there: a conflict settled with `--ours`, or `git merge -s ours`.
@@ -333,7 +334,9 @@ this clone's default branch is behind what was merged, or already has HEAD, it c
 answer for what came in, and `own_difference` is asked about each merged commit
 instead. A test only the merge changed is still due then, since nobody can tell whose
 lines those are. One reader settles it, from a packet that names the merged commit.
-After two merges that each changed the test, the panels do.
+After two merges that each changed the test, the panels do. When the default branch
+has one merge but not a later one that changed the test, the later commit is asked
+about as well.
 With a default branch that is behind, `git fetch` and another look clear it as well.
 
 The opposite is no hold. When a merge leaves a judged test with no change of the
@@ -342,7 +345,9 @@ lost, `panel-scope.sh --late-gone` names the test. The run asks it before it wri
 the pull request and after a later merge, and whoever drives it looks which of the
 two it was.
 
-This is asked only when something was merged between the judged commit and HEAD.
+This is asked only when something was merged between the judged commit and HEAD. A
+side branch of the branch's own that started from the judged commit doesn't count,
+unless the default branch was merged on it.
 With no merge in between, an edit is a late edit under the conditions above. The
 reader runs on Opus in both cases, since its one answer stands in for up to three
 panels ([`review-seat-commissioning.md`](../../../references/review-seat-commissioning.md),
