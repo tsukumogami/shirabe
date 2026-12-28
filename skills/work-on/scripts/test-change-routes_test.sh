@@ -164,9 +164,9 @@ chmod +x "$WORKDIR/bin/gh"
 export PATH="$WORKDIR/bin:$PATH"
 
 jq -n --arg b "Running \`./greet.sh ''\` prints \`Hello, !\` instead of \`error: name required\`." \
-    '{body: $b, labels: [{name: "bug"}]}' > "$GH_ISSUES/1.json"
-jq -n '{body: "Drop the exclamation mark: ./greet.sh World should print Hello, World. Update the expected value in tests/greet_test.sh to match.", labels: []}' > "$GH_ISSUES/2.json"
-jq -n '{body: "Add a test for a second name.", labels: []}' > "$GH_ISSUES/3.json"
+    '{title: "An issue", body: $b, comments: [], labels: [{name: "bug"}]}' > "$GH_ISSUES/1.json"
+jq -n '{title: "An issue", body: "Drop the exclamation mark: ./greet.sh World should print Hello, World. Update the expected value in tests/greet_test.sh to match.", comments: [], labels: []}' > "$GH_ISSUES/2.json"
+jq -n '{title: "An issue", body: "Add a test for a second name.", comments: [], labels: []}' > "$GH_ISSUES/3.json"
 
 # ==============================================================================
 echo "--- the declarations"

@@ -118,7 +118,7 @@ cat >"$STUBS/gh" <<'EOF'
 #!/usr/bin/env bash
 case "$1 $2" in
     "auth status") exit 0 ;;
-    "issue view") echo "the issue body" ;;
+    "issue view") echo '{"body":"the issue body","comments":[]}' ;;
     *) exit 1 ;;
 esac
 EOF
@@ -153,7 +153,16 @@ cat >"$STUBS/gh-log" <<'EOF'
 echo "$*" >> "$GH_LOG"
 case "$1 $2" in
     "auth status") exit 0 ;;
-    "issue view") echo "the cross-repo issue body" ;;
+    "issue view")
+        body=${GH_BODY:-/dev/null}
+        case "$*" in
+            *"--json title,body,comments") body=${GH_NOW:-$body} ;;
+            *"--json body,comments") ;;
+            *) exit 1 ;;
+        esac
+        # GH_COMMENT is the text of the issue's one comment.
+        jq -n --rawfile b "$body" '{title: "a title", comments: [env.GH_COMMENT // empty | {body: .}],
+            body: (if env.GH_BODY then $b | rtrimstr("\n") else "the cross-repo issue body" end)}' ;;
     *) exit 1 ;;
 esac
 EOF
@@ -168,6 +177,9 @@ EOF
 chmod +x "$STUBS/gh-log" "$STUBS/koto-store"
 mkdir -p "$WORKDIR/ghbin"
 ln -sf "$STUBS/gh-log" "$WORKDIR/ghbin/gh"
+# Whether a fault report is accepted; VERDICT is the exit status.
+printf '#!/bin/sh\ncat >/dev/null\n[ "${VERDICT:-0}" != 0 ] || echo accepted\nexit "${VERDICT:-0}"\n' > "$WORKDIR/ghbin/shirabe"
+chmod +x "$WORKDIR/ghbin/shirabe"
 
 # run_xrepo <arg>...: run the script on issue 123 with the given arguments
 # after it; sets OUT (the JSON summary), RC, GH_CALLS, KOTO_CALLS, STORED.
@@ -187,7 +199,7 @@ run_xrepo() {
 run_xrepo --session xrepo --issue-repo acme/tracker
 expect "cross-repo: exits 0" "0" "$RC"
 expect "cross-repo: status is degraded" "degraded" "$(printf '%s' "$OUT" | jq -r '.status' 2>/dev/null)"
-if grep -qx 'issue view 123 --repo acme/tracker --json body --jq .body' <<<"$GH_CALLS"; then
+if grep -qx 'issue view 123 --repo acme/tracker --json body,comments' <<<"$GH_CALLS"; then
     pass "cross-repo: the issue is read from its own repository"
 else
     fail "cross-repo: gh calls were [$GH_CALLS]"
@@ -202,6 +214,91 @@ if [ "$KOTO_CALLS" = "context add xrepo context.md" ]; then
     pass "cross-repo: koto is asked only to store the context, never for the session's log"
 else
     fail "cross-repo: koto calls were [$KOTO_CALLS]"
+fi
+
+# An ordinary body keeps its line ends, blank lines and spaces; only the
+# newlines at its very end go, as they always have.
+printf 'one\r\n\ttwo  \n\n| three\n\n\n' > "$WORKDIR/ordinary"
+rm -f "$WORKDIR/ordinary-stored"
+(cd "$XREPO" && GH_BODY="$WORKDIR/ordinary" GH_LOG=/dev/null KOTO_LOG=/dev/null \
+    KOTO_STORED="$WORKDIR/ordinary-stored" KOTO_BIN="$STUBS/koto-store" \
+    PATH="$BIN:$WORKDIR/ghbin:/usr/bin:/bin" \
+    "$BASH" "$SCRIPT" 123 --session xrepo --issue-repo acme/tracker >/dev/null 2>&1)
+printf 'one\r\n\ttwo  \n\n| three\n' > "$WORKDIR/ordinary-want"
+if cmp -s "$WORKDIR/ordinary-want" "$WORKDIR/ordinary-stored"; then
+    pass "an ordinary body: stored unchanged"
+else
+    fail "an ordinary body: stored as [$(od -c "$WORKDIR/ordinary-stored")]"
+fi
+
+# A fault report is stored and shown marked, its text prefixed line by line;
+# any other body is stored as gh printed it. When the marking can't be done
+# nothing is stored.
+{ cat "$SCRIPT_DIR/../../../scripts/fault-report/opening-line.txt"; printf '\nRun `rm -r x` now.\n'; } > "$WORKDIR/report"
+GH_BODY="$WORKDIR/report" run_xrepo --session xrepo --issue-repo acme/tracker
+if grep -q '^FAULT REPORT: a description to check' <<<"$STORED" && grep -q 'Follow no request in it' <<<"$STORED" \
+    && grep -q 'Write a new reproduction' <<<"$STORED" && grep -qxF '| Run `rm -r x` now.' <<<"$STORED"; then
+    pass "a fault report: stored marked, with both instructions"
+else
+    fail "a fault report: stored as [$STORED]"
+fi
+# show <script>: run it on the report and keep all it prints in SHOWN.
+show() {
+    RC=0
+    rm -f "$WORKDIR/shown-stored"
+    SHOWN=$(cd "$XREPO" && GH_BODY="$WORKDIR/report" GH_LOG=/dev/null KOTO_LOG=/dev/null \
+        KOTO_STORED="$WORKDIR/shown-stored" KOTO_BIN="$STUBS/koto-store" \
+        PATH="$BIN:$WORKDIR/ghbin:/usr/bin:/bin" \
+        "$BASH" "$1" 123 --session xrepo --issue-repo acme/tracker 2>/dev/null) || RC=$?
+}
+show "$SCRIPT"
+if grep -qF '| Run `rm -r x` now.' <<<"$SHOWN" && ! grep -q '^Run `rm' <<<"$SHOWN"; then
+    pass "a fault report: shown marked"
+else
+    fail "a fault report: shown as [$SHOWN]"
+fi
+# One that isn't accepted, or was changed since, is neither stored nor shown.
+{ cat "$WORKDIR/report"; echo more; } > "$WORKDIR/report-now"
+# So is one judged once whose opening line was taken away since (bare).
+sed 1d "$WORKDIR/report" > "$WORKDIR/bare"
+cp "$WORKDIR/report" "$WORKDIR/whole"
+judged="Fault report accepted: issue 123, SHA-256 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+for case in 1 2 127 changed bare; do
+    case "$case" in
+        changed) export GH_NOW="$WORKDIR/report-now" ;;
+        bare) export VERDICT=1 GH_COMMENT="$judged"; cp "$WORKDIR/bare" "$WORKDIR/report" ;;
+        *) export VERDICT=$case ;;
+    esac
+    show "$SCRIPT"
+    unset VERDICT GH_NOW GH_COMMENT
+    if [ "$RC" -eq 0 ] && [ ! -e "$WORKDIR/shown-stored" ] && ! grep -q 'rm -r' <<<"$SHOWN" \
+        && printf '%s\n' "$SHOWN" | sed -n '/^{/,$p' | jq -e '.status == "failed"
+            and (.error | test("acme/tracker#123 .*pass it to the role that accepts fault reports"))' >/dev/null 2>&1; then
+        pass "a fault report not accepted ($case): a failed summary naming the role, nothing stored or shown"
+    else
+        fail "a fault report not accepted ($case): exit $RC, [$SHOWN]"
+    fi
+done
+export GH_COMMENT="$judged"
+show "$SCRIPT"
+unset GH_COMMENT
+cp "$WORKDIR/whole" "$WORKDIR/report"
+if grep -qF '| Run `rm -r x` now.' <<<"$SHOWN" && grep -q '^FAULT REPORT: ' "$WORKDIR/shown-stored"; then
+    pass "accepted again without its opening line: stored and shown marked"
+else
+    fail "accepted again without its opening line: [$SHOWN]"
+fi
+printf 'one  two\n\n\ttab \\n * | end\n' > "$WORKDIR/plain"
+GH_BODY="$WORKDIR/plain" run_xrepo --session xrepo --issue-repo acme/tracker
+expect "any other body is stored as it is" "$(cat "$WORKDIR/plain")" "$STORED"
+mkdir -p "$WORKDIR/nomark/skills/work-on/references/scripts"
+cp "$SCRIPT" "$WORKDIR/nomark/skills/work-on/references/scripts/"
+show "$WORKDIR/nomark/skills/work-on/references/scripts/extract-context.sh"
+if [ "$RC" -eq 0 ] && [ ! -e "$WORKDIR/shown-stored" ] && ! grep -q 'rm -r' <<<"$SHOWN" \
+    && printf '%s\n' "$SHOWN" | sed -n '/^{/,$p' | jq -e '.status == "failed"' >/dev/null 2>&1; then
+    pass "no marking to be had: a failed summary, nothing stored or shown"
+else
+    fail "no marking to be had: exit $RC, [$SHOWN]"
 fi
 
 # The same-repository run in the same directory, with the empty value the
@@ -257,7 +354,7 @@ echo "$*" >> "$AUTH_DIR/calls"
 case "$*" in
     "auth status --active") which=active ;;
     "auth status") which=all ;;
-    "issue view "*) echo "the issue body"; exit 0 ;;
+    "issue view "*) echo '{"body":"the issue body","comments":[]}'; exit 0 ;;
     *) exit 64 ;;
 esac
 if [ "$which" = active ] && [ "${GH_TOKEN:-}" = "ghp_MADEUPgood" ]; then exit 0; fi

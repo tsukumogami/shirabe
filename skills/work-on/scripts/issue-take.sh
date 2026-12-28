@@ -16,6 +16,9 @@
 #       free where the login can't assign issues, unit-claim.sh's exit 14:
 #       failure_reason says to get the issue assigned first) or
 #       `unreadable` (the read failed; work/take_read has reason= and next=).
+#       A free or own issue that is a fault report nobody accepted is
+#       `declined` too, and one whose acceptance can't be told is
+#       `unreadable` (scripts/lib/fault-marking.sh).
 #       On `free` and `own` it also stores the two commands the run may owe,
 #       work/take_write (`gh issue edit <n> --repo <owner/repo> --add-assignee
 #       <login>`) and work/release_write (the same with --remove-assignee),
@@ -65,6 +68,8 @@ set -u
 
 HERE=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || exit 2
 UC="$HERE/../../../scripts/unit-claim.sh"
+# shellcheck source=../../../scripts/lib/fault-marking.sh
+. "$HERE/../../../scripts/lib/fault-marking.sh"
 HELD_DIR=${HELD_SCRIPTS_DIR:-"$HERE/../../execute/scripts/held"}
 
 usage() { echo "usage: issue-take.sh read|verify-take|release <session> <issue>" >&2; exit 64; }
@@ -141,6 +146,24 @@ case "$MODE" in
                 ;;
             *) WORD=unreadable ;;
         esac
+        if [ "$WORD" = free ] || [ "$WORD" = own ]; then
+            MAY=0
+            fault_may_start "$REF" || MAY=$?
+            case "$MAY" in
+                0) ;;
+                1)
+                    put failure_reason "take_issue: $(fault_refusal 1 "$REF")" \
+                        || { echo "could not store failure_reason" >&2; exit 1; }
+                    WORD=declined
+                    ;;
+                *)
+                    put work/take_read "$OUT
+reason=whether $REF may start work can't be told
+next=$(fault_refusal "$MAY" "$REF")" || { echo "could not store work/take_read" >&2; exit 1; }
+                    WORD=unreadable
+                    ;;
+            esac
+        fi
         if { [ "$WORD" = free ] || [ "$WORD" = own ]; } && held_on; then
             HRC=0
             HOUT=$(bash "$HELD_DIR/held-read.sh" --issue "$REF" --session "$S" 2>&1) || HRC=$?

@@ -72,9 +72,14 @@
 #                       number grammar, and recorded as the session's context
 #                       key held_issue once it is open. A malformed or
 #                       repeated one exits 2 with a next= line naming the
-#                       expected form before any session opens. Without it a
-#                       replaced run's held_issue is carried into the new
-#                       session, and an attached session keeps its own.
+#                       expected form before any session opens. So does an
+#                       issue that is a fault report nobody accepted, its next=
+#                       saying who to pass it to (scripts/lib/fault-marking.sh).
+#                       Without it a replaced run's held_issue is carried into
+#                       the new session, and an attached or continued session
+#                       keeps its own; that issue is asked about the same way,
+#                       before anything changes. When it can't be read, the
+#                       open exits 2 with a next= line saying to run it again.
 #   anything else      the positional residue; joined with single spaces it
 #                       is TOPIC, so a second word or an unknown flag fails
 #                       the topic pattern at koto
@@ -320,6 +325,21 @@ case "$?" in
         ;;
 esac
 
+# refuse_unaccepted <issue>: stop the open when the issue is a fault report
+# nobody accepted.
+refuse_unaccepted() {
+    local may=0 refusal
+    # shellcheck source=../../../scripts/lib/fault-marking.sh
+    . "$HERE/../../../scripts/lib/fault-marking.sh"
+    fault_may_start "$1" || may=$?
+    [ "$may" -ne 0 ] || return 0
+    refusal=$(fault_refusal "$may" "$1")
+    printf 'next=%s\n' "$refusal"
+    printf '/scope: %s\n' "$refusal" >&2
+    exit 2
+}
+[ -z "$HELD_ISSUE" ] || refuse_unaccepted "$HELD_ISSUE"
+
 # --- tokens to pairs, in jq ----------------------------------------------------
 
 # One reduce over the tokens. `pending` holds a flag waiting for its value
@@ -562,6 +582,28 @@ write_prior_round() {
 # failed read. With no koto to run, nothing here can be read, and koto-open.sh
 # reports it (failed=koto_missing).
 CONTINUED=0
+# ask_prior_issue: without --issue= the run goes on with the issue the session
+# holds, whether it is replaced, continued or attached, so that one is asked
+# about while nothing has changed. A session that holds none (exit 3) asks
+# nothing; one that can't be read isn't one that holds none, so the open stops.
+# A missing koto and a name koto refuses are left to koto-open.sh to report.
+PRIOR_ISSUE=""
+PRIOR_ISSUE_RC=3
+ask_prior_issue() {
+    local again
+    [ -z "$HELD_ISSUE" ] || return 0
+    case "$PRIOR_ISSUE_RC" in
+        0) refuse_unaccepted "$PRIOR_ISSUE" ;;
+        3) ;;
+        *)
+            command -v "${KOTO_BIN:-koto}" >/dev/null && session_name_ok "$SESSION" || return 0
+            again="could not read which issue $SESSION holds, so nothing was opened; run /scope again, or name the issue with --issue=<owner/repo#N>"
+            printf 'next=%s\n' "$again"
+            printf '/scope: %s\n' "$again" >&2
+            exit 2
+            ;;
+    esac
+}
 continue_waiting() {
     local status rc=0 q h o
     command -v "${KOTO_BIN:-koto}" >/dev/null || return 0
@@ -622,6 +664,7 @@ continue_waiting() {
             exit 70
             ;;
     esac
+    ask_prior_issue
     if ! "${KOTO_BIN:-koto}" rewind "$SESSION" --rationale "the question the run waited on is closed" </dev/null >/dev/null; then
         printf 'failed=waiting\n'
         printf '%s: koto could not rewind %s from done_waiting\n' "$PROG" "$SESSION" >&2
@@ -640,14 +683,20 @@ continue_waiting() {
 # session is never replaced; --attach-live joins it or koto refuses. A waiting
 # one is continued or left as it is, first, and a continued one is attached
 # without --replace-terminal, so it is never replaced.
+#
+# The earlier run's held issue, carried across a replace as its fleet id is,
+# below; an attached session keeps it. A waiting run whose question is still
+# open says so first; a continued one was asked about before its rewind.
+PRIOR_ISSUE_RC=0
+PRIOR_ISSUE=$(bash "$HELD_ISSUE_SH" get "$SESSION" 2>/dev/null) || PRIOR_ISSUE_RC=$?
+case "$PRIOR_ISSUE" in issue=*) PRIOR_ISSUE=${PRIOR_ISSUE#issue=} ;; *) PRIOR_ISSUE="" ;; esac
 continue_waiting
+[ "$CONTINUED" -eq 1 ] || ask_prior_issue
 read_prior_round "$SESSION"
 # The finished run's fleet id, kept the same way: read before the open (a read
 # only), written into the new session after opened=replaced, so a replaced
 # run stays in its fleet. No session or no key reads as none.
 PRIOR_FLEET=$(bash "$FLEET_ID_SH" get "$SESSION" 2>/dev/null | sed -n 's/^fleet_id=//p')
-# The finished run's held issue, carried across a replace the same way.
-PRIOR_ISSUE=$(bash "$HELD_ISSUE_SH" get "$SESSION" 2>/dev/null | sed -n 's/^issue=//p')
 set -- "$SESSION" "$PLUGIN_ROOT/skills/scope/koto-templates/scope.md" "$VARS_FILE" --attach-live
 [ "$CONTINUED" -eq 1 ] || set -- "$@" --replace-terminal
 set -- "$@" --wording "$WORDING"

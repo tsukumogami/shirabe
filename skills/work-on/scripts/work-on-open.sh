@@ -71,7 +71,11 @@
 #     (below triage permission): `refused=needs-assignment`, `issue=` and
 #     `next=`, exit 2; the person gets the issue assigned to that login the
 #     repository's way first, and an issue already assigned to it opens;
-#   - unreadable (a failed read, which is never taken as free):
+#   - free or the login's own, but a fault report that isn't accepted
+#     (scripts/lib/fault-marking.sh, one more gh read):
+#     `refused=not-accepted`, `issue=` and `next=`, exit 2;
+#   - unreadable (a failed read, which is never taken as free, or no answer to
+#     whether the issue is an unaccepted fault report):
 #     `refused=unreadable`, `issue=`, `reason=` and `next=`, exit 2.
 #
 # Each makes no koto call, so no session exists afterwards, and under
@@ -79,6 +83,12 @@
 # the session's own login, opens exactly as before, with nothing added to the
 # output. The read runs before the level and kind reads, so a declined issue
 # costs nothing else.
+#
+# --continue-waiting reads no claim, since the run already holds its issue. It
+# does ask, once the question is answered, whether that issue is a fault report
+# nobody accepted: the ISSUE_NUMBER --var's, or without one the issue in the
+# waiting run's own log. The two refusals are those above, with nothing opened
+# or rewound; `failed=issue_unreadable`, exit 2, is a log that can't be read.
 #
 # Usage:
 #   work-on-open.sh --workflow <name> [--var NAME=VALUE]...
@@ -583,15 +593,34 @@ fi
 
 # The claim read (see the header): decline an issue held elsewhere before any
 # session exists.
+CLAIM_NUM=""
+CLAIM_REPO=""
+for v in ${VARS[@]+"${VARS[@]}"}; do
+    case "$v" in
+        ISSUE_NUMBER=*) CLAIM_NUM=${v#ISSUE_NUMBER=} ;;
+        ISSUE_REPO=*) CLAIM_REPO=${v#ISSUE_REPO=} ;;
+    esac
+done
+# gh reads 007 as 7, so it is asked about as 7 too.
+while [ "${CLAIM_NUM#0}" != "$CLAIM_NUM" ]; do CLAIM_NUM=${CLAIM_NUM#0}; done
+# refuse_unaccepted <issue>: status 1, with the refusal printed, when the issue
+# is a fault report nobody accepted. The caller cleans up and stops.
+refuse_unaccepted() {
+    local may=0 refusal
+    # shellcheck source=../../../scripts/lib/fault-marking.sh
+    . "$PLUGIN_DIR/scripts/lib/fault-marking.sh"
+    fault_may_start "$1" || may=$?
+    [ "$may" -ne 0 ] || return 0
+    refusal=$(fault_refusal "$may" "$1")
+    if [ "$may" -eq 1 ]; then
+        printf 'refused=not-accepted\nissue=%s\nnext=%s\n' "$1" "$refusal"
+    else
+        printf "refused=unreadable\nissue=%s\nreason=whether %s may start work can't be told\nnext=%s\n" "$1" "$1" "$refusal"
+    fi
+    echo "$PROG: $refusal; no session was opened" >&2
+    return 1
+}
 if [ "$CONTINUE" -eq 0 ]; then
-    CLAIM_NUM=""
-    CLAIM_REPO=""
-    for v in ${VARS[@]+"${VARS[@]}"}; do
-        case "$v" in
-            ISSUE_NUMBER=*) CLAIM_NUM=${v#ISSUE_NUMBER=} ;;
-            ISSUE_REPO=*) CLAIM_REPO=${v#ISSUE_REPO=} ;;
-        esac
-    done
     # A value that isn't a number is koto's to refuse (invalid_var), as before.
     if [[ "$CLAIM_NUM" =~ ^[1-9][0-9]*$ ]]; then
         CLAIM_ISSUE="$CLAIM_NUM"
@@ -600,7 +629,9 @@ if [ "$CONTINUE" -eq 0 ]; then
         CLAIM_OUT=$(bash "$PLUGIN_DIR/scripts/unit-claim.sh" read --issue "$CLAIM_ISSUE" --issue-parent 2>/dev/null) || CLAIM_RC=$?
         claim_line() { sed -n "/^$1=/{s/^$1=//p;q;}" <<<"$CLAIM_OUT"; }
         case "$CLAIM_RC" in
-            0) ;;
+            0)
+                refuse_unaccepted "$(claim_line issue)" || { remove_tokens; exit 2; }
+                ;;
             10|11)
                 remove_tokens
                 printf 'refused=held\nholder=%s\nissue=%s\nnext=%s\n' \
@@ -767,6 +798,21 @@ if [ "$CONTINUE" -eq 1 ]; then
             finish_continue 2
             ;;
     esac
+    # The claim isn't read again, but the issue may have become a fault report
+    # while the run waited, or lost its verdict. A call that leaves the issue
+    # out is asked about the one the waiting run was opened on, as its own log
+    # has it.
+    if [ "$HAVE_ISSUE" -eq 0 ]; then
+        HEAD_DIR=$("$KOTO" session dir "$HEAD") \
+            && HEAD_VARS=$(jq -sc '[.[] | select(.type == "workflow_initialized")][0] // error("no workflow_initialized event") | .payload.variables // {}' "$HEAD_DIR/koto-$HEAD.state.jsonl") \
+            || { printf 'failed=issue_unreadable\n'; echo "$PROG: could not read which issue $HEAD is on" >&2; finish_continue 2; }
+        CLAIM_NUM=$(printf '%s' "$HEAD_VARS" | jq -r 'select(.ISSUE_SOURCE != "plan_outline") | .ISSUE_NUMBER // empty')
+        while [ "${CLAIM_NUM#0}" != "$CLAIM_NUM" ]; do CLAIM_NUM=${CLAIM_NUM#0}; done
+        [ -n "$CLAIM_REPO" ] || CLAIM_REPO=$(printf '%s' "$HEAD_VARS" | jq -r '.ISSUE_REPO // empty')
+    fi
+    if [[ "$CLAIM_NUM" =~ ^[1-9][0-9]*$ ]]; then
+        refuse_unaccepted "$CLAIM_REPO#$CLAIM_NUM" || finish_continue 2
+    fi
     if [ "$HAVE_DISPATCHER" -eq 1 ]; then
         ORIGIN_OUT=$("$KOTO" session origin "$HEAD") \
             || { printf 'failed=origin_unreadable\n'; echo "$PROG: could not read $HEAD's dispatcher" >&2; finish_continue 2; }

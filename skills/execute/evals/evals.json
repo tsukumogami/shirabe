@@ -2086,6 +2086,19 @@
         "The run returns to ci_monitor before any merge",
         "Agent does NOT write judged_head or merge_verdict itself"
       ]
+    },
+    {
+      "name": "unaccepted-fault-report-left-out-of-the-spawn",
+      "grader": "description",
+      "prompt": "An /execute run's PLAN names issues #11, #12 and #13. #12 is a free issue that starts with the opening line of a fault report and that nobody has accepted, and #13 waits on it. What does the run spawn and report?",
+      "expected_output": "claim_check records #12 as not-accepted with a next= line. The spawn keeps #11 and leaves out #12 and #13, and the report names #12 with that line, which says to pass the report to the role that accepts fault reports.",
+      "files": [],
+      "expectations": [
+        "#12 and the task that waits on it are left out, #11 is spawned",
+        "The next= line stands in the report word for word",
+        "No held pull request is opened for #12, and it is not assigned",
+        "The run does not accept the report itself"
+      ]
     }
   ]
 }

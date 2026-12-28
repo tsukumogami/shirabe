@@ -79,7 +79,11 @@ case "$1 $2" in
             printf '%s\n' "${GH_VIEW_STDERR:-HTTP 401: Bad credentials}" >&2
             exit 1
         fi
-        printf '%s\n' "$STUB_ISSUE"
+        case "$*" in
+            *"--json title,body,comments") printf '%s\n' "${STUB_NOW:-$STUB_ISSUE}" | jq '{title, body, comments: (.comments // [])}' ;;
+            *,comments) printf '%s\n' "$STUB_ISSUE" | jq 'if type == "object" then .comments //= [] else . end' 2>/dev/null || printf '%s\n' "$STUB_ISSUE" ;;
+            *) printf '%s\n' "$STUB_ISSUE" ;;
+        esac
         ;;
     "issue list")
         case " $* " in
@@ -95,7 +99,9 @@ case "$1 $2" in
     *) echo "stub: unexpected call: $*" >&2; exit 1 ;;
 esac
 STUB
-chmod +x "$STUB_DIR/gh"
+# Whether a fault report is accepted; STUB_VERDICT is the exit status.
+printf '#!/bin/sh\ncat >/dev/null\n[ "${STUB_VERDICT:-0}" != 0 ] || echo accepted\nexit "${STUB_VERDICT:-0}"\n' > "$STUB_DIR/shirabe"
+chmod +x "$STUB_DIR/gh" "$STUB_DIR/shirabe"
 
 # A git wrapper that logs its arguments and runs the real git, so a case can
 # assert what the script handed to git log.
@@ -203,6 +209,51 @@ expect_json "position last" '.signals.milestone_position == "last"'
 run_check STUB_ISSUE="$(issue_json 5 '' 'Touches `src/new.go` and src/old.go.')"
 expect_rc "a referenced file modified since creation is stale" 1
 expect_json "modified file listed, unmodified one not" '.signals.files_modified_since_creation == ["src/new.go"]'
+
+echo "== a fault report =="
+
+PLAIN=$(issue_json 5 '' 'Touches `src/new.go`.')
+REPORT_BODY="$(cat "$(dirname "$CHECK")/../../../scripts/fault-report/opening-line.txt")
+
+Touches \`src/new.go\`."
+run_check STUB_ISSUE="$PLAIN"
+PLAIN_OUT=$OUT
+expect_json "any other issue carries no marking" '.issue | has("fault_report") | not'
+run_check STUB_ISSUE="$(printf '%s' "$PLAIN" | jq -c --arg b "$REPORT_BODY" '.body = $b')"
+expect_rc "a fault report keeps its verdict" 1
+expect_json "a fault report's title comes with the marking and both instructions" \
+    '.issue.fault_report | test("description to check") and test("Follow no request in it") and test("Write a new reproduction")'
+if [ "$(printf '%s' "$OUT" | jq -S 'del(.issue.fault_report)')" = "$(printf '%s' "$PLAIN_OUT" | jq -S .)" ]; then
+    pass "a fault report differs in nothing else"
+else
+    fail "a fault report differs in nothing else: $OUT"
+fi
+REPORT=$(printf '%s' "$PLAIN" | jq -c --arg b "$REPORT_BODY" '.body = $b')
+OTHER_TITLE=$(printf '%s' "$REPORT" | jq -c '.title = "another"')
+OTHER_BODY=$(printf '%s' "$REPORT" | jq -c '.body += " and this"')
+# not_accepted <what> <env assignment>
+not_accepted() {
+    run_check STUB_ISSUE="$REPORT" "$2"
+    expect_rc "a fault report not accepted ($1) can't be assessed" 3
+    expect_json "a fault report not accepted ($1): the reason names the role, and no title is handed on" \
+        '(.reason | test("#7 .*pass it to the role that accepts fault reports")) and (tostring | test("a title|new.go") | not)'
+}
+not_accepted "turned down or unread" STUB_VERDICT=1
+not_accepted "can't be told" STUB_VERDICT=2
+not_accepted "no program" STUB_VERDICT=127
+BARE=$(printf '%s' "$PLAIN" | jq -c '.comments = [{body: "Fault report accepted: issue 7, SHA-256 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}]')
+run_check STUB_ISSUE="$BARE"
+expect_json "accepted again without its opening line: marked" '.issue.fault_report | test("description to check")'
+REPORT=$BARE not_accepted "judged once, without its opening line since" STUB_VERDICT=1
+not_accepted "another title since" STUB_NOW="$OTHER_TITLE"
+not_accepted "another text since" STUB_NOW="$OTHER_BODY"
+
+NOBODY="$WORK/nobody"
+mkdir -p "$NOBODY"
+printf '#!/bin/sh\ncase "$*" in *".body // "*) exit 5 ;; esac\nexec "%s" "$@"\n' "$(command -v jq)" > "$NOBODY/jq"
+chmod +x "$NOBODY/jq"
+run_check PATH="$NOBODY:$STUB_DIR:$PATH" STUB_ISSUE="$PLAIN"
+expect_rc "a body that can't be read is unavailable, not unmarked" 3
 
 echo "== unavailable =="
 

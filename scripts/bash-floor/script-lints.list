@@ -24,3 +24,6 @@ scripts/check-template-interpolation_test.sh
 scripts/lib/koto-gates_test.sh
 scripts/ci-gate-expression_test.sh
 scripts/check-evals-exist_test.sh
+scripts/lib/fault-marking_test.sh
+scripts/fault-report-issue_test.sh
+scripts/check-fault-reports_test.sh

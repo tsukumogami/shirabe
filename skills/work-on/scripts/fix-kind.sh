@@ -15,7 +15,7 @@
 #   fix-kind.sh declare  <session> --reason <text>
 #   fix-kind.sh withdraw <session> [--reason <text>]
 #   fix-kind.sh agree    <session> <kind>
-#   fix-kind.sh kind     <session> [--exit [--current <kind>]]
+#   fix-kind.sh kind     <session> [--exit [--current <kind>] [--log <file>]]
 #
 #   resolve   fix_determination's default action. A unit is a fix when its
 #             issue carries a label the repository's `## Fix Labels:`
@@ -30,7 +30,9 @@
 #             it) is rebound to the ledger's kind. A non-empty --current that
 #             disagrees with the ledger is left alone, so `agree` holds the
 #             run. It also stores the unit's report once, as `fix_report.txt`:
-#             --fix-report when given, else the issue body, else the
+#             --fix-report when given, else the issue body (marked when it
+#             is a fault report, scripts/lib/fault-marking.sh; one that isn't
+#             accepted as it reads now exits 66), else the
 #             free-form task text from --task-log (the session's event log),
 #             else the session's `context.md`. A plan-backed child whose
 #             variables in that log say ISSUE_SOURCE=plan_outline has no
@@ -57,7 +59,11 @@
 #             when --current (UNIT_KIND as the tick started) is non-empty and
 #             disagrees with the ledger, a hand rebind that kind_unchanged
 #             holds on. An empty --current is the first entry, before the
-#             rebind is seen, and the ledger decides.
+#             rebind is seen, and the ledger decides. Where it would answer 0
+#             or 3 it first reads --log, the session's event log: 5 when
+#             `kind_status: blocked` was submitted in this visit to
+#             fix_determination, so a run that says it can't go on stops
+#             whatever kind an earlier pass recorded.
 #
 # Ledger lines (JSON, one per line): `determine` (kind, source, sources,
 # fix_labels, labels_from, report_source), `declare` (kind fix, source
@@ -74,10 +80,13 @@
 #         kind --exit: --current disagrees with the ledger
 #   3  -- kind --exit: a fix
 #   4  -- kind --exit: no kind recorded
+#   5  -- kind --exit --log: a kind is recorded, and this visit submitted
+#         blocked
 #   64 -- usage: unknown subcommand, a bad session name, kind or flag, or a
 #         CLAUDE.md that declares `## Fix Labels:` twice
 #   66 -- a koto call failed (the rebind, a context read or write, the
-#         state read), or the issue couldn't be read with gh. After 66
+#         state read), the issue couldn't be read with gh, or the --log file
+#         couldn't be read. After 66
 #         neither the variable nor the ledger has changed. For kind without
 #         --exit, a name held only under another directory's prefix is no
 #         session, not a failed read
@@ -102,6 +111,8 @@ DECLARE_STATES=" analysis offload_canary offload_arm_withheld offload_arm_preloa
 
 # shellcheck source=../../../scripts/lib/claude-md-header.sh
 . "$PLUGIN_ROOT_SELF/scripts/lib/claude-md-header.sh" || { echo "fix-kind: cannot load scripts/lib/claude-md-header.sh" >&2; exit 64; }
+# shellcheck source=../../../scripts/lib/fault-marking.sh
+. "$PLUGIN_ROOT_SELF/scripts/lib/fault-marking.sh" || { echo "fix-kind: cannot load scripts/lib/fault-marking.sh" >&2; exit 64; }
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/fix-kind.XXXXXX") || { echo "fix-kind: could not create a temporary directory" >&2; exit 66; }
 trap 'rm -rf "$WORK"' EXIT
@@ -126,7 +137,7 @@ usage: fix-kind.sh resolve  <session> [--current <kind>] [--issue <n>] [--issue-
        fix-kind.sh declare  <session> --reason <text>
        fix-kind.sh withdraw <session> [--reason <text>]
        fix-kind.sh agree    <session> <kind>
-       fix-kind.sh kind     <session>"
+       fix-kind.sh kind     <session> [--exit [--current <kind>] [--log <file>]]"
 }
 
 valid_session() {
@@ -297,7 +308,8 @@ snapshot_report() {
     if [ -n "$fr" ]; then
         printf '%s\n' "$fr" > "$WORK/report"; src=fix_report
     elif [ -s "$body" ]; then
-        cat "$body" > "$WORK/report"; src=issue
+        fault_mark "$body" "${FAULT_WHOLE:-$body}" > "$WORK/report" || return 1
+        src=issue
     elif [ -n "$log" ] && [ -r "$log" ] \
         && jq -Rr 'fromjson? | select(type == "object" and .type == "evidence_submitted" and .payload.state == "entry")
                    | .payload.fields.task_description // empty' "$log" 2>>"$ERRLOG" | head -n 1 | grep -q .; then
@@ -373,15 +385,20 @@ cmd_resolve() {
     : > "$WORK/body"
     if [ -n "$issue" ]; then
         if [ -n "$repo" ]; then
-            gh issue view "$issue" --repo "$repo" --json labels,body > "$WORK/issue.json" 2>"$WORK/gh.err" \
+            gh issue view "$issue" --repo "$repo" --json labels,body,comments > "$WORK/issue.json" 2>"$WORK/gh.err" \
                 || die 66 "could not read issue $issue with gh: $(head -c 300 "$WORK/gh.err")"
         else
-            gh issue view "$issue" --json labels,body > "$WORK/issue.json" 2>"$WORK/gh.err" \
+            gh issue view "$issue" --json labels,body,comments > "$WORK/issue.json" 2>"$WORK/gh.err" \
                 || die 66 "could not read issue $issue with gh: $(head -c 300 "$WORK/gh.err")"
         fi
         jq -r '.labels[]?.name // empty' "$WORK/issue.json" > "$WORK/labels" 2>>"$ERRLOG" \
             || die 66 "gh returned something that isn't an issue for $issue"
-        jq -r '.body // ""' "$WORK/issue.json" > "$WORK/body" 2>>"$ERRLOG" || true
+        jq -r '.body // ""' "$WORK/issue.json" > "$WORK/body" 2>>"$ERRLOG" \
+            || die 66 "could not read the text of issue $issue"
+        # A fault report changed since it was accepted is no report to fix.
+        local rc=0
+        fault_for_work "$WORK/body" "$repo#$issue" "$WORK/issue.json" || rc=$?
+        [ "$rc" -eq 0 ] || die 66 "$(fault_refusal "$rc" "$repo#$issue")"
     fi
 
     # Every source that makes the unit a fix, in a fixed order: labels in the
@@ -529,19 +546,47 @@ cmd_agree() {
     hold "UNIT_KIND is $k but the ledger records a change. A fix is recorded only through fix-kind.sh declare $s --reason <why>"
 }
 
+# blocked_submitted <log>: whether `kind_status: blocked` was submitted in the
+# current visit to fix_determination. koto gives a gate no evidence, but the log
+# holds a tick's submission before its gates run. The current visit is read as
+# check-pr-url.sh reads pr_creation's: what comes after the last move or rewind
+# to the state. Change the two together. Returns 0 yes, 1 no, 2 when the log
+# can't be read, one that ends in the middle of a line included.
+blocked_submitted() {
+    local answer
+    [ -f "$1" ] && [ -r "$1" ] && [ -s "$1" ] || return 2
+    answer=$(jq -r -s '
+        (map(select((.type == "transitioned" or .type == "rewound")
+                    and (.payload.to // "") == "fix_determination") | .seq) | max) as $entry
+        | if $entry == null then "none" else
+            ([ .[] | select(.seq > $entry and .type == "evidence_submitted"
+                            and (.payload.state // "") == "fix_determination"
+                            and (.payload.fields.kind_status // "") == "blocked") ] | last) as $sub
+            | if $sub == null then "none" else "blocked" end
+          end' "$1" 2>>"$ERRLOG") || return 2
+    case "$answer" in
+        blocked) return 0 ;;
+        none) return 1 ;;
+    esac
+    return 2
+}
+
 cmd_kind() {
-    [ $# -ge 1 ] || usage "kind takes <session> [--exit [--current <kind>]]"
-    local s="$1" route=0 current="" last rc=0
+    local takes="kind takes <session> [--exit [--current <kind>] [--log <file>]]"
+    [ $# -ge 1 ] || usage "$takes"
+    local s="$1" route=0 current="" log="" last rc=0
     shift
     while [ $# -gt 0 ]; do
         case "$1" in
             --exit) route=1; shift ;;
             --current) [ $# -ge 2 ] || usage "--current needs a value"; current="$2"; shift 2 ;;
-            *) usage "kind takes <session> [--exit [--current <kind>]]; unknown argument [$1]" ;;
+            --log) [ $# -ge 2 ] && [ -n "$2" ] || usage "--log needs a value"; log="$2"; shift 2 ;;
+            *) usage "$takes; unknown argument [$1]" ;;
         esac
     done
     valid_session "$s" || usage "bad session name [$s]"
     [ "$route" -eq 1 ] || [ -z "$current" ] || usage "--current is read only with --exit"
+    [ "$route" -eq 1 ] || [ -z "$log" ] || usage "--log is read only with --exit"
     [ -z "$current" ] || valid_kind "$current" || usage "--current [$current] is not change or fix"
     ctx_get "$s" "$LEDGER" "$WORK/ledger" || rc=$?
     # The read work-on-open.sh makes before `koto init`: a name held only under
@@ -556,6 +601,15 @@ cmd_kind() {
     if [ -n "$current" ] && [ "$current" != "$last" ]; then
         echo "hold: UNIT_KIND is $current but the ledger records $last" >&2
         exit 1
+    fi
+    if [ -n "$log" ]; then
+        rc=0
+        blocked_submitted "$log" || rc=$?
+        case "$rc" in
+            0) echo "stop: kind_status blocked was submitted, so the recorded $last doesn't route" >&2; exit 5 ;;
+            1) ;;
+            *) die 66 "could not read the session log, so whether blocked was submitted isn't known" ;;
+        esac
     fi
     case "$last" in
         change) exit 0 ;;

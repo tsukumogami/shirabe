@@ -132,10 +132,13 @@
 #                       not a variable: the issue the unit is held by, taken
 #                       out the same way (scripts/held-issue.sh take) and
 #                       recorded as the session's held_issue once it is open;
-#                       the scope leg passes it on to /scope as --issue=. A
-#                       replaced run's is carried; an attached session keeps
-#                       its own. A malformed or repeated one exits 2 with a
-#                       next= line before any session opens.
+#                       the scope leg passes it on to /scope as --issue=.
+#                       Without it the earlier run's is carried, live or
+#                       finished. A malformed or repeated one exits 2 with a
+#                       next= line before any session opens, and so does a
+#                       fault report nobody accepted, given or carried
+#                       (scripts/lib/fault-marking.sh), and an earlier run
+#                       whose issue can't be read.
 #   anything else       the positional residue; joined with single spaces it
 #                       is TOPIC, so a second word or an unknown flag fails the
 #                       topic pattern at koto
@@ -332,6 +335,21 @@ case "$?" in
         exit 2
         ;;
 esac
+
+# refuse_unaccepted <issue>: stop the open when the issue is a fault report
+# nobody accepted.
+refuse_unaccepted() {
+    local may=0 refusal
+    # shellcheck source=../../../scripts/lib/fault-marking.sh
+    . "$HERE/../../../scripts/lib/fault-marking.sh"
+    fault_may_start "$1" || may=$?
+    [ "$may" -ne 0 ] || return 0
+    refusal=$(fault_refusal "$may" "$1")
+    printf 'next=%s\n' "$refusal"
+    printf '/deliver: %s\n' "$refusal" >&2
+    exit 2
+}
+[ -z "$HELD_ISSUE" ] || refuse_unaccepted "$HELD_ISSUE"
 
 # The repository's `## Execution Mode:` header, used only when neither mode
 # flag was given. Anything but auto or interactive is ignored.
@@ -560,8 +578,30 @@ ACCEPTED=""
 # that replaces it stays in its fleet.
 PRIOR_FLEET=""
 [ "$LISTED" = yes ] && PRIOR_FLEET=$(bash "$FLEET_ID_SH" get "$SESSION" 2>/dev/null | sed -n 's/^fleet_id=//p')
+# The issue is read whenever the probe runs, so also when the listing can't be
+# read. held-issue.sh exits 3 for a session that holds none.
 PRIOR_ISSUE=""
-[ "$LISTED" = yes ] && PRIOR_ISSUE=$(bash "$HELD_ISSUE_SH" get "$SESSION" 2>/dev/null | sed -n 's/^issue=//p')
+PRIOR_ISSUE_RC=3
+if [ "$LISTED" != no ] && command -v "$KOTO" >/dev/null; then
+    PRIOR_ISSUE_RC=0
+    PRIOR_ISSUE=$(bash "$HELD_ISSUE_SH" get "$SESSION" 2>/dev/null) || PRIOR_ISSUE_RC=$?
+    case "$PRIOR_ISSUE" in issue=*) PRIOR_ISSUE=${PRIOR_ISSUE#issue=} ;; *) PRIOR_ISSUE="" ;; esac
+fi
+# Without --issue= the new run takes the earlier one's issue, finished or live,
+# so that is asked about before the probe replaces or removes anything. One
+# that can't be read isn't one that holds none, so the open stops.
+if [ -z "$HELD_ISSUE" ]; then
+    case "$PRIOR_ISSUE_RC" in
+        0) refuse_unaccepted "$PRIOR_ISSUE" ;;
+        3) ;;
+        *)
+            AGAIN="could not read which issue $SESSION holds, so nothing was opened; run /deliver again, or name the issue with --issue=<owner/repo#N>"
+            printf 'next=%s\n' "$AGAIN"
+            printf '/deliver: %s\n' "$AGAIN" >&2
+            exit 2
+            ;;
+    esac
+fi
 if [ "$LISTED" != no ]; then
     PROBE_VARS=$(write_vars '[["TOPIC", .topic], ["PLUGIN_ROOT", $root]]') \
         || stop "error=usage" "could not write the probe's vars file" 64
@@ -615,9 +655,9 @@ if [ "$RC" -eq 0 ]; then
     FLEET_FOR="${FLEET:-$PRIOR_FLEET}"
     bash "$FLEET_ID_SH" ensure "$SESSION" ${FLEET_FOR:+"$FLEET_FOR"} </dev/null >/dev/null 2>&1 \
         || printf 'deliver-open: could not record a fleet id in %s; run fleet-id.sh ensure %s to record one\n' "$SESSION" "$SESSION" >&2
-    # The held issue: this invocation's --issue=, else the replaced run's. An
-    # attached session keeps its own when none is given.
-    case "$ACCEPTED" in opened=replaced) ;; *) PRIOR_ISSUE="" ;; esac
+    # The held issue: this invocation's --issue=, else the earlier run's, whose
+    # session is gone by now, live or finished.
+    case "$ACCEPTED" in opened=replaced|opened=attached) ;; *) PRIOR_ISSUE="" ;; esac
     ISSUE_FOR="${HELD_ISSUE:-$PRIOR_ISSUE}"
     if [ -n "$ISSUE_FOR" ]; then
         bash "$HELD_ISSUE_SH" set "$SESSION" "$ISSUE_FOR" </dev/null >/dev/null 2>&1 \

@@ -30,7 +30,10 @@
 #           owner/repo for one elsewhere, which is read from there with
 #           `gh issue view <N> --repo <owner/repo>`. The value is never
 #           looked up or guessed: reading this repository's issue N for an
-#           issue elsewhere would hand the seats another issue's criteria
+#           issue elsewhere would hand the seats another issue's criteria.
+#           An issue that is a fault report goes in marked, a section of it
+#           too (scripts/lib/fault-marking.sh), and one that isn't accepted
+#           as it reads now makes no packet (exit 66)
 #         - design context: the session's `context.md`, which phase 0 wrote
 #           from the design doc that names the issue, when present
 #         - changed paths: `git diff --name-status -M <base> HEAD`
@@ -184,6 +187,8 @@ PLUGIN_ROOT=$(cd "$SCRIPT_DIR/.." && pwd)
 . "$SCRIPT_DIR/lib/test-classify.sh" || { echo "review-packet: cannot load lib/test-classify.sh" >&2; exit 66; }
 # shellcheck source=lib/default-merge.sh
 . "$SCRIPT_DIR/lib/default-merge.sh" || { echo "review-packet: cannot load lib/default-merge.sh" >&2; exit 66; }
+# shellcheck source=lib/fault-marking.sh
+. "$SCRIPT_DIR/lib/fault-marking.sh" || { echo "review-packet: cannot load lib/fault-marking.sh" >&2; exit 66; }
 
 PACKET=""
 WORK=""
@@ -227,6 +232,12 @@ emit_capped() {
         { n = length($0) + 1; if (used + n > cap) exit; used += n }
         END { print used + 0 }
     ' "$file")
+    # The source of a marked text is an issue, which gh would show unmarked.
+    if [ "$(head -c 13 "$file")" = "FAULT REPORT:" ]; then
+        printf '[truncated: kept %s of %s bytes; read the rest with "%s/fault-report.sh" issue '"'%s'"' --for-work, which marks it]\n' \
+            "$kept" "$total" "$SCRIPT_DIR" "${ISSUE_REF:-<ref>}"
+        return 0
+    fi
     echo "[truncated: kept $kept of $total bytes; read the source directly if a finding needs the rest]"
 }
 
@@ -796,13 +807,18 @@ elif [ -n "$ISSUE" ]; then
     # repository wherever the packet names it.
     if [ -n "$ISSUE_REPO" ]; then
         ISSUE_REF="$ISSUE_REPO#$ISSUE"
-        gh issue view "$ISSUE" --repo "$ISSUE_REPO" --json body -q .body > "$WORK/body" 2>"$WORK/gh.err" \
+        gh issue view "$ISSUE" --repo "$ISSUE_REPO" --json body,comments > "$WORK/issue" 2>"$WORK/gh.err" \
             || die 66 "gh issue view $ISSUE --repo $ISSUE_REPO failed: $(cat "$WORK/gh.err")"
     else
         ISSUE_REF="#$ISSUE"
-        gh issue view "$ISSUE" --json body -q .body > "$WORK/body" 2>"$WORK/gh.err" \
+        gh issue view "$ISSUE" --json body,comments > "$WORK/issue" 2>"$WORK/gh.err" \
             || die 66 "gh issue view $ISSUE failed: $(cat "$WORK/gh.err")"
     fi
+    jq -r '.body // ""' "$WORK/issue" > "$WORK/body" 2>/dev/null || die 66 "gh printed no issue for $ISSUE_REF"
+    # A fault report reaches a reviewer only as it was accepted.
+    MAY=0
+    fault_for_work "$WORK/body" "$ISSUE_REF" "$WORK/issue" || MAY=$?
+    [ "$MAY" -eq 0 ] || die 66 "$(fault_refusal "$MAY" "$ISSUE_REF")"
     # The section under an `Acceptance Criteria` or `Done when` heading, up to
     # the next heading at the same level or above. No such heading: the body.
     if awk '
@@ -815,12 +831,15 @@ elif [ -n "$ISSUE" ]; then
         }
         inside { print }
         END { exit found ? 0 : 3 }
-    ' "$WORK/body" > "$WORK/ac"; then
+    ' "$WORK/body" > "$WORK/section"; then
         AC_SOURCE="issue $ISSUE_REF, acceptance-criteria section"
     else
-        cp "$WORK/body" "$WORK/ac"
+        cp "$WORK/body" "$WORK/section"
         AC_SOURCE="issue $ISSUE_REF, whole body (no acceptance-criteria heading)"
     fi
+    # Only the whole body shows whether it is a fault report.
+    fault_mark "$WORK/section" "$FAULT_WHOLE" > "$WORK/ac" \
+        || die 66 "could not tell whether issue $ISSUE_REF is a fault report, or mark it as one"
 else
     : > "$WORK/ac"
     AC_SOURCE="none given"

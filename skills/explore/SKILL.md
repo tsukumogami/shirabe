@@ -147,15 +147,18 @@ of the topic (see "Answering a Caller's Leg"):
 
 1. **Empty** -- when the conversation already describes what to explore,
    derive the topic from it; otherwise ask the user what they want to explore
-2. **Issue number** (matches `#?\d+` or `org/repo#\d+`) -- read the issue, check
-   for `needs-triage` label, and derive topic from the issue title
+2. **Issue** (`#?\d+`, `org/repo#\d+` or an issue's address) -- read it with
+   `"${CLAUDE_PLUGIN_ROOT}/scripts/fault-report.sh" issue <ref> --for-work`,
+   check for `needs-triage` label, and derive topic from the issue title. When it
+   refuses, the issue is a fault report nobody accepted, or that can't be told
+   now: pass the refusal on and stop, before any session is opened
 3. **Anything else** -- the author's topic: a slug used as given, or a
    description of the work the agent derives a slug from, as
    `${CLAUDE_PLUGIN_ROOT}/references/topic-derivation.md` says. Proceed to scope.
 
-For cross-repo issues (e.g., `owner/repo#42`), use `gh` commands:
+For cross-repo issues, pass the whole reference:
 ```bash
-gh issue view 42 --repo owner/repo --json title,body,labels
+"${CLAUDE_PLUGIN_ROOT}/scripts/fault-report.sh" issue owner/repo#42 --for-work
 ```
 
 ### Context Resolution
@@ -227,7 +230,8 @@ Exploring with [Private|Public] visibility in [Strategic|Tactical] scope...
 
 When starting from an issue in a different repo than the working directory:
 
-1. Read the issue via `gh issue view <N> --repo <owner/repo>`
+1. Read the issue via `"${CLAUDE_PLUGIN_ROOT}/scripts/fault-report.sh" issue <owner/repo>#<N> --for-work`,
+   and stop when it refuses, as for an issue in this repository
 2. Resolve visibility from the WORKING repo (where artifacts land), not the issue's repo
 3. Visibility rule: public repos must not reference private issues in produced artifacts
 4. Research agents may read the issue's repo for context, but the exploration's

@@ -74,7 +74,7 @@ Otherwise stop and report what doesn't agree.
 **When the issues are already filed.** Phase 5 once left the outlines as Phase 3 wrote
 them, so a run from that time can have filed its issues and still have outlines that
 differ from the graph. For every outline that differs, read the filed issue
-(`gh issue view <number>`). Key `work/mapping.json` gives its number, and turns the
+(`"${CLAUDE_PLUGIN_ROOT}/scripts/fault-report.sh" issue <number>`). Key `work/mapping.json` gives its number, and turns the
 numbers in its text back into the plan's ids. The graph holds when both of these are true:
 
 - **It is newer than the outlines.** Phase 5 writes the outlines first and the graph after

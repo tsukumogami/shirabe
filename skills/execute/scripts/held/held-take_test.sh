@@ -414,6 +414,35 @@ check "take: the draft's head is docs/export, not the session branch" eval 'grep
 take on --topic export --repo o/r
 check "take: a second take reuses the held pull request and opens nothing" eval 'rc_is 0 && has held=ready && has pr=o/r#20 && [ "$(grep -c "^pr create" "$GH_DB.calls")" -eq 1 ]'
 
+# A fault report opens no held pull request until it is accepted: 1 not
+# accepted, 2 the verdict can't be read, 127 no shirabe program.
+REPORT=$(cat "$HERE/../../../../scripts/fault-report/opening-line.txt")
+printf '#!/bin/sh\n[ "${VERDICT:-0}" != 0 ] || echo accepted\nexit "${VERDICT:-0}"\n' >"$BIN/shirabe"
+chmod +x "$BIN/shirabe"
+for VERDICT in 1 2 127; do
+    export VERDICT
+    take_case "take-report-$VERDICT" ".here = \"o/r\" | .issues[\"o/r#5\"].body = \"$REPORT\nREPORT-TEXT\""
+    take on --topic export --repo o/r
+    # A verdict that can't be told is a failed read, which a second run may pass.
+    WORD=failed WANT=2
+    [ "$VERDICT" != 1 ] || WORD=bail WANT=3
+    check "take: a fault report, verdict $VERDICT, is held=$WORD, exit $WANT, and says who to pass it to" eval 'rc_is $WANT && has held=$WORD && one_next && grep -q "^next=o/r#5 .* pass it to the role that accepts fault reports$" <<<"$OUT" && [ "$(ctx work/held_take)" = $WORD ]'
+    check "take: verdict $VERDICT: nothing is opened, assigned or pushed" eval 'not_called "pr create" && not_called "issue edit" && ! [ -s "$GH_DB.writes" ] && ! [ -e "$KST/sessions/$S/ctx/work/held_pr" ]'
+    check "take: verdict $VERDICT: nothing of the report is printed" eval 'hasnt REPORT-TEXT && hasnt "Add the export button"'
+done
+export VERDICT=1
+take_case take-report-other '.here = "x/r" | .issues["o/r#5"].body = "'"$REPORT"'"'
+take on --topic export --repo x/r
+check "take: a fault report in another repository is a bail the same way" eval 'rc_is 3 && has held=bail && grep -q "pass it to the role that accepts fault reports$" <<<"$OUT"'
+take_case take-report-judged '.here = "o/r" | .issues["o/r#5"].comments = [{body: "Fault report accepted: issue 5, SHA-256 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}]'
+take on --topic export --repo o/r
+check "take: a judged fault report without its opening line is a bail" eval 'rc_is 3 && has held=bail && not_called "pr create" && not_called "issue edit"'
+export VERDICT=0
+take_case take-report-accepted '.here = "o/r" | .issues["o/r#5"].body = "'"$REPORT"'"'
+take on --topic export --repo o/r
+check "take: an accepted fault report opens its held draft" eval 'rc_is 0 && has held=ready && has pr=o/r#20'
+unset VERDICT
+
 take_case take-other ".here = \"o/r\" | .prs = [$(pr o/r 9 alice)]"
 take on --topic export --repo o/r
 check "take: another's claim is a bail naming it, nothing opened" eval 'rc_is 3 && has held=bail && grep -q "^pr=o/r#9 class=other" <<<"$OUT" && grep -q "^next=" <<<"$OUT" && [ "$(ctx work/held_take)" = bail ] && ! [ -e "$KST/sessions/$S/ctx/work/held_pr" ] && not_called "pr create"'

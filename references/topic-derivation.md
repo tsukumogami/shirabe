@@ -18,6 +18,11 @@ rule decides only how a topic is obtained when the input is a topic.
 Set the flags aside first, exactly as the skill already does. What is
 left is the positional input.
 
+When it, or the conversation the topic comes from, names an issue as the
+work, by number, reference or address, read that issue before picking a slug, with
+`"${CLAUDE_PLUGIN_ROOT}/scripts/fault-report.sh" issue <ref> --for-work`.
+When the command fails, stop and pass its message on: no slug, no session.
+
 1. **A slug given as-is.** When the positional input is one token that
    matches the skill's slug pattern (lowercase letters, digits and
    hyphens, not starting or ending with `-`), it is the slug. When it

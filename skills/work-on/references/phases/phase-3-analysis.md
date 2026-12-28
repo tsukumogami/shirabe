@@ -54,7 +54,8 @@ Delegation is **opt-out for simplified plans, required for full plans**.
 ### Full plans: delegate to a subagent
 
 Launch an analysis agent (Task tool, `subagent_type="general-purpose"`) with:
-- Issue details from `gh issue view <N>`
+- Issue details from `"${CLAUDE_PLUGIN_ROOT}/scripts/fault-report.sh" issue <N> --for-work`,
+  the plugin's path written out: the agent's shell doesn't have the variable
 - Workflow name (`<WF>`) so the agent can read from and write to koto context
 - Issue type: `full-plan`
 - Agent instructions: `../agent-instructions/phase-3-analysis.md`

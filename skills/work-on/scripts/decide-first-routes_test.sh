@@ -278,8 +278,8 @@ export PATH="$WORKDIR/bin:$PATH"
 
 NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 OLD=$(date -u -d '-60 days' +%Y-%m-%dT%H:%M:%SZ 2>"$WORKDIR/date.err" || date -u -v-60d +%Y-%m-%dT%H:%M:%SZ)
-jq -n --arg c "$NOW" '{number: 2, title: "shout", createdAt: $c, body: "Add a --shout flag.", milestone: null, labels: [{name: "enhancement"}]}' > "$WORKDIR/issues/2.json"
-jq -n --arg c "$OLD" '{number: 4, title: "old", createdAt: $c, body: "Add a --quiet flag.", milestone: null, labels: [{name: "enhancement"}]}' > "$WORKDIR/issues/4.json"
+jq -n --arg c "$NOW" '{number: 2, title: "shout", createdAt: $c, body: "Add a --shout flag.", comments: [], milestone: null, labels: [{name: "enhancement"}]}' > "$WORKDIR/issues/2.json"
+jq -n --arg c "$OLD" '{number: 4, title: "old", createdAt: $c, body: "Add a --quiet flag.", comments: [], milestone: null, labels: [{name: "enhancement"}]}' > "$WORKDIR/issues/4.json"
 
 cat > "$WORKDIR/manager.md" <<'EOF'
 ---
@@ -741,6 +741,51 @@ if reach "$S" deferral_approval; then
         && ! koto status "$S-r2" > /dev/null 2>"$WORKDIR/status.err" \
         && pass "--continue-waiting under a different dispatcher is refused and opens no successor" \
         || fail "--continue-waiting --dispatched-by scratch exited $RC: $(cat "$WORKDIR/cont.out" "$WORKDIR/cont.err")"
+    # The issue became a fault report while the run waited. This gh answers no
+    # question about a verdict, so whether it is accepted can't be told.
+    cp "$WORKDIR/issues/2.json" "$WORKDIR/issue-2.json"
+    jq --rawfile line "$PLUGIN_ROOT/scripts/fault-report/opening-line.txt" '.body = $line + .body' "$WORKDIR/issue-2.json" > "$WORKDIR/issues/2.json"
+    toks '["x"]'
+    bash "$OPEN" --workflow "$S" --var ISSUE_NUMBER=2 --var ARTIFACT_PREFIX=issue_2 --var ISSUE_TYPE=task --var VERIFICATION=hosted-ci \
+        --var "VERIFICATION_DEFERRAL_REASON=the fixture has no CI" --dispatched-by manager --continue-waiting "$TOKS" > "$WORKDIR/cont.out" 2>"$WORKDIR/cont.err"
+    RC=$?
+    cp "$WORKDIR/issue-2.json" "$WORKDIR/issues/2.json"
+    [ "$RC" = 2 ] && grep -qx refused=unreadable "$WORKDIR/cont.out" && grep -q '^next=.*pass it to the role that accepts fault reports' "$WORKDIR/cont.out" \
+        && ! koto status "$S-r2" > /dev/null 2>"$WORKDIR/status.err" \
+        && pass "--continue-waiting on an issue that is a fault report is refused and opens no successor" \
+        || fail "--continue-waiting on a fault report exited $RC: $(cat "$WORKDIR/cont.out" "$WORKDIR/cont.err")"
+    # Asked about too when the call leaves the issue out: the waiting run knows
+    # it. Here the program answers that nobody accepted the report.
+    jq --rawfile line "$PLUGIN_ROOT/scripts/fault-report/opening-line.txt" '.body = $line + .body' "$WORKDIR/issue-2.json" > "$WORKDIR/issues/2.json"
+    mkdir -p "$WORKDIR/unaccepted"
+    { echo '#!/usr/bin/env bash'
+      echo '[ "$1 $2" != "fault-report is-accepted" ] || exit 1'
+      printf 'exec "%s" "$@"\n' "$SHIRABE"; } > "$WORKDIR/unaccepted/shirabe"
+    chmod +x "$WORKDIR/unaccepted/shirabe"
+    toks '["x"]'
+    PATH="$WORKDIR/unaccepted:$PATH" bash "$OPEN" --workflow "$S" --var ARTIFACT_PREFIX=issue_2 --var ISSUE_TYPE=task --var VERIFICATION=hosted-ci \
+        --var "VERIFICATION_DEFERRAL_REASON=the fixture has no CI" --dispatched-by manager --continue-waiting "$TOKS" > "$WORKDIR/cont.out" 2>"$WORKDIR/cont.err"
+    RC=$?
+    cp "$WORKDIR/issue-2.json" "$WORKDIR/issues/2.json"
+    [ "$RC" = 2 ] && grep -qx refused=not-accepted "$WORKDIR/cont.out" \
+        && ! koto status "$S-r2" > /dev/null 2>"$WORKDIR/status.err" \
+        && pass "--continue-waiting without ISSUE_NUMBER asks about the issue the waiting run is on" \
+        || fail "--continue-waiting without ISSUE_NUMBER exited $RC: $(cat "$WORKDIR/cont.out" "$WORKDIR/cont.err")"
+    # A log without the event that names the issue isn't a run without one.
+    mkdir -p "$WORKDIR/nolog"
+    jq -c 'select(.type != "workflow_initialized")' "$(koto session dir "$S")/koto-$S.state.jsonl" > "$WORKDIR/nolog/koto-$S.state.jsonl"
+    { echo '#!/usr/bin/env bash'
+      printf '[ "$1 $2" != "session dir" ] || { echo "%s"; exit 0; }\n' "$WORKDIR/nolog"
+      printf 'exec "%s" "$@"\n' "$(command -v koto)"; } > "$WORKDIR/nolog/koto"
+    chmod +x "$WORKDIR/nolog/koto"
+    toks '["x"]'
+    PATH="$WORKDIR/nolog:$PATH" bash "$OPEN" --workflow "$S" --var ARTIFACT_PREFIX=issue_2 --var ISSUE_TYPE=task --var VERIFICATION=hosted-ci \
+        --var "VERIFICATION_DEFERRAL_REASON=the fixture has no CI" --dispatched-by manager --continue-waiting "$TOKS" > "$WORKDIR/cont.out" 2>"$WORKDIR/cont.err"
+    RC=$?
+    [ "$RC" = 2 ] && grep -qx failed=issue_unreadable "$WORKDIR/cont.out" \
+        && ! koto status "$S-r2" > /dev/null 2>"$WORKDIR/status.err" \
+        && pass "--continue-waiting stops when the waiting run's log doesn't say which issue it is on" \
+        || fail "--continue-waiting on a log without its first event exited $RC: $(cat "$WORKDIR/cont.out" "$WORKDIR/cont.err")"
     BASELINE=$'head: 1111111111111111111111111111111111111111\nstray: there-before.txt'
     printf '%s\n' "$BASELINE" | koto context add "$S" closing_baseline > "$WORKDIR/ctx.out" 2>"$WORKDIR/ctx.err" \
         || fail "could not record closing_baseline in $S: $(cat "$WORKDIR/ctx.out" "$WORKDIR/ctx.err")"
@@ -862,6 +907,17 @@ else
     [ "$RC" = 2 ] && grep -qx refused=dispatcher_differs "$WORKDIR/cont.out" && [ "$(cur "$S")" = done_waiting ] \
         && pass "under a leg, a different dispatcher is refused with nothing rewound" \
         || fail "--continue-waiting under a leg --dispatched-by scratch exited $RC: $(cat "$WORKDIR/cont.out" "$WORKDIR/cont.err")"
+
+    # The issue became a fault report while the run waited. This gh answers no
+    # question about a verdict, so whether it is accepted can't be told.
+    cp "$WORKDIR/issues/2.json" "$WORKDIR/issue-2.json"
+    jq --rawfile line "$PLUGIN_ROOT/scripts/fault-report/opening-line.txt" '.body = $line + .body' "$WORKDIR/issue-2.json" > "$WORKDIR/issues/2.json"
+    cont_leg "$S" "$R2" manager
+    cp "$WORKDIR/issue-2.json" "$WORKDIR/issues/2.json"
+    [ "$RC" = 2 ] && grep -qx refused=unreadable "$WORKDIR/cont.out" && [ "$(cur "$S")" = done_waiting ] \
+        && [ "$(legof "$R2" '"\(.disposition)|\(.bound_child)"')" = "open|null" ] \
+        && pass "under a leg, an issue that is a fault report is refused with nothing rewound or attached" \
+        || fail "--continue-waiting under a leg on a fault report exited $RC: $(cat "$WORKDIR/cont.out" "$WORKDIR/cont.err")"
 
     # The first request is still open, so the session still answers a live
     # leg and koto refuses the attach; the session goes back to done_waiting.

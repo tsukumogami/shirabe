@@ -672,6 +672,7 @@ ln -s "$PLUGIN_ROOT/skills/work-on/references" "$FAKE_ROOT/skills/work-on/refere
 ln -s "$PLUGIN_ROOT/skills/work-on/scripts/fix-kind.sh" "$FAKE_ROOT/skills/work-on/scripts/fix-kind.sh"
 mkdir -p "$FAKE_ROOT/scripts"
 ln -s "$PLUGIN_ROOT/scripts/lib" "$FAKE_ROOT/scripts/lib"
+ln -s "$PLUGIN_ROOT/scripts/fault-report" "$FAKE_ROOT/scripts/fault-report"
 # implementation's gate on the local suites, its library and the lock's.
 ln -s "$PLUGIN_ROOT/skills/work-on/scripts/start-suite.sh" "$FAKE_ROOT/skills/work-on/scripts/start-suite.sh"
 ln -s "$PLUGIN_ROOT/skills/work-on/scripts/suite-start-lib.sh" "$FAKE_ROOT/skills/work-on/scripts/suite-start-lib.sh"

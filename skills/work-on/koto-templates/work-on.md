@@ -506,10 +506,10 @@ states:
   # since it may have changed since work-on-open.sh read it, through
   # issue-take.sh read, which stores unit-claim.sh's lines in context and
   # one word under work/take_claim: own goes on with no write, free goes to the write,
-  # declined (held, contested or done) stops with the holder and its next=
-  # in failure_reason before anything exists, and unreadable holds for a
-  # re-run. Free-form and plan-backed runs never come here: they assign
-  # nothing. With held pull requests on, the read also asks held-read.sh who
+  # declined (held, contested, done or a fault report nobody accepted) stops
+  # with the holder and its next= in failure_reason before anything exists,
+  # and unreadable holds for a re-run. Free-form and plan-backed runs never
+  # come here: they assign nothing. With held pull requests on, the read also asks held-read.sh who
   # holds the issue: another's open pull request, another account, or a
   # silent claim is declined, naming it.
   take_issue:
@@ -1612,10 +1612,13 @@ states:
         submit `kind_status: blocked` with `detail`.
     gates:
       # 0 a change, 3 a fix, 4 no kind recorded, 1 UNIT_KIND disagrees with
-      # the ledger, 2 PLUGIN_ROOT doesn't reach the plugin, 66 a koto read.
+      # the ledger, 2 PLUGIN_ROOT doesn't reach the plugin, 66 a read of koto
+      # or of the session log failed, 5 a kind is recorded but this visit
+      # submitted blocked. A route can't ask that nothing was submitted, so
+      # the gate reads the log for a submission.
       kind_route:
         type: command
-        command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/fix-kind.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/fix-kind.sh" kind "{{SESSION_NAME}}" --exit --current "{{UNIT_KIND}}"'
+        command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/fix-kind.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/fix-kind.sh" kind "{{SESSION_NAME}}" --exit --current "{{UNIT_KIND}}" --log "{{SESSION_DIR}}/koto-{{SESSION_NAME}}.state.jsonl"'
       kind_unchanged:
         type: command
         command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/fix-kind.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/fix-kind.sh" agree "{{SESSION_NAME}}" "{{UNIT_KIND}}"'
@@ -1623,13 +1626,17 @@ states:
       kind_status:
         type: enum
         values: [blocked]
+        required: true
         description: >-
           Submitted only to stop the run when no determination can be
-          recorded. The passing path submits nothing: the tick that records
-          the kind routes on it.
+          recorded or the issue is a fault report nobody accepted; every
+          submission here carries it. The passing path submits nothing: the
+          tick that records the kind routes on it.
       detail:
         type: string
-        description: Why no determination could be recorded.
+        description: >-
+          Why no determination could be recorded, or that nobody accepted
+          the report.
     transitions:
       - target: implementation
         when:
@@ -1642,8 +1649,18 @@ states:
           vars.UNIT_ENDED:
             is_set: false
       # Stopping needs kind_route to have held (1 a disagreeing variable, 4
-      # no kind, 66 a koto read, 2 no plugin), so a passing route and a
-      # stop never both match.
+      # no kind, 66 a failed read, 2 no plugin) or to have read the
+      # submission itself (5), so a passing route and a stop never both match.
+      # 5 is the action refusing, a fault report nobody accepted say, in a run
+      # that already has a kind: blocked ends it rather than routing on it.
+      - target: release_issue
+        when:
+          gates.kind_route.exit_code: 5
+          kind_status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
+        context_assignments:
+          failure_reason: "fix determination blocked: ${evidence.detail}"
       - target: release_issue
         when:
           gates.kind_route.exit_code: 1
@@ -6504,8 +6521,8 @@ moves on by itself on the first tick after the removal ends.
 
 koto read the issue's claim again: it may have changed since the run opened.
 Nothing is asked of you when the issue reads as yours or free; the run moves
-on by itself, and a held, contested or closed issue ends the run here with
-the holder and the way forward in its reason.
+on by itself, and a held, contested or closed issue, or a fault report nobody
+accepted, ends the run here with the holder and the way forward in its reason.
 
 If you are reading this, the read failed. Its lines, the `reason=` and the
 `next=` way forward included, are in context:
@@ -6738,8 +6755,9 @@ it or it is this work's branch from a previous session; otherwise create a new o
 
 Obtain the issue context for a plan-backed task. Behavior differs by ISSUE_SOURCE:
 
-- If ISSUE_SOURCE is `github`: read the GitHub issue with `gh issue view $ISSUE_NUMBER`
-  and write it to koto context as `context.md`. Then proceed to setup_plan_backed.
+- If ISSUE_SOURCE is `github`: read the GitHub issue with
+  `"{{PLUGIN_ROOT}}/scripts/fault-report.sh" issue $ISSUE_NUMBER --for-work` and write it to koto context as `context.md`. Then proceed to setup_plan_backed.
+  When it exits 1 the issue is a fault report nobody accepted, or that can't be told now, and any other failure hands no text on either: submit `status: blocked` with its message as the detail.
 - If ISSUE_SOURCE is `plan_outline`: the PLAN doc is already available via the
   PLAN_DOC variable. When PLAN_DOC_MOVED is set, the PLAN's checkout moved after
   this child was opened and PLAN_DOC_MOVED is where the PLAN is now: read the
@@ -6968,7 +6986,8 @@ The `kind_route` gate holds when `UNIT_KIND` was rebound by hand away from the
 ledger, and `kind_unchanged`'s `hold:` line names both: `fix-kind.sh declare
 "{{SESSION_NAME}}" --reason "<why>"` puts a fix back, and a change recorded in the
 ledger stays a change. It also holds when the action failed and no kind is
-recorded: the action's fallback is shown above. Fix the cause and tick again with
+recorded: the action's fallback is shown above. On 66 it couldn't read koto or the
+session log, so the run stays here and nothing counts as accepted. Fix the cause and tick again with
 nothing submitted. If it can't be fixed, submit `kind_status: blocked` with
 `detail`.
 

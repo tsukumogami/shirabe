@@ -29,17 +29,20 @@
 #   2  usage        missing, extra, or malformed argument (a bare issue number
 #                   included); usage on stderr, nothing on stdout
 #   3  unavailable  gh, jq or git missing, a gh call failed, a git read
-#                   failed, or a response or the report couldn't be processed;
+#                   failed, a response or the report could not be processed,
+#                   or the issue is a fault report nobody accepted as it reads;
 #                   no verdict is reached from partial data
 #
 # `--help` prints usage on stderr and exits 0; the gate never passes it.
 #
 # On 0, 1 and 3 a JSON report goes to stdout: verdict, introspection_recommended,
-# the issue, every signal measured, and a reason.
+# the issue, every signal measured, and a reason. The issue's title is its
+# author's text, so a fault report's `issue` also carries `fault_report`, the
+# marking from scripts/lib/fault-marking.sh.
 #
 # Needs gh (authenticated), jq and git, and runs from the working tree of the
 # repository the issue belongs to; gh resolves the repository from it. At most
-# three gh calls per run. Written for the bash 3.2 floor, and deliberately
+# three gh calls per run, one more for a fault report. Written for the bash 3.2 floor, and deliberately
 # without `set -e`: an unexpected failure must not exit 1 and read as stale.
 
 set -u
@@ -115,12 +118,14 @@ for tool in jq gh git; do
     command -v "$tool" >/dev/null 2>&1 || unavailable "$tool not found"
 done
 
+. "$(dirname "$0")/../../../scripts/lib/fault-marking.sh" 2>/dev/null || unavailable "scripts/lib/fault-marking.sh not found"
+
 TMP_DIR=$(mktemp -d 2>/dev/null) || unavailable "could not create a temporary directory"
 ERR="$TMP_DIR/err"
 
 # --- The issue (gh call 1) ---------------------------------------------------
 
-if ! ISSUE_JSON=$(gh issue view "$ISSUE" --json number,title,createdAt,body,milestone 2>"$ERR"); then
+if ! ISSUE_JSON=$(gh issue view "$ISSUE" --json number,title,createdAt,body,milestone,comments 2>"$ERR"); then
     unavailable "gh issue view failed: $(sanitize_error "$ERR")"
 fi
 
@@ -131,8 +136,21 @@ if ! AGE_DAYS=$(printf '%s' "$ISSUE_JSON" | jq -er '((now - (.createdAt | fromda
     unavailable "could not compute the issue's age: $(sanitize_error "$ERR")"
 fi
 TITLE=$(printf '%s' "$ISSUE_JSON" | jq -r '.title // ""')
-BODY=$(printf '%s' "$ISSUE_JSON" | jq -r '.body // ""')
+BODY=$(printf '%s' "$ISSUE_JSON" | jq -r '.body // ""') || unavailable "issue response has no readable body"
 MILESTONE=$(printf '%s' "$ISSUE_JSON" | jq -r '.milestone.title // ""')
+MARKING=""
+printf '%s' "$BODY" >"$TMP_DIR/body" && printf '%s' "$ISSUE_JSON" >"$TMP_DIR/issue" \
+    || unavailable "could not write a temporary file"
+# One that has changed since it was accepted hands on not even a title.
+MAY=0
+fault_for_work "$TMP_DIR/body" "#$ISSUE" "$TMP_DIR/issue" "$TITLE" || MAY=$?
+[ "$MAY" -eq 0 ] || unavailable "$(fault_refusal "$MAY" "#$ISSUE")"
+fault_is_report "$FAULT_WHOLE"
+case $? in
+    0) MARKING=$FAULT_MARKING ;;
+    1) ;;
+    *) unavailable "could not tell whether the issue is a fault report" ;;
+esac
 
 # --- Milestone (gh calls 2 and 3) --------------------------------------------
 
@@ -205,6 +223,7 @@ MODIFIED_JSON=$(jq -R -s 'split("\n") | map(select(length > 0))' < "$MODIFIED_LI
 REPORT=$(jq -n \
     --argjson issue "$ISSUE" \
     --arg title "$TITLE" \
+    --arg marking "$MARKING" \
     --arg created "$CREATED_AT" \
     --argjson age "$AGE_DAYS" \
     --argjson threshold "$AGE_THRESHOLD_DAYS" \
@@ -221,13 +240,13 @@ REPORT=$(jq -n \
     | {
         verdict: (if $stale then "stale" else "fresh" end),
         introspection_recommended: $stale,
-        issue: {
+        issue: ({
           number: $issue,
           title: $title,
           created_at: $created,
           age_days: $age,
           milestone: (if $milestone == "" then null else $milestone end)
-        },
+        } + (if $marking == "" then {} else {fault_report: $marking} end)),
         signals: {
           issue_age_days: $age,
           age_threshold_days: $threshold,

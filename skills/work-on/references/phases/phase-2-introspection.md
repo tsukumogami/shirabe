@@ -1,7 +1,8 @@
 # Introspection
 
-Re-read the issue against the current codebase to check whether the original
-approach is still valid.
+Re-read the issue (`"${CLAUDE_PLUGIN_ROOT}/scripts/fault-report.sh" issue <ref> --for-work`)
+against the current codebase to check whether the original approach is still
+valid.
 
 ## Steps
 

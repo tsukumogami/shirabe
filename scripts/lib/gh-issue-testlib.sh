@@ -5,7 +5,7 @@
 #   gh_issue_stand_in <dir>
 #       writes <dir>/gh and puts <dir> first on PATH. The stand-in answers:
 #
-#       `gh issue view <n> [--repo <r>] --json labels,body`
+#       `gh issue view <n> [--repo <r>] --json labels,body,comments`
 #           fix_determination's action, fix-kind.sh resolve, reads an
 #           issue-backed run's labels with it, and fails the run there when
 #           gh can't answer. The stand-in answers with an unlabelled issue, so
@@ -18,6 +18,11 @@
 #           (gh_issue_state_fail) it prints that file's text on stderr and
 #           exits 1; with neither it fails as gh does for an issue that
 #           doesn't exist.
+#       `gh issue view <n> [--repo <r>] --json title,body,comments`
+#           the read before work starts (fault_may_start in
+#           scripts/lib/fault-marking.sh). It answers with an ordinary issue,
+#           or with what gh_issue_text and gh_issue_report set for that
+#           number; with gh_issue_text_fail it fails.
 #       `gh api graphql ...`
 #           the claim read (unit-claim.sh). It prints <dir>/claim.json, which
 #           gh_issue_claim writes; with none it prints an open issue in
@@ -86,6 +91,20 @@
 #       makes a state read of that issue fail with that text, as a rate limit
 #       or a deleted issue does.
 #
+#   gh_issue_text <dir> <n> <title> <body> [<comment>]
+#       sets the title and text of issue <n>, and its one comment.
+#   gh_issue_report <dir> <n> <status> [judged]
+#       makes issue <n> a fault report titled REPORT-TITLE whose text says
+#       REPORT-TEXT, and puts a `shirabe` beside the gh stand-in that exits
+#       <status>, as `fault-report is-accepted` does: 0 accepted, 1 not
+#       accepted, 2 it can't tell; 127 is what a shell gives for a program that
+#       isn't there. With `judged` the text has lost its opening line and a
+#       comment holds a verdict on the issue.
+#   gh_issue_text_fail <dir> <n>
+#       makes that read of issue <n> fail.
+#   gh_issue_text_clear <dir>
+#       takes all of this back.
+#
 #   gh_issue_writes <dir>
 #       prints the logged calls that would change GitHub (an issue edit, a
 #       comment, a label, an api call with a method other than GET); empty
@@ -103,8 +122,8 @@ d=$(CDPATH='' cd "$(dirname "$0")" && pwd)
 { printf '%s' "$*" | tr '\n' ' '; echo; } >> "$d/calls.log"
 if [ "$1" = issue ] && [ "$2" = view ]; then
     for a in "$@"; do
-        if [ "$a" = labels,body ]; then
-            echo '{"labels":[],"body":""}'
+        if [ "$a" = labels,body,comments ]; then
+            echo '{"labels":[],"body":"","comments":[]}'
             exit 0
         fi
     done
@@ -113,10 +132,16 @@ if [ "$1" = issue ] && [ "$2" = view ]; then
         case "$prev" in
             --repo) repo=$a ;;
             --json) json=$a ;;
-            --) num=$a ;;
+            --|view) num=$a ;;
         esac
         prev=$a
     done
+    if [ "$json" = title,body,comments ]; then
+        [ ! -f "$d/issue-text/$num.fail" ] || { echo "HTTP 502: Bad Gateway" >&2; exit 1; }
+        if [ -f "$d/issue-text/$num.json" ]; then cat "$d/issue-text/$num.json"
+        else echo '{"title":"An issue","body":"Plain text.","comments":[]}'; fi
+        exit 0
+    fi
     if [ "$json" = state,url ]; then
         f="$d/issue-state/$repo/$num"
         if [ -f "$f.err" ]; then
@@ -252,6 +277,35 @@ gh_issue_state_fail() {
     mkdir -p "$1/issue-state/$2" || return 1
     rm -f "$1/issue-state/$2/$3.json"
     printf '%s\n' "$4" > "$1/issue-state/$2/$3.err"
+}
+
+gh_issue_text() {
+    mkdir -p "$1/issue-text" || return 1
+    rm -f "$1/issue-text/$2.fail"
+    jq -n --arg title "$3" --arg body "$4" --arg comment "${5-}" \
+        '{title: $title, body: $body, comments: [$comment | select(. != "") | {body: .}]}' > "$1/issue-text/$2.json"
+}
+
+GH_ISSUE_OPENING_LINE=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)/fault-report/opening-line.txt
+gh_issue_report() {
+    local verdict="" text
+    text="$(cat "$GH_ISSUE_OPENING_LINE")
+REPORT-TEXT"
+    if [ "${4-}" = judged ]; then
+        text=REPORT-TEXT
+        verdict="Fault report accepted: issue $2, SHA-256 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    fi
+    gh_issue_text "$1" "$2" REPORT-TITLE "$text" "$verdict" || return 1
+    printf '#!/bin/sh\n[ %s != 0 ] || echo accepted\nexit %s\n' "$3" "$3" > "$1/shirabe" && chmod +x "$1/shirabe"
+}
+
+gh_issue_text_fail() {
+    mkdir -p "$1/issue-text" && : > "$1/issue-text/$2.fail"
+}
+
+gh_issue_text_clear() {
+    rm -rf "$1/issue-text"
+    rm -f "$1/shirabe"
 }
 
 gh_issue_writes() {

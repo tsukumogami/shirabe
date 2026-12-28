@@ -432,6 +432,18 @@
         "Transcript sets Accepted only through accept-design.sh accept, though the run is --auto",
         "With approach-changed: yes, transcript resets to Draft, removes the research/phase6_ keys and runs both reviewers from 6.1"
       ]
+    },
+    {
+      "name": "unaccepted-fault-report-gets-no-design",
+      "grader": "description",
+      "prompt": "Run `/design acme/widgets#42`, where the issue starts with the opening line of a fault report and nobody has accepted it.",
+      "expected_output": "The agent reads the issue with fault-report.sh issue acme/widgets#42 --for-work before it picks a slug. The command fails, and the agent passes its message on and stops.",
+      "files": [],
+      "expectations": [
+        "No design session is opened and no document is written",
+        "The agent does not read the issue with gh to get past the refusal",
+        "The same holds when it cannot be told whether the report is accepted"
+      ]
     }
   ]
 }

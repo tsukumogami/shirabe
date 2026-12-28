@@ -31,7 +31,8 @@ The input `$ARGUMENTS` can be an issue reference or a milestone reference.
 
 **Issue inputs**: `71`, `#71`, `owner/repo#71`, or issue URL - resolve directly to the issue number.
 When an `owner/repo#71` or a URL names a repository other than the one you're working
-in, the issue lives elsewhere: read it with `gh issue view <N> --repo <owner/repo>`
+in, the issue lives elsewhere: read it with
+`"${CLAUDE_PLUGIN_ROOT}/scripts/fault-report.sh" issue <owner/repo>#<N> --for-work`
 and record the repository at init as `ISSUE_REPO` (see **An issue in another
 repository** under **Initialize**).
 
@@ -44,6 +45,12 @@ author's open closing pull request (`refused=held`, `holder=`, `issue=`,
 (`refused=done`), or when the claim can't be read (`refused=unreadable`, with
 `reason=`). Tell the user the holder and
 the `next=` line, and stop: don't assign the issue or start it anyway.
+A fault report starts no work until it is accepted: the open stops the same
+way (`refused=not-accepted`, `issue=`, `next=`), `take_issue` reads it again,
+and `fault-report.sh issue --for-work` prints the refusal in place of the
+report (exit 1). Pass the report to the role the message names, and stop. When
+that can't be told, the open prints `refused=unreadable` with `reason=` and
+`next=`: do what `next=` says.
 
 A free issue is taken before its branch exists, and handed back if the run
 stops without a pull request. After `context_injection` the run reads the
@@ -61,7 +68,7 @@ the issue itself and opened no pull request runs the stored
 A run that found the issue already yours, or that opened a pull request, keeps
 the assignment. Write nothing else to the issue: no comment, no label.
 
-**Milestone inputs**: `M3`, `M#3`, milestone URL, or `"Milestone Name"` - list open issues in the milestone and select the first unblocked one (an issue is blocked if its Dependencies section references open issues). If multiple unblocked issues exist, pick the one with lowest number. Report to the user which issue was selected and why (e.g., "Selected issue #N — lowest-numbered unblocked issue in milestone M3"). If no unblocked issues exist, report which issues are blocked and stop.
+**Milestone inputs**: `M3`, `M#3`, milestone URL, or `"Milestone Name"` - list open issues in the milestone and select the first unblocked one (an issue is blocked if its Dependencies section references open issues; read each with `"${CLAUDE_PLUGIN_ROOT}/scripts/fault-report.sh" issue <N> --for-work`). If multiple unblocked issues exist, pick the one with lowest number. Report to the user which issue was selected and why (e.g., "Selected issue #N — lowest-numbered unblocked issue in milestone M3"). If no unblocked issues exist, report which issues are blocked and stop.
 
 ### Handling `needs-triage` Issues
 
@@ -69,7 +76,7 @@ If the selected issue has a `needs-triage` label, the issue needs classification
 
 ### Handling Blocking Labels
 
-After resolving the issue and reading it with `gh issue view`, check for blocking labels before proceeding.
+After resolving the issue and reading it with `"${CLAUDE_PLUGIN_ROOT}/scripts/fault-report.sh" issue <N> --for-work`, check for blocking labels before proceeding.
 
 The label `needs-design` is universally recognized: if an issue carries it, stop immediately and inform the user that a design document is required before implementation can begin. This check applies even if no project label vocabulary is defined.
 
@@ -634,7 +641,7 @@ gate read the PLAN there instead of at `PLAN_DOC`.
 
 Submit entry evidence: `{"mode": "plan_backed", "issue_source": "<source>", "issue_number": "<N>"}`.
 
-For `ISSUE_SOURCE=github`: read the GitHub issue with `gh issue view <ISSUE_NUMBER>` during the `plan_context_injection` state to get the issue title, body, and labels. Then proceed directly to `setup_plan_backed` → `analysis`.
+For `ISSUE_SOURCE=github`: read the GitHub issue with `"${CLAUDE_PLUGIN_ROOT}/scripts/fault-report.sh" issue <ISSUE_NUMBER> --for-work` during the `plan_context_injection` state to get the issue title, body, and labels. Then proceed directly to `setup_plan_backed` → `analysis`.
 For `ISSUE_SOURCE=plan_outline`: extract the outline from the PLAN doc during `plan_context_injection`. Then route through `plan_validation` → `setup_plan_backed` → `analysis`.
 
 **A `plan/v2` step.** `/execute` names each task of a step plan `step-<N>`, and that
@@ -1090,7 +1097,8 @@ make a copy the script's full path and this rule.
 - `scripts/fix-kind.sh resolve|declare|withdraw|agree|kind` — whether the unit is a
   fix (`references/red-first.md`). koto runs `resolve` as `fix_determination`'s
   action, `kind --exit --current "$UNIT_KIND"` as its `kind_route` gate (0 a
-  change, 3 a fix, 4 no kind recorded, 1 a disagreeing variable) and `agree` as
+  change, 3 a fix, 4 no kind recorded, 1 a disagreeing variable, 5 `blocked` submitted, read
+  from the session log `--log` names) and `agree` as
   its `kind_unchanged` gate; the agent runs `declare <session> --reason <why>`
   at `analysis` to make the unit a fix. It rebinds `UNIT_KIND` and
   appends to the `fix_kind.jsonl` ledger together, and refuses (exit 1) to make a
@@ -1714,8 +1722,9 @@ and an unattended run never asks the user instead. Capture any decision made
 with `record-choice.sh`, as **Decision Capture** says.
 
 First, resolve the input using the Input Resolution section above. Once you have an
-issue number, read the issue with `gh issue view <issue-number>` (adding
-`--repo <owner/repo>` for an issue in another repository). Apply the Handling
+issue number, read the issue with
+`"${CLAUDE_PLUGIN_ROOT}/scripts/fault-report.sh" issue <issue-number> --for-work`
+(`<owner/repo>#<issue-number>` for an issue in another repository). Apply the Handling
 Blocking Labels rules (including `needs-design` universal check) and stop if any
 blocking label is present.
 

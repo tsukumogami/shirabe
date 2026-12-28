@@ -123,6 +123,7 @@ eq "read: own is own" "own" "$(claims | jq -r '.[5].claim')"
 has "read: one line per issue on stdout" "issue=acme/widgets#2 claim=held holders=someone-else" "$(cat "$T/out")"
 eq "read: no GitHub write" "" "$(gh_issue_writes "$GHD")"
 
+CALLS=$(grep -c . "$GHD/calls.log")
 bash "$CC" spawn --session "$S" --tasks "$T/tasks.json" > "$T/kept" 2> "$T/left"
 RC=$?
 eq "spawn: exits 0" 0 "$RC"
@@ -136,7 +137,7 @@ has "spawn: the done issue is left out" "left-out issue=acme/widgets#4 claim=don
 has "spawn: the unreadable issue is left out" "left-out issue=acme/widgets#5 claim=unreadable holders= next=check the issue reference" "$LEFT"
 has "spawn: a task waiting on the held issue is left out" "left-out task=issue-7 waits-on=issue-2" "$LEFT"
 eq "spawn: five left-out lines" 5 "$(grep -c '^left-out' "$T/left")"
-eq "spawn: no GitHub call at all" 8 "$(grep -c . "$GHD/calls.log")"
+eq "spawn: no GitHub call at all" "$CALLS" "$(grep -c . "$GHD/calls.log")"
 
 # A free issue where the login can't assign issues: needs-assignment, left out,
 # and the read still decided (exit 0).
@@ -152,6 +153,34 @@ eq "spawn: the needs-assignment issue is left out, the own one kept" "issue-6" "
 has "spawn: the needs-assignment issue is named with its next=" "left-out issue=acme/widgets#1 claim=needs-assignment holders= next=@me can't assign issues in acme/widgets" "$(cat "$T/left")"
 eq "read: no GitHub write" "" "$(gh_issue_writes "$GHD")"
 
+# A fault report nobody accepted is left out with the tasks that wait on it,
+# free or the login's own, and so is one whose verdict can't be told: 1 not
+# accepted, 2 can't tell, 127 no shirabe program.
+jq '[.[0], .[5], .[7] | .waits_on -= ["issue-4"]]' "$T/tasks.json" > "$T/three.json"
+for own in '[]' '["me"]'; do
+    for verdict in 1 2 127; do
+        claim=unreadable want=2
+        [ "$verdict" != 1 ] || claim=not-accepted want=0
+        gh_issue_claim "$GHD" "{\"assignees\":$own}"
+        gh_issue_report "$GHD" 1 "$verdict"
+        bash "$CC" read --session "$S" --tasks "$T/three.json" > "$T/out" 2> "$T/err"
+        RC=$?
+        eq "read: a fault report, verdict $verdict, assignees $own: $claim, exit $want" "$want $claim" "$RC $(claims | jq -r '.[0].claim')"
+        has "read: verdict $verdict: next= says who to pass it to" "pass it to the role that accepts fault reports" "$(claims | jq -r '.[0].next')"
+        eq "read: verdict $verdict: nothing of the report is printed or kept" "" "$(cat "$T/out" "$T/err" "$T/ctx/$S/exec_claims.json" | grep REPORT-T)"
+        bash "$CC" spawn --session "$S" --tasks "$T/three.json" > "$T/kept" 2> "$T/left"
+        eq "spawn: verdict $verdict: only the other issue is kept" issue-6 "$(jq -r '[.[].name] | join(" ")' "$T/kept")"
+        has "spawn: verdict $verdict: the report is named" "left-out issue=acme/widgets#1 claim=$claim holders=" "$(cat "$T/left")"
+    done
+done
+gh_issue_report "$GHD" 1 1 judged
+bash "$CC" read --session "$S" --tasks "$T/three.json" > "$T/out" 2> "$T/err"
+eq "read: a judged fault report without its opening line: not-accepted" "not-accepted" "$(claims | jq -r '.[0].claim')"
+gh_issue_report "$GHD" 1 0
+bash "$CC" read --session "$S" --tasks "$T/three.json" > /dev/null 2>&1
+eq "read: an accepted fault report keeps its claim, with no next" "own|" "$(claims | jq -r '.[0] | "\(.claim)|\(.next)"')"
+gh_issue_text_clear "$GHD"
+
 # Every read decided: exit 0.
 jq '[.[0], .[5]]' "$T/tasks.json" > "$T/two.json"
 gh_issue_claim_seq "$GHD" '{"assignees":[]}' '{"assignees":["me"]}'
@@ -162,6 +191,21 @@ eq "read: free and own recorded" "free own" "$(claims | jq -r '[.[].claim] | joi
 bash "$CC" spawn --session "$S" --tasks "$T/two.json" > "$T/kept" 2> "$T/left"
 eq "spawn: free and own are both spawned" "issue-1 issue-6" "$(jq -r '[.[].name] | join(" ")' "$T/kept")"
 eq "spawn: nothing left out" "" "$(cat "$T/left")"
+# An issue the claims don't name was never checked: it isn't spawned, and
+# neither is a task that waits on it.
+jq '[.[0], .[5], (.[7] | .waits_on = ["issue-1"] | .vars.ISSUE_SOURCE = "plan_outline")]' "$T/tasks.json" > "$T/more.json"
+jq 'map(select(.task != "issue-1"))' "$T/ctx/$S/exec_claims.json" > "$T/claims.cut" && cp "$T/claims.cut" "$T/ctx/$S/exec_claims.json"
+bash "$CC" spawn --session "$S" --tasks "$T/more.json" > "$T/kept" 2> "$T/left"
+eq "spawn: an issue the claims don't name is left out, with the task that waits on it" issue-6 "$(jq -r '[.[].name] | join(" ")' "$T/kept")"
+has "spawn: it is named with the way forward" "left-out issue=1 claim=unread holders= next=read the claims again: claim-check.sh read --session $S --plan <the PLAN>, then spawn again" "$(cat "$T/left")"
+has "spawn: the task that waits on it is named" "left-out task=issue-8 waits-on=issue-1" "$(cat "$T/left")"
+
+# Only free and own are spawned: a claim this script doesn't know isn't.
+jq '[.[0], .[5]]' "$T/tasks.json" > "$T/two.json"
+printf '%s\n' '[{"task":"issue-1","issue":"acme/widgets#1","claim":"odd","holders":[],"next":"ask"},{"task":"issue-6","issue":"acme/widgets#6","claim":"free","holders":[],"next":""}]' > "$T/ctx/$S/exec_claims.json"
+bash "$CC" spawn --session "$S" --tasks "$T/two.json" > "$T/kept" 2> "$T/left"
+eq "spawn: a claim it doesn't know is left out" issue-6 "$(jq -r '[.[].name] | join(" ")' "$T/kept")"
+has "spawn: that claim is named" "left-out issue=acme/widgets#1 claim=odd holders= next=ask" "$(cat "$T/left")"
 
 # A plan-outline run: tasks with no GitHub issue, as plan-to-tasks.sh prints
 # a single-pr PLAN's outlines and a plan/v2 PLAN's steps.

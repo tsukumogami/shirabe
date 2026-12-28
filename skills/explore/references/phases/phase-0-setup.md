@@ -114,7 +114,8 @@ hardcode this value.
 **If starting from an issue with `needs-triage` label:** proceed to Step 0.4.
 
 **If starting from an issue with `needs-design` label:** Gather context from
-upstream strategic issues and design docs by reading any linked issues, related
+upstream strategic issues and design docs by reading any linked issues with
+`"${CLAUDE_PLUGIN_ROOT}/scripts/fault-report.sh" issue <ref>`, related
 design docs referenced in the issue body, and upstream artifacts noted in the
 codebase. Then proceed to Phase 1.
 
@@ -122,9 +123,11 @@ codebase. Then proceed to Phase 1.
 
 ### 0.4 Entry Assessment
 
-Read the issue and record what it looks like before any research has run. The
-assessment is an input to the crystallize step, not a decision: whatever it
-says, this step ends at Phase 1. Nothing here edits a label, stops the skill, or
+Read the issue (`"${CLAUDE_PLUGIN_ROOT}/scripts/fault-report.sh" issue <N> --for-work`)
+and record what it looks like before any research has run. When the command
+refuses, the issue is a fault report nobody accepted, or that can't be told now:
+pass the refusal on and end the exploration here. Otherwise the assessment is an input to the crystallize
+step, not a decision: whatever it says, this step ends at Phase 1. Nothing here edits a label, stops the skill, or
 sends the author to another command.
 
 Launch 3 agents in parallel, each arguing for one category:
