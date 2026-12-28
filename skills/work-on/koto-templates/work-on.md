@@ -1612,10 +1612,13 @@ states:
         submit `kind_status: blocked` with `detail`.
     gates:
       # 0 a change, 3 a fix, 4 no kind recorded, 1 UNIT_KIND disagrees with
-      # the ledger, 2 PLUGIN_ROOT doesn't reach the plugin, 66 a koto read.
+      # the ledger, 2 PLUGIN_ROOT doesn't reach the plugin, 66 a read of koto
+      # or of the session log failed, 5 a kind is recorded but this visit
+      # submitted blocked. A route can't ask whether kind_status was left out,
+      # so the gate reads the submission from the log.
       kind_route:
         type: command
-        command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/fix-kind.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/fix-kind.sh" kind "{{SESSION_NAME}}" --exit --current "{{UNIT_KIND}}"'
+        command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/fix-kind.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/fix-kind.sh" kind "{{SESSION_NAME}}" --exit --current "{{UNIT_KIND}}" --log "{{SESSION_DIR}}/koto-{{SESSION_NAME}}.state.jsonl"'
       kind_unchanged:
         type: command
         command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/fix-kind.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/fix-kind.sh" agree "{{SESSION_NAME}}" "{{UNIT_KIND}}"'
@@ -1642,8 +1645,18 @@ states:
           vars.UNIT_ENDED:
             is_set: false
       # Stopping needs kind_route to have held (1 a disagreeing variable, 4
-      # no kind, 66 a koto read, 2 no plugin), so a passing route and a
-      # stop never both match.
+      # no kind, 66 a failed read, 2 no plugin) or to have read the
+      # submission itself (5), so a passing route and a stop never both match.
+      # 5 is the action refusing, a fault report nobody accepted say, in a run
+      # that already has a kind: blocked ends it rather than routing on it.
+      - target: release_issue
+        when:
+          gates.kind_route.exit_code: 5
+          kind_status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
+        context_assignments:
+          failure_reason: "fix determination blocked: ${evidence.detail}"
       - target: release_issue
         when:
           gates.kind_route.exit_code: 1
@@ -6969,7 +6982,8 @@ The `kind_route` gate holds when `UNIT_KIND` was rebound by hand away from the
 ledger, and `kind_unchanged`'s `hold:` line names both: `fix-kind.sh declare
 "{{SESSION_NAME}}" --reason "<why>"` puts a fix back, and a change recorded in the
 ledger stays a change. It also holds when the action failed and no kind is
-recorded: the action's fallback is shown above. Fix the cause and tick again with
+recorded: the action's fallback is shown above. On 66 it couldn't read koto or the
+session log, so the run stays here and nothing counts as accepted. Fix the cause and tick again with
 nothing submitted. If it can't be fixed, submit `kind_status: blocked` with
 `detail`.
 

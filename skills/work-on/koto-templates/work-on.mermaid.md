@@ -115,6 +115,7 @@ stateDiagram-v2
     finalization --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
     fix_determination --> implementation : gates.kind_route.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}
     fix_determination --> reproduce : gates.kind_route.exit_code: 3, vars.UNIT_ENDED: {"is_set":false}
+    fix_determination --> release_issue : gates.kind_route.exit_code: 5, kind_status: blocked, vars.UNIT_ENDED: {"is_set":false}
     fix_determination --> release_issue : gates.kind_route.exit_code: 1, gates.kind_unchanged.exit_code: 1, kind_status: blocked, vars.UNIT_ENDED: {"is_set":false}
     fix_determination --> release_issue : gates.kind_route.exit_code: 4, gates.kind_unchanged.exit_code: 1, kind_status: blocked, vars.UNIT_ENDED: {"is_set":false}
     fix_determination --> release_issue : gates.kind_route.exit_code: 66, gates.kind_unchanged.exit_code: 1, kind_status: blocked, vars.UNIT_ENDED: {"is_set":false}

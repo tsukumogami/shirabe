@@ -36,6 +36,10 @@
 #   a hand rebind     UNIT_KIND rebound to change at analysis, before the run
 #                     enters fix_determination, holds it there, kind_unchanged naming
 #                     both; `fix-kind.sh declare` puts it back
+#   blocked           an issue that became a fault report nobody accepted, or
+#                     can't be read, after a kind was recorded: held at
+#                     fix_determination, and blocked ends the run instead of
+#                     routing on the recorded kind; a plan's child too
 #   a step's report   issue 3 has no label and FIX_REPORT set: a fix from the
 #                     step, whose red is refused for a passage from the issue
 #                     body and recorded for one from the Fixes line
@@ -147,8 +151,8 @@ q() { jq -r "$1" "$COMPILED" 2>/dev/null; }
 [ "$(q '[.states.fix_determination.transitions[] | select(.target != "release_issue") | "\(.when | to_entries | map("\(.key)=\(.value)") | join("+"))>\(.target)"] | join(",")')" = "gates.kind_route.exit_code=0>implementation,gates.kind_route.exit_code=3>reproduce" ] \
     && pass "fix_determination: kind_route 0 (a change) to implementation, 3 (a fix) to reproduce" || fail "fix_determination routes [$(q '.states.fix_determination.transitions')]"
 case "$(q '.states.fix_determination.gates.kind_route.command')" in *'fix-kind.sh" kind '*'--exit --current "{{UNIT_KIND}}"'*) pass "kind_route runs fix-kind.sh kind --exit --current UNIT_KIND" ;; *) fail "kind_route is [$(q '.states.fix_determination.gates.kind_route')]" ;; esac
-[ "$(q '[.states.fix_determination.transitions[] | select(.target == "release_issue") | .when["gates.kind_route.exit_code"]] | sort | map(tostring) | join(",")')" = "1,2,4,66" ] \
-    && pass "fix_determination stops only when kind_route held (1, 2, 4, 66)" || fail "fix_determination's release_issue edges (stops, by way of the hand-back) are [$(q '[.states.fix_determination.transitions[] | select(.target == "release_issue") | .when]')]"
+[ "$(q '[.states.fix_determination.transitions[] | select(.target == "release_issue") | .when["gates.kind_route.exit_code"]] | sort | map(tostring) | join(",")')" = "1,2,4,5,66" ] \
+    && pass "fix_determination stops only when kind_route held (1, 2, 4, 66) or read blocked (5)" || fail "fix_determination's release_issue edges (stops, by way of the hand-back) are [$(q '[.states.fix_determination.transitions[] | select(.target == "release_issue") | .when]')]"
 case "$(q '.states.fix_determination.default_action.command')" in *"fix-kind.sh\" resolve"*) pass "fix_determination's action is fix-kind.sh resolve" ;; *) fail "fix_determination's action is [$(q '.states.fix_determination.default_action.command')]" ;; esac
 [ "$(q '[.states.reproduce.transitions[] | select(.target == "implementation") | .when | keys | join("+")] | join(",")')" = "gates.red_recorded.exit_code" ] \
     && pass "reproduce reaches implementation only on red_recorded" || fail "reproduce's edges to implementation are [$(q '.states.reproduce.transitions')]"
@@ -364,6 +368,106 @@ if walk_to_analysis "$S" 1; then
     "$FK" declare "$S" --reason "put it back" >/dev/null 2>&1
     tick "$S"
     expect_state "after fix-kind.sh declare puts it back" reproduce
+fi
+
+# ==============================================================================
+echo "--- a run that submits blocked at fix_determination stops, whatever kind is recorded"
+
+# The issue turns into a fault report nobody accepted, or can't be read, after
+# the run recorded a kind: fix-kind.sh resolve refuses, and the directive says
+# to submit blocked. The recorded kind mustn't send that run on to the work.
+SHIRABE=$(command -v shirabe) || SHIRABE=/nonexistent/shirabe
+{
+    echo '#!/usr/bin/env bash'
+    echo '[ "$1 $2" != "fault-report is-accepted" ] || exit 1'
+    printf 'exec "%s" "$@"\n' "$SHIRABE"
+} > "$WORKDIR/bin/shirabe"
+chmod +x "$WORKDIR/bin/shirabe"
+# reported <n>: issue <n> as a fault report.
+reported() {
+    jq --rawfile line "$PLUGIN_ROOT/scripts/fault-report/opening-line.txt" '.body = $line + "\n" + .body' \
+        "$WORKDIR/issue-$1.json" > "$GH_ISSUES/$1.json"
+}
+cp "$GH_ISSUES"/2.json "$WORKDIR/issue-2.json"
+cp "$GH_ISSUES"/3.json "$WORKDIR/issue-3.json"
+
+# worked <session>: how often the run entered a state that does the work.
+worked() { echo "$(visits "$1" reproduce)|$(visits "$1" implementation)"; }
+# stopped <label> <session> <kind> <worked before>: the run is held at
+# fix_determination with <kind> recorded; a tick with nothing submitted leaves
+# it there, and blocked ends it.
+stopped() {
+    local l=$1 s=$2 was=$4
+    [ "$(koto context get "$s" fix_kind.jsonl 2>/dev/null | jq -rs 'last.kind')" = "$3" ] \
+        && pass "$l: the ledger records a $3" || fail "$l: fix_kind.jsonl is [$(koto context get "$s" fix_kind.jsonl 2>/dev/null)]"
+    expect_state "$l: refused" fix_determination
+    tick "$s"
+    expect_state "$l: a tick with nothing submitted" fix_determination
+    tick "$s" '{"kind_status":"blocked","detail":"the report is not accepted"}'
+    expect_state "$l: blocked submitted" done_blocked
+    [ "$(left "$s" fix_determination release_issue)|$(worked "$s")" = "1|$was" ] \
+        && pass "$l: it left for the stop, never for the work" \
+        || fail "$l: left for the stop [$(left "$s" fix_determination release_issue)] times, reproduce|implementation entered [$(worked "$s")], before [$was]"
+}
+
+S=rf_block_fix
+if walk_to_analysis "$S" 3; then
+    "$FK" declare "$S" --reason "the report calls it wrong" >/dev/null 2>&1 || fail "$S: declare failed"
+    reported 3
+    tick "$S" '{"plan_outcome":"plan_ready"}'
+    stopped "not accepted, a recorded fix" "$S" fix "0|0"
+    cp "$WORKDIR/issue-3.json" "$GH_ISSUES/3.json"
+fi
+
+S=rf_block_change
+if walk "$S" 2; then
+    expect_state "a change, before its issue is a report" implementation
+    tick "$S" '{"implementation_status":"scope_expanded_retry","rationale":"more to plan"}'
+    expect_state "the change goes back to plan" analysis
+    reported 2
+    tick "$S" '{"plan_outcome":"plan_ready"}'
+    stopped "not accepted, a recorded change" "$S" change "0|1"
+    cp "$WORKDIR/issue-2.json" "$GH_ISSUES/2.json"
+fi
+
+S=rf_block_unread
+if walk_to_analysis "$S" 3; then
+    "$FK" declare "$S" --reason "the report calls it wrong" >/dev/null 2>&1 || fail "$S: declare failed"
+    rm "$GH_ISSUES/3.json"
+    tick "$S" '{"plan_outcome":"plan_ready"}'
+    stopped "a failed read, a recorded kind" "$S" fix "0|0"
+    cp "$WORKDIR/issue-3.json" "$GH_ISSUES/3.json"
+fi
+
+# A plan's child whose issue was never asked about on the way in.
+S=rf_block_plan
+git checkout -q main
+git checkout -q -b "case-$S"
+if koto init "$S" --template "$TEMPLATE" --var ISSUE_NUMBER=3 --var ARTIFACT_PREFIX="$S" --var ISSUE_SOURCE=github \
+    --var SHARED_BRANCH="case-$S" --var PLUGIN_ROOT="$PLUGIN_ROOT" >/dev/null 2>"$WORKDIR/init.err"; then
+    reported 3
+    tick "$S" '{"mode":"plan_backed","issue_source":"github","issue_number":"3"}'
+    tick "$S" '{"status":"override","issue_source":"github"}'
+    printf 'plan\n' | koto context add "$S" plan.md >/dev/null 2>&1
+    expect_state "a plan's child that overrode the read" analysis
+    "$FK" declare "$S" --reason "the report calls it wrong" >/dev/null 2>&1 || fail "$S: declare failed"
+    tick "$S" '{"plan_outcome":"plan_ready"}'
+    stopped "a plan's child, a recorded fix" "$S" fix "0|0"
+    cp "$WORKDIR/issue-3.json" "$GH_ISSUES/3.json"
+else
+    fail "$S: koto init failed: $(cat "$WORKDIR/init.err")"
+fi
+
+# With nothing submitted the run goes on as before, once the refusal is gone.
+S=rf_block_not
+if walk_to_analysis "$S" 3; then
+    "$FK" declare "$S" --reason "the report calls it wrong" >/dev/null 2>&1 || fail "$S: declare failed"
+    reported 3
+    tick "$S" '{"plan_outcome":"plan_ready"}'
+    expect_state "refused, nothing submitted" fix_determination
+    cp "$WORKDIR/issue-3.json" "$GH_ISSUES/3.json"
+    tick "$S"
+    expect_state "the refusal gone, nothing submitted" reproduce
 fi
 
 # ==============================================================================

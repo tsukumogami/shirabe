@@ -26,8 +26,10 @@
 #   kind       --exit answers 0 a change, 3 a fix, 4 nothing recorded;
 #              --current agreeing keeps the code, disagreeing exits 1, empty
 #              lets the ledger decide; --current without --exit, or a bad
-#              value, is a usage error
-#   failures   gh can't read the issue, the rebind fails, the ledger write
+#              value, is a usage error; with --log, 5 when blocked was
+#              submitted in this visit to fix_determination, not in an
+#              earlier one, and 66 when the log can't be read
+#   failures  gh can't read the issue, the rebind fails, the ledger write
 #              fails (the variable is put back), a duplicate Fix Labels
 #              header, and usage errors
 #   refused    a context read koto refuses fails kind and resolve with 66 and
@@ -425,6 +427,59 @@ run kind s1 --exit --current
 eq "kind --exit, --current with no value: exit 64" 64 "$RC"
 run kind s1 --frob
 eq "kind with an unknown flag: exit 64" 64 "$RC"
+
+# With --log, a `kind_status: blocked` submitted in this visit to
+# fix_determination answers 5 where a recorded kind would route on.
+LOG="$W/session.jsonl"
+moved() { printf '{"seq":%s,"type":"%s","payload":{"from":"analysis","to":"%s"}}\n' "$1" "${3:-transitioned}" "$2"; }
+sent() { printf '{"seq":%s,"type":"evidence_submitted","payload":{"state":"%s","fields":%s}}\n' "$1" "$2" "$3"; }
+BLOCKED='{"kind_status":"blocked","detail":"not accepted"}'
+{ printf '{"schema_version":1}\n'; moved 4 fix_determination; } > "$LOG"
+run kind s10 --exit --current change --log "$LOG"
+eq "kind --exit --log, nothing submitted, a change: exit 0" 0 "$RC"
+run kind s1 --exit --log "$LOG"
+eq "kind --exit --log, nothing submitted, a fix: exit 3" 3 "$RC"
+sent 5 fix_determination "$BLOCKED" >> "$LOG"
+run kind s10 --exit --log "$LOG"
+eq "kind --exit --log, blocked submitted, a change: exit 5" 5 "$RC"
+run kind s1 --exit --current fix --log "$LOG"
+eq "kind --exit --log, blocked submitted, a fix: exit 5" 5 "$RC"
+run kind s1 --exit --current fix
+eq "kind --exit without --log: the submission isn't read" 3 "$RC"
+run kind s1 --exit --current change --log "$LOG"
+eq "kind --exit --log, blocked submitted, --current disagreeing: still 1" 1 "$RC"
+run kind k1 --exit --log "$LOG"
+eq "kind --exit --log, blocked submitted, nothing recorded: still 4" 4 "$RC"
+{ moved 6 implementation; moved 9 fix_determination; } >> "$LOG"
+run kind s10 --exit --log "$LOG"
+eq "kind --exit --log, blocked from an earlier visit, a change: exit 0" 0 "$RC"
+run kind s1 --exit --log "$LOG"
+eq "kind --exit --log, blocked from an earlier visit, a fix: exit 3" 3 "$RC"
+sent 10 fix_determination "$BLOCKED" >> "$LOG"
+moved 11 fix_determination rewound >> "$LOG"
+run kind s10 --exit --log "$LOG"
+eq "kind --exit --log, blocked before a rewind to the state: exit 0" 0 "$RC"
+sent 12 reproduce "$BLOCKED" >> "$LOG"
+run kind s10 --exit --log "$LOG"
+eq "kind --exit --log, submitted at another state: exit 0" 0 "$RC"
+
+# A log that can't be read says nothing about a submission, so no kind routes.
+sent 13 fix_determination "$BLOCKED" > "$W/last"
+{ cat "$LOG"; head -c 60 "$W/last"; } > "$W/cut.jsonl"
+: > "$W/empty.jsonl"
+for case in "cut in the middle of a line:$W/cut.jsonl" "missing:$W/absent.jsonl" "empty:$W/empty.jsonl"; do
+    for s in s10 s1; do
+        run kind "$s" --exit --log "${case#*:}"
+        eq "kind --exit, a log ${case%%:*} ($s): exit 66" 66 "$RC"
+        has "kind --exit, a log ${case%%:*} ($s): says so" "could not read the session log" "$(cat "$W/err")"
+    done
+done
+run kind s1 --log "$LOG"
+eq "kind --log without --exit: exit 64" 64 "$RC"
+run kind s1 --exit --log
+eq "kind --exit, --log with no value: exit 64" 64 "$RC"
+run kind s1 --exit --log ""
+eq "kind --exit, an empty --log: exit 64" 64 "$RC"
 
 # --- failures ------------------------------------------------------------------
 new_session f1
