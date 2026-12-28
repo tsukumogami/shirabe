@@ -343,8 +343,9 @@
 # ${XDG_DATA_HOME:-$HOME/.local/share}/teardown-archive), TEARDOWN_FETCH_SECS
 # (each GitHub read's bound, default 8), TEARDOWN_CAPTURE_SECS (the cost
 # capture's bound, default 120), TEARDOWN_LIST_SECS (each
-# `decisions list` in teardown-questions.sh, default 60, at most 110: above that
-# every pass refuses), TEARDOWN_CONFIRM_SECS (confirm's archive
+# read of koto in teardown-questions.sh, default 60, at most 110) and
+# TEARDOWN_READS_SECS (all its reads before the first write, default 300, at
+# most 540; above either maximum every pass refuses), TEARDOWN_CONFIRM_SECS (confirm's archive
 # read's bound, default 15), KOTO_REQUESTS (koto's request store, default
 # $HOME/.koto/requests, where the retired event's request is looked up).
 # bash 3.2.
@@ -843,7 +844,15 @@ no_handoff_entry() {
 # teardown-questions.sh prints, whose wording has to stay the same in both.
 person_entries() {
     local l id who head first rest
-    grep -E '^(left [^ ]* waiting on person:|answered )' "$T/questions.out" >"$T/person.left" || return 0
+    # A list that can't be written fails with 1 too, as grep does when it finds
+    # nothing, so it's made first.
+    : >"$T/person.left" || refused "can't write its list person.left, so the questions a person was asked can't be recorded"
+    grep -E '^(left [^ ]* waiting on person:|answered )' "$T/questions.out" >"$T/person.left"
+    case $? in
+        0) ;;
+        1) return 0 ;;
+        *) refused "can't write its list person.left, so the questions a person was asked can't be recorded" ;;
+    esac
     bash "$HERE/state-entry.sh" --session "$SESSION" --list --refuse-empty </dev/null >"$T/entries.json" 2>"$T/entry.err" \
         && jq -e 'type == "array"' "$T/entries.json" >/dev/null 2>>"$T/entry.err" \
         || refused "the record's entries can't be read, so the questions a person was asked can't be recorded ($(awk '{ printf "%s%s", (NR > 1 ? ", " : ""), $2 }' "$T/person.left")): $(tail -n 1 "$T/entry.err")"
@@ -877,7 +886,8 @@ person_entries() {
 }
 
 # unread_sessions: one phrase naming the sessions of koto's store that can't
-# be read whole; nothing when there are none. That is a directory (the
+# be read whole, or a list of its own it can't write; nothing when there are
+# none. A session that can't be read is one with a directory (the
 # session's, or one down to koto's own files) or a log that can't be read, a
 # log that doesn't start with a header, or a decision file that can't be read
 # or isn't one JSON object. koto keeps those files in decisions/, in a folder
@@ -891,7 +901,9 @@ person_entries() {
 # teardown-questions.sh asks koto itself about the sessions involved.
 unread_sessions() {
     local d f l
-    : >"$T/decisions"
+    for l in decisions decisions.read; do
+        : >"$T/$l" || { echo "can't write its list $l"; return; }
+    done
     {
         for d in "$KOTO_SESSIONS"/*/; do
             [ -d "$d" ] || continue
@@ -912,13 +924,14 @@ unread_sessions() {
                 [ ! -e "$f" ] || printf '%s\t%s\n' "${d%/}" "$l"
             done
             for f in "${d}ctx/koto"/decisions/* "${d}ctx/koto"/aimed/*/* "${d}ctx/koto"/copies/*/*; do
-                [ ! -f "$f" ] || printf '%s\n' "$f" >>"$T/decisions"
+                # One that can't be noted isn't read below, so its session
+                # counts as one that can't be read.
+                [ ! -f "$f" ] || printf '%s\n' "$f" >>"$T/decisions" || { printf '%s\t\n' "${d%/}"; break; }
             done
         done
         # The decision files jq reads as one object, all in one go. What is
         # left of the list is read once more, each file alone: one cut off
         # without a newline runs into the first line of the next.
-        : >"$T/decisions.read"
         [ ! -s "$T/decisions" ] || tr '\n' '\0' <"$T/decisions" | xargs -0 jq -Rrn '
             reduce inputs as $l ({}; .[input_filename] += $l + "\n") | to_entries[]
             | select((.value | try fromjson catch null | type) == "object") | .key' >"$T/decisions.read" 2>"$T/jq.err"
@@ -951,18 +964,25 @@ unit_questions() {
         || refused "the koto session store $KOTO_SESSIONS can't be read, so this can't tell whether the unit left an open question"
     l=$(unread_sessions)
     [ -z "$l" ] || refused "$l, so this can't tell whether the unit left an open question"
-    ac_koto_find "$T" "$KOTO_SESSIONS" "$@"
-    : >"$T/ksess.names"
+    ac_koto_find "$T" "$KOTO_SESSIONS" "$@" || refused "can't write its list koto.dirs, so this can't tell whether the unit left an open question"
+    : >"$T/ksess.names" || refused "can't write its list ksess.names, so this can't tell whether the unit left an open question"
     while IFS= read -r d; do
-        [ -n "$d" ] && basename -- "$d" >>"$T/ksess.names"
+        [ -z "$d" ] || basename -- "$d" >>"$T/ksess.names" \
+            || refused "can't write its list ksess.names, so this can't tell whether the unit left an open question"
     done <"$T/koto.dirs"
     [ -s "$T/ksess.names" ] || return 0
+    : >"$T/questions.out" || refused "can't write its list questions.out, so this can't tell whether the unit left an open question"
     # shellcheck disable=SC2046 # one session name per line, checked by the script
     KOTO="$KOTO" bash "$HERE/teardown-questions.sh" --to "$SESSION" \
         --reason "the unit $TOPIC was retired at teardown, so the question moves to $SESSION, which dispatched it" \
         $(cat "$T/ksess.names") >"$T/questions.out" 2>"$T/questions.err"
     QRC=$?
     while IFS= read -r l; do say "$l"; done <"$T/questions.out"
+    # Exit 74: a line couldn't be written. Exit 0 without the script's last line
+    # means that lines are missing too, and one may be a person's question.
+    if [ "$QRC" -eq 74 ] || { [ "$QRC" -eq 0 ] && ! tail -n 1 "$T/questions.out" | grep -q '^teardown-questions: done '; }; then
+        refused "can't write its list questions.out, so this can't tell which questions of the unit were carried or stay with a person; a carry already made stands"
+    fi
     [ "$QRC" -eq 0 ] || refused "a question of the unit wasn't carried: $(tail -n 1 "$T/questions.out" | sed 's/^teardown-questions: refused: //')$(head -c 300 "$T/questions.err" | tr '\n' ' ')"
     person_entries
 }

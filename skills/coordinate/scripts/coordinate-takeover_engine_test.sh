@@ -860,6 +860,89 @@ if to_reconciled unfinished "$(two_holdings unfinished)"; then
     # caller, once.
     eq "12:   ... its record/meta.sessions ending with the caller, once" "1 $B_ID" \
         "$(meta "$SUCC" "$T/work2" --arg b "$B_ID" '"\([(.sessions // [])[] | select(. == $b)] | length) \((.sessions // [])[-1] // "none")"')"
+    # The same takeover cut after its entry, before takeover_done, and started
+    # again when the entries can't be read: koto answers each with nothing
+    # (empty) or fails (fails), always or only on the first read (once). A
+    # list that can't be read isn't one without the entry, so no second is
+    # written, and the takeover goes on.
+    # The text file a refusal leaves for its command stays in this test's folder.
+    export TMPDIR="$T"
+    mkdir -p "$T/eshim"
+    cat > "$T/eshim/koto" <<'EOF'
+#!/bin/sh
+case "$ES_HOW $*" in
+    "empty context get "*" record/entries/"*) exit 0 ;;
+    "fails context get "*" record/entries/"*|"fails context list --prefix record/entries/ "*) echo "made up" >&2; exit 3 ;;
+    "other context get "*" $ES_KEY") exit 0 ;;
+    "once context get "*" record/entries/"*) [ -e "$US_T/es-once" ] || { : > "$US_T/es-once"; exit 0; } ;;
+esac
+exec "$US_REAL" "$@"
+EOF
+    chmod +x "$T/eshim/koto"
+    takeovers() { (cd "$T/work2" && bash "$PS/state-entry.sh" --session "$SUCC" --list 2>/dev/null) | jq '[.[] | select(.kind == "takeover")] | length'; }
+    # keep_entries <n>: removes the takeover entries after the nth, so a case
+    # that wrote one too many doesn't fail the next
+    keep_entries() {
+        local k n=0
+        (cd "$T/work2" && koto context list --prefix record/entries/ "$SUCC") | jq -r '.[]' > "$T/es-keys"
+        while IFS= read -r k; do
+            (cd "$T/work2" && koto context get "$SUCC" "$k" < /dev/null) | jq -e '.kind == "takeover"' > /dev/null || continue
+            n=$((n + 1))
+            [ "$n" -le "$1" ] || (cd "$T/work2" && koto context remove "$SUCC" "$k" < /dev/null > /dev/null)
+        done < "$T/es-keys"
+    }
+    # cut_done: the record as a cut before the takeover's last write leaves it
+    cut_done() {
+        (cd "$T/work2" && koto context get "$SUCC" record/meta) | jq -c '.takeover_done = false' > "$T/es-meta.json"
+        (cd "$T/work2" && koto context add "$SUCC" record/meta --from-file "$T/es-meta.json" > /dev/null)
+        eq "12 entry: the takeover is unfinished again" false "$(meta "$SUCC" "$T/work2" .takeover_done)"
+    }
+    ENTRY_SAYS="whether $SUCC holds its takeover entry"
+    for how in empty fails; do
+        keep_entries 1
+        cut_done
+        ES_HOW=$how PATH="$T/eshim:$PATH" opener unfinished "$T/work2"
+        eq "12 entry $how: the takeover goes on and finishes" "0 continued $U $SUCC true" "$ORC $(line outcome) $(line predecessor) $(line session) $(meta "$SUCC" "$T/work2" .takeover_done)"
+        eq "12 entry $how:   ... with no second takeover entry" 1 "$(takeovers)"
+        grep -qF "$ENTRY_SAYS" "$T/open.err" && ok "12 entry $how:   ... and says why it wrote none" || bad "12 entry $how:   ... and says why it wrote none" "$(cat "$T/open.err")"
+    done
+    keep_entries 1
+    cut_done
+    rm -f "$T/es-once"
+    ES_HOW=once PATH="$T/eshim:$PATH" opener unfinished "$T/work2"
+    eq "12 entry once: a list that reads the second time finds the entry" "0 continued 1" "$ORC $(line outcome) $(takeovers)"
+    [ -e "$T/es-once" ] && ! grep -qF "$ENTRY_SAYS" "$T/open.err" && ok "12 entry once:   ... and says nothing about it" || bad "12 entry once:   ... and says nothing about it" "$(cat "$T/open.err")"
+    # The entry really missing while the list fails: the command the message
+    # gives writes it.
+    keep_entries 0
+    eq "12 entry missing: the entry is gone" 0 "$(takeovers)"
+    cut_done
+    ES_HOW=fails PATH="$T/eshim:$PATH" opener unfinished "$T/work2"
+    eq "12 entry missing: the takeover finishes without it" "0 continued 0" "$ORC $(line outcome) $(takeovers)"
+    sed -n 's/.*, write it with: //p' "$T/open.err" > "$T/es-write.sh"
+    (cd "$T/work2" && bash "$T/es-write.sh") > /dev/null 2> "$T/es-write.err"
+    eq "12 entry missing:   ... and the command it gives writes it" "0 1" "$? $(takeovers)"
+    opener unfinished "$T/work2"
+    eq "12 entry missing:   ... a later start resumes and adds none" "0 resumed 1" "$ORC $(line outcome) $(takeovers)"
+    # Another entry that always reads back empty: the takeover finishes without
+    # its own, the message names the empty one, and both commands it gives work
+    # while that entry stays empty.
+    keep_entries 0
+    echo "An entry that has nothing to do with the takeover." > "$T/es-other.txt"
+    ES_KEY=$(cd "$T/work2" && bash "$PS/state-entry.sh" --session "$SUCC" --kind entry --text-file "$T/es-other.txt" 2> "$T/es-other.err")
+    export ES_KEY
+    case "$ES_KEY" in record/entries/*) ok "12 entry other: another entry is there" ;; *) bad "12 entry other: another entry is there" "$(cat "$T/es-other.err")" ;; esac
+    cut_done
+    ES_HOW=other PATH="$T/eshim:$PATH" opener unfinished "$T/work2"
+    eq "12 entry other: the takeover finishes without its entry" "0 continued true 0" "$ORC $(line outcome) $(meta "$SUCC" "$T/work2" .takeover_done) $(takeovers)"
+    grep -qF "as $ES_KEY did, which may be this one" "$T/open.err" && ok "12 entry other:   ... and names the empty one" || bad "12 entry other:   ... and names the empty one" "$(cat "$T/open.err")"
+    sed -n 's/.*Look for it with: \(.*\) (the list leaves out .*/\1/p' "$T/open.err" > "$T/es-look.sh"
+    sed -n 's/.*, write it with: //p' "$T/open.err" > "$T/es-write.sh"
+    look() { (cd "$T/work2" && ES_HOW=other PATH="$T/eshim:$PATH" bash "$T/es-look.sh" 2> "$T/es-look.err") | jq '[.[] | select(.kind == "takeover")] | length'; }
+    eq "12 entry other:   ... the look-up command lists the others, none the takeover's" 0 "$(look)"
+    (cd "$T/work2" && ES_HOW=other PATH="$T/eshim:$PATH" bash "$T/es-write.sh") > /dev/null 2> "$T/es-write.err"
+    eq "12 entry other:   ... and the entry it writes is in that list" "0 1" "$? $(look)"
+    (cd "$T/work2" && koto context remove "$SUCC" "$ES_KEY" < /dev/null > /dev/null)
 else
     bad "12: the fifth run opens and reconciles" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null)"
 fi
