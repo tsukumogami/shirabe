@@ -1178,6 +1178,7 @@ run_pass
 # session is lost): a folder stands in its place. Passed over, it would show
 # no question. questions.out, which teardown-questions.sh prints to, is emptied
 # at that script's first sort instead: its lines are lost, though it exits 0.
+# person.left fails late at the grep that fills it, which exits 2.
 # With `closed` the script starts with its output closed and exits 74.
 mkdir -p "$T/blockbin"
 cat >"$T/blockbin/mktemp" <<EOF
@@ -1201,12 +1202,17 @@ L=\$($(command -v cat) "$T/blockdir")/questions.out
 [ "\$BLOCK \$LATE" != "questions.out late" ] || [ ! -f "\$L" ] || { $(command -v rm) "\$L"; : >"\$L"; }
 exec $(command -v sort) "\$@"
 EOF
+cat >"$T/blockbin/grep" <<EOF
+#!$(command -v bash)
+case "\$BLOCK \$LATE \$*" in "person.left late "*"^(left "*) echo "grep: write error" >&2; exit 2 ;; esac
+exec $(command -v grep) "\$@"
+EOF
 cat >"$T/blockbin/bash" <<EOF
 #!$(command -v bash)
 case "\$BLOCK \$LATE \$1" in "questions.out closed "*/teardown-questions.sh) exec $(command -v bash) "\$@" >&- ;; esac
 exec $(command -v bash) "\$@"
 EOF
-chmod +x "$T/blockbin/mktemp" "$T/blockbin/basename" "$T/blockbin/sort" "$T/blockbin/bash"
+chmod +x "$T/blockbin/mktemp" "$T/blockbin/basename" "$T/blockbin/sort" "$T/blockbin/grep" "$T/blockbin/bash"
 while read -r list late; do
     setup_run
     if [ -n "$late" ]; then
@@ -1217,7 +1223,7 @@ while read -r list late; do
     LATE=$late BLOCK=$list PATH="$T/blockbin:$PATH" run_pass
     # person.left is written after the carries, and what questions.out lost is
     # only seen after them; the others are written before.
-    case "$list $late" in "person.left "|"questions.out late"|"questions.out closed") early="" ;; *) early=1 ;; esac
+    case "$list $late" in "person.left "|"person.left late"|"questions.out late"|"questions.out closed") early="" ;; *) early=1 ;; esac
     [ "$RC" = 1 ] && no_removal && [ "$(entries_for aaaa)" = 0 ] && { [ -z "$early" ] || [ -z "$(line_of 'koto decisions carry')" ]; } \
         && case "$LAST" in "teardown-pass: refused: can't write its list $list, so "*) true ;; *) false ;; esac \
         && ok "the list $list can't be written${late:+, $late}: refuses the pass naming it, with nothing recorded or removed" \
@@ -1232,7 +1238,30 @@ questions.out
 questions.out late
 questions.out closed
 person.left
+person.left late
 EOF
+
+# The list of decision files fails partway, at a session's second file. No
+# program runs between the two, so a printf function the pass's bash takes from
+# the environment makes the list read-only, once the first file is noted.
+setup_run
+open_q issue_7 aaaa/000000000002 aaaa/000000000004
+decision_in issue_8
+cp "$DF" "${DF%/*}/000000000004"
+(
+    printf() {
+        builtin printf "$@"
+        case "${2:-}" in */issue_8/ctx/koto/decisions/*) chmod 400 "$T/decisions" ;; esac
+    }
+    export -f printf
+    run_pass
+    builtin printf '%s\n' "$OUT" >"$ST/late.out"
+    exit "$RC"
+)
+RC=$?
+OUT=$(cat "$ST/late.out")
+LAST=$(printf '%s\n' "$OUT" | tail -n 1)
+unread_session "a decision file that can't be noted partway refuses the pass, naming its session"
 
 for how in entries-fail entry-fails; do
     setup_run

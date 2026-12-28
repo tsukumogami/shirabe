@@ -134,7 +134,9 @@
 # person answered and nobody used, then the last line
 # `teardown-questions: done <n> carried` or `teardown-questions: refused:
 # <why>`. A read that fails refuses, naming the session, the person or the
-# question it was for, since what wasn't read may hold a question.
+# question it was for, since what wasn't read may hold a question. The one
+# exception is a `session origin` that fails by itself: the carry then goes to
+# session:<dispatcher>, and koto refuses that if it's wrong.
 # teardown-pass.sh (person_entries) cuts the person out of two of these lines:
 # `left <identity> waiting on person:<handle>: it stays there, for that person
 # to answer, so it isn't carried` and the `answered` line. A change to their
@@ -142,9 +144,9 @@
 #
 # Exit codes: 0 every open question of the unit carried, already waiting on
 # the dispatcher or left with the person it waits on (or none open); 1
-# refused: a read failed, a question isn't the unit's, its addressee can't be
-# told, koto can't read an entry of its history or a decision of a session
-# involved, a person's question isn't on
+# refused: a read failed or a list of its own can't be written, a question
+# isn't the unit's, its addressee can't be told, koto can't read an entry of
+# its history or a decision of a session involved, a person's question isn't on
 # that person's list or that list can't be read, one can't be brought to the
 # dispatcher's list, a question moved while the script ran, a carry took one
 # from a person, or a carry failed (the carries before it stand); 64 usage; 74 a

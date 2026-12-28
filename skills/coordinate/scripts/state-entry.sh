@@ -154,6 +154,8 @@
 # coordinate-open.sh for a takeover: an entry missing from the list would be
 # written twice. With it, a key that reads back with no entry in it (nothing,
 # `null`, or an entry with no text) fails the list with exit 2, naming the key.
+# teardown-defect.sh and coordinate-open.sh cut the key out of that message by
+# its words `reads back with no entry in it`, so a change to them goes there too.
 # The plain list doesn't refuse, since its other callers were written for the
 # list as it is.
 # --written-since T (an ISO-8601 UTC time) leaves out, unread, the entries

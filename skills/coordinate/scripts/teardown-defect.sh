@@ -14,8 +14,9 @@
 # record. teardown_topic is cleared by the state's edge, not here.
 #
 # Usage: teardown-defect.sh --session <s> [--entry <n>]
-# Prints `defect-recorded sealed:<seq>:<sha256>`. Exit 0 sealed; 2 a read or the
-# seal failed; 64 usage; 65 --entry names no entry of this defect. bash 3.2.
+# Prints `defect-recorded sealed:<seq>:<sha256>`. Exit 0 sealed, or with --entry
+# the row stored; 2 a read, the row's write or the seal failed; 64 usage; 65
+# --entry names no entry of this defect. bash 3.2.
 #
 # --entry is run by hand, when an entry that keeps reading back empty stops the
 # step: it takes the number of this defect's entry (or its record/entries/ key),
