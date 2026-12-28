@@ -442,6 +442,70 @@ else
     ok "deadline under dc_tree: the command's child is stopped too"
 fi
 ( dc_tree sh -c 'exit 3' ); eq "dc_tree: the command's own status" 3 "$?"
+
+# A line bash prints about its own job control while dc_tree starts the command
+# stays out of the command's stderr (shirabe#3546). bash's new child prints it
+# when it can't set its process group, before it applies the command's
+# redirections, and that can't be brought about here. So bash prints another
+# message of its own there: its trace, with the line as PS4. The `set` below
+# turns the trace on for just the time that dc_tree has `set -m` on.
+BASH_LINE="dispatch-common.sh: child setpgid (52793 to 52793): Operation not permitted"
+traced() { # traced <command...>: runs it with bash's line in place; in a subshell
+    PS4="$BASH_LINE "
+    set() {
+        case "$1" in
+            -m) builtin set -m; builtin set -x ;;
+            +m) builtin set +x; builtin set +m ;;
+            *) builtin set "$@" ;;
+        esac
+    }
+    "$@"
+}
+# What the command prints is its own, a line that reads like bash's included.
+cat >"$T/speaks.sh" <<EOF
+#!/usr/bin/env bash
+read -r line
+echo "read \$line, given \$*"
+echo "$BASH_LINE" >&2
+echo "a word of its own" >&2
+exit 3
+EOF
+chmod +x "$T/speaks.sh"
+speaks() { { builtin set +x; } 2>/dev/null; "$T/speaks.sh" "$@"; }
+OWN="$BASH_LINE
+a word of its own"
+echo in >"$T/tree.in"
+# The check itself: started without dc_tree, the command gets bash's line too.
+plain_start() { set -m 2>/dev/null; "$@" & set +m 2>/dev/null; wait "$!"; }
+( traced plain_start "$T/speaks.sh" a "b c" ) <"$T/tree.in" >"$T/tree.out" 2>"$T/tree.err"
+if [ "$(grep -cF "$BASH_LINE" "$T/tree.err")" -gt 1 ]; then
+    ok "bash's own line: a plain start lets it through"
+else
+    bad "bash's own line: a plain start lets it through" "$(cat "$T/tree.err")"
+fi
+for how in "$T/speaks.sh" speaks; do
+    ( traced dc_tree "$how" a "b c" ) <"$T/tree.in" >"$T/tree.out" 2>"$T/tree.err"
+    eq "dc_tree, ${how##*/}: the status, with bash's own line in place" 3 "$?"
+    eq "dc_tree, ${how##*/}: no job-control line from bash, and all of the command's own" "$OWN" "$(cat "$T/tree.err")"
+    eq "dc_tree, ${how##*/}: stdin and stdout are the command's own" "read in, given a b c" "$(cat "$T/tree.out")"
+done
+# The command sees the descriptors its caller has open and no other.
+cat >"$T/fds.sh" <<'EOF'
+#!/usr/bin/env bash
+for n in 3 4 5 6 7 8 9; do if { : >&"$n"; } 2>/dev/null; then printf '%s ' "$n"; fi; done
+EOF
+chmod +x "$T/fds.sh"
+eq "dc_tree: the command sees its caller's descriptors alone" "$("$T/fds.sh" 3</dev/null 5>/dev/null)" "$(dc_tree "$T/fds.sh" 3</dev/null 5>/dev/null)"
+eq "dc_tree: a closed stderr stays closed, and the command runs" closed "$(dc_tree bash -c 'if : >&2; then echo open; else echo closed; fi' 2>&-)"
+# A process that a function leaves behind, with its own streams elsewhere,
+# doesn't hold the caller's stderr open. This one ends once its file is gone.
+leaves() { ( i=0; while [ -e "$T/stay" ] && [ "$i" -lt 300 ]; do "$SLEEP" 0.2; i=$((i + 1)); done ) </dev/null >/dev/null 2>&1 & }
+: >"$T/stay"
+START=$SECONDS
+OUT=$(dc_tree leaves 2>&1)
+TOOK=$((SECONDS - START))
+rm -f "$T/stay"
+if [ "$TOOK" -lt 30 ]; then ok "dc_tree: what a function leaves behind holds no stderr"; else bad "dc_tree: what a function leaves behind holds no stderr" "the call came back after $TOOK s"; fi
 # The watcher writes its mark before it kills the command. A kill that pauses
 # after every TERM (the watcher's subshell inherits the function) holds the
 # command's end and the caller's TERM to the watcher wide apart, so with the

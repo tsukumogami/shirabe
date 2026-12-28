@@ -1126,6 +1126,26 @@ for how in hint slowhint replaced; do
     [ "$RC" -eq 0 ] && grep -qxF "left $QP waiting on person:owner: $STAYS" "$T/tq.out" \
         && pass "koto's listing with its $how entry or line doesn't refuse" || fail "koto's listing, $how, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
 done
+# A line bash prints about its own job control while it starts koto isn't
+# koto's (shirabe#3546). dispatch-common_test.sh says how the trace stands in
+# for it; the script takes this `set` from the environment.
+(
+    # shellcheck disable=SC2329 # called by the script, through dc_tree
+    set() {
+        case "$1" in
+            -m) builtin set -m; builtin set -x ;;
+            +m) builtin set +x; builtin set +m ;;
+            *) builtin set "$@" ;;
+        esac
+    }
+    export -f set
+    export PS4="dispatch-common.sh: child setpgid (52793 to 52793): Operation not permitted "
+    tl plain hurt
+    exit "$RC"
+)
+RC=$?
+[ "$RC" -eq 0 ] && grep -qxF "left $QP waiting on person:owner: $STAYS" "$T/tq.out" \
+    && pass "a line of bash's own as koto starts doesn't refuse a whole listing" || fail "bash's own line, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
 carried_to "$QS" coord || fail "$QS after a whole listing: $(cat "$T/history.json")"
 jq -c 'del(.written_by, .basis, .evidence, .authority.level, .subject.need, .subject.need_kind, .subject.packet, .subject.label)' "$T/hurt.saved" >"$HF"
 tq hurt
