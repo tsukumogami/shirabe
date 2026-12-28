@@ -107,8 +107,14 @@ by_hand() {
 if [ -n "$ENTRY" ]; then
     bash "$HERE/state-entry.sh" --session "$SESSION" --list --written-since "$ARRIVED" </dev/null >"$T/entries.json" 2>"$T/entry.err" \
         || die2 "cannot list the record's entries: $(tail -n 1 "$T/entry.err" | clean 200)"
-    jq -e --argjson n "$((10#$ENTRY))" --arg k "Teardown defect: key $KEY. " 'any(.[]; .id == $n and (.text | startswith($k)))' "$T/entries.json" >/dev/null 2>&1 \
-        || { echo "$PROG: refused: entry $ENTRY isn't this defect's: it has to start with \"Teardown defect: key $KEY. \", not read back empty, and be written since the run came here; no row was stored" >&2; exit 65; }
+    jq -e --argjson n "$((10#$ENTRY))" --arg k "Teardown defect: key $KEY. " 'any(.[]; .id == $n and (.text | startswith($k)))' "$T/entries.json" >/dev/null 2>"$T/jq.err"
+    RC=$?
+    # jq -e: 1 is a plain no, anything above is jq's own failure.
+    case $RC in
+        0) ;;
+        1) echo "$PROG: refused: entry $ENTRY isn't this defect's: it has to start with \"Teardown defect: key $KEY. \", not read back empty, and be written since the run came here; no row was stored" >&2; exit 65 ;;
+        *) die2 "cannot look for entry $ENTRY in the record's list, so no row was stored: jq exit $RC: $(tail -n 1 "$T/jq.err" | clean 200)" ;;
+    esac
     store_row
     exit 0
 fi

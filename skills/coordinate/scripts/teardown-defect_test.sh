@@ -667,6 +667,17 @@ done
 WROTE=$(hand "$T/hand2.sh" 2>"$T/hand.err"); rc=$?
 eq "  ... the second command writes the defect" "0 record/entries/000003 1" "$rc $WROTE $(defect_entries)"
 sed "s|<id>|$WROTE|" "$T/hand3.txt" >"$T/hand3.sh"
+# jq failing on the list isn't an answer about the entry.
+mkdir -p "$T/badjq"
+cat >"$T/badjq/jq" <<EOF
+#!/usr/bin/env bash
+case "\$*" in *'any(.[]; .id == \$n'*) echo "jq: error: planted failure" >&2; exit 5 ;; esac
+exec "$(command -v jq)" "\$@"
+EOF
+chmod +x "$T/badjq/jq"
+PATH="$T/badjq:$PATH" hand "$T/hand3.sh" >/dev/null 2>"$T/hand.err"; rc=$?
+eq "  ... jq failing on the list stops --entry with 2 and stores no row" "2 " "$rc $(defect_row)"
+grep -q "planted failure" "$T/hand.err" && ok "  ...   and gives jq's words" || bad "  ...   and gives jq's words" "$(cat "$T/hand.err")"
 OUT=$(hand "$T/hand3.sh" 2>"$T/hand.err"); rc=$?
 eq "  ... the third stores its row, with no verdict" "0 w5|confirm-incomplete " "$rc $(defect_row) $OUT"
 OUT=$(PATH="$T/oneempty:$PATH" bash "$HERE/teardown-defect.sh" --session "$SR" 2>"$T/err"); rc=$?
