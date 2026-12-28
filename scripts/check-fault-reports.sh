@@ -84,8 +84,9 @@ SHARED_BY = 'skills/coordinate/'
 DIRS = ['skills', 'scripts', 'koto-templates', 'references', 'hooks', 'agents',
         'commands', '.claude/shirabe-extensions']
 NOT_READ = {'evals', 'testdata', 'fixtures', 'tests', 'cases', 'node_modules', '__pycache__'}
-# This check, the verb itself, and a table that quotes lines of other files.
-SELF = {'scripts/check-fault-reports.sh', 'scripts/fault-report.sh',
+# This check, the verb itself, the marking, which reads an issue only to compare
+# and judge it, and a table that quotes lines of other files.
+SELF = {'scripts/check-fault-reports.sh', 'scripts/fault-report.sh', 'scripts/lib/fault-marking.sh',
         'references/tool-diagnostic-discards.md'}
 HANDLINGS = ('marks', 'none', 'titles', 'shared', 'shared-none')
 FORMS = ('issue-view', 'issue-list', 'search-issues', 'pr-comments',

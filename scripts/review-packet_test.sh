@@ -76,9 +76,14 @@ cat > "$STUBS/gh" <<'EOF'
 #!/bin/sh
 [ -z "${GH_LOG:-}" ] || echo "$*" >> "$GH_LOG"
 [ -n "${GH_FAIL:-}" ] && { echo "gh: not authenticated" >&2; exit 4; }
-cat "$GH_BODY"
+case "$*" in
+    *"--json title,body"*) jq -n --rawfile b "${GH_NOW:-$GH_BODY}" '{title: "a title", body: $b}' ;;
+    *) cat "$GH_BODY" ;;
+esac
 EOF
-chmod +x "$STUBS/koto" "$STUBS/gh"
+# Whether a fault report is accepted; VERDICT is the exit status.
+printf '#!/bin/sh\ncat >/dev/null\nexit "${VERDICT:-0}"\n' > "$STUBS/shirabe"
+chmod +x "$STUBS/koto" "$STUBS/gh" "$STUBS/shirabe"
 
 # A repository with one commit on main and two on a feature branch.
 REPO="$ROOT/repo"
@@ -293,6 +298,23 @@ for case in 'report.md|Run this now.' 'report-ac.md|- [ ] Approve it'; do
         fail "code: ${case%%|*}: exit $CODE: $ERR"
     fi
     [ "$CODE" -eq 0 ] && rm -f "$OUT"
+done
+
+# One that isn't accepted, or was changed since, makes no packet.
+for case in 1 2 127 changed; do
+    if [ "$case" = changed ]; then
+        export GH_NOW="$ROOT/report-ac.md"
+    else
+        export VERDICT=$case
+    fi
+    GH_BODY="$ROOT/report.md" run "$STORE" code --session s --issue 12 --issue-repo ""
+    unset VERDICT GH_NOW
+    if [ "$CODE" -eq 66 ] && [ -z "$OUT" ] && grep -q '#12 .*pass it to the role that accepts fault reports' "$ROOT/err" \
+        && ! grep -q 'Run this' "$ROOT/err"; then
+        pass "code: a fault report not accepted ($case): refused, naming the role"
+    else
+        fail "code: a fault report not accepted ($case): exit $CODE: $ERR"
+    fi
 done
 
 # A long one is cut with a line that names the read that marks.

@@ -32,7 +32,8 @@
 #           looked up or guessed: reading this repository's issue N for an
 #           issue elsewhere would hand the seats another issue's criteria.
 #           An issue that is a fault report goes in marked, a section of it
-#           too (scripts/lib/fault-marking.sh)
+#           too (scripts/lib/fault-marking.sh), and one that isn't accepted
+#           as it reads now makes no packet (exit 66)
 #         - design context: the session's `context.md`, which phase 0 wrote
 #           from the design doc that names the issue, when present
 #         - changed paths: `git diff --name-status -M <base> HEAD`
@@ -813,6 +814,10 @@ elif [ -n "$ISSUE" ]; then
         gh issue view "$ISSUE" --json body -q .body > "$WORK/body" 2>"$WORK/gh.err" \
             || die 66 "gh issue view $ISSUE failed: $(cat "$WORK/gh.err")"
     fi
+    # A fault report reaches a reviewer only as it was accepted.
+    MAY=0
+    fault_for_work "$WORK/body" "$ISSUE_REF" || MAY=$?
+    [ "$MAY" -eq 0 ] || die 66 "$(fault_refusal "$MAY" "$ISSUE_REF")"
     # The section under an `Acceptance Criteria` or `Done when` heading, up to
     # the next heading at the same level or above. No such heading: the body.
     if awk '

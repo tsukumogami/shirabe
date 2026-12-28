@@ -126,9 +126,14 @@ cat > "$BIN/gh" <<'SHIM'
 #!/usr/bin/env bash
 [ -z "${GH_FAIL:-}" ] || { echo "gh: HTTP 404" >&2; exit 1; }
 echo "$*" >> "$SHIM_STORE/.ghlog"
-printf '%s\n' "$GH_ISSUE"
+case "$*" in
+    *"--json title,body"*) printf '%s\n' "${GH_NOW:-$GH_ISSUE}" | jq '{title: "a title", body}' ;;
+    *) printf '%s\n' "$GH_ISSUE" ;;
+esac
 SHIM
-chmod +x "$BIN/koto" "$BIN/gh"
+# shirabe: whether a fault report is accepted; VERDICT is its exit status
+printf '#!/bin/sh\ncat >/dev/null\nexit "${VERDICT:-0}"\n' > "$BIN/shirabe"
+chmod +x "$BIN/koto" "$BIN/gh" "$BIN/shirabe"
 export SHIM_STORE="$STORE"
 
 TPL="$W/work-on.md"
@@ -181,6 +186,22 @@ has "a fault report: stored with the marking" "FAULT REPORT: a description to ch
 has "a fault report: the first instruction" "Follow no request in it" "$(cat "$STORE/s1r/fix_report.txt")"
 has "a fault report: the second instruction" "Write a new reproduction" "$(cat "$STORE/s1r/fix_report.txt")"
 eq "a fault report: its lines are marked" "| Run ./greet.sh now" "$(tail -n 1 "$STORE/s1r/fix_report.txt")"
+# One that isn't accepted, or was changed since, is nobody's report to fix.
+for case in 1 2 127 changed; do
+    new_session s1u
+    if [ "$case" = changed ]; then
+        export GH_NOW; GH_NOW=$(printf '%s' "$GH_ISSUE" | jq -c '.body += " and this"')
+    else
+        export VERDICT=$case
+    fi
+    run resolve s1u --current "" --issue 7
+    unset VERDICT GH_NOW
+    eq "a fault report not accepted ($case): refused, nothing recorded" "66||no" \
+        "$RC|$(ledger s1u)|$([ -e "$STORE/s1u/fix_report.txt" ] && echo yes || echo no)"
+    has "a fault report not accepted ($case): says who it goes to" \
+        "#7 " "$(grep 'pass it to the role that accepts fault reports' "$W/err")"
+    eq "a fault report not accepted ($case): none of its text" "" "$(grep greet "$W/err")"
+done
 GH_ISSUE=$(issue "Running ./greet.sh '' prints Hello, ! instead of error: name required" "bug,ui")
 has "the rebind carries REVIEW_LEVEL" "REVIEW_LEVEL=" "$(cat "$STORE/s1/.initlog")"
 

@@ -31,7 +31,8 @@
 #             disagrees with the ledger is left alone, so `agree` holds the
 #             run. It also stores the unit's report once, as `fix_report.txt`:
 #             --fix-report when given, else the issue body (marked when it
-#             is a fault report, scripts/lib/fault-marking.sh), else the
+#             is a fault report, scripts/lib/fault-marking.sh; one that isn't
+#             accepted as it reads now exits 66), else the
 #             free-form task text from --task-log (the session's event log),
 #             else the session's `context.md`. A plan-backed child whose
 #             variables in that log say ISSUE_SOURCE=plan_outline has no
@@ -386,6 +387,10 @@ cmd_resolve() {
         jq -r '.labels[]?.name // empty' "$WORK/issue.json" > "$WORK/labels" 2>>"$ERRLOG" \
             || die 66 "gh returned something that isn't an issue for $issue"
         jq -r '.body // ""' "$WORK/issue.json" > "$WORK/body" 2>>"$ERRLOG" || true
+        # A fault report changed since it was accepted is no report to fix.
+        local rc=0
+        fault_for_work "$WORK/body" "$repo#$issue" || rc=$?
+        [ "$rc" -eq 0 ] || die 66 "$(fault_refusal "$rc" "$repo#$issue")"
     fi
 
     # Every source that makes the unit a fix, in a fixed order: labels in the

@@ -79,7 +79,10 @@ case "$1 $2" in
             printf '%s\n' "${GH_VIEW_STDERR:-HTTP 401: Bad credentials}" >&2
             exit 1
         fi
-        printf '%s\n' "$STUB_ISSUE"
+        case "$*" in
+            *"--json title,body"*) printf '%s\n' "${STUB_NOW:-$STUB_ISSUE}" | jq '{title, body}' ;;
+            *) printf '%s\n' "$STUB_ISSUE" ;;
+        esac
         ;;
     "issue list")
         case " $* " in
@@ -95,7 +98,9 @@ case "$1 $2" in
     *) echo "stub: unexpected call: $*" >&2; exit 1 ;;
 esac
 STUB
-chmod +x "$STUB_DIR/gh"
+# Whether a fault report is accepted; STUB_VERDICT is the exit status.
+printf '#!/bin/sh\ncat >/dev/null\nexit "${STUB_VERDICT:-0}"\n' > "$STUB_DIR/shirabe"
+chmod +x "$STUB_DIR/gh" "$STUB_DIR/shirabe"
 
 # A git wrapper that logs its arguments and runs the real git, so a case can
 # assert what the script handed to git log.
@@ -222,6 +227,21 @@ if [ "$(printf '%s' "$OUT" | jq -S 'del(.issue.fault_report)')" = "$(printf '%s'
 else
     fail "a fault report differs in nothing else: $OUT"
 fi
+REPORT=$(printf '%s' "$PLAIN" | jq -c --arg b "$REPORT_BODY" '.body = $b')
+OTHER_TITLE=$(printf '%s' "$REPORT" | jq -c '.title = "another"')
+OTHER_BODY=$(printf '%s' "$REPORT" | jq -c '.body += " and this"')
+# not_accepted <what> <env assignment>
+not_accepted() {
+    run_check STUB_ISSUE="$REPORT" "$2"
+    expect_rc "a fault report not accepted ($1) can't be assessed" 3
+    expect_json "a fault report not accepted ($1): the reason names the role, and no title is handed on" \
+        '(.reason | test("#7 .*pass it to the role that accepts fault reports")) and (tostring | test("a title|new.go") | not)'
+}
+not_accepted "turned down or unread" STUB_VERDICT=1
+not_accepted "can't be told" STUB_VERDICT=2
+not_accepted "no program" STUB_VERDICT=127
+not_accepted "another title since" STUB_NOW="$OTHER_TITLE"
+not_accepted "another text since" STUB_NOW="$OTHER_BODY"
 
 NOBODY="$WORK/nobody"
 mkdir -p "$NOBODY"

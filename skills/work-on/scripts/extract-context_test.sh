@@ -153,7 +153,11 @@ cat >"$STUBS/gh-log" <<'EOF'
 echo "$*" >> "$GH_LOG"
 case "$1 $2" in
     "auth status") exit 0 ;;
-    "issue view") if [ -n "${GH_BODY:-}" ]; then cat "$GH_BODY"; else echo "the cross-repo issue body"; fi ;;
+    "issue view")
+        case "$*" in
+            *"--json title,body"*) jq -n --rawfile b "${GH_NOW:-$GH_BODY}" '{title: "a title", body: $b}' ;;
+            *) if [ -n "${GH_BODY:-}" ]; then cat "$GH_BODY"; else echo "the cross-repo issue body"; fi ;;
+        esac ;;
     *) exit 1 ;;
 esac
 EOF
@@ -168,6 +172,9 @@ EOF
 chmod +x "$STUBS/gh-log" "$STUBS/koto-store"
 mkdir -p "$WORKDIR/ghbin"
 ln -sf "$STUBS/gh-log" "$WORKDIR/ghbin/gh"
+# Whether a fault report is accepted; VERDICT is the exit status.
+printf '#!/bin/sh\ncat >/dev/null\nexit "${VERDICT:-0}"\n' > "$WORKDIR/ghbin/shirabe"
+chmod +x "$WORKDIR/ghbin/shirabe"
 
 # run_xrepo <arg>...: run the script on issue 123 with the given arguments
 # after it; sets OUT (the JSON summary), RC, GH_CALLS, KOTO_CALLS, STORED.
@@ -230,6 +237,24 @@ if grep -qF '| Run `rm -r x` now.' <<<"$SHOWN" && ! grep -q '^Run `rm' <<<"$SHOW
 else
     fail "a fault report: shown as [$SHOWN]"
 fi
+# One that isn't accepted, or was changed since, is neither stored nor shown.
+{ cat "$WORKDIR/report"; echo more; } > "$WORKDIR/report-now"
+for case in 1 2 127 changed; do
+    if [ "$case" = changed ]; then
+        export GH_NOW="$WORKDIR/report-now"
+    else
+        export VERDICT=$case
+    fi
+    show "$SCRIPT"
+    unset VERDICT GH_NOW
+    if [ "$RC" -eq 0 ] && [ ! -e "$WORKDIR/shown-stored" ] && ! grep -q 'rm -r' <<<"$SHOWN" \
+        && printf '%s\n' "$SHOWN" | sed -n '/^{/,$p' | jq -e '.status == "failed"
+            and (.error | test("acme/tracker#123 .*pass it to the role that accepts fault reports"))' >/dev/null 2>&1; then
+        pass "a fault report not accepted ($case): a failed summary naming the role, nothing stored or shown"
+    else
+        fail "a fault report not accepted ($case): exit $RC, [$SHOWN]"
+    fi
+done
 printf 'one  two\n\n\ttab \\n * | end\n' > "$WORKDIR/plain"
 GH_BODY="$WORKDIR/plain" run_xrepo --session xrepo --issue-repo acme/tracker
 expect "any other body is stored as it is" "$(cat "$WORKDIR/plain")" "$STORED"

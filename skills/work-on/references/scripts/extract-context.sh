@@ -414,13 +414,24 @@ main() {
       exit 0
     }
 
-    # A stranger's report is no task: it goes on marked, or not at all. The file
-    # is looked for first: under set -e, bash 3.2 ends at a missing one.
-    local marking="$SCRIPT_DIR/../../../../scripts/lib/fault-marking.sh"
+    # A stranger's report is no task until it is accepted: it goes on marked
+    # and as it was accepted, or not at all. The file is looked for first:
+    # under set -e, bash 3.2 ends at a missing one.
+    local marking="$SCRIPT_DIR/../../../../scripts/lib/fault-marking.sh" ref="${ISSUE_REPO}#${issue}" held may=0
     {
-      [ -r "$marking" ] && . "$marking" \
-        && issue_body=$(fault_mark_text "$issue_body")
+      [ -r "$marking" ] && . "$marking" && held=$(mktemp) \
+        && printf '%s\n' "$issue_body" > "$held"
     } 2>/dev/null || {
+      json_failed "Could not tell whether the issue is a fault report"
+      exit 0
+    }
+    fault_for_work "$held" "$ref" || may=$?
+    rm -f "$held"
+    if [ "$may" -ne 0 ]; then
+      json_failed "$(fault_refusal "$may" "$ref")"
+      exit 0
+    fi
+    issue_body=$(fault_mark_text "$issue_body" 2>/dev/null) || {
       json_failed "Could not tell whether the issue is a fault report, or mark it as one"
       exit 0
     }

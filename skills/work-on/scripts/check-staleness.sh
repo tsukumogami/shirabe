@@ -29,7 +29,8 @@
 #   2  usage        missing, extra, or malformed argument (a bare issue number
 #                   included); usage on stderr, nothing on stdout
 #   3  unavailable  gh, jq or git missing, a gh call failed, a git read
-#                   failed, or a response or the report couldn't be processed;
+#                   failed, a response or the report could not be processed,
+#                   or the issue is a fault report nobody accepted as it reads;
 #                   no verdict is reached from partial data
 #
 # `--help` prints usage on stderr and exits 0; the gate never passes it.
@@ -41,7 +42,7 @@
 #
 # Needs gh (authenticated), jq and git, and runs from the working tree of the
 # repository the issue belongs to; gh resolves the repository from it. At most
-# three gh calls per run. Written for the bash 3.2 floor, and deliberately
+# three gh calls per run, one more for a fault report. Written for the bash 3.2 floor, and deliberately
 # without `set -e`: an unexpected failure must not exit 1 and read as stale.
 
 set -u
@@ -141,7 +142,13 @@ MARKING=""
 printf '%s' "$BODY" >"$TMP_DIR/body" || unavailable "could not write a temporary file"
 fault_is_report "$TMP_DIR/body"
 case $? in
-    0) MARKING=$FAULT_MARKING ;;
+    0)
+        MARKING=$FAULT_MARKING
+        # One that has changed since it was accepted hands on not even a title.
+        MAY=0
+        fault_for_work "$TMP_DIR/body" "#$ISSUE" "$TITLE" || MAY=$?
+        [ "$MAY" -eq 0 ] || unavailable "$(fault_refusal "$MAY" "#$ISSUE")"
+        ;;
     1) ;;
     *) unavailable "could not tell whether the issue is a fault report" ;;
 esac
