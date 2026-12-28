@@ -390,8 +390,7 @@
 #       What bash prints itself before the command has its own stderr, such as
 #       a line about its job control or a failed fork, goes nowhere. What the
 #       command prints arrives whole. bash's "command not found" arrives too,
-#       and so does its notice that a signal killed the command, unless that
-#       happened as the command started.
+#       and so does its notice that a signal killed the command.
 #
 #   dc_job_finished <claude-home> <job-id> <listing-row-json>
 #       0 when the Claude Code background job is finished, by evidence that

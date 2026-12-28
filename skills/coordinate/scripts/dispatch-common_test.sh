@@ -505,8 +505,8 @@ chmod +x "$T/fds.sh"
 eq "dc_tree: the command sees its caller's descriptors alone" "$("$T/fds.sh" 3</dev/null 5>/dev/null)" "$(dc_tree "$T/fds.sh" 3</dev/null 5>/dev/null)"
 eq "dc_tree: a closed stderr stays closed, and the command runs" closed "$(dc_tree bash -c 'if : >&2; then echo open; else echo closed; fi' 2>&-)"
 # The shell gets its stderr back: bash's notice that a signal killed the
-# command still arrives. The command waits a second, since a notice that comes
-# before then is lost.
+# command still arrives. The command waits a second, so that it dies once
+# dc_tree is waiting for it.
 # shellcheck disable=SC2016 # the inner sh expands $1 and $$
 OUT=$( ( dc_tree sh -c '"$1" 1; kill -KILL $$' _ "$SLEEP" ) 2>&1 )
 if [ -n "$OUT" ]; then ok "dc_tree: bash's notice of a killed command arrives"; else bad "dc_tree: bash's notice of a killed command arrives" "nothing on stderr"; fi
