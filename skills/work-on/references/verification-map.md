@@ -1400,7 +1400,15 @@ request's head and passed (`skills/work-on/scripts/twin-jobs.sh`), since a green
 request says nothing about a job that never started. The newest run of the job's workflow at
 the head decides, at its current attempt, so marking a draft ready asks again. A job named
 bare passes when every leg of its matrix does, and one named with its values when that leg
-does. A skipped or neutral job ran nothing, so it isn't a pass. The run then:
+does. A skipped or neutral job ran nothing, so it isn't a pass.
+
+Only the job's own checks decide. Another job of the workflow can have a name that starts
+the same, as `Test (macOS unit, 1)` does beside a matrix job named `Test`. When the job has
+no matrix, or one written out in plain values with no `include` or `exclude`, such a check
+is set aside, and as many checks have to be listed as the matrix has legs. When it isn't, for
+example with `fromJSON`, a check that another job can report too has to have passed, and it
+doesn't show by itself that the job ran: at least one check has to be the job's own. A job
+that falls short of this counts as one that didn't report. The run then:
 
 - goes on when every such job passed;
 - holds while a run of the workflow at the head is queued or in progress, however long that

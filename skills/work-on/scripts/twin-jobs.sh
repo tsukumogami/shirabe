@@ -5,26 +5,44 @@
 #
 # Usage: twin-jobs.sh [--cancelled <file>] [--any-event] <twins.json>
 #
-# <twins.json> is an array of {key, workflow, job, checks, many}: a workflow
-# file, a job of it as the verification map or a placement names it, `checks`,
-# a regular expression over the names GitHub reports that job's checks by, and
-# `many`, whether those may be more than one (both from ci-argv-jobs.sh
-# twins). Without `checks` the job is matched by `job` itself; with `checks`
-# and no `many`, it counts as many. The current branch's pull request is read.
+# <twins.json> is an array of {key, workflow, job, checks, many, names, legs,
+# others}: a workflow file, a job of it as the verification map or a placement
+# names it, `checks`, a regular expression over the names GitHub reports that
+# job's checks by, `many`, whether those may be more than one, `names`, every
+# name its own checks can have, `legs`, how many checks it reports at least,
+# and `others`, a regular expression over the names the other jobs of its
+# workflow can report (all from ci-argv-jobs.sh twins). Without `checks` the
+# job is matched by `job` itself; with `checks` and no `many`, it counts as
+# many. Without `names` no check is set aside, without `legs` one check is
+# enough, and without `others` every matching check is the job's own. The
+# current branch's pull request is read.
+#
+# A matching check is one of three things:
+#
+#   its own      no other job can report the name.
+#   set aside    another job can, and `names` is known and doesn't hold the
+#                name. It decides nothing.
+#   unclear      another job can, and the job itself may too. It has to have
+#                passed, and it never shows by itself that the job ran, or
+#                that it failed.
 #
 # Prints {"head": <sha>, "twins": [<the twin> + {state, why, ended}]}, `ended`
 # the conclusions of the completed runs of its workflow that were read, and
 # `state` one of:
 #
-#   passed    the job reported and every leg of it the twin names succeeded.
+#   passed    the job reported and every leg of it the twin names succeeded: at
+#             least one check is its own, at least `legs` are listed in one
+#             run, and all that aren't set aside succeeded.
 #   waiting   nothing says so yet and a run of the workflow at the head is not
 #             completed. GitHub lists a job only once the jobs it needs are
 #             done, so a job that isn't listed may still be on its way.
-#   failed    a leg of it failed, timed out or was cancelled.
+#   failed    a check of its own failed, timed out or was cancelled.
 #   absent    every run of the workflow at the head is completed, or there is
 #             none, and the job isn't in the newest one, or was skipped or
 #             ended neutral there. Neither ran the check, so neither is a
-#             pass, and nothing at the head can report it any more.
+#             pass, and nothing at the head can report it any more. So is a
+#             job with fewer checks than legs, one with no check of its own,
+#             and one with an unclear check that didn't pass.
 #
 # What is read, and why that is enough:
 #
@@ -154,17 +172,25 @@ jq -c --arg head "$HEAD" --slurpfile runs "$TMP/runs.json" --slurpfile newest "$
         # An attempt newer than the run listing: a re-run began in between.
         | any($all[]; .attempt > .current) as $moved
         | [$all[] | select(.attempt == .current)
-           | select(if $t.checks == null then .name == $t.job else (.name | test($t.checks)) end)] as $legs
+           | select(if $t.checks == null then .name == $t.job else (.name | test($t.checks)) end)
+           | .name as $n
+           | (($t.others // null) == null or ($n | test($t.others) | not)) as $own
+           | select($own or ($t.names // null) == null or ($t.names | index([$n])) != null)
+           | . + {own: $own}] as $legs
+        | ($t.legs // 1) as $want
         | ($t.checks != null and $t.many != false) as $many
         | [$legs[] | select(.status == "completed" and (ok | not))] as $bad
-        | [$bad[] | select(.conclusion != "skipped" and .conclusion != "neutral")] as $broke
+        | [$bad[] | select(.own and .conclusion != "skipped" and .conclusion != "neutral")] as $broke
+        | ([$read[] as $run | [$legs[] | select(.run == $run.id)] | select(any(.[]; .own)) | length] | max // 0) as $most
         | $t + {ended: [$read[] | select(.status == "completed") | .conclusion]} + (
             if $moved then {state: "waiting", why: "its workflow is being run again"}
             elif ($broke | length) > 0 then {state: "failed", why: ($broke | words)}
-            elif ($legs | length) > 0 and all($legs[]; .status == "completed" and ok)
+            elif $most >= $want and all($legs[]; .status == "completed" and ok)
                  and (($many | not) or all($read[]; .status == "completed")) then {state: "passed", why: ($legs | words)}
             elif $open then {state: "waiting", why: "a run of its workflow is not completed"}
             elif ($read | length) == 0 then {state: "absent", why: "its workflow has no pull request run at the head"}
             elif ($bad | length) > 0 then {state: "absent", why: ($bad | words)}
+            elif $most > 0 then {state: "absent", why: "\($most) of its \($want) checks are listed: \($legs | words)"}
+            elif ($legs | length) > 0 then {state: "absent", why: "only checks another job can report too: \($legs | words)"}
             else {state: "absent", why: "its workflow completed without reporting it"} end)]}' \
     "$TWINS" || die "the jobs could not be compared with the twins"

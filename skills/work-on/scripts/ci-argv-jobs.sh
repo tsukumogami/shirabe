@@ -121,8 +121,8 @@
 #       place nothing. Returns 2 when jq fails.
 #   ciaj_twins <out dir> <twins json> <changed json> <default branch>
 #       Prints one JSON array, an entry per declared twin {key, workflow,
-#       job}: the twin with `present`, `starts`, `why`, `never`, `checks` and
-#       `many` added. A twin is `present` when
+#       job}: the twin with `present`, `starts`, `why`, `never`, `checks`,
+#       `many`, `names`, `legs` and `others` added. A twin is `present` when
 #       its workflow (a path from the root, `./` set aside) is one of the
 #       ref's workflows and one of its jobs is the job: its id or its `name`
 #       equal to it, or, for a job with a matrix, to the part before a
@@ -147,7 +147,23 @@
 #       expression over the names GitHub reports the twin's checks by: every
 #       leg of a matrix the twin names bare, the one leg it names with its
 #       values. `many` is true when that may be more than one check, so one
-#       that passed doesn't say the rest did. Returns 2 when jq fails.
+#       that passed doesn't say the rest did.
+#       `checks` can match a check of another job too, one whose name starts
+#       the same, so three fields say how to tell them apart:
+#       `names` lists every name the job's own checks can have, its bare name
+#       included, when they can be written out; else it is null. A matrix can
+#       be written out when it has one to three axes, no `include` and no
+#       `exclude`, every value is a whole number or a string with no
+#       expression in it, no axis is empty or repeats a value, and no name is
+#       longer than 90 characters. The values of several axes are listed in
+#       any order. A job whose `name` holds an expression, and one that calls
+#       a reusable workflow, can't be written out.
+#       `legs` is how many checks the job reports at least: the legs of a
+#       matrix that can be written out, else 1. A name that several jobs have
+#       stands for all of them, so their names are joined and their legs added.
+#       `others` is a regular expression over the names the other jobs of the
+#       workflow can report, null when there are none.
+#       Returns 2 when jq fails.
 #
 # Bash 3.2: no associative arrays, no mapfile. Each function runs in a
 # subshell, so sourcing the coverage reader leaves the caller's shell as it
@@ -434,6 +450,41 @@ def check_re($docs; $doc; $m; $job; $deep):
                       else "(" + ([$in[] as $i | check_re($docs; $c; $i; $m.inner; $deep + 1)] | join("|")) + ")" end)
          end)
   end;
+# The values a matrix adds to the names of its legs, one list per leg, each
+# holding them in any order; null when they can not be written out.
+def orders: if length < 2 then [.] else [range(length) as $i | [.[$i]] + (del(.[$i]) | orders[])] end;
+def plain_values:
+  type == "array" and length > 0 and length == (map(tostring) | unique | length)
+  and all(.[]; (type == "number" and . == floor)
+               or (type == "string" and test("\\S") and (test("\\$\\{\\{") | not)));
+def leg_values:
+  .strategy.matrix as $x
+  | if ($x | type) != "object" or ($x | length) == 0 or ($x | length) > 3
+       or ($x | has("include") or has("exclude")) or ([$x[] | plain_values] | all | not) then null
+    else [$x[] | map(tostring)] | [combinations | orders | map(" (" + join(", ") + ")")] end;
+# {names, legs} of the job a twin surely names: every name its checks can have,
+# or null, and how many checks it reports at least.
+def own_names($doc; $m):
+  $doc.jobs[$m.id] as $j
+  | (($j | name_of) // $m.id) as $n
+  | {names: null, legs: 1} as $open
+  | if ($m.sure | not) or ($n | test("\\$\\{\\{")) or ($j.uses // null) != null then $open
+    elif $m.vals != null then {names: [$n + " " + $m.vals], legs: 1}
+    elif ($j | has_matrix | not) then {names: [$n], legs: 1}
+    else ($j | leg_values) as $v
+      | if $v == null then $open else {names: ([$n] + [$v[][] | $n + .]), legs: ($v | length)} end end
+  | if .names != null and any(.names[]; length > 90) then $open else . end;
+# The names the other jobs of the workflow can report, as check_re gives them,
+# or null. When the twin is only a maybe, the jobs that could report its name
+# can not be told apart, so with several of them each is another job.
+def others_re($docs; $doc; $found; $job):
+  def re($id): check_re($docs; $doc; {id: $id, vals: null, inner: null, sure: true}; $job; 0);
+  ([$found[] | select(.sure | not) | .id | select(re(.) as $r | $job | test("^(" + $r + ")$"))]) as $maybes
+  | ($found | map(.id)) as $mine
+  | [$doc | entries | .key
+     | select(. as $id | ($mine | index([$id])) == null or (($maybes | length) > 1 and ($maybes | index([$id])) != null))
+     | re(.)]
+  | if length == 0 then null else "^(" + join("|") + ")$" end;
 ($wfs | map({key: (.workflow | bare), value: .doc}) | from_entries) as $docs
 | ([$model[0].jobs[] | select(.pr_started == true) | .workflow | bare] | unique) as $started
 | [$twins[]
@@ -441,7 +492,8 @@ def check_re($docs; $doc; $m; $job; $deep):
    | ($t.workflow | bare) as $wf
    | ($docs[$wf] // null) as $doc
    | (if ($doc | type) == "object" then ($doc | named($t.job)) else [] end) as $found
-   | $t + (if ($found | length) == 0 then {present: false, starts: false, why: null, never: false, checks: null, many: null}
+   | $t + (if ($found | length) == 0 then {present: false, starts: false, why: null, never: false, checks: null, many: null,
+                  names: null, legs: null, others: null}
            else (if ($started | index([$wf])) == null then "no pull request starts its workflow"
                 elif ($doc | by_pull_request | not) then
                   "only `pull_request_target` starts its workflow, and such a run usually checks out the base branch, so its pass says nothing about this change"
@@ -453,7 +505,11 @@ def check_re($docs; $doc; $m; $job; $deep):
                 checks: ("^(" + ([$found[] as $m | check_re($docs; $doc; $m; $t.job; 0)] | join("|")) + ")$")}
                # Open text and an alternative are the two ways check_re lets
                # one name cover several checks.
-               | .many = (.checks | contains(".*") or contains("|")) end)]
+               | .many = (.checks | contains(".*") or contains("|"))
+               | ([$found[] as $m | own_names($doc; $m)]) as $own
+               | .names = (if any($own[]; .names == null) then null else [$own[].names[]] | reduce .[] as $n ([]; if index([$n]) then . else . + [$n] end) end)
+               | .legs = (if all($found[]; .sure) then [$own[].legs] | add else 1 end)
+               | .others = others_re($docs; $doc; $found; $t.job) end)]
 '
 
 ciaj_model() (
