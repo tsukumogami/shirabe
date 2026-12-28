@@ -897,6 +897,14 @@ pub(super) fn views(line: &str) -> Vec<String> {
     placed_views(line).into_iter().map(|v| v.text).collect()
 }
 
+/// The same with each sign as it's written.
+pub(super) fn views_as_written(line: &str) -> Vec<String> {
+    views_of(line, line.to_string())
+        .into_iter()
+        .map(|v| v.text)
+        .collect()
+}
+
 /// One form of a line, and for each of its characters the word of the line as
 /// it's written that has it, counted from 1.
 #[derive(Clone)]
@@ -929,6 +937,11 @@ impl View {
 }
 
 fn placed_views(line: &str) -> Vec<View> {
+    views_of(line, line.chars().map(alike).collect())
+}
+
+/// `text` is `line`, character by character.
+fn views_of(line: &str, text: String) -> Vec<View> {
     let mut number = 0;
     let mut space = true;
     let words = line.chars().map(|c| {
@@ -938,7 +951,7 @@ fn placed_views(line: &str) -> Vec<View> {
     });
     let plain = View {
         words: words.collect(),
-        text: alike(line),
+        text,
     };
     let shown = plain
         .without(pattern!(r"(\\)[[:punct:]]"))
@@ -952,20 +965,18 @@ fn placed_views(line: &str) -> Vec<View> {
     }
 }
 
-/// `line` with signs that look like one of ASCII replaced by it.
-fn alike(line: &str) -> String {
-    line.chars()
-        .map(|c| match c {
-            '\u{2010}'..='\u{2015}' | '\u{2043}' | '\u{2212}' => '-',
-            '\u{2018}'..='\u{201b}' | '\u{2032}' => '\'',
-            '\u{201c}'..='\u{201f}' | '\u{2033}' => '"',
-            '\u{2024}' | '\u{b7}' | '\u{2027}' | '\u{22c5}' => '.',
-            '\u{2044}' | '\u{2215}' | '\u{2571}' => '/',
-            '\u{2216}' | '\u{2572}' => '\\',
-            '\u{2236}' => ':',
-            _ => c,
-        })
-        .collect()
+/// The sign of ASCII that `c` looks like, or `c`.
+pub(super) fn alike(c: char) -> char {
+    match c {
+        '\u{2010}'..='\u{2015}' | '\u{2043}' | '\u{2212}' => '-',
+        '\u{2018}'..='\u{201b}' | '\u{2032}' => '\'',
+        '\u{201c}'..='\u{201f}' | '\u{2033}' => '"',
+        '\u{2024}' | '\u{b7}' | '\u{2027}' | '\u{22c5}' => '.',
+        '\u{2044}' | '\u{2215}' | '\u{2571}' => '/',
+        '\u{2216}' | '\u{2572}' => '\\',
+        '\u{2236}' => ':',
+        _ => c,
+    }
 }
 
 const ADDRESS: &str = "a web address other than an issue or a published file of shirabe";

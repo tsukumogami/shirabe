@@ -33,7 +33,7 @@ use std::time::{Duration, Instant};
 use regex::Regex;
 use serde_json::Value;
 
-use super::check::{is_mark, latin, views, Draft, Finding, Published, Rule};
+use super::check::{alike, is_mark, latin, views_as_written, Draft, Finding, Published, Rule};
 use super::git::Unread;
 use super::hidden_character;
 use super::places::{below, in_time, Links, Places, Record, RESULTS};
@@ -220,11 +220,9 @@ fn fold(text: &str) -> String {
                 blank = false;
                 match c {
                     c if c.is_ascii() => out.push(c.to_ascii_lowercase()),
-                    '\u{2018}'..='\u{201b}' | '\u{2032}' => out.push('\''),
-                    '\u{201c}'..='\u{201f}' | '\u{2033}' => out.push('"'),
-                    '\u{2010}'..='\u{2013}' | '\u{2212}' => out.push('-'),
                     '\u{2014}' | '\u{2015}' => out.push_str("--"),
                     '\u{2026}' => out.push_str("..."),
+                    c if alike(c) != c => out.push(alike(c)),
                     c => match latin(c) {
                         Some(plain) if !plain.trim().is_empty() => out.push_str(plain),
                         _ => out.extend(c.to_lowercase()),
@@ -256,7 +254,8 @@ fn inner(line: &str) -> &str {
 /// The parts of a folded line that are a copy wherever they stand: what's left
 /// without its signs. When that's too short, some of the signs have to count,
 /// and nothing says which: then it's each part of just the least length that
-/// has all of what's left. A line of nothing but signs counts as a whole.
+/// has all of what's left, without those that need a blank at an end to be that
+/// long. A line of nothing but signs counts as a whole.
 fn parts(line: &str) -> Vec<&str> {
     let core = inner(line);
     if long(core) {
@@ -273,6 +272,7 @@ fn parts(line: &str) -> Vec<&str> {
         .map(|w| (w[0], w[LEAST]))
         .filter(|(a, b)| *a <= from && to <= *b)
         .map(|(a, b)| &line[a..b])
+        .filter(|part| part.trim().len() == part.len())
         .collect()
 }
 
@@ -415,7 +415,7 @@ impl Wanted {
         for view in 0..2 {
             let mut before = None;
             for (no, text) in draft {
-                let mut views = views(text);
+                let mut views = views_as_written(text);
                 if view == 1 && views.len() < 2 && !lines.iter().any(|l| l.no == *no) {
                     continue;
                 }
@@ -501,7 +501,7 @@ impl Wanted {
         if folded.contains("](") {
             let shown: Vec<String> = folded
                 .split('\n')
-                .map(|l| views(l).pop().unwrap_or_default())
+                .map(|l| views_as_written(l).pop().unwrap_or_default())
                 .collect();
             self.look_folded(&shown.join("\n"), whose, &mut hit);
         }

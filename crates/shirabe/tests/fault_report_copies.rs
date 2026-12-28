@@ -1270,6 +1270,13 @@ fn a_copy_is_found_under_its_marks() {
         s.calls(BEFORE, "Bash", shell("make"), source);
         s.refuses(&copy.replace('#', &flag));
     }
+    // A blank beside it isn't a part of it.
+    let mut s = Scene::new();
+    let longer = json!("then we harvest nine ledger and on");
+    s.calls(BEFORE, "Bash", shell("make"), longer);
+    for marked in ["#", "- #", "1. #", "> #", "- #.", "# \u{2014}"] {
+        s.accepts(&marked.replace('#', "harvest nine ledger"));
+    }
     // The marks can also stand in the source. The line is too short for a part
     // of it to be found without them.
     let short = "harvest seven ledgers now";
@@ -1283,6 +1290,31 @@ fn a_copy_is_found_under_its_marks() {
         let said = json!(short.replace("seven", marked));
         s.calls(BEFORE, "Bash", shell("make"), said);
         s.refuses(short);
+    }
+}
+
+#[test]
+fn a_line_with_a_sign_that_looks_like_another_is_a_copy() {
+    // Short enough that no shared part of it counts.
+    for sign in "\u{2010}\u{2011}\u{2012}\u{2013}\u{2014}\u{2015}\u{2043}\u{2212}\
+                 \u{2018}\u{2019}\u{201b}\u{2032}\u{201c}\u{201d}\u{201f}\u{2033}\
+                 \u{2024}\u{b7}\u{2027}\u{22c5}\u{2044}\u{2215}\u{2571}\u{2216}\
+                 \u{2572}\u{2236}\u{2026}\u{2022}\u{2192}"
+        .chars()
+    {
+        for text in ["harvest nine # ledgers now", "harvest nine#ledgers now"] {
+            let text = text.replace('#', &sign.to_string());
+            let mut s = Scene::new();
+            s.calls(BEFORE, "Bash", shell("make"), json!(text));
+            s.refuses(&text);
+        }
+    }
+    // Two hyphens are written for a long dash, and the other way round.
+    let (dash, hyphens) = ("harvest nine \u{2014} ledgers", "harvest nine -- ledgers");
+    for (source, copy) in [(dash, hyphens), (hyphens, dash)] {
+        let mut s = Scene::new();
+        s.calls(BEFORE, "Bash", shell("make"), json!(source));
+        s.refuses(copy);
     }
 }
 
