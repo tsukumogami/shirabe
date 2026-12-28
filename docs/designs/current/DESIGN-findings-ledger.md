@@ -251,8 +251,9 @@ id, refuses an unknown or already-closed id, and sets no marker.
 
 `review-packet.sh recheck` keeps its flags and its fail-wide fallback: the
 findings section lists due findings by id, the header gains `fix review:` and
-`review from:` lines, and a bad `review_from` falls back to the code packet's
-base like a bad `fix_diff_from` does. When the packet carries a fix review it
+`review from:` lines (with no fix review, a `findings:` line in place of
+`review from:`, asking for any fault noticed), and a bad `review_from` falls
+back to the code packet's base like a bad `fix_diff_from` does. When the packet carries a fix review it
 also carries every panel's blocking criteria (the scrutiny, review and QA
 roles' questions), not only the hosting panel's, since that one review stands
 in for the panels the retry will re-enter. The re-check prompt in
@@ -370,7 +371,8 @@ rule makes three, which the suite measures.
                  {"kind": "fixed", "writer": {"kind": "agent", "name": "work-on"},
                   "round": 1, "commit": "<sha>"}]}},
  "reverified": {"scrutiny": {"rev": 7, "run": "scrutiny-r2-reverifier", "head": "<sha>"}},
- "runs": {"scrutiny-r2-reverifier": {"panel": "scrutiny", "rev": 6, "recorded": true}},
+ "runs": {"scrutiny-r2-reverifier": {"panel": "scrutiny", "rev": 6, "recorded": true,
+            "not_due_judgments": [{"path": "tests/a_test.sh", "judgment": "corrects", "reason": "..."}]}},
  "history": [{"panel": "scrutiny", "round": 2, "head": "<sha>", "rev": 6, "spawned": 1,
               "decisions": [{"seat": "completeness", "decision": "keep", "reason": "..."}]}]}
 ```
@@ -379,7 +381,10 @@ Ids are the first 16 hex characters of the hash (12 is cheap to grind for a
 collision; 16 isn't), and two different canonical strings that collide are
 refused. `rule_id` is present only under R13. A ledger written before this
 change has no `findings` key at all; a new ledger always has one, possibly
-empty, so the two can't be confused.
+empty, so the two can't be confused. A run's `not_due_judgments` is present
+only when its re-verifier judged something that wasn't due and raised no
+finding by it: a test `corrects`, by `path`, or the observation pair `shown`,
+as `"item": "observation"`; `reason` is optional.
 
 A decider raiser is `{"kind": "decider", "name": "<gate>/<rule_id>", "ref":
 {"state", "visit_seq", "gate", "rule_id", "declaration_hash",

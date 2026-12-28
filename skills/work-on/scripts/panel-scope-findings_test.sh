@@ -450,7 +450,7 @@ refused "two ranges in one lines field" \
     "split" "one range per finding" "nothing cut"
 refused "two findings with one id" \
     "$(seats3 "\"test_edits\":[$T_OK]" '"findings":[{"severity":"blocking","summary":"twin","path":"src/a.sh","lines":"3-5"},{"severity":"blocking","summary":"twin","path":"src/a.sh","lines":"9-12"}]')" \
-    "word their summaries apart" "--record"
+    "word their summaries apart" "drop no finding and cut none short" "--record"
 FIELDS="\"findings\":$(jq -nc '[range(51) | {severity: "advisory", summary: "fault \(.)"}]')"
 refused "51 findings in one entry" "$(seats3 "\"test_edits\":[$T_OK]" "$FIELDS")" \
     "more than 50 findings" "combine" "same file" "1000 bytes" "every fault still named"
@@ -459,6 +459,7 @@ refused "a weakens reason over 1000 bytes" "$(seats3 "$FIELDS")" "1000 bytes" "p
 FIELDS="\"test_edits\":[{\"path\":\"tests/t_test.sh\",\"judgment\":\"corrects\",\"reason\":\"$LONG\"}]"
 refused "a corrects reason over 1000 bytes" "$(seats3 "$FIELDS")" "1000 bytes" "give a shorter reason"
 lacks "a corrects reason over 1000 bytes" "in a finding"
+lacks "a corrects reason over 1000 bytes" "shorten nothing"
 DECIDER='{"decider":{"state":"scrutiny","visit_seq":1,"gate":"scrutiny_decider","rule_id":"review/test-edit-weakens","declaration_hash":"0123abcd","outcome":"fail"}}'
 ROUND=$(seats3 "\"test_edits\":[$T_OK]")
 refused "a decider entry with no session log to read" "${ROUND%]},$DECIDER]" \
@@ -475,7 +476,11 @@ lacks "a round file that isn't there" "correct the form"
 refused "a re-verifier the round didn't plan" \
     "$(reverifier '"findings":[{"severity":"blocking","summary":"from nobody"}]')" "--record"
 FIELDS="\"test_edits\":[$T_OK,{\"path\":\"../t_test.sh\",\"judgment\":\"weakens\"}]"
-refused "weakens on an unsafe path" "$(seats3 "$FIELDS")" "unsafe path" "--record"
+refused "weakens on an unsafe path" "$(seats3 "$FIELDS")" "a test_edits entry has an unsafe path: take the whole entry out" \
+    "a finding that names the file in its summary" "--record"
+refused "a finding on an unsafe path" \
+    "$(seats3 "\"test_edits\":[$T_OK]" '"findings":[{"severity":"blocking","summary":"outside","path":"../a.sh","lines":"3"}]')" \
+    "a finding has an unsafe path: leave path and lines out, and name the file in the summary" "--record"
 record scrutiny "$(seats3 "\"test_edits\":[$T_OK]" '"findings":[{"severity":"blocking","summary":"the first loop skips the last row","path":"src/a.sh","lines":"3-5"},{"severity":"blocking","summary":"the second loop skips the last row","path":"src/a.sh","lines":"9-12"}]')"
 expect_recorded "the two-range finding split in two"
 expect_eq "both halves are kept, each with its range" \
@@ -497,6 +502,16 @@ refused "a run already recorded" \
     '[{"seat":"reverifier","run":"scrutiny-r2-reverifier","findings":[{"severity":"blocking","summary":"came late"}]}]' \
     "is already recorded" "$LATE1" "$LATE2"
 lacks "a run already recorded" "correct the form"
+refused "a late entry that holds only a weakens" \
+    '[{"seat":"reverifier","run":"scrutiny-r2-reverifier","test_edits":[{"path":"tests/t_test.sh","judgment":"weakens"}]}]' \
+    "is already recorded" "any finding or adverse judgment not yet recorded" "$LATE1"
+refused "two late entries" \
+    '[{"seat":"reverifier","run":"scrutiny-r2-reverifier"},{"seat":"intent","run":"scrutiny-r2-intent"}]' \
+    "run [scrutiny-r2-reverifier] is already recorded" "seat [intent] was kept" "take these entries out"
+expect_eq "two late entries: the advice is given once" "$(grep -oF -- "$LATE1" <<<"$ERR" | grep -c .)" 1
+refused "a late entry beside a problem of another kind" \
+    '[{"seat":"reverifier","run":"scrutiny-r2-reverifier"},{"seat":"nosuch","run":"scrutiny-r2-nosuch"}]' \
+    "run [scrutiny-r2-reverifier] is already recorded" "take the entry out" "seat [nosuch] is not a scrutiny seat" "correct the form"
 refused "a kept seat once the planned run is recorded" \
     '[{"seat":"intent","run":"scrutiny-r2-intent","findings":[{"severity":"blocking","summary":"came late"}]}]' "was kept" "$LATE1" "$LATE2"
 lacks "a kept seat once the planned run is recorded" "[scrutiny-r2-reverifier]"
@@ -526,11 +541,50 @@ refused "HEAD moved since the plan" "$(reverifier "$FIELDS")" "HEAD moved since"
     "tick koto without evidence to re-plan" "give every finding and adverse judgment" "to return again if it still holds" \
     "then record that round" "$LATE1" "$LATE2"
 WANT_RC=65
+run --record scrutiny "$SESSION"
+expect_eq "no round file named, after HEAD moved: exit" "$RC" 67
 plan scrutiny
 expect_shape "the re-planned round" true 0 ""
 record scrutiny "$(reverifier "$FIELDS")"
 expect_recorded "the re-planned round that carries the finding"
 expect_verdict "the finding carried over the moved HEAD blocks" 1 "seen before HEAD moved"
+
+# Refusals no reviewer can put right: the log's, and the scope's.
+fixture log
+plan scrutiny
+mkdir -p "$KEYS/sessiondir"
+LOG="$KEYS/sessiondir/koto-$SESSION.state.jsonl"
+# event <rule id>: a decider_checked event of the panel's state, a fail.
+event() {
+    jq -nc --arg r "$1" '{type: "decider_checked", payload: {state: "scrutiny", visit_seq: 1, gate: "scrutiny_decider",
+        rule_id: $r, declaration_hash: "0123abcd", outcome: "fail", mode: "veto"}}'
+}
+: > "$LOG"
+DECIDER_STEP="correct the decider entry or take it out"
+refused "a decider entry with no event" "${ROUND%]},$DECIDER]" \
+    "holds no decider_checked event" "$DECIDER_STEP" "--record imports" "keep everything else" "run --record again"
+lacks "a decider entry with no event" "the reviewer who wrote it"
+event review/test-edit-weakens > "$LOG"
+refused "one event backing two entries" "${ROUND%]},$DECIDER,$DECIDER]" "backs two entries" "$DECIDER_STEP"
+event panel/blocking-finding > "$LOG"
+refused "a logged verdict on an inactive rule" "$ROUND" "not an active registry entry" "keep the file" \
+    "the plugin version" "scrutiny_outcome: blocking_escalate"
+lacks "a logged verdict on an inactive rule" "correct the form"
+event review/test-edit-weakens > "$LOG"
+cp "$KEYS/scrutiny_scope.json" "$WORKDIR/scope.good"
+echo 'not json' > "$KEYS/scrutiny_scope.json"
+refused "an unreadable scope" "$ROUND" "scrutiny_scope.json is unreadable" "keep the file" \
+    "tick koto without evidence to re-plan" "run ids"
+lacks "an unreadable scope" "correct the form"
+# Both steps work: --plan writes the scope again, and with the entry taken out
+# the log's event is imported.
+plan scrutiny
+expect_eq "the scope is planned again, with the same run ids" "$(jq -c '[.decisions[].run]' "$KEYS/scrutiny_scope.json")" \
+    "$(jq -c '[.decisions[].run]' "$WORKDIR/scope.good")"
+record scrutiny "$ROUND"
+expect_recorded "the round without its decider entry"
+expect_eq "the log's event is imported" "$(jq -c '[.findings[] | [.raiser.kind, .rule_id]]' "$LEDGER")" '[["decider","review/test-edit-weakens"]]'
+refused "an event an earlier entry used" "[$DECIDER]" "already backed an earlier entry" "$DECIDER_STEP"
 
 echo "--- 8: the re-verifier is asked for every fault it notices"
 

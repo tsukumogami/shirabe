@@ -273,13 +273,13 @@
 # finding, and a `shown` that wasn't due is kept there. A judgment of a pair
 # the unit doesn't have is refused.
 #
-# Every judgment --record accepts of an edited test is also kept, keyed by the
-# test's content, in `.judgments[<panel>]`: {item (the path), content (its
-# blob at HEAD, or `deleted`), judgment, by (the seat, or `reverifier`), run,
-# judged_at}. A test whose hunks the packet cut (test_hunks_cut in
-# scripts/lib/test-classify.sh, which review-packet.sh asks too) is kept there
-# only when the judging entry's `cited` names its path; the seat entry keeps
-# its judgment either way.
+# Every judgment --record accepts of an edited test, except a re-verifier's of
+# a test that wasn't due, is also kept, keyed by the test's content, in
+# `.judgments[<panel>]`: {item (the path), content (its blob at HEAD, or
+# `deleted`), judgment, by (the seat, or `reverifier`), run, judged_at}. A test
+# whose hunks the packet cut (test_hunks_cut in scripts/lib/test-classify.sh,
+# which review-packet.sh asks too) is kept there only when the judging entry's
+# `cited` names its path; the seat entry keeps its judgment either way.
 #
 # A test is **due** for a panel when no judgment in `.judgments[<panel>]`
 # counts at its content now. A judgment counts when its item and content
@@ -653,7 +653,7 @@ def open_blocking($panel):
     | sort_by([(.round // 0), (.raiser.name // ""), (.summary // "" | tostring)]);
 def bad_path:
     (type != "string") or (test(path_re) | not) or test("(^|/)[.][.](/|$)");
-def path_help: "an unsafe path: leave it out and name the file in the summary";
+def edit_path_problem($who): "\($who): a test_edits entry has an unsafe path: take the whole entry out, and return any fault it reports as a finding that names the file in its summary";
 def lines_help:
     if tostring | test("[0-9][^0-9-]+[0-9]") then "lines that name two ranges: split it into several findings, one range per finding, nothing cut, summaries worded apart"
     else "lines without a path, or malformed lines (one range, N or N-M)" end;
@@ -666,7 +666,7 @@ def finding_problem($seat):
         "seat [\($seat)]: a finding has no severity, or one that is not blocking or advisory"
     elif (.summary | type) != "string" or (.summary | length) == 0 then "seat [\($seat)]: a finding has no summary"
     elif (.summary | utf8bytelength) > 1000 then "seat [\($seat)]: a finding summary is over 1000 bytes: split it into several findings, nothing cut, summaries worded apart"
-    elif (.path // null) != null and (.path | bad_path) then "seat [\($seat)]: a finding has \(path_help)"
+    elif (.path // null) != null and (.path | bad_path) then "seat [\($seat)]: a finding has an unsafe path: leave path and lines out, and name the file in the summary"
     elif (.lines // null) != null and (((.path // "") == "") or ((.lines | tostring) | test(lines_re) | not)) then
         "seat [\($seat)]: a finding has \(.lines | lines_help)"
     elif (.rule_id // null) != null and ((.rule_id | type) != "string" or (.rule_id | test(rule_re) | not)) then
@@ -1258,26 +1258,39 @@ fi
 # refusal (65) or a racing write (69) leaves the stored ledger byte-identical.
 if [ "$MODE" = "--record" ]; then
     ROUND_FILE="${4:-}"
-    # refuse_round <problem>: every refusal of the round file ends the same way,
-    # so what a reviewer found is not lost with the round.
+    # refuse_round <problem>: the ending for a round file whose form can be
+    # corrected, so what a reviewer found is not lost with the round. The other
+    # endings: refuse_log and refuse_decider below, entries that are all too
+    # late (after the first check of the entries), a file that isn't there, an
+    # unreadable scope, a moved HEAD (68), and a logged verdict on a rule that
+    # isn't active.
     refuse_round() {
-        die 65 "round file [$ROUND_FILE] $1. Nothing was recorded: correct the form or send the file back to the reviewer who wrote it, drop and shorten nothing, and run --record again"
+        die 65 "round file [$ROUND_FILE] $1. Nothing was recorded: correct the form or send the file back to the reviewer who wrote it, drop no finding and cut none short, and run --record again"
     }
     # refuse_log <problem>: koto's session log can't be read, so the round file
     # is not at fault.
     refuse_log() {
         die 65 "round file [$ROUND_FILE]: $1. Nothing was recorded: keep the file, and run --record again once the log reads"
     }
-    # Where a finding goes when no run of this round can take it any more. A
-    # commit made at a panel, or in implementation, is in the fix diff the next
-    # --plan reads; one made after the last panel is not.
-    LATE="give any finding not yet recorded to the next reviewer that runs in this panel or a later one, to return itself; if none is to come, fix it while the run is at a panel, or submit issues_found at finalization and fix it in implementation, so a panel reviews the commit"
+    # refuse_decider <problem>: a decider entry no reviewer wrote. The panel's
+    # events are imported from koto's log below, so the round needs no entry.
+    refuse_decider() {
+        die 65 "round file [$ROUND_FILE] refused: $1. Nothing was recorded: correct the decider entry or take it out, since --record imports the panel's decider events from koto's log itself, keep everything else, and run --record again"
+    }
+    # Where a finding, or a judgment that would become one, goes when no run of
+    # this round can take it any more. LATE_ENTRY is that advice as the checks
+    # below end a late entry's problem with it. A commit made at a panel, or in
+    # implementation, is in the fix diff the next --plan reads; one made after
+    # the last panel is not.
+    LATE="give any finding or adverse judgment not yet recorded to the next reviewer that runs in this panel or a later one, to return itself; if none is to come, fix it while the run is at a panel, or submit issues_found at finalization and fix it in implementation, so a panel reviews the commit"
+    LATE_ENTRY="take the entry out and $LATE"
+    [ -n "$ROUND_FILE" ] || die 67 "missing round file for --record"
     # The seats judged the commit the scope was planned at. If HEAD has moved
     # since, stamping their verdicts with it would vouch for a commit none of
     # them saw. No scope (the --plan fallback path) has nothing to compare.
     SCOPE_JSON=$(ctx_get "${PANEL}_scope.json")
     if [ -n "$SCOPE_JSON" ] && ! printf '%s' "$SCOPE_JSON" | jq -e 'type == "object"' >/dev/null; then
-        die 65 "${PANEL}_scope.json is unreadable"
+        die 65 "round file [$ROUND_FILE]: ${PANEL}_scope.json is unreadable. Nothing was recorded: keep the file, tick koto without evidence to re-plan, and run --record again, with the run ids the new scope names"
     fi
     # The scope lists every open finding, so it grows with the run as the
     # ledger does: jq reads it from this file, as `null` when there is none.
@@ -1285,7 +1298,6 @@ if [ "$MODE" = "--record" ]; then
     scope_head=$(printf '%s' "${SCOPE_JSON:-{\}}" | jq -r '.head // empty')
     [ -z "$scope_head" ] || [ "$scope_head" = "$HEAD" ] \
         || die 68 "round file [$ROUND_FILE]: HEAD moved since ${PANEL}_scope.json was planned at $scope_head. Nothing was recorded: keep the file, tick koto without evidence to re-plan, give every finding and adverse judgment in it to the re-planned round's reviewer, to return again if it still holds, then record that round. If the new plan runs nobody, $LATE"
-    [ -n "$ROUND_FILE" ] || die 67 "missing round file for --record"
     [ -f "$ROUND_FILE" ] || die 65 "round file [$ROUND_FILE] not found. Nothing was recorded: check the path, and run --record again"
     jq -e 'type == "array" and length > 0 and all(.[]; type == "object")' "$ROUND_FILE" >/dev/null \
         || refuse_round "is not a JSON array of runs"
@@ -1295,13 +1307,13 @@ if [ "$MODE" = "--record" ]; then
     # each run may answer) and the ledger (which runs are already recorded,
     # which ids exist).
     problems=$(jq -r --slurpfile scopef "$WORK/scope.json" --slurpfile lf "$WORK/ledger.json" \
-        --arg panel "$PANEL" --arg seats "$SEATS" --arg late "$LATE" "$JQ_DEFS"'
+        --arg panel "$PANEL" --arg seats "$SEATS" --arg late "$LATE_ENTRY" "$JQ_DEFS"'
         ($scopef[0]) as $scope | ($lf[0]) as $l
         | ($seats | split(" ")) as $real
         | (($scope // {}).decisions // []) as $decs
         | ([$decs[] | select(.decision != "keep" and (($l.runs // {})[.run // ""].recorded // false) != true)
             | "[\(.run // .seat)]"] | join(", ")
-           | if . == "" then "\($late)" else "its findings go in the entry of a run this round planned: \(.)" end) as $goes
+           | if . == "" then "\($late)" else "its findings and adverse judgments go in the entry of a run this round planned: \(.)" end) as $goes
         | [ .[] | . as $e
             | if (.decider? != null) then
                 (.decider | if type != "object" then "a decider entry is not an object"
@@ -1344,8 +1356,10 @@ if [ "$MODE" = "--record" ]; then
         | .[]' "$ROUND_FILE" 2>"$WORK/jq.err") || refuse_round "could not be read: $(head -n 1 "$WORK/jq.err")"
     # When every problem is an entry that came too late, no form can be put
     # right: the entries go, and only what is left is recorded.
-    if [ -n "$problems" ] && ! grep -qvF -- "; $LATE" <<<"$problems"; then
-        die 65 "round file [$ROUND_FILE] refused: $(sed "s/; give any finding.*//" <<<"$problems" | head -n 5 | paste -sd ';' -). Nothing was recorded: $LATE. Then take these entries out, and run --record again if any are left"
+    if [ -n "$problems" ] && ! grep -qvF -- "; $LATE_ENTRY" <<<"$problems"; then
+        cut="; $LATE_ENTRY"
+        while IFS= read -r p; do printf '%s\n' "${p%"$cut"}"; done <<<"$problems" > "$WORK/late"
+        die 65 "round file [$ROUND_FILE] refused: $(head -n 5 "$WORK/late" | paste -sd ';' -). Nothing was recorded: $LATE. Then take these entries out, and run --record again if any are left"
     fi
     [ -z "$problems" ] || refuse_round "refused: $(head -n 5 <<<"$problems" | paste -sd ';' -)"
 
@@ -1367,7 +1381,7 @@ if [ "$MODE" = "--record" ]; then
             ( (.test_edits // [])[]
               | if type != "object" then "seat [\($e.seat)]: a test_edits entry is not an object"
                 elif (.path | type) != "string" or .path == "" then "seat [\($e.seat)]: a test_edits entry has no path"
-                elif (.path as $tp | $E | index($tp)) == null and (.path | bad_path) then "seat [\($e.seat)]: a test_edits entry has \(path_help) of a finding"
+                elif (.path as $tp | $E | index($tp)) == null and (.path | bad_path) then edit_path_problem("seat [\($e.seat)]")
                 elif (.judgment != "corrects" and .judgment != "weakens") then
                     "seat [\($e.seat)]: the judgment of [\(.path)] is not corrects or weakens"
                 elif (.reason // "") != "" and ((.reason | type) != "string" or (.reason | utf8bytelength) > 1000) then
@@ -1393,7 +1407,7 @@ if [ "$MODE" = "--record" ]; then
             ( (.test_edits // [])[]
               | if type != "object" then "the reverifier: a test_edits entry is not an object"
                 elif (.path | type) != "string" or .path == "" then "the reverifier: a test_edits entry has no path"
-                elif (.path as $tp | $D | index($tp)) == null and (.path | bad_path) then "the reverifier: a test_edits entry has \(path_help) of a finding"
+                elif (.path as $tp | $D | index($tp)) == null and (.path | bad_path) then edit_path_problem("the reverifier")
                 elif (.judgment != "corrects" and .judgment != "weakens") then
                     "the reverifier: the judgment of [\(.path)] is not corrects or weakens"
                 elif (.reason // "") != "" and ((.reason | type) != "string" or (.reason | utf8bytelength) > 1000) then
@@ -1463,14 +1477,14 @@ if [ "$MODE" = "--record" ]; then
             printf '%s\n' "$key"
         done > "$WORK/decider_events"
         if grep -q '^MISSING ' "$WORK/decider_events"; then
-            refuse_round "refused: koto's log holds no decider_checked event for: $(grep '^MISSING ' "$WORK/decider_events" | head -n 1 | cut -c9-)"
+            refuse_decider "koto's log holds no decider_checked event for: $(grep '^MISSING ' "$WORK/decider_events" | head -n 1 | cut -c9-)"
         fi
         dup=$(sort "$WORK/decider_events" | uniq -d)
         dup=${dup%%$'\n'*}
-        [ -z "$dup" ] || refuse_round "refused: decider event [$dup] backs two entries"
+        [ -z "$dup" ] || refuse_decider "decider event [$dup] backs two entries"
         used=$(printf '%s' "$LEDGER_JSON" | jq -r '(.decider_events // [])[]' | grep -Fxf "$WORK/decider_events")
         used=${used%%$'\n'*}
-        [ -z "$used" ] || refuse_round "refused: decider event [$used] already backed an earlier entry"
+        [ -z "$used" ] || refuse_decider "decider event [$used] already backed an earlier entry"
     fi
 
     # The decider batch's verdicts, imported from koto's own log: every
@@ -1527,7 +1541,7 @@ if [ "$MODE" = "--record" ]; then
     jq -r '$imp[0][] | .decider | "\(.state)|\(.visit_seq)|\(.gate)|\(.rule_id)|\(.declaration_hash)"' \
         --slurpfile imp "$WORK/imported" -n >> "$WORK/decider_events" || die 65 "could not read the imported decider events"
     for rid in $(jq -r '.[] | .decider.rule_id' "$WORK/imported" | sort -u); do
-        "$REGISTRY" ref "$rid" >/dev/null || die 65 "koto's log has a decider verdict on [$rid], which is not an active registry entry"
+        "$REGISTRY" ref "$rid" >/dev/null || die 65 "round file [$ROUND_FILE]: koto's log has a decider verdict on [$rid], which is not an active registry entry. Nothing was recorded: keep the file, and run --record from the plugin version whose registry has the rule active; if there is none, submit ${PANEL}_outcome: blocking_escalate"
     done
 
     # From here $WORK/round is what gets recorded: the round file, with the
