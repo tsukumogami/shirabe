@@ -135,7 +135,9 @@
 #                       the scope leg passes it on to /scope as --issue=. A
 #                       replaced run's is carried; an attached session keeps
 #                       its own. A malformed or repeated one exits 2 with a
-#                       next= line before any session opens.
+#                       next= line before any session opens, and so does a
+#                       fault report nobody accepted
+#                       (scripts/lib/fault-marking.sh).
 #   anything else       the positional residue; joined with single spaces it
 #                       is TOPIC, so a second word or an unknown flag fails the
 #                       topic pattern at koto
@@ -332,6 +334,19 @@ case "$?" in
         exit 2
         ;;
 esac
+
+if [ -n "$HELD_ISSUE" ]; then
+    # shellcheck source=../../../scripts/lib/fault-marking.sh
+    . "$HERE/../../../scripts/lib/fault-marking.sh"
+    MAY=0
+    fault_may_start "$HELD_ISSUE" || MAY=$?
+    if [ "$MAY" -ne 0 ]; then
+        REFUSAL=$(fault_refusal "$MAY" "$HELD_ISSUE")
+        printf 'next=%s\n' "$REFUSAL"
+        printf '/deliver: %s\n' "$REFUSAL" >&2
+        exit 2
+    fi
+fi
 
 # The repository's `## Execution Mode:` header, used only when neither mode
 # flag was given. Anything but auto or interactive is ignored.

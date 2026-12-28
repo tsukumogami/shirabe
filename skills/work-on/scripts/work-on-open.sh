@@ -71,6 +71,9 @@
 #     (below triage permission): `refused=needs-assignment`, `issue=` and
 #     `next=`, exit 2; the person gets the issue assigned to that login the
 #     repository's way first, and an issue already assigned to it opens;
+#   - free or the login's own, but a fault report that isn't accepted, or one
+#     whose acceptance can't be told (scripts/lib/fault-marking.sh, one more
+#     gh read): `refused=not-accepted`, `issue=` and `next=`, exit 2;
 #   - unreadable (a failed read, which is never taken as free):
 #     `refused=unreadable`, `issue=`, `reason=` and `next=`, exit 2.
 #
@@ -600,7 +603,20 @@ if [ "$CONTINUE" -eq 0 ]; then
         CLAIM_OUT=$(bash "$PLUGIN_DIR/scripts/unit-claim.sh" read --issue "$CLAIM_ISSUE" --issue-parent 2>/dev/null) || CLAIM_RC=$?
         claim_line() { sed -n "/^$1=/{s/^$1=//p;q;}" <<<"$CLAIM_OUT"; }
         case "$CLAIM_RC" in
-            0) ;;
+            0)
+                # shellcheck source=../../../scripts/lib/fault-marking.sh
+                . "$PLUGIN_DIR/scripts/lib/fault-marking.sh"
+                CLAIM_ISSUE=$(claim_line issue)
+                MAY=0
+                fault_may_start "$CLAIM_ISSUE" || MAY=$?
+                if [ "$MAY" -ne 0 ]; then
+                    remove_tokens
+                    REFUSAL=$(fault_refusal "$MAY" "$CLAIM_ISSUE")
+                    printf 'refused=not-accepted\nissue=%s\nnext=%s\n' "$CLAIM_ISSUE" "$REFUSAL"
+                    echo "$PROG: $REFUSAL; no session was opened" >&2
+                    exit 2
+                fi
+                ;;
             10|11)
                 remove_tokens
                 printf 'refused=held\nholder=%s\nissue=%s\nnext=%s\n' \

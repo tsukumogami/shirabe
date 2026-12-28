@@ -14,7 +14,9 @@
 #       names) and writes the session key exec/claims.json: a JSON array, one
 #       entry per issue, {task, issue, claim, holders, next}. claim is free,
 #       own, held, contested, done, needs-assignment (free, in a repository
-#       where the login can't assign issues: unit-claim.sh's exit 14) or
+#       where the login can't assign issues: unit-claim.sh's exit 14),
+#       not-accepted (free or own, but a fault report nobody accepted, or one
+#       whose acceptance can't be told: scripts/lib/fault-marking.sh) or
 #       unreadable; holders is an array of
 #       logins; next is the way forward unit-claim.sh printed, "" for free and
 #       own. --plan runs skills/plan/scripts/plan-to-tasks.sh on the PLAN;
@@ -27,7 +29,7 @@
 #       spawn_and_await's filter. Prints the tasks of FILE (plan-to-tasks.sh's
 #       array) that may be spawned, as a JSON array on stdout: every task
 #       whose issue exec/claims.json reads held, contested, done,
-#       needs-assignment or unreadable
+#       needs-assignment, not-accepted or unreadable
 #       is left out, and so is every task that waits on a left-out task other
 #       than a done one, transitively. A done issue's name is dropped from the
 #       waits_on of the tasks after it: its work is finished. One line per
@@ -54,6 +56,8 @@ PROG=claim-check
 HERE=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || exit 64
 ROOT="$HERE/../../.."
 UC=${UNIT_CLAIM_BIN:-"$ROOT/scripts/unit-claim.sh"}
+# shellcheck source=../../../scripts/lib/fault-marking.sh
+. "$ROOT/scripts/lib/fault-marking.sh"
 KOTO=${KOTO:-koto}
 P2T="$ROOT/skills/plan/scripts/plan-to-tasks.sh"
 KEY=exec/claims.json
@@ -103,7 +107,7 @@ if [ "$MODE" = spawn ]; then
     # a left-out task is left out in turn, until nothing changes.
     jq -c --slurpfile c "$T/claims.json" '
         . as $tasks
-        | [$c[0][] | select(.claim | IN("held", "contested", "done", "unreadable", "needs-assignment"))] as $bad
+        | [$c[0][] | select(.claim | IN("held", "contested", "done", "unreadable", "needs-assignment", "not-accepted"))] as $bad
         | [$bad[] | select(.claim == "done") | .task] as $done
         | def blocker($o): [.waits_on[]? | select(. as $w | ($done | index($w) | not) and ($o | index($w)))][0];
           def grow: [.[].task] as $o
@@ -156,7 +160,14 @@ while read -r NAME NUM; do
             CLAIM=unreadable
             ;;
     esac
-    case "$CLAIM" in free|own) NEXT= ;; esac
+    case "$CLAIM" in
+        free|own)
+            NEXT=
+            may=0
+            fault_may_start "$REF" || may=$?
+            [ "$may" -eq 0 ] || { CLAIM=not-accepted; NEXT=$(fault_refusal "$may" "$REF"); }
+            ;;
+    esac
     jq -c --arg t "$NAME" --arg i "$REF" --arg c "$CLAIM" --arg h "$HOLDERS" --arg n "$NEXT" \
         '. + [{task: $t, issue: $i, claim: $c, holders: ($h | split(",") | map(select(. != ""))), next: $n}]' \
         "$T/claims.json" > "$T/claims.new" || die3 "jq failed"

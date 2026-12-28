@@ -692,7 +692,15 @@ off_lines() { printf '%s\n' "$STDERR" | grep -cxF "$OFF_LINE"; }
 # the real one. The logs are searched for every fleet id at the end.
 LOGBIN="$T/logbin"; mkdir -p "$LOGBIN"; : >"$T/ghgit.log"
 REAL_GIT=$(command -v git)
-printf '#!/usr/bin/env bash\nprintf "gh %%s\\n" "$*" >>"%s"\n[ -t 0 ] || cat >>"%s"\nexit 0\n' "$T/ghgit.log" "$T/ghgit.log" >"$LOGBIN/gh"
+cat >"$LOGBIN/gh" <<LOGGH
+#!/usr/bin/env bash
+printf 'gh %s\n' "\$*" >>"$T/ghgit.log"
+[ -t 0 ] || cat >>"$T/ghgit.log"
+case "\$*" in
+    "issue view "*" --json title,body") cat "$T/issue.json" 2>/dev/null || echo '{"title":"An issue","body":"Plain text."}' ;;
+esac
+exit 0
+LOGGH
 printf '#!/usr/bin/env bash\nprintf "git %%s\\n" "$*" >>"%s"\nexec "%s" "$@"\n' "$T/ghgit.log" "$REAL_GIT" >"$LOGBIN/git"
 chmod +x "$LOGBIN/gh" "$LOGBIN/git"
 held_open() { # held_open <value|-unset-> <tokens>
@@ -754,6 +762,22 @@ for badi in '--issue=o/r#0' '--issue=o/r' '--issue=-o/r#5'; do
     has "$badi: a next= line" "next=give --issue=" "$STDOUT"
     eq "$badi: no session" none "$(state_of t-hib)"
 done
+# A fault report opens no session until it is accepted: 1 not accepted, 2 the
+# verdict can't be read, 127 no shirabe program.
+jq -Rs '{title: "REPORT-TITLE", body: (. + "REPORT-TEXT")}' "$REPO/scripts/fault-report/opening-line.txt" >"$T/issue.json"
+for verdict in 1 2 127; do
+    printf '#!/bin/sh\nexit %s\n' "$verdict" >"$LOGBIN/shirabe"
+    chmod +x "$LOGBIN/shirabe"
+    held_open on '["t-hib","--issue=o/r#5"]'
+    eq "a fault report, verdict $verdict: exit 2" 2 "$RC"
+    has "a fault report, verdict $verdict: the next= line says who to pass it to" "pass it to the role that accepts fault reports" "$(printf '%s\n' "$STDOUT" | grep '^next=o/r#5 ')"
+    eq "a fault report, verdict $verdict: nothing of it is printed" "" "$(printf '%s\n' "$STDOUT" "$STDERR" | grep REPORT-T)"
+    eq "a fault report, verdict $verdict: no session" none "$(state_of t-hib)"
+done
+printf '#!/bin/sh\nexit 0\n' >"$LOGBIN/shirabe"
+held_open on '["t-hia","--issue=o/r#5"]'
+eq "an accepted fault report: exit 0" 0 "$RC"
+rm -f "$T/issue.json" "$LOGBIN/shirabe"
 held_open on '["t-hib","--issue=o/r#5","--issue=o/r#6"]'
 eq "two --issue: exit 2" 2 "$RC"
 eq "two --issue: no session" none "$(state_of t-hib)"

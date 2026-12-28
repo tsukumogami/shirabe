@@ -16,6 +16,9 @@
 #   removed, verify-release confirms, done_blocked names the other account
 #   an issue held since the open: done_blocked naming the holder and next=,
 #   no write and no release
+#   a fault report nobody accepted: done_blocked with no write; one whose
+#   verdict can't be told: the run holds at take_issue, and goes on once it is
+#   accepted
 #   a dropped write: done_blocked with the permission next=, through
 #     release_issue, which passes at once with the login absent
 #   a read-back that keeps failing: status blocked, handed back, done_blocked
@@ -82,7 +85,7 @@ ROOT="$T/root"
 mkdir -p "$ROOT/skills/work-on" "$ROOT/scripts"
 cp -R "$SCRIPT_DIR" "$ROOT/skills/work-on/scripts"
 cp "$REPO_ROOT/scripts/unit-claim.sh" "$ROOT/scripts/"
-cp -R "$REPO_ROOT/scripts/lib" "$ROOT/scripts/lib"
+cp -R "$REPO_ROOT/scripts/lib" "$REPO_ROOT/scripts/fault-report" "$ROOT/scripts/"
 
 # The gh stand-in, first on PATH before any koto init: koto keeps the PATH a
 # session was created with for the commands it runs.
@@ -171,6 +174,26 @@ eq "held: done_blocked at take_issue" done_blocked "$(state)"
 case "$(ctx failure_reason)" in *someone-else*"next: "*) pass "  ... failure_reason names the holder and the next= way forward" ;;
     *) fail "  ... failure_reason: [$(ctx failure_reason)]" ;; esac
 eq "  ... no write and no release" "" "$(gh_issue_writes "$GHD")"
+
+echo "== a fault report =="
+for spec in '{}' '{"assignees":["me"]}'; do
+    gh_issue_report "$GHD" 42 1
+    open_run "$spec"
+    eq "not accepted, claim $spec: done_blocked at take_issue" done_blocked "$(state)"
+    eq "  ... failure_reason says who to pass it to" "take_issue: acme/widgets#42 is a fault report that is not accepted, so no work starts from it; pass it to the role that accepts fault reports" "$(ctx failure_reason)"
+    eq "  ... no write" "" "$(gh_issue_writes "$GHD")"
+    for verdict in 2 127; do
+        gh_issue_report "$GHD" 42 "$verdict"
+        open_run "$spec"
+        eq "can't be told ($verdict), claim $spec: the run holds at take_issue" take_issue "$(state)"
+        eq "  ... work/take_read says why" "next=acme/widgets#42 may be a fault report, and whether it is accepted cannot be told now, so no work starts from it; pass it to the role that accepts fault reports" "$(ctx work/take_read | tail -1)"
+        eq "  ... no write" "" "$(gh_issue_writes "$GHD")"
+    done
+done
+gh_issue_report "$GHD" 42 0
+tick
+eq "accepted since: the held run goes on" setup_issue_backed "$(state)"
+gh_issue_text_clear "$GHD"
 
 echo "== a free issue where the login can't assign issues =="
 open_run '{"permission":"READ"}'

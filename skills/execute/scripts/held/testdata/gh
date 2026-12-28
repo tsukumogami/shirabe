@@ -201,7 +201,7 @@ case "${POS[0]-} ${POS[1]-}" in
         jq -ce '.here // empty | {nameWithOwner: .}' "$DB" | emit || { echo "none of the git remotes point to a known host" >&2; exit 1; }
         ;;
     "issue view")
-        jq -ce --arg k "$REPO#${POS[2]}" '.issues[$k] // empty | {title}' "$DB" | emit || exit 1
+        jq -ce --arg k "$REPO#${POS[2]}" '.issues[$k] // empty | {title, body: (.body // "")}' "$DB" | emit || exit 1
         ;;
     "pr list")
         st=$(tr 'a-z' 'A-Z' <<<"${STATE:-open}")

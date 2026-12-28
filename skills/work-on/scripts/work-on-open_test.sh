@@ -529,6 +529,8 @@ cp "$OPEN" "$MODE_TREE/skills/work-on/scripts/work-on-open.sh"
 cp "$REPO_ROOT/scripts/lib/verification-deferral.sh" "$REPO_ROOT/scripts/lib/dispatch-link.sh" "$MODE_TREE/scripts/lib/"
 # The claim read an issue-backed open makes first, answered free by the stand-in.
 cp "$REPO_ROOT/scripts/unit-claim.sh" "$MODE_TREE/scripts/" && cp "$REPO_ROOT/scripts/lib/claim-state.sh" "$MODE_TREE/scripts/lib/"
+# The read that stops at a fault report nobody accepted, before a session opens.
+cp "$REPO_ROOT/scripts/lib/fault-marking.sh" "$MODE_TREE/scripts/lib/" && cp -R "$REPO_ROOT/scripts/fault-report" "$MODE_TREE/scripts/"
 # The held-pull-request setting and the fleet id, read and recorded at entry.
 cp "$REPO_ROOT/scripts/held-setting.sh" "$REPO_ROOT/scripts/fleet-id.sh" "$MODE_TREE/scripts/"
 printf '#!/usr/bin/env bash\nexit 0\n' > "$MODE_TREE/skills/work-on/scripts/review-level.sh"
@@ -951,6 +953,34 @@ for spec in '{}' '{"assignees":["me"]}' '{"closing":[{"author":"me"}]}'; do
     eq "the claim $spec: koto init is reached" 1 "$(grep -c '^init issue_7' "$WORK/stub.log")"
     eq "the claim $spec: one claim read, no write" "1|" "$GH_READS|$GH_WRITES"
 done
+
+# A fault report starts no work until it is accepted: turned down or without a
+# verdict (1), a verdict that can't be read (2), and no shirabe program (127).
+for spec in '{}' '{"assignees":["me"]}'; do
+    gh_issue_claim "$CLAIM_GH" "$spec"
+    gh_issue_report "$CLAIM_GH" 7 1
+    claim_open
+    declined "a fault report that isn't accepted, claim $spec" "refused=not-accepted
+issue=acme/widgets#7
+next=acme/widgets#7 is a fault report that is not accepted, so no work starts from it; pass it to the role that accepts fault reports"
+    for verdict in 2 127; do
+        gh_issue_report "$CLAIM_GH" 7 "$verdict"
+        claim_open
+        declined "a fault report whose verdict can't be told ($verdict), claim $spec" "refused=not-accepted
+issue=acme/widgets#7
+next=acme/widgets#7 may be a fault report, and whether it is accepted cannot be told now, so no work starts from it; pass it to the role that accepts fault reports"
+    done
+done
+case "$(cat "$WORK/stderr")$OUT" in *REPORT-T*) fail "the refusal prints the report" ;;
+    *) pass "the refusal prints nothing of the report" ;; esac
+gh_issue_text_fail "$CLAIM_GH" 7
+claim_open
+eq "an issue that can't be read starts no work" "2|refused=not-accepted|" "$RC|$(sed -n 1p <<<"$OUT")|$KOTO_CALLS"
+gh_issue_text_clear "$CLAIM_GH"
+gh_issue_report "$CLAIM_GH" 7 0
+claim_open
+eq "an accepted fault report: koto init is reached" 1 "$(grep -c '^init issue_7' "$WORK/stub.log")"
+gh_issue_text_clear "$CLAIM_GH"
 
 # A continued run reads no claim: it already started on the issue.
 : > "$CLAIM_GH/calls.log"

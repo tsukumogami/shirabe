@@ -72,9 +72,11 @@
 #                       number grammar, and recorded as the session's context
 #                       key held_issue once it is open. A malformed or
 #                       repeated one exits 2 with a next= line naming the
-#                       expected form before any session opens. Without it a
-#                       replaced run's held_issue is carried into the new
-#                       session, and an attached session keeps its own.
+#                       expected form before any session opens. So does an
+#                       issue that is a fault report nobody accepted, its next=
+#                       saying who to pass it to (scripts/lib/fault-marking.sh).
+#                       Without it a replaced run's held_issue is carried into
+#                       the new session, and an attached session keeps its own.
 #   anything else      the positional residue; joined with single spaces it
 #                       is TOPIC, so a second word or an unknown flag fails
 #                       the topic pattern at koto
@@ -319,6 +321,19 @@ case "$?" in
         exit 2
         ;;
 esac
+
+if [ -n "$HELD_ISSUE" ]; then
+    # shellcheck source=../../../scripts/lib/fault-marking.sh
+    . "$HERE/../../../scripts/lib/fault-marking.sh"
+    MAY=0
+    fault_may_start "$HELD_ISSUE" || MAY=$?
+    if [ "$MAY" -ne 0 ]; then
+        REFUSAL=$(fault_refusal "$MAY" "$HELD_ISSUE")
+        printf 'next=%s\n' "$REFUSAL"
+        printf '/scope: %s\n' "$REFUSAL" >&2
+        exit 2
+    fi
+fi
 
 # --- tokens to pairs, in jq ----------------------------------------------------
 

@@ -734,6 +734,9 @@ BAD
 #!/usr/bin/env bash
 printf 'gh %s\n' "\$*" >>"$T/ghgit.log"
 [ -t 0 ] || cat >>"$T/ghgit.log"
+case "\$*" in
+    "issue view "*" --json title,body") cat "$T/issue.json" 2>/dev/null || echo '{"title":"An issue","body":"Plain text."}' ;;
+esac
 exit 0
 LOGGH
     cat >"$LOGBIN/git" <<LOGGIT
@@ -834,6 +837,22 @@ LOGGIT
         has "$badi: the next= line names the expected form" "next=give --issue=<owner>/<repo>#<number>" "$STDOUT"
         if no_session t-hib; then ok "$badi: no session opened"; else bad "$badi: no session opened"; fi
     done
+    # A fault report opens no session until it is accepted: 1 not accepted, 2
+    # the verdict can't be read, 127 no shirabe program.
+    jq -Rs '{title: "REPORT-TITLE", body: (. + "REPORT-TEXT")}' "$REPO/scripts/fault-report/opening-line.txt" >"$T/issue.json"
+    for verdict in 1 2 127; do
+        printf '#!/bin/sh\nexit %s\n' "$verdict" >"$LOGBIN/shirabe"
+        chmod +x "$LOGBIN/shirabe"
+        held_open on '["t-hib","--issue=acme/widgets#1"]'
+        eq "a fault report, verdict $verdict: exit 2" "2" "$RC"
+        has "a fault report, verdict $verdict: the next= line says who to pass it to" "pass it to the role that accepts fault reports" "$(printf '%s\n' "$STDOUT" | grep '^next=acme/widgets#1 ')"
+        eq "a fault report, verdict $verdict: nothing of it is printed" "" "$(printf '%s\n' "$STDOUT" "$STDERR" | grep REPORT-T)"
+        if no_session t-hib; then ok "a fault report, verdict $verdict: no session opened"; else bad "a fault report, verdict $verdict: no session opened"; fi
+    done
+    printf '#!/bin/sh\nexit 0\n' >"$LOGBIN/shirabe"
+    held_open on '["t-hia","--issue=acme/widgets#1"]'
+    eq "an accepted fault report: the open succeeds" "0" "$RC"
+    rm -f "$T/issue.json" "$LOGBIN/shirabe"
     held_open on '["t-hib","--issue=acme/widgets#1","--issue=acme/widgets#1"]'
     eq "--issue given twice: exit 2" "2" "$RC"
     if no_session t-hib; then ok "--issue given twice: no session opened"; else bad "--issue given twice: no session opened"; fi
