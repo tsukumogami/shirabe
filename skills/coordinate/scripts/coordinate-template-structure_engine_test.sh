@@ -49,7 +49,7 @@
 # before the submit (Decision 6). A misbehavior finding's route: wait's
 # misbehavior edge writes finding, finding_input, finding_topic and
 # finding_ref; finding_facts routes each verdict along the design's table;
-# the four finding write states accept exactly the design's values, and
+# the five finding write states accept exactly the design's values, and
 # every edge out of them clears finding_input.
 #
 # Needs koto (to compile) and jq; SKIPs without koto, which

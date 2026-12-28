@@ -207,7 +207,8 @@
 # closes it with close --local --manager, or dismisses it with dismiss
 # --manager, and the record holds `closer: manager`, who, the class and the
 # reason, which a close on a person's answer never does. --line cites the
-# correction the finding records. A question to a person that is still open is
+# correction the finding records, so whoever reads the close later sees what
+# was corrected. A question to a person that is still open is
 # taken back first, with withdraw. It takes the --reason and --line the close
 # will take, and before it withdraws anything it checks all that would refuse
 # that close, and looks for an answer in koto, on this machine and in every
@@ -646,21 +647,31 @@ own_finding() {
 
 # ---- a question to a person, and its answer ----------------------------------------
 
-# find_raiser <question ref> <0|1>: sets RAISER_NAME and RAISER_ID to the
-# session a question's ref names, by name or by id: --session or, with 1, a
-# session it continues. Both empty for any other session.
+# find_raiser <question ref>: sets RAISER_NAME and RAISER_ID to the session a
+# question's ref names, by name or by id: --session or a session it continues.
+# The sessions it continues are read only when it isn't --session's own. Both
+# empty for any other session, one it continues that koto no longer lists
+# included; but when koto leaves one it continues out as unreadable, the
+# question may be that one's, so the read ends.
 find_raiser() {
+    local s
     RAISER_NAME= RAISER_ID=
     [ -n "$SESSION" ] || return 0
     find_session "$SESSION"
     [ -n "$FOUND_ID" ] || return 0
     if [ "$(hash16 "$FOUND_NAME")" = "$1" ] || [ "$(hash16 "$FOUND_ID")" = "$1" ]; then
         RAISER_NAME=$FOUND_NAME RAISER_ID=$FOUND_ID
-    elif [ "$2" = 1 ]; then
+    else
         load_lineage
         awk -F'\t' -v OFS='\t' -v r="$1" '($1 == r || $2 == r) && $3 != "-" { print $3, $4; exit }' \
             "$T/lineage.tsv" >"$T/raiser.txt" || die_read "a question to a person can't be read"
         IFS="$(printf '\t')" read -r RAISER_ID RAISER_NAME <"$T/raiser.txt" || true
+        [ -z "$RAISER_ID" ] || return 0
+        awk -F'\t' '$3 == "-" { print $4 }' "$T/lineage.tsv" >"$T/unlisted.txt" \
+            || die_read "a question to a person can't be read"
+        while IFS= read -r s; do
+            ! left_out "$s" || die_read "koto can't read session $s: $(tr '\n' ' ' <"$T/klist.err" | cut -c1-300)"
+        done <"$T/unlisted.txt"
     fi
 }
 
@@ -726,20 +737,20 @@ went_to() {
 # can't read it. Needs find_session's read of the list.
 left_out() { grep -qF " $1 " "$T/klist.err"; }
 
-# question_state <ask file> <0|1> <out>: where a question to a person stands,
+# question_state <ask file> <out>: where a question to a person stands,
 # one object: `state` as mb_owed takes it; `here`, whether the question is one
-# --session raised, or with 1 one raised by a session it continues, so koto
+# --session or a session it continues raised, so koto
 # can say how it stands; `answered`, whether it ended `answered` or `unclear`
 # (mb_question_end) or went to a session koto no longer lists; `raiser` and
 # `identity`, for one that is here; and for a bound answer its `decision` and
 # `choice`. A koto read that fails ends the read.
 question_state() {
-    local ask=$1 out=$3 q ref qid as aid answered=false open s
+    local ask=$1 out=$2 q ref qid as aid answered=false open s
     echo '{"state": "unbound"}' >"$out" || die_read "a question to a person can't be read"
     q=$(jq -r '.question // ""' "$ask") || die_read "a question to a person can't be read"
     [ "$(jq -r '.outcome // ""' "$ask")" = raised ] && [[ $q =~ ^[0-9a-f]{16}/[0-9]{12}$ ]] || return 0
     ref=${q%/*} qid=${q#*/}
-    find_raiser "$ref" "$2"
+    find_raiser "$ref"
     if [ -z "$RAISER_ID" ]; then
         echo '{"state": "open"}' >"$out" || die_read "a question to a person can't be read"
         return
@@ -786,7 +797,7 @@ person_questions() {
     while [ "$i" -lt "$n" ]; do
         jq --argjson i "$i" '[ .asks[] | select(.to == "person") ][$i]' "$1" >"$T/pq.json" \
             || die_read "a question to a person can't be read"
-        question_state "$T/pq.json" 1 "$T/qstate.json"
+        question_state "$T/pq.json" "$T/qstate.json"
         jq -s '.[0] + [.[1]]' "$2" "$T/qstate.json" >"$2.tmp" && mv "$2.tmp" "$2" \
             || die_read "a question to a person can't be read"
         i=$((i + 1))
@@ -2228,10 +2239,10 @@ stopgap_lines() {
     mv "$T/stopgaps.part" "$out"
 }
 
-# person_state <read file> <0|1> <out file>: where the finding's latest
-# question to a person stands, as question_state gives it, which takes the 0
-# or 1. The state is `none` (no question to a person), `open` (raised and
-# unanswered, or raised by a session question_state doesn't look up, whose
+# person_state <read file> <out file>: where the finding's latest
+# question to a person stands, as question_state gives it. The state is `none`
+# (no question to a person), `open` (raised and unanswered, or raised by a
+# session other than --session and those it continues, whose
 # answer this read doesn't resolve), `bound` (a person's answer to that
 # question, given after it was asked and choosing local-close or dismiss, with
 # decision the answer's SESSION/ID) or `unbound` (closed without such an
@@ -2242,10 +2253,10 @@ person_state() {
     jq '[ (.view.asks // [])[] | select(.to == "person") ] | last' "$1" >"$T/pask.json" \
         || die_read "a question to a person can't be read"
     if [ "$(jq -r 'type' "$T/pask.json")" != object ]; then
-        echo '{"state": "none"}' >"$3" || die_read "a question to a person can't be read"
+        echo '{"state": "none"}' >"$2" || die_read "a question to a person can't be read"
         return
     fi
-    question_state "$T/pask.json" "$2" "$3"
+    question_state "$T/pask.json" "$2"
 }
 
 # owed_read <read file> <out file>: the read with the step the finding owes
@@ -2254,7 +2265,7 @@ person_state() {
 # (`stopgaps`). The stopgaps are read only with rule rows to match (--rules or
 # --session), and a person's answer only for a finding not closed.
 owed_read() {
-    local one=$1 out=$2 state deep=0 manager=false
+    local one=$1 out=$2 state manager=false
     if [ "$(jq -r '.status' "$one")" != ok ]; then
         jq '. + {owed: null, person_answer: null, judged: null, stopgaps: null}' "$one" >"$out"; return
     fi
@@ -2268,18 +2279,19 @@ owed_read() {
     case "$state" in
         closed-product|closed-local|dismissed) ;;
         *)
-            # Only a finding its recorder may settle needs the sessions
-            # --session continues, and every question it asked a person.
+            # A finding with an account and no product source may be one its
+            # recorder settles, which takes the sessions --session continues
+            # and every question asked a person. For any other, those sessions
+            # are read only when the latest question isn't --session's own.
             if [ -n "$SESSION" ] && mjq -e 'include "misbehavior"; .view
                     | ((.accounts // []) | length) > 0 and (mb_names_product | not)' "$one" >/dev/null; then
-                deep=1
                 load_lineage
                 if in_lineage "$(jq -r '.finding.opener // ""' "$one")"; then
                     own_finding "$one"
                     [ $? != 1 ] || manager=true
                 fi
             fi
-            person_state "$one" "$deep" "$T/person.json"
+            person_state "$one" "$T/person.json"
             if [ "$manager" = true ]; then
                 jq '.view' "$one" >"$T/oview.json"
                 person_questions "$T/oview.json" "$T/questions.json"

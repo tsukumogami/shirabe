@@ -262,6 +262,18 @@ refused "a finding about the run a successor continues: judge is refused" own-fi
 N=$(finding "Answered for the person." --subject harness-one)
 CLAUDE_CODE_SESSION_ID=harness-one refused "a finding whose subject is this conversation: judge is refused" own-finding judge "$N" none
 
+# A judgment of none lets nobody else settle it, and never the run it is about.
+for who in "$NEXT:own-finding:the run the finding is about" "$OTHER:not-recorder:a run that didn't record the finding"; do
+    N=$(finding "Skipped the last check: ${who##*:}." --subject "$NEXT")
+    judge "$N" none >/dev/null
+    word=${who#*:}
+    for how in "close --local --manager" "dismiss --manager" withdraw; do
+        # shellcheck disable=SC2086
+        refused "judged none: ${how%% *} by ${who##*:} is refused" "${word%%:*}" \
+            MB $how --repo "$R" --finding "$N" --session "${who%%:*}" --reason "Told the worker again."
+    done
+done
+
 # koto no longer lists coord-one, so what it continued can't be told.
 fresh
 N=$(AT=2026-12-10T09:00:00Z MB open --repo "$R" --observed "Left the check to the next run." --opener "$NEXT" --subject worker-one)
@@ -463,6 +475,66 @@ jq '.unread = [] | .question += {raised_in: {home_id: "home-one", machine: "host
 is "an answer as koto 0.64.0 prints it: the finding reads closable on it" closable "$(owed "$N")"
 is "an answer as koto 0.64.0 prints it: the choice is the person's" dismiss "$(jq -r .person_answer.choice "$T/out")"
 refused "an answer as koto 0.64.0 prints it: close --manager is refused" person-answered close "$N"
+
+# ---- a question an earlier run raised, about a finding with a product source ------------
+
+# sourced <text>: a finding with a product source beside an unknown one.
+sourced() {
+    local n
+    n=$(finding "$1")
+    MB source --repo "$R" --finding "$n" --source "$MBT_SOURCE" --from "account 3" >/dev/null
+    MB source --repo "$R" --finding "$n" --source unknown >/dev/null
+    printf '%s' "$n"
+}
+N=$(sourced "Followed one line and something else.")
+is "a product source beside an unknown one: a successor reads it as waiting for a person" person-owed "$(owed "$N" "$NEXT")"
+question 000000000018
+asked "$N" "$RUN_ID/000000000018"
+is "the earlier run's question is open: the finding waits" fix-pending "$(owed "$N" "$NEXT")"
+answered 000000000018 000000000118 local-close
+is "the earlier run's question is answered: the finding reads closable" closable "$(owed "$N" "$NEXT")"
+is "the earlier run's question is answered: the choice is the person's" local-close "$(jq -r .person_answer.choice "$T/out")"
+refused "the earlier run's question is answered: judge is still refused" product-source judge "$N" none "$NEXT"
+touch "$KFX/unreadable.$NEXT"
+is "a failed read of what the run continues isn't read as no answer" "exit 2" "$(owed "$N" "$NEXT")"
+rm "$KFX/unreadable.$NEXT"
+mv "$KFX/history.$RUN_ID.000000000018" "$T/kept-history"
+is "a failed read of the earlier run's question isn't read as no answer" "exit 2" "$(owed "$N" "$NEXT")"
+mv "$T/kept-history" "$KFX/history.$RUN_ID.000000000018"
+jq --arg n "$RUN" 'map(select(.id != $n))' <<<"$SESSIONS" >"$KFX/sessions.json"
+echo "warning: the header of session $RUN can't be read, so it isn't listed" >"$KFX/sessions.err"
+is "an earlier run koto leaves out as unreadable isn't read as no answer" "exit 2" "$(owed "$N" "$NEXT")"
+if grep -q "koto can't read session $RUN:" "$T/err"; then ok "an earlier run koto leaves out as unreadable: the message names it"
+else bad "an earlier run koto leaves out as unreadable: the message names it" "$(cat "$T/err")"; fi
+echo "warning: the header of session worker-nine can't be read, so it isn't listed" >"$KFX/sessions.err"
+is "an earlier run koto no longer lists: its question still reads as open" fix-pending "$(owed "$N" "$NEXT")"
+printf '%s\n' "$SESSIONS" >"$KFX/sessions.json"
+is "an unreadable run that isn't one it continues doesn't stop the read" closable "$(owed "$N" "$NEXT")"
+rm "$KFX/sessions.err"
+# The run that raised the question itself needs no look at what it continues.
+touch "$KFX/unreadable.$RUN"
+is "the run's own question: what the run continues isn't read" closable "$(owed "$N")"
+rm "$KFX/unreadable.$RUN"
+is "the earlier run's question is answered: the finding closes on that answer" \
+    "close=local answered_at=2026-12-10T11:00:00.000Z" \
+    "$(MB close --local --repo "$R" --finding "$N" --answer anchor-owner/000000000118)"
+
+N=$(sourced "Followed the line another run asked about.")
+OTHER_ID=99999999-2222-4333-8444-555555555555
+answered 000000000019 000000000119 local-close
+jq --arg i "$OTHER_ID/000000000019" '.identity = $i' "$KFX/history.$RUN_ID.000000000019" \
+    >"$KFX/history.$OTHER_ID.000000000019" || exit 2
+jq --arg i "$OTHER_ID" '.decision.target.id = $i' "$KFX/show.anchor-owner.000000000119" >"$T/show" \
+    && mv "$T/show" "$KFX/show.anchor-owner.000000000119" || exit 2
+asked "$N" "$OTHER_ID/000000000019"
+is "an unrelated run's question is answered: it still reads as open" fix-pending "$(owed "$N" "$NEXT")"
+
+fresh
+N=$(AT=2026-12-10T09:00:00Z MB open --repo "$R" --observed "Asked about before any account." --opener "$RUN" --subject worker-one)
+N=${N#opened=}
+answered 000000000020 000000000120 dismiss
+asked "$N" "$RUN_ID/000000000020"
+is "no account yet, the earlier run's question is answered: the finding reads closable" closable "$(owed "$N" "$NEXT")"
 
 # ---- a question already withdrawn ---------------------------------------------------------
 
