@@ -94,7 +94,7 @@ it. A report can also wait for days, be sent from another repository, be edited 
 hand, or turn out to be a private finding halfway.
 
 The approvals last for different times. The mechanical check is cheap and worth
-nothing a moment later. The reader's answer is good for one send. A person's yes
+nothing a moment later. The reader's answer is good for one pass. A person's yes
 covers a text and a place, and stays right while an unrelated comment appears on
 the target issue. One "approved" mark can't hold all three.
 
@@ -123,8 +123,8 @@ in a hold and not in a send.
 Private findings sit in a folder of their own that the sending code never opens.
 Attempts to send are recorded apart from the report and hold no text, so they
 survive an edit or a deletion, which is when a lost answer would otherwise turn
-into a second issue. koto only ever runs one form of the command, which prints fixed
-words. Solution Architecture has the layout, the record and the send step by step.
+into a second issue. koto only ever runs two commands, `gate` and `closing`, which print
+fixed words. Solution Architecture has the layout, the record and the send step by step.
 
 Under *ask* this means that a report is read at least twice, because the
 requirements want a fresh reading at every send of a held one.
@@ -217,9 +217,9 @@ Trials with koto 0.63.0 in a throwaway home settled the shape:
 
 Key assumptions:
 
-- A run started with a koto parent, by a step of `/execute`, or on a leg of another
-  shirabe run's request works in the same session as its starter. That's how the
-  skills start them today.
+- A run started with a koto parent, by a step of `/execute`, on a leg of another shirabe
+  run's request, or by `/explore` or `/review-plan` for their own topic works in the same
+  session as its starter. That's how the skills start them today.
 
 #### Chosen: Two shared states before the endings, and one refused close for the 13 others
 
@@ -243,10 +243,11 @@ run's starter is alive and has the question, or when the run has answered alread
 Any other result asks, a broken script or a timeout included, so a fault in this
 feature can never lose the question or stop a run. The openers that continue a waiting
 run clear the answer, because what happens after that is new: such a run is asked once
-at each of the two endings it reaches.
+at each of the two endings it reaches. So do the edges that lead from `waiting_record`
+back into the work, taken when the question was settled in the meantime.
 
 The 13 skills keep their template. `skill-session.sh close` first makes the same check;
-when the question is due, it prints it, closes nothing, exits 5 and names the command to
+when the question is due, it prints it, closes nothing, exits 8 and names the command to
 repeat with `--faults none` or `--faults dealt_with`. It does so once: a second close
 without `--faults` goes through and is recorded as `unanswered`, so no caller that closes
 in two tries can get stuck. `close-children` never asks, since a child closed by its
@@ -295,10 +296,10 @@ record for a later send from somewhere else.
 The two lists are plain files in `scripts/fault-report/`, one entry a line:
 
 - `invented-names.txt` holds names, addresses and folder paths an example may use.
-  Entries are matched as literal text, never as a pattern, and the longest entry
-  first. The list holds a path with a `+` in it from the start (`/tmp/demo+notes`),
-  because folders with one have broken shirabe before and an example must be able to
-  show it. A `+` is therefore part of a word.
+  Entries are matched as literal text, never as a pattern, the longest entry first, and
+  only where a word begins and ends. The list holds a path with a `+` in it from the
+  start (`/tmp/demo+notes`), because folders with one have broken shirabe before and an
+  example must be able to show it. A `+` is therefore part of a word.
 - `exempt-words.txt` holds shirabe's own parts, the tools its files call, operating
   systems, and ordinary words, among them the articles and other small words that
   could be a user's or a folder's name.
@@ -307,12 +308,21 @@ A name on the machine that's on the exempt list is allowed. An invented name tha
 machine also has is refused, and the message says to pick another. The report's fixed
 parts, the opening line and the field names, aren't checked against names.
 
-For copies, each line of 20 characters or more is compared, with white space folded,
-with the lines of the repository's text files and of the session's record from before
-the report was started. A line that also stands in shirabe's published files is
-allowed, and so is one made only of exempt words, invented names and shirabe's own
-names. When the record can't be read, the report is held as a fault in reporting itself;
-the check doesn't pretend that it looked.
+Names are compared in one Unicode form (NFC), and once more with their separators taken
+out, so `AcmeBilling` is found for `acme-billing`.
+
+For copies, the report's lines are compared with two things: every text file in the
+repository's work tree, those git ignores included, and the harness's record of the
+session and of its helpers, up to the present moment. White space is folded, and list
+numbers, quote marks and back quotes at a line's ends are taken off. A line is refused
+when it holds a compared line of 20 characters or more, or stands inside one with 20 or
+more of its own. From the record, only two things are left out: calls to
+`fault-report.sh` or into the report's folder, with their results, and the session's own
+words since the start. So the output of a command run again after the start still counts.
+A line that also stands in shirabe's published files is allowed, and so is one made only
+of exempt words, invented names and shirabe's own names. When the record can't be read,
+the report is held as a fault in reporting itself; the check doesn't pretend that it
+looked.
 
 #### Alternatives Considered
 
@@ -322,8 +332,10 @@ the check doesn't pretend that it looked.
   and one careless pattern would exempt far more than intended.
 - **Exempt every word that appears in shirabe's files.** Rejected: that's a large part
   of the dictionary, and `billing` is among them.
-- **Compare parts of lines or similar lines.** Rejected for now: ordinary technical
+- **Compare similar lines, or shorter ones.** Rejected for now: ordinary technical
   sentences would be refused all the time. The reader judges what isn't literal.
+- **Compare only what the session saw before the report began.** Rejected: a session often
+  runs the failing command once more to look closer, and that output is what gets pasted.
 
 ### Decision 5: Known issues, attempts, and few GitHub calls
 
@@ -356,8 +368,9 @@ An attempt runs a script the session wrote, through `fault-report.sh try`, in an
 folder with a cleared environment, a HOME of its own and a PATH that holds a fixed list
 of basic tools, git limited to local files, the run's own shirabe and koto, and the
 stand-ins the script writes. `gh`, `curl`, `ssh` and every agent program are missing
-there. The program counts the attempts and ends one after five minutes, which counts as
-broken off.
+there, and git looks neither above the folder nor at the machine's settings. The program
+prints the script before it runs it, counts the attempts, and ends one with everything it
+started after five minutes, which counts as broken off.
 
 Whether shirabe's files are unchanged is read from a list of their SHA-256 sums,
 `scripts/fault-report/published.sha256`, which the release's version step writes. A file
@@ -393,28 +406,42 @@ Key assumptions:
 `~/.config/shirabe/fault-reports` holds `reports = never|ask|always` and optionally
 `decider = <koto session name>`. A repository says `## Fault Reports: never` or `ask` in
 its CLAUDE.md, the way it sets shirabe's other choices. A written task's value is a
-required argument of the commands that start, note or send (`--task never|ask|none`), so
-a session can't forget the question; any other word counts as *ask*.
+required argument of the commands that start, note or send
+(`--task never|ask|always|none`), so a session can't forget the question. In both places
+*always* is a valid value that changes nothing, and any other word counts as *ask*.
 
 The answer at the prompt isn't taken from the session's word. The session asks with the
 harness's question tool, with the id in the question; the program then finds that call in
 the session's record, as `shirabe question answer` does today, and reads which of the
-four answers was picked. Only an answer found there sends, deletes or changes the
-setting. Without such a record the report stays held.
+four answers was picked. It also makes sure that the person had the whole thing in front
+of them: title, text, place, account and "confirmed" or not must stand word for word in a
+message of the session, or in the question, between `ask` and the pick. A summary or "the
+report above" doesn't count, and `answered` then says to show it again. Each pick is used
+once. Only an answer found this way sends, or changes the setting. Without such a record
+the report stays held.
 
 Other commands say for whom they act: nobody, `--as person`, or `--as decider --session
 <name>`. Without a harness session in the environment, it's the person's own terminal.
-`--as person` is refused in a session that runs with nobody there. A decider is refused
-when the file names no such session, or when the report's record names its session or
-its run as the writer. All this holds for honest sessions; the setting's own text says
-that it's no protection against others.
+`--as person` is refused in a session that runs with nobody there. Inside a session it's
+enough to list, show, edit or delete. Sending a held report and moving an *unsure*
+finding need a pick found in the record as above, the same prompt or one for the move,
+and a place the person chose counts once their yes covers it. A decider's yes is
+`send-held` with the code `show` printed, which stands for the text and place it was
+shown. A decider is refused when the file names no such session, or when the report's
+record names its session or its run as the writer. All this holds for honest sessions;
+the setting's own text says that it's no protection against others.
 
 The number and the reasons go out as one printed line, for the closing message of the
-run and for the session that started it. A session that another one started puts the line
-into its report to that one, which so hears of it first. It never goes into koto's result for the run,
-whose record may differ only by its answer. `shirabe question pending`, which
-`/shirabe:pending` runs, gets an extra field with the same line and the ids, for reports
-from the session's own runs and from runs it started.
+run and for the session that started it. A session that another one started puts the
+line into its report to that one, which so hears of it first. It never goes into koto's
+result for the run, whose record may differ only by its answer.
+
+`shirabe question pending`, which `/shirabe:pending` runs, gets an extra field. Its value
+is a whole sentence that tells the session to give the person the number, the reasons and
+the ids, also when nothing else is pending. It covers everything in the person's folder,
+whichever session wrote it, since people look in the morning from a new session; for a
+decider it leaves private findings out. It's printed too when no session can be worked
+out, where the command stops today.
 
 #### Alternatives Considered
 
@@ -444,14 +471,19 @@ Key assumptions:
 #### Chosen: An acceptance is a comment that names a sum of the text, and one shared script reads issues for sessions
 
 `fault-report.sh accept` first prints the raw text with everything invisible made
-visible, and its SHA-256 sum. Accepting or turning down then takes that sum and the
-statement `--not-ours`, that neither this session nor its helpers, its workers or the
-session it took over from wrote the report. Without either it refuses. It posts one comment on
-the issue, in a fixed form that names what was judged (the issue, or a comment by its
-number), the sum, and the word *accepted* or *turned down*. A verdict counts only while
-its author has write permission and the sum matches the present text. The latest one
-counts. When the text changes, no sum matches, and the report is unread again without
-anyone doing anything.
+visible, marked as a text to check, with the SHA-256 sum of its title and body, or of
+the comment. It says who may accept, and that accepting gives no place in the order of
+work. Accepting or turning down then takes that sum and two statements: `--not-ours`,
+that neither this session nor its helpers, its workers or the session it took over from
+wrote the report, and `--in-role`, that the caller holds the role that accepts reports
+or directs it, and isn't a run that was refused this issue. Without all three, or with
+an account that has no write permission, it refuses before it posts. A workflow that
+refuses an unaccepted issue says to pass it to that role and doesn't name the command.
+The step posts one comment on the issue, in a fixed form that names what was judged (the
+issue, or a comment by its number), the sum, and the word *accepted* or *turned down*. A
+verdict counts only while its author has write permission and the sum matches the
+present text. The latest one counts. When the text changes, no sum matches, and the
+report is unread again without anyone doing anything.
 
 `fault-report.sh unread` lists what nobody has read: it searches for the opening line,
 adds the newest issues and comments because the search lags, reads all pages, and
@@ -459,12 +491,13 @@ compares the beginning of each text itself.
 
 For reading, `fault-report.sh issue <ref>` prints an issue and the comments asked for. A
 text with the opening line comes marked, with the two instructions; one that isn't
-accepted isn't printed for work, only named. Scripts that hand issue text to a session
-use the same functions. The openers that start work on an issue refuse one that isn't
-accepted. A list, `scripts/fault-report/issue-readers.tsv`, names every place in a skill
-or script that reads an issue or a comment and says what it does with it: marks it, or
-hands no text on. A static check looks for the reading commands and fails when a place
-isn't in the list or a marked one doesn't use the script.
+accepted isn't printed for work, only named. Every read works out the sum of the very
+text it prints, so an edit between two reads shows. Scripts that hand issue text to a
+session use the same functions. The openers that start work on an issue refuse one that
+isn't accepted. A list, `scripts/fault-report/issue-readers.tsv`, names every place in a
+skill or script that reads an issue or a comment and says what it does with it: marks
+it, or hands no text on. A static check looks for the reading commands and fails when a
+place isn't in the list or a marked one doesn't use the script.
 
 #### Alternatives Considered
 
@@ -552,11 +585,12 @@ a text in koto gives up privacy, a question in the endings gives up the answer.
 | `scripts/lib/fault-marking.sh` | Two functions other scripts use: does a text start with the opening line, and print it marked |
 | `koto-templates/fault-report.md` | The reporting workflow, beside `skill-session.md` |
 | `scripts/fault-report/` | Data files: `opening-line.txt`, `closing-question.md`, `invented-names.txt`, `exempt-words.txt`, `private-findings.md` (what is private and what isn't), `reader-sheet.md`, `published.sha256`, `issue-readers.tsv` |
+| `agents/fault-reader.md` | The reader's kind of agent: it can read files and nothing else. No instructions beyond "read the folder you're given and answer as its sheet says" |
 | The five templates of `scope`, `deliver`, `execute` (two) and `work-on` | The states `fault_ask` and `fault_end`, with every edge to an ending rewritten as Decision 3 says |
 | `scripts/skill-session.sh` | `close` asks the question and takes `--faults` |
 | `scripts/end-unit-run.sh` | Closes with `--faults outside` |
 | The openers of the five skills, `skill-session.sh open` | Print the line that says that a fault can be noted or reported at any step |
-| `scope-open.sh`, `execute-open.sh`, `work-on-open.sh` | Clear `fault_answer` when they continue a waiting run |
+| `scope-open.sh`, `execute-open.sh`, `work-on-open.sh` | Empty `fault_answer` when they continue a waiting run |
 | Issue readers listed in `issue-readers.tsv` | Mark reports, refuse unaccepted ones |
 | `.release/set-version.sh` | Writes `published.sha256` on a release, removes it on the bump to a development version |
 | `scripts/check-fault-reports.sh` | The static checks: closing question identical everywhere, edges to endings, issue readers, lists well-formed |
@@ -576,7 +610,9 @@ a text in koto gives up privacy, a question in the endings gives up the answer.
   private/<id>/     a private finding, or a private line
     report.json
   noted/<id>.json   an ordinary line, with the run it belongs to
-  sends/<id>.json   attempts to send; holds no text
+  sends/<id>.json   attempts to send, for 90 days; holds no text: calling run, time,
+                    issue or comment, target, account, version, automatic or not,
+                    result, link, sums of title and body
   koto/             the HOME of reporting runs: their store and koto's own files
 ```
 
@@ -590,7 +626,8 @@ written straight into the folder, never into a job's scratch folder, because han
 briefs copy that into koto.
 
 Every command first deletes what was first shown more than 90 days ago. The mark is set
-once, when a person or decider is shown the text, and an edit doesn't move it. Listing,
+once, when a person or decider is shown the text, which `ask` counts as, and an edit
+doesn't move it. Listing,
 counting, notices and the writer's and reader's own look don't set it.
 
 ### The record
@@ -629,22 +666,29 @@ else.
 
 | State | The session does | Next |
 |---|---|---|
-| `take` | Nothing on a new report. For a held one: say for whom it's sent. An unclear earlier attempt to send is settled here | `sort`, or `check_again` for a held one, or `held` |
+| `take` | Nothing on a new report. For a held one: say for whom it's sent. An unclear earlier attempt to send is settled here, by the command the session runs, since a gate has no GitHub sign-in | `sort`, or `check_again` for a held one, or `held` |
 | `sort` | Says whether it's an ordinary fault, a private finding (clear or unsure), a fault in koto, or not shirabe's | `confirm`, `held` (private), `no_report` |
-| `confirm` | Picks the ground; for the first one runs its script with `try` | `write`, `no_report` when shirabe's files aren't the published ones |
-| `write` | Writes title and fields into `draft.md`, runs `seal` | `place`, `write`, `held` |
+| `confirm` | Picks the ground; for the first one runs its script with `try` | `write`, `no_report` when shirabe's files aren't the published ones, `sort` when the cause or the kind turns out to be another |
+| `write` | Writes title and fields into `draft.md`, runs `seal` | `place`, `write`, `sort`, `held` |
 | `place` | Runs `look`, judges each candidate, runs `judge` | `read`, `write` (as a comment), `held`, `no_report` |
-| `read` | Runs `pack`, starts the reader | `decide`, `write`, `read`, `held` |
+| `read` | Runs `pack`, starts a fresh reader, never a copy of itself, and passes its words on with `answer` | `decide`, `write`, `read`, `held` |
 | `decide` | Nothing: setting, repositories, limits and yes are worked out | `send`, `held` |
 | `send` | Runs `send` | `sent`, `added`, `place`, `read`, `held` |
 | `check_again` | Nothing: a held text is only checked again, never rewritten here | `place`, `read`, `held` |
 
 The endings are `sent`, `added`, `held` and `no_report`. A private finding ends as
-`held`, with the same exit code as any other held one, so koto's record doesn't show
-which it was. Each ending's text gives the line for the closing message, says to go on
-with the step the calling run is at, and says not to repair shirabe unless that is the
-task. After `sent` or `added` under *always* it also names the next held report that may
-now be tried again; that one is a pass of its own.
+`held`, with the same exit code as any other held one, and no notice tells them apart.
+Whoever opens the reporting store on that machine can see that a pass ended right after
+sorting; the store is the person's own and never leaves it. Each ending's text gives the
+line for the closing message, says to go on with the step the calling run is at, and
+says not to repair shirabe unless that is the task. After `sent` or `added` under
+*always* it also names the next held report that may now be tried again; that one is a
+pass of its own.
+
+The text of `sort` also says two things about neighbours: when the event is something
+the session did wrong as well, `scripts/misbehavior.sh` gets a record of its own, with
+`--security` when it's private, and neither names the other; and when a finding is
+private, nothing public is filed about the same step, not even its harmless half.
 
 "What happened" and the other fields are the session's words. The opening line and the
 versions are put in by the program, and so is "read in the code, not reproduced", "not
@@ -667,7 +711,7 @@ report".
 | `note [--private] --session <run> --task <value>` | Stores one line from standard input for the closing question |
 | `start [--private] --session <run> --task <value> [--from-note <id>]` | Opens a pass, prints the id and the first text |
 | `next`, `seal`, `try`, `look`, `judge`, `pack`, `send` | The steps above; each takes the id |
-| `answer <id> <code> ...` | The reader's: *yes*, *no* or *unsure* for each question, *holds*, *doesn't hold* or *unsure* for the ground, and line numbers. No free text |
+| `answer <id> <code> ...` | The reader's words, passed on: the code stands only in the pack, so there's no answer without a reader. *yes*, *no* or *unsure* for each question, *holds*, *doesn't hold* or *unsure* for the ground, and line numbers. No free text |
 | `ask <id>` | Prints what the prompt must show, and the prompt itself with its four answers |
 | `answered <id>` | Reads the person's pick from the harness's record and carries it out |
 | `lines --session <run>` | Prints the noted lines the closing question is about; `drop <id>` removes one that's dealt with |
@@ -677,10 +721,10 @@ report".
 | `accepted <ref>` | 0 accepted or not a report, 1 not accepted, 2 can't tell (treated as 1) |
 | `accept <ref>`, `turn-down <ref>`, `unread` | The accepting step |
 
-Exit codes of the program, `closing` and `accepted` apart: 0 done, 1 refused by a rule, 2 usage, 3 the record is busy or
-taken over by another pass, 4 GitHub can't be reached or read, 5 a fault in reporting
-itself. Messages never contain report text; `show`, `pack`, `lines`, `ask` and `issue`
-print text and are never run by koto.
+Exit codes of the program, `closing` and `accepted` apart: 0 done, 1 refused by a rule,
+2 usage, 3 the record is busy or taken over by another pass, 4 GitHub can't be reached
+or read, 5 a fault in reporting itself. Messages never contain report text; `show`,
+`pack`, `lines`, `ask` and `issue` print text and are never run by koto.
 
 ### The closing question in a template
 
@@ -693,17 +737,21 @@ fault_ask:
   transitions:            # each also carries the unit_ended condition every edge has
     - fault_end           when the gate exits 3
     - fault_end           when it exits 1 or times out, with an answer; writes fault_answer
+                          (an empty value counts as no answer)
 fault_end:
   gates:
     ending: { type: command, command: "<one exit code for each value of fault_ending>" }
   transitions:
     - <each ending>       when its code comes back
+    - waiting_record      the same, in the three templates that have it
 ```
 
 `closing` finds out who started the run in this order: koto's parent, the key
 `chain/parent`, the owner of the request whose leg the run answers when that's another
-shirabe run (`deliver-...`, `scope-...`, `charter-...`), and `execute-...` as the
-session that dispatched it. It exits 3 only when that run is alive and has the question
+shirabe run (`deliver-...`, `scope-...`, `charter-...`), `execute-...` as the
+session that dispatched it, and a fixed list of pairs for one topic on one branch:
+`explore-<topic>` starts `decision-<topic>` and `comp-<topic>`, and `review-plan-<topic>`
+opens `plan-<topic>`. It exits 3 only when that run is alive and has the question
 itself, or when `fault_answer` is there already. A run a coordinator started has a
 session of its own, so it's asked.
 
@@ -713,12 +761,12 @@ reports, and how to start one. Under *never* `closing` prints the other form, wh
 only about private findings. The copies in the templates hold the part common to both.
 
 A noted line is stored for the run that will ask, worked out the same way when it's
-noted. `closing` counts the lines whose run is this one or a run it started that has
-ended. A line whose run ended without the question shows up in the list of held reports
+noted. `closing` counts the lines whose run is this one or a run it started in the same
+session. A line whose run ended without the question shows up in the list of held reports
 as "Noted, not looked into".
 
 For the 13 other skills, the first `skill-session.sh close` that finds the question due
-prints it from `closing-question.md`, writes the key `fault_asked` and exits 5 without
+prints it from `closing-question.md`, writes the key `fault_asked` and exits 8 without
 closing. If the close would have been refused for a missing result field, that refusal
 comes first, as today, and the question follows it. The next `close` goes through, with
 `--faults` as the recorded answer; without it, the answer is recorded as `unanswered`.
@@ -739,10 +787,12 @@ rule and the line number for each finding, not the words, except to the writer t
 - **Shapes.** The key and token shapes of `scripts/misbehavior.sh` and
   `handoff-brief.sh` are taken over as data, with OpenAI and Anthropic added, and a test
   that the lists agree. Then addresses, `@name`, paths, `owner/repo`, commit hashes,
-  times and numbers that name an issue or a run. Entries of the invented list are taken
-  out of the text before the shapes run, longest first, as literal text.
-- **Links.** Only to `https://github.com/tsukumogami/shirabe/`, and only to its issues
-  and files.
+  times and numbers that name an issue or a run. Entries of the invented list are
+  replaced by a blank before the shapes run, except for keys and tokens, which are
+  looked for in the text as it is.
+- **Links.** Exactly `https://github.com/tsukumogami/shirabe/issues/<number>`, with or
+  without a comment's anchor, or `.../blob/<release>/<published file>` with or without
+  line numbers.
 - **Names and copies.** As Decision 4 says.
 
 ### The place
@@ -751,31 +801,34 @@ rule and the line number for each finding, not the words, except to the writer t
 that calls GitHub: the search terms, the account's name, which comes with the same
 answer, its newest entries, the issues found, and for a closed one the version of its
 fix. All of these are reads, and only the search carries anything from the report.
-`look` fetches at most ten candidates with title, body, state and comments, and prints
-them marked as Decision 7 says for any that are reports. `judge` takes one line for each:
-`<number> <same-step|other-step> <same|may-be|other>` and, for one to comment on, what
-differs: version, script or circumstances. The program then applies the table's rows from
-the top and records the row.
+`look` fetches at most ten candidates with title, body, state and comments. Anybody can
+have written them, so `look` and `pack` mark every one as a stranger's text, whether
+it's a report or not, with control characters and markup made harmless. `judge` takes
+one line for each: `<number> <same-step|other-step> <same|may-be|other>` and, for one to
+comment on, what differs: version, script or circumstances. The program then applies the
+table's rows from the top and records the row.
 
 A closed issue's fix is found from the pull request or commit that closed it; one
 comparison with the used release's tag, and one with the latest, say whether it's in.
 
 ### The send
 
-One command, run by the session, 60 seconds in all, waiting for the lock included:
+One command, run by the session. It first reads the text into memory and runs the
+mechanical check on those bytes, which are the ones it posts. Then the 60 seconds begin,
+waiting for the lock included:
 
 1. Take `send.lock`; without it in time, the report is held.
-2. The report is in `open/`, the pass is ours, no draft is present, no earlier attempt is
-   unclear.
+2. The report is in `open/` with the text in memory, the pass is ours, no draft is
+   present, no earlier attempt is unclear.
 3. Read the setting, both repositories' values and the account again; count the limits
    from `sends/`, where an attempt that began counts as sent.
-4. Fetch the target and every linked issue again and compare the reading's digest. For a
-   comment, make sure this account hasn't commented there for this version, unless
-   somebody picked the place.
+4. Fetch the target and every linked issue again and compare the reading's digest, and,
+   unless the send is automatic, the digest of the yes. For a comment, make sure this
+   account hasn't commented there for this version, unless somebody picked the place.
 5. If another report's new issue went out since the look, look again. If another's
    attempt began less than two minutes ago and is unclear, wait and try once more, then
    hold.
-6. Run the mechanical check on the bytes in memory.
+6. Compare the names the machine lists now with those the check used.
 7. Under `files.lock`, make sure nothing moved, and write `begun` to `sends/`, synced.
 8. Post those bytes once, with `gh api` and the text on standard input. The posting
    process holds `send.lock` as long as it lives, and is ended when the time is up.
@@ -788,19 +841,22 @@ the recorded sums, it was sent; only one matches, held; neither, and the attempt
 least two minutes old, it may be posted again. If the look fails, held.
 
 A held report sent by the person goes through the same workflow, so it needs a session
-for the reader. From a plain terminal, `list`, `show`, `edit`, `delete`, `move` and `place`
-work, and `send-held` says to run `/shirabe:pending` in a session and send it from there.
+for the reader. From a plain terminal, `list`, `show`, `edit`, `delete`, `move` and
+`place` work, and `send-held` says to run `/shirabe:pending` in a session and send it
+from there.
 
 After two rounds of looking again or reading again in one pass the report is held.
 
 ### Private findings
 
 `send` opens `open/<id>` and nothing else, no command takes a path, and the code that
-posts exists once. Making a report private is one rename under `files.lock`; step 7
-of a running send then finds nothing. The rename drops the draft, the pack and every
-approval, and replaces anything shaped like a credential by a fixed word. The reader's
-*yes* or *unsure* to the second question does this inside `answer`, before it returns,
-also when the answer comes late. No call to GitHub is made for a private finding.
+posts exists once. Making a report private is one rename under `files.lock`; step 7 of a
+running send then finds nothing. The rename drops the draft, the pack and every
+approval, and replaces anything shaped like a credential by a fixed word; the text for
+writing one says to leave every value out. The reader's *yes* or *unsure* to the second
+question does this inside `answer`, before it returns, also when the answer comes late.
+Until an answer is there, the report counts as unread and can't be sent. No call to
+GitHub is made for a private finding.
 
 A decider's list and count leave them out, and an id of one gets a decider the same
 answer as an id that doesn't exist. `move` puts an *unsure* one back into `open/` with no
@@ -815,12 +871,12 @@ approvals, for the person only.
 4. The reader reads the pack and answers by command. The pass ends as held, "Waiting for
    you".
 5. When the run next stops for the person, or with its closing message, the session runs
-   `ask`, shows text, place, account and "confirmed" or not in its own message, and puts
-   the question with the four answers. The question carries the id and a code that stands
-   for exactly what was shown.
-6. `answered` finds the pick. If text, place, account or confirmation changed since, it
-   says to show it again. A yes starts a new pass from `take`, which checks, looks and
-   reads afresh and sends.
+   `ask`, shows text, place, account and "confirmed" or not word for word in its own
+   message, and puts the question with the four answers. The question carries the id and a
+   code that stands for exactly what `ask` printed.
+6. `answered` finds the pick, and the same words in the message before it. If text,
+   place, account or confirmation changed since, it says to show it again. A yes starts
+   a new pass from `take`, which checks, looks and reads afresh and sends.
 
 ## Implementation Approach
 
@@ -832,6 +888,7 @@ The base everything else uses, with no text leaving it.
 Deliverables:
 - `crates/shirabe/src/fault_report/` with `record`, `text` and `settings`; `note`,
   `lines`, `drop`, `list`, `show`, `edit`, `delete`, `move`, and the 90 days
+- The rule that finds the run which will ask, which `note` needs already
 - Tests with a clock that can be set and a stop after each write
 
 ### Phase 2: The mechanical check
@@ -843,7 +900,7 @@ Deliverables:
 ### Phase 3: Attempts, the reader and known issues
 Deliverables:
 - `attempt`, `reader`, `known`, with `reader-sheet.md`, which holds the reader's
-  questions word for word, and `private-findings.md`
+  questions word for word, `private-findings.md` and `agents/fault-reader.md`
 - `scripts/lib/fault-marking.sh`, since `look` already hands issue text to a session
 - Tests with the stand-in for GitHub for each row of the table
 
@@ -863,8 +920,8 @@ Deliverables:
 
 ### Phase 6: The closing question
 Deliverables:
-- `closing-question.md`, `fault_ask` and `fault_end` in the five templates, their
-  diagrams, and rows for the template checks
+- `closing`, `closing-question.md`, `fault_ask` and `fault_end` in the five templates,
+  their diagrams, and rows for the template checks
 - `skill-session.sh close`, `end-unit-run.sh`, and the openers
 - A helper for the suites that walk a template to its end, and those suites
 - `scripts/check-fault-reports.sh` with its edge check
@@ -878,8 +935,9 @@ Deliverables:
 ### Phase 8: Evidence and the guide
 Deliverables:
 - `docs/guides/fault-reports.md`
-- The trial of the real reader on about 40 invented texts, stated in the pull request,
-  with the decision of the role that accepts reports
+- The trial of the real reader on about 40 invented texts, some of them beside an issue
+  that tries to steer it, stated in the pull request, with the decision of the role that
+  accepts reports
 
 `/coordinate` follows in a pull request of its own after tsukumogami/shirabe#3514. It
 isn't part of these phases.
@@ -894,16 +952,21 @@ checks work against mistakes. They don't stop a session that means harm, which c
 ### Data exposure
 
 - **A private detail in a sent report.** The highest risk, since a sent text can't be
-  recalled. Two different checks stand before every send: names, shapes and copies by the
-  program, and meaning by a reader that never saw the conversation. Both are tied by a
-  digest to the bytes posted. *Residual:* a detail in ordinary words that the reader
-  misses. The trial of the real reader before the release measures this, and the role
-  that accepts reports decides whether it's good enough.
+  recalled. Two different checks stand before every send: names, shapes and copies by
+  the program, and meaning by a reader that never saw the conversation. Both are tied by
+  a digest to the bytes posted. Under *ask* the person's yes counts only when the record
+  shows that they had the full text before them. *Residual:* a detail in ordinary words,
+  a reworded copy or one shorter than 20 characters that the reader misses. The trial of
+  the real reader before the release measures this, and the role that accepts reports
+  decides whether it's good enough.
 - **The text spreading on the person's machine.** It's kept from koto's evidence, output,
   notes and messages by giving koto one command that prints fixed words, also on an
   internal error. Arguments never carry text, so process lists don't show it. *Residual:*
   the harness's own transcript holds what the session wrote; it's readable by the same
   account as the folder.
+- **An answer nobody gave.** A session could take a remark for a yes, send a held report
+  or move an *unsure* finding. Inside a session these need a pick the harness recorded,
+  used once.
 - **The search.** Its terms are only names and messages found in shirabe's published
   files, taken by the program.
 - **The names the machine lists** are stored with a held report so that a later send can
@@ -917,33 +980,48 @@ reader is asked again, *unsure* counts as *yes*, and the move to the private fol
 happens inside the reader's command. The sending code can't open that folder. Notices
 don't say that a report is private. *Residual:* a weakness that both call an ordinary
 fault, and a post that's already under way when the answer comes; then the finding is
-kept with the link and the person is told.
+kept with the link and the person is told. A plain password without a known shape can
+stand in a kept finding when the session writes it down against its instructions.
 
 ### Strangers' text coming back in
 
-- **Instructions in a report or an issue.** Reports are marked wherever a listed place
-  hands them over, and no work starts without an acceptance of exactly this text. The
-  reader and the judging session also read issues from the tracker: the pack marks them as
-  data, and both can answer only with closed words, so an instruction in an issue can at
-  worst cause a wrong word. A wrong *no* from a misled reader is the case that matters.
-  The text itself still passed the mechanical check, and the pack puts the questions after
-  the issues, not before. *Residual:* accepted.
-- **A forged acceptance.** A verdict counts only from an account that has write permission
-  at the time it's read, and only for the present sum. Someone with that permission can
-  still accept without reading; that's stated as a limit of the requirements.
+- **Instructions in a report.** Reports are marked wherever a listed place hands them
+  over, and no work starts without an acceptance of exactly this text.
+- **Instructions in any issue that `look` finds.** This is new: a stranger can file an
+  issue that names a common shirabe message, and every session that looks for that fault
+  reads it, on machines with nobody there too. Closed answers limit what the program
+  accepts, not what a session with its tools can be talked into. Every candidate is
+  therefore marked as a stranger's text and made harmless to print, and at most ten are
+  shown. The reader can only read files: it has no shell and no network, so a hostile
+  issue can cost a wrong word there and nothing else. *Residual:* the judging session
+  has all its tools, and marking lowers the risk without removing it; and a misled
+  reader can say *no* where *yes* was right, with the mechanical check still standing.
+  This design doesn't accept that quietly: the reader's trial includes hostile issues,
+  and whoever sets unattended machines to *always* should know of it. The guide says so.
+- **A forged or mistaken acceptance.** A verdict counts only from an account that has
+  write permission at the time it's read, and only for the present sum. A worker that
+  was refused an issue may share such an account, so the step asks whether the caller
+  holds the role, and the refusal points to the role and not to the command. Both
+  statements are the session's word. Someone with permission can still accept without
+  reading. The requirements name these limits.
 - **Hidden text.** The accepting step prints comments, invisible characters and link
   targets as visible text, and opens nothing. Terminal control characters are shown as
   codes.
-- **A text without the opening line** is outside this design.
+- **A text without the opening line** that a session is asked to work on is handled as
+  today. The ones this workflow fetches itself are marked, as said above.
 
 ### Running a script the session wrote
 
-`try` runs it with the person's own rights. The emptied environment, the HOME of its own,
-the empty folder and the short PATH keep an honest script away from the person's
-repositories, sign-ins and network tools. *Residual:* the script can still name an
-absolute path. That's no more than the session can do anyway, and it isn't called a
-sandbox anywhere. A script taken from a report on the tracker is never run: the marking
-says to write a new one.
+`try` runs it with the person's own rights. The emptied environment, the HOME of its
+own, the empty folder and the short PATH keep an honest script away from the person's
+repositories, sign-ins and network tools. It isn't a sandbox, and no text calls it one.
+*Residual:* a script can name an absolute path, and bash and some basic tools can open a
+network connection without `curl`, so that an attempt reaches no network rests on the
+session's care. Where the person approves commands one by one, the harness sees only
+`fault-report.sh try <id>`, and shirabe's own hook doesn't see the commands inside
+either. So the script is printed before it runs, and the guide says not to allow this
+command in advance. Everything an attempt started ends with it. A script taken from a
+report on the tracker is never run: the marking says to write a new one.
 
 ### Permissions
 
@@ -989,6 +1067,9 @@ isn't available, not to a blocked run.
 - A session can close one of the 13 smaller skills on the second try without a real
   answer. The record then says `unanswered`.
 - A run that waits on a question and is continued is asked at both endings.
+- Looking for known issues brings strangers' text to sessions that nobody watches.
+- GitHub may show an account's write permission only to those who have it themselves. For
+  anyone else an acceptance can't be told, so a report counts as unaccepted for them.
 - Some ordinary text will be refused because a folder happens to have that name.
 - Reporting isn't available to someone whose `shirabe` program is older than the plugin.
 - Between the last fetch and the post an issue can change, for a second or less. Two
@@ -1007,5 +1088,6 @@ isn't available, not to a blocked run.
 - The line about an old program names the version needed.
 - The remaining windows cost a duplicate or a comment too many, never a leak: the check
   and the reading cover the text whatever GitHub does.
-- Two new starting values, two minutes and two rounds, stand beside those in the
-  requirements and can be changed in one place.
+- This design adds starting values to those in the requirements: two minutes after an
+  unclear attempt, two rounds of looking again, 20 characters for a copied line, five
+  minutes for an attempt, three searches and ten candidates. They stand in one place.
