@@ -1,6 +1,6 @@
 ---
 schema: brief/v1
-status: Draft
+status: Accepted
 problem: |
   A session that meets a fault in shirabe can only work around it or start
   repairing it, and neither is what the person asked for. Passing the fault on
@@ -17,7 +17,7 @@ outcome: |
 
 ## Status
 
-Draft
+Accepted
 
 ## Problem Statement
 
@@ -44,8 +44,8 @@ doesn't have to decide it again. If they want to read every report, they see the
 exact text before it goes. If their machines work unattended, safe reports leave
 without them and doubtful ones wait with a reason. If they want none of it, no
 report is written, kept or sent. Under every choice they're still told when a
-session met something that could be misused, and that never goes to a public
-place.
+session met something someone could misuse against shirabe's users, and that
+never goes to a public place.
 
 Whatever they chose, reporting never holds up their work. The session goes on
 from the step it was on.
@@ -76,8 +76,7 @@ throws it away.
 A developer on a newer version of shirabe hits a fault that has an open issue
 already. They read every report first, so they're shown a short comment that
 says only what differs in their case, and which issue it would go to. They say
-yes. Their case is on record in the place the maintainers already look, as
-better evidence in one issue.
+yes. Their case is on record in the place the maintainers already look.
 
 ### A new user who never chose
 
