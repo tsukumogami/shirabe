@@ -1172,18 +1172,18 @@ sent:
 A refusal leaves the hard stop unchecked too, so when the report has a
 `hard_stop` line, compare `context_tokens` with it by hand.
 
-It parses integers only. It refuses a report
-with exit 2 and no status, naming the cause but never a line's text (and the
-line number, for a cause found on one line, or the `boundaries` and
-`boundary_turns` lines when the count differs), when a line isn't of the form
-`key: value`, a key is unknown, repeated or missing, a figure isn't a plain
-whole number of at most fifteen digits, the `boundaries` count differs from
-the turns listed, the turns are out of order, a `hard_stop` line doesn't
-match whether the window is an integer, only one of `turns` and
-`after_tokens` is there, `turns` is below the newest boundary, `after_tokens`
-doesn't hold one entry for each of the latest five boundaries at most, or ends
-in `noturn` with `turns` above the newest boundary, or the report is over 65,536 bytes or holds a NUL byte. The size and the NUL test are taken on the bytes
-received, before any line is read.
+It parses integers only. It refuses a report with exit 2 and no status, naming
+the cause but never a line's text (and the line number, for a cause found on
+one line, or the `boundaries` and `boundary_turns` lines when the count
+differs), when a line isn't of the form `key: value`, a key is unknown,
+repeated or missing, a figure isn't a plain whole number of at most fifteen
+digits, the `boundaries` count differs from the turns listed, the turns are
+out of order, a `hard_stop` line doesn't match whether the window is an
+integer, only one of `turns` and `after_tokens` is there, `turns` is below the
+newest boundary, `after_tokens` doesn't hold one entry for each of the latest
+five boundaries at most, or ends in `noturn` with `turns` above the newest
+boundary, or the report is over 65,536 bytes or holds a NUL byte. The size and
+the NUL test are taken on the bytes received, before any line is read.
 
 The values are the design's (`docs/designs/DESIGN-handoff-brief.md`, Decision
 4). Three within 30 sits far below the tightest healthy span of three, 284
