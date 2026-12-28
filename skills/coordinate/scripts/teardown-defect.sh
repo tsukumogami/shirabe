@@ -88,7 +88,8 @@ if [ "$NEW" = 1 ]; then
     # one means only the row is owed. The run doesn't leave this state until the
     # row is there, so only an entry written since it arrived can be that one,
     # and a long record on a slow store doesn't take the action past koto's limit.
-    bash "$HERE/state-entry.sh" --session "$SESSION" --list --written-since "$ARRIVED" </dev/null >"$T/entries.json" 2>"$T/entry.err" \
+    # One that reads back empty stops the step: it may be that entry.
+    bash "$HERE/state-entry.sh" --session "$SESSION" --list --refuse-empty --written-since "$ARRIVED" </dev/null >"$T/entries.json" 2>"$T/entry.err" \
         || die2 "cannot list the record's entries: $(tail -n 1 "$T/entry.err" | clean 200)"
     HAVE=$(jq -r --arg t "Teardown defect: key $TOPIC|" --arg k "Teardown defect: key $KEY. " \
         '[.[].text | select(startswith($t))] | last // "" | startswith($k)' "$T/entries.json" 2>/dev/null) || die2 "the entry list is not JSON"
