@@ -202,11 +202,16 @@ export ST="$T/state"
 cat >"$BIN/koto" <<'EOF'
 #!/usr/bin/env bash
 case "$1 $2" in
+    # KOTO_GET_FAIL_KEY's first read fails, or every one with KOTO_GET_FAIL_ALL=1.
     "context get")
         [ -f "$ST/ctx/$4" ] || exit 1
+        if [ -n "${KOTO_GET_FAIL_KEY:-}" ] && [ "$4" = "$KOTO_GET_FAIL_KEY" ]; then
+            [ "${KOTO_GET_FAIL_ALL:-}" != 1 ] && [ -e "$ST/get_failed" ] || { : >"$ST/get_failed"; exit 1; }
+        fi
         cat "$ST/ctx/$4"
         ;;
     "context exists")
+        [ "${KOTO_EXISTS_FAIL_KEY:-}" != "$4" ] || exit 3
         [ -f "$ST/ctx/$4" ] || exit 1
         ;;
     "context add")
@@ -3536,6 +3541,38 @@ for pair in "#12|acme/widgets#12" "acme/widgets#12|#12" "Feature 2: the plugin A
 done
 two_spellings relaunch "" dispatched "#12" "#120"
 eq  "another issue whose number starts the same isn't held" "0 session=relaunch-1a2b3c4d" "$RC $OUT"
+
+# The host the spellings differ by is the picker's: one failed read of its
+# file, or a file that isn't its JSON, isn't an empty host.
+rm -f "$ST/get_failed"; export KOTO_GET_FAIL_KEY=coord/pick.json
+two_spellings relaunch "" dispatched "#12" "acme/widgets#12"
+unset KOTO_GET_FAIL_KEY
+eq  "the picker's file can't be read: exit 2" 2 "$RC"
+has "  ... naming the file" "$(cat "$T/rd.err")" "nobody was launched: coord/pick.json, the units pick_facts listed, can't be read"
+nothing_out
+rm -f "$ST/get_failed"; export KOTO_GET_FAIL_KEY=coord/pick.json KOTO_EXISTS_FAIL_KEY=coord/pick.json
+two_spellings relaunch "" dispatched "#12" "acme/widgets#12"
+unset KOTO_GET_FAIL_KEY KOTO_EXISTS_FAIL_KEY
+eq  "  ... nor when koto can't tell whether it's there" 2 "$RC"
+nothing_out
+# A dispatch cut before its launch, run again: the gate's read of the file is skipped.
+resumed() { # resumed <status>: the row of relaunch itself, beside the holding of plugin-api
+    jq -c --arg s "$1" '.worker = "relaunch" | .unit = "acme/widgets#12" | .dispatch_status = $s' "$ST/rows/plugin-api.json" >"$ST/rows/relaunch.json"
+    rm -f "$ST/get_failed"; OUT=$(KOTO_GET_FAIL_KEY=coord/pick.json KOTO_GET_FAIL_ALL=1 run 2>"$T/rd.err"); RC=$?
+}
+two_spellings relaunch "" dispatched "#12" "acme/widgets#12"
+resumed dispatching
+eq  "  ... nor on a rerun that would launch" 2 "$RC"
+has "  ... which names it too" "$(cat "$T/rd.err")" "nobody was launched: coord/pick.json"
+nothing_out
+resumed dispatched
+eq  "  ... and a worker already launched stands" "0 already-dispatched" "$RC $OUT"
+
+# A brief with no unit is refused for that, not for the record.
+two_spellings relaunch "" dispatched "#12" ""
+eq  "a brief with no unit is exit 1" 1 "$RC"
+has "  ... for that reason" "$(cat "$T/rd.err")" "refused: brief_input.json names no unit"
+nothing_out
 fi
 
 # --- --releg-imported: a worker that moved here with the session (PRD R15) ------------------------------------

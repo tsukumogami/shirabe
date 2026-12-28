@@ -3625,13 +3625,26 @@ names_scope() {
 # unit_key($h) is a cell's key. A cell may be the tag alone or `<tag>:
 # <title>`, an issue `#12` or `<host>#12`, and `Feature 2` is a renamed
 # roadmap's `Milestone 2` (dc_unit_forms and pick-facts.sh's header), so two
-# cells are compared by unit_key and never as text.
+# cells are compared by unit_key and never as text. UNIT_UNREAD is 1 when the
+# key can't be read, unless koto says it isn't there (exit 1): with no host the
+# two spellings of an issue read as two units, so nothing is launched on it
+# (pick_read).
 unit_rule() {
-    local pick
-    if [ -s "$WORK/pick.json" ]; then pick=$(cat "$WORK/pick.json"); else pick=$(ctx coord/pick.json 2>/dev/null) || pick=""; fi
-    UNIT_HOST=$(printf '%s' "$pick" | jq -r '.host // "" | strings' 2>/dev/null) || UNIT_HOST=""
+    local pick rc
+    UNIT_UNREAD=0
+    if [ -s "$WORK/pick.json" ]; then pick=$(cat "$WORK/pick.json")
+    elif ! pick=$(ctx coord/pick.json 2>/dev/null </dev/null); then
+        pick='{}' rc=0
+        "$KOTO" context exists "$SESSION" coord/pick.json </dev/null >/dev/null 2>&1 || rc=$?
+        [ "$rc" = 1 ] || UNIT_UNREAD=1
+    fi
+    UNIT_HOST=$(printf '%s' "$pick" | jq -er 'objects | .host // "" | strings' 2>/dev/null) || { UNIT_HOST="" UNIT_UNREAD=1; }
     UNIT_DEFS=$(PROG=$PROG; . "$HERE/state-common.sh" >/dev/null 2>&1; printf '%s' "$JQ_TAG_KEY")'
-        def unit_key($h): split(": ")[0] | (if $h != "" and startswith($h + "#") then .[($h | length):] else . end) | tag_key;'
+        def unit_key($h): (split(": ")[0] // "") | (if $h != "" and startswith($h + "#") then .[($h | length):] else . end) | tag_key;'
+}
+pick_read() {
+    [ "$UNIT_UNREAD" = 0 ] ||
+        die 2 "nobody was launched: coord/pick.json, the units pick_facts listed, can't be read, so whether another holding has unit [$UNIT_IN] can't be told. Run this again once koto context get $SESSION coord/pick.json answers"
 }
 # clear_follow_up <unit cell>: a unit whose landed explore recommended /scope
 # carries a follow-up row naming /scope. A holding's Work row at phase
@@ -3685,7 +3698,9 @@ CONTINUES_BAD=""
 jq -e '(.continues // "") | type == "string"' "$INPUT" >/dev/null || CONTINUES_BAD=1
 CONTINUES=$(jq -r '.continues // "" | strings' "$INPUT")
 STRANDED='[]'
+[ -n "$UNIT_IN" ] || [ -n "$STATUS" ] || die 1 "refused: brief_input.json names no unit; give it the unit pick_facts listed"
 unit_rule
+[ -n "$STATUS" ] || pick_read
 if [ -n "$CONTINUES" ]; then
     STRANDED=$(jq -c --arg u "$UNIT_IN" --arg c "$CONTINUES" --arg h "$UNIT_HOST" "$UNIT_DEFS"'
         [.[] | select(.dispatch_status == "stranded" and (.unit | unit_key($h)) == ($u | unit_key($h)) and .worker == $c)]' <<<"$ALL_ROWS") ||
@@ -3726,6 +3741,7 @@ fi
 unit_held() {
     local held other st who branch
     [ "$CHECK_CHOICE" = redispatch ] || [ -n "$CONTINUES" ] || return 0
+    pick_read
     held=$(jq -r --arg u "$UNIT_IN" --arg t "$TOPIC" --arg c "$CONTINUES" --arg h "$UNIT_HOST" "$UNIT_DEFS"'
         [.[] | select(.worker != $t and .worker != $c and (.unit | unit_key($h)) == ($u | unit_key($h)) and .dispatch_status != "dispatch-failed")]
         | ([.[] | select(.dispatch_status != "stranded")] + (if $c == "" then . else [] end))[0] // empty
