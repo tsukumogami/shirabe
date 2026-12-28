@@ -40,6 +40,10 @@
 # koto answers with nothing or null, listed as before; and a list that a
 # failed read or a signal ends, leaving no read and no temporary file.
 #
+# --written-since: an older entry between newer ones left out while the newer
+# on both sides are listed, in the full list's order and shape; an entry that
+# can't be read failing the bounded list, named, only when it is in it.
+#
 # Usage: bash skills/coordinate/scripts/state-entry_test.sh
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
@@ -456,6 +460,29 @@ eq "--list alone lists every entry" "[1,2,3,4,5]" "$(unset RS_SESSION; since)"
 eq "--written-since leaves out what the log shows is older, keeping its own second and an entry the log doesn't show" "[4,5]" \
     "$(unset RS_SESSION; since --written-since 2026-09-26T10:00:00.900Z)"
 (unset RS_SESSION; bash "$RA" --session "$SL" --list --written-since yesterday >/dev/null 2>&1); eq "a time that isn't one is a failed read, never a short list" 2 $?
+# An entry with an earlier logged time between newer ones: each key is judged by
+# its own latest write, so the search doesn't end at it.
+SM2=coordinate-roadmap-mixed-20260926T080000Z
+found_session "$SM2" "$(roadmap_vars plugin-system)"
+i=0
+for t in 2026-09-26T10:00:00 2026-01-01T00:00:00 2026-09-26T10:00:01 2026-01-02T00:00:00 2026-09-26T10:00:02; do
+    i=$((i + 1))
+    printf '{"n":%d,"stamp":"%sZ","kind":"entry","text":"note %d"}' "$i" "$t" "$i" | koto context add "$SM2" "record/entries/00000$i"
+    log_ev "$SM2" context_added "{\"key\":\"record/entries/00000$i\"}" "$t.000Z"
+done
+mixed() { (unset RS_SESSION; bash "$RA" --session "$SM2" --list "$@" 2>"$T/err"); }
+eq "an older entry between newer ones is left out, and the newer on both sides are listed" "[1,3,5]" \
+    "$(mixed --written-since 2026-09-26T00:00:00Z | jq -c 'map(.id)')"
+eq "  ... in the full list's order and shape" "$(mixed | jq -c '[.[0, 2, 4]]')" "$(mixed --written-since 2026-09-26T00:00:00Z | jq -c .)"
+eq "  ... and one written again since is listed" "[1,2,3,5]" \
+    "$(log_ev "$SM2" context_added '{"key":"record/entries/000002"}' 2026-09-26T10:00:03.000Z; mixed --written-since 2026-09-26T00:00:00Z | jq -c 'map(.id)')"
+# One the bound leaves out isn't needed; one it holds fails the read, named.
+printf 'not json' > "$KOTO_STORE/context/$SM2/record/entries/000004"
+eq "an entry before the bound that can't be read doesn't fail the bounded list" "[1,2,3,5]" "$(mixed --written-since 2026-09-26T00:00:00Z | jq -c 'map(.id)')"
+printf 'not json' > "$KOTO_STORE/context/$SM2/record/entries/000005"
+mixed --written-since 2026-09-26T00:00:00Z > "$T/out"; rc=$?
+eq "  ... one since the bound fails it, printing nothing" "2 0" "$rc $(($(wc -c < "$T/out")))"
+grep -q 'record/entries/000005' "$T/err" && ok "  ... naming it" || bad "  ... naming it" "$(cat "$T/err")"
 bash "$RA" --session "$SL" --written-since 2026-09-26T10:00:00Z --text-file "$T/entry.txt" >/dev/null 2>&1; eq "--written-since without --list" 64 $?
 
 done_tests state-entry_test
