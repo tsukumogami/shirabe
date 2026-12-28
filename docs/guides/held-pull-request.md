@@ -221,7 +221,8 @@ pull request, on its `impl/<topic>-<node>` branch in its own repository, is
 added to the record's plan entry for the held pull request, and it closes
 nothing; only the held pull request closes the unit's issue. The held pull
 request stays a draft while any node pull request is open. Once every node
-pull request has merged, it's marked ready and merges last.
+pull request has merged, it's marked ready, and it merges last, once the checks
+that start on ready have passed.
 
 ## Landing a roadmap milestone
 

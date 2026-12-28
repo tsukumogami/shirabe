@@ -390,8 +390,19 @@ read checks. Where GitHub refuses the check read, it lists the Actions jobs
 and the commit's statuses instead, and a required check neither answers comes
 back `unreadable`: it may be a check run the token can't see, so it never
 passes. With every other check green, submit `ci_outcome: failing_unresolvable`
-naming it. Never strip or swap the token to read checks. While
-`ci_passing` fails on a pull request that isn't DIRTY:
+naming it. Never strip or swap the token to read checks.
+
+A check counts only from the newest run of its workflow. When waiting can't
+settle one (the wait for its run ran out, that run ended without it, a
+workflow file's triggers can't be told, or GitHub refuses a read this needs),
+koto ends the run at `done_blocked` without asking you, and a line on stderr
+from `scripts/pr-checks.sh --json name,state` names the check and the run, or the read.
+When a read fails and may pass next time, a rate limit included, the state holds and the next tick reads again.
+When the list of relevant checks can't be read, every listed check is read instead.
+A job skipped before the pull request was marked ready counts as skipped when its
+condition on drafts is in another repository's workflow, or reaches it through a
+job output or an `env:`, since those aren't seen.
+While `ci_passing` fails on a pull request that isn't DIRTY:
 
 - `ci_outcome: failing_fixed`
 - `ci_outcome: failing_unresolvable` + `rationale`
