@@ -296,12 +296,18 @@ raise_pin() {
     [ -n "$QI" ] || bad "$1: koto lists the worker's question at the coordinator" "$( (cd "$WD" && koto decisions open --at "$S") 2>&1)"
 }
 unentered() { ctx wait_target | jq -r '[.unentered[].identity] | join(" ")'; }
+RING='{"event":"leg","wake":"ring"}'
 if snap_load noworker && empty_run plain; then
+    step "$PROGRESS"
+    eq "4: before any leg tick a plain progress has the list read" "wait, read 1" "$(state), read $(lists_read)"
+    settle --with-data "$RING"
+    eq "4: a leg tick comes back to wait and lists no question" "wait " "$(state) $(unentered)"
     snap_save plain
+    BEFORE=$(entered report_questions)
     : > "$T/open-fail"
     step "$PROGRESS"
     eq "4: a plain progress goes back to wait with the list read failing" "wait, read 0" "$(state), read $(lists_read)"
-    eq "4: through report_questions, its verdict none" "1 none" "$(entered report_questions) $(sealed | cut -d' ' -f1)"
+    eq "4: through report_questions, its verdict none" "1 none" "$(( $(entered report_questions) - BEFORE )) $(sealed | cut -d' ' -f1)"
     eq "4: the message and its topic are cleared" "[] []" "[$(ctx worker_report)] [$(ctx report_topic)]"
 
     # The message comes before the ring: the question isn't seen on the way,
@@ -336,6 +342,11 @@ if snap_load plain; then
         "$(state), read $(lists_read), $(ctx coord/questions.json | jq -r '.[0].text')"
 fi
 if snap_load plain; then
+    step "$(progress_with "Should the loader pin v2? I go on with v1 until I hear.")"
+    eq "4 text: a question inside a line opens nothing, and the verdict counts it" "wait, read 1, none, unplaced:1" \
+        "$(state), read $(lists_read), $(sealed | cut -d' ' -f1), $(sealed | tr ' ' '\n' | grep '^unplaced:')"
+fi
+if snap_load plain; then
     step "$(progress_with "$(for i in 1 2 3 4 5 6 7 8 9 10 11; do echo "Question $i?"; done)")"
     eq "4 text: questions over the bound go back to wait as overflow, for the coordinator to ask again" "wait, read 1, overflow" \
         "$(state), read $(lists_read), $(sealed | cut -d' ' -f1)"
@@ -352,6 +363,7 @@ snap_load noworker
 LEGR=$(koto request create --role deliver --template deliver.md --inputs '{"TOPIC":"feat-1"}' \
     --requested-by coord --coordinator-of-record coordinate-feat-1 | jq -r .request_id)
 if empty_run plainleg "leg $LEGR:deliver"; then
+    settle --with-data "$RING"
     raise_pin "4 open leg"
     step "$PROGRESS"
     eq "4 open leg: its worker's plain progress goes back to wait" "wait, read 0" "$(state), read $(lists_read)"
@@ -371,6 +383,7 @@ fi
 cp "$TPL" "$T/short/skills/coordinate/koto-templates/coordinate.md"
 PR="$T/short" PS="$T/short/skills/coordinate/scripts" TPL="$T/short/skills/coordinate/koto-templates/coordinate.md"
 if empty_run upgraded; then
+    settle --with-data "$RING"
     mv "$PS/report-questions.sh" "$T/new.sh"
     printf '#!/usr/bin/env bash\necho "report-questions: cannot read koto (decisions open)" >&2\nexit 2\n' > "$PS/report-questions.sh"
     chmod +x "$PS/report-questions.sh"

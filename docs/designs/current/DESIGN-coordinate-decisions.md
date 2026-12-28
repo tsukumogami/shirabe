@@ -318,17 +318,36 @@ open questions (`koto decisions open`) may take 120 and a foreground action is s
 
 A checkpoint message (the `progress` event) that asks nothing is answered `none` without that
 list (shirabe#3560): reading it costs more the more runs the host keeps, and the message has no
-use for it. The script calls a message plain only when the text has no question mark, no
-`Questions:` line, no decision phrasing, no question identity and no coordinator's fixed line,
-and `wait_target`'s `unentered` is empty; anything else, and any check that fails, reads the
-list. A question raised in koto beside a plain message stays open there. The next `leg` tick
-lists it in `unentered`, and from then on every progress message reads the list, so its raiser's
-next one opens the entry, as does a `progress` tick whose report names the identity. The check
-sits in the script rather than on an edge from `report_facts` to `wait`, so the template's
-structure is the one a run already under way was compiled from.
+use for it. The check is on the text alone, and wider than the extraction. A message is plain
+only when no line of it, quoted and fenced ones included, holds a question mark, a `Questions:`,
+a decision phrasing, a question identity or a coordinator's fixed line. A question written with
+none of these counts as plain, and the extraction would have found nothing in it either. Four
+facts of the run have to hold as well:
 
-The
-holding's row and the Decisions section are read only when the text holds something that needs
+- the session log has the message as a `progress` event, not a `report` that was demoted to one,
+  and `report_facts` found its holding and refused no pull request;
+- this visit's tries at the read aren't spent;
+- a `leg` tick has written `wait_target`, and its `unentered` is empty;
+- this run dispatched the worker itself. `unentered` holds only what is addressed to the run by
+  name, and a worker taken over from an earlier run may still address that one. On a run that
+  continues another, a worker counts as the run's own from the day after the run opened.
+
+Anything else, and any check that fails, reads the list. A question raised in koto beside a plain
+message stays open there. The next `leg` tick lists it in `unentered`, and from then on every
+progress message reads the list, so its raiser's next one opens the entry, as does a `progress`
+tick whose report names the identity.
+
+A checkpoint message may ask something in a shape no question can be taken from: inside a line,
+quoted or fenced, or as an unnumbered item under `Questions:`. The list is read, no entry is
+opened from the text, and the verdict ends `unplaced:<n>`, the number of lines that seem to ask
+something. Opening an entry from them would turn every link with a `?` and every quoted line into
+a decision. The coordinator has the message in front of it and, when it does ask something, has
+the worker send it again on numbered lines under `Questions:`.
+
+The check sits in the script rather than on an edge from `report_facts` to `wait`, so the
+template's structure is the one a run already under way was compiled from.
+
+The holding's row and the Decisions section are read only when the text holds something that needs
 them or koto lists a question waiting on this run. A run that fails, times out or is lost seals
 nothing and starts again on the next tick. After three in one visit the next run leaves koto's
 questions unread and adds one item marked `unread`, which opens as a `proposed` entry, Source

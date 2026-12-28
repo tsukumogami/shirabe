@@ -5129,8 +5129,12 @@ question the report asks, each entry it cites, and, from a coordinator you
 dispatched, an escalation or a withdrawal, stored as `coord/questions.json`.
 The questions koto lists as open at this session and raised by the reporting
 worker come first, each by its `identity`, whatever the report's text says. A
-`progress` message that asks nothing goes back to `wait` without that list
-being read, unless `wait_target` lists a question under `unentered`.
+`progress` message that asks nothing, from a worker this run dispatched, goes
+back to `wait` without that list being read, once a `leg` tick has shown no
+question under `wait_target`'s `unentered`. When a `progress` message seems to
+ask something and no question can be taken from its text, the verdict ends
+`unplaced:<n>` and no entry is opened from it: when it does ask something, have
+the worker send it again on numbered lines under `Questions:`.
 
 When the answer's `__action__` condition is `running` (or `orphaned`), koto is
 still reading and nothing will wake you when it ends. Submit nothing, don't

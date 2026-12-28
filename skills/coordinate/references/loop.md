@@ -476,12 +476,16 @@ question is open; its leg comes back while the question has no entry, and is
 held as waiting until a question closes. One the `leg` tick leaves listed, from
 a message-path worker or a leg-bound one still running, opens its entry when its
 raiser's next message comes in. To open it sooner, tick `progress` with the
-raiser's topic as `unit` and the question's identity as `report`.
+holding's topic as `unit` and the question's identity as `report`. Both work
+only when the raiser is that holding's own session, named by its topic or
+`<skill>-<topic>`. A question that stays listed after that has another raiser:
+have the worker send it on a numbered line under `Questions:`.
 
 A `progress` message that asks nothing doesn't read koto's list of questions
 while `unentered` is empty, so a question its worker raised in koto beside it
 isn't seen on the way. It stands in `unentered` after the next `leg` tick, the
-one the question's own ring brings.
+one the question's own ring brings. If no ring was heard, tick `leg` once when
+you arm the watcher.
 
 Closing is held too: the handover gate at `reconcile` fails while a question
 addressed to this run has no entry, or one that is neither escalated, queued
@@ -492,9 +496,8 @@ one open question never stalls the rest.
 The limits: a question from a message-path worker, or a session further down,
 isn't brought in through a leg; it gets its entry when its raiser's report or
 that `progress` comes in, and until then only the handover gate holds on it.
-That gate runs at
-`reconcile` only, so a run that stops with `end`, a roadmap close and a
-rotation end don't pass it.
+That gate runs at `reconcile` only, so a run that stops with `end`, a roadmap
+close and a rotation end don't pass it.
 
 The owner's answers. An answer the owner gave through a question prompt, in
 any session, is the owner's, and takes effect when `shirabe question answer`

@@ -72,14 +72,25 @@
 #     it (a report take_report demoted, which reads as progress too, isn't
 #     plain), and report_facts found its holding and refused no pull request;
 #   - its text holds no question mark, no line reading `Questions:`, no decision
-#     phrasing, no question identity and no coordinator's fixed line. That is
-#     wider than what is extracted below: a question the extraction passes over
-#     (inside a line, quoted or fenced) has the list read too;
-#   - wait_target lists no question here without an entry (`unentered`, which
-#     each `leg` tick writes, a ring's included).
+#     phrasing, no question identity and no coordinator's fixed line, wherever
+#     they stand. That is wider than what is extracted below, which passes over
+#     a question inside a line and a quoted or fenced one;
+#   - this visit's tries aren't spent (see "the reads that failed");
+#   - wait_target is there (each `leg` tick writes it, a ring's included) and
+#     lists no question here without an entry (`unentered`);
+#   - this run dispatched the reporting worker itself. `unentered` holds what is
+#     addressed to this session by name, and a worker taken over from an earlier
+#     run may still address that one, so its message has the list read. On a run
+#     that continues another, a worker counts as this run's own from the day
+#     after the run opened: a holding's `dispatched` is a date.
 # A question raised in koto beside a plain message isn't lost: it stays open
 # there, the next `leg` tick lists it in `unentered`, and from then on any
 # progress message has the list read, so its raiser's opens the entry.
+#
+# A checkpoint message whose text seems to ask something, though no question
+# could be taken from it, opens no entry from its text and is never passed over
+# without a word: the verdict ends `unplaced:<n>`, n the lines with a question
+# mark, a `Questions:` or a decision phrasing.
 #
 # The reads that failed. koto runs this in the background with a limit of 300
 # seconds, and starts it again on the tick after a run that ended badly. Such
@@ -126,6 +137,7 @@
 # state-decision.sh --open-from-report adds it.
 #
 # Verdicts (sealed to this visit; each may end `dropped:<n>`, then
+# `unplaced:<n>`, then
 # `unknown:<machines>`, then `unread:koto-questions` when the tries were
 # spent, see above):
 #   questions <count> keyseal:<seq>:<sha256>   the list is in coord/questions.json,
@@ -186,6 +198,9 @@ rs_once_begin "$T/once" "holdings decisions" || lib_die2 "cannot make a temporar
 # in every verdict as `dropped:<n>` when there are any, so no line goes
 # unaccounted for.
 DROPPED=0
+# UNPLACED: a checkpoint message's lines that seem to ask something, when no
+# question could be taken from its text (see the header).
+UNPLACED=0
 # UNKNOWN: the machines whose part of this session's tree koto couldn't read.
 UNKNOWN=
 # This visit's failed runs, and whether they are spent (see the header).
@@ -193,6 +208,7 @@ bg_tries report_questions
 verdict() {
     local t=$1
     [ "$DROPPED" -gt 0 ] && t="$t dropped:$DROPPED"
+    [ "$UNPLACED" -gt 0 ] && t="$t unplaced:$UNPLACED"
     [ -n "$UNKNOWN" ] && t="$t unknown:$UNKNOWN"
     [ "$SPENT" = 1 ] && t="$t unread:koto-questions"
     bash "$HERE/coord-log.sh" seal --session "$SESSION" --state report_questions --token "$t" || lib_die2 "cannot seal the verdict"
@@ -333,19 +349,40 @@ RE_ESC_LINES="$PFX(Digest: [0-9a-f]{64}|Answer naming decision [1-9][0-9]* round
 RE_WDR_LINES="${PFX}Withdrawn: decision [1-9][0-9]* round [1-9][0-9]*\\."
 FIXED=0
 if [[ $FIRST =~ $RE_ESC ]] || [[ $FIRST =~ $RE_WDR ]] || grep -qaE "$RE_ESC_LINES|$RE_WDR_LINES" "$T/report"; then FIXED=1; fi
+if [ "${REPORT%% *}" = progress ] && [ "$FIXED" = 0 ] && [ ! -s "$T/all.raw" ]; then
+    phrase_lines decision "$T/report" > "$T/asks" || fail "the phrasing list can't be read"
+    grep -naE "$RE_ASKS" "$T/report" > "$T/asks.marks"
+    case $? in 0|1) ;; *) fail "cannot read the report's lines" ;; esac
+    UNPLACED=$(cut -d: -f1 "$T/asks.marks" | cat "$T/asks" - | sort -un | wc -l | tr -d ' ')
+fi
+# own_worker: whether this run itself dispatched the reporting worker (see the
+# header). A failed read is no.
+own_worker() {
+    local p keys born day
+    for p in koto/links/continues/ coord/predecessor; do
+        keys=$("$KOTO" context list "$SESSION" --prefix "$p" < /dev/null 2> /dev/null) || return 1
+        case "$(printf '%s' "$keys" | jq -r 'if type == "array" then length else "bad" end' 2> /dev/null)" in
+            0) ;;
+            [1-9]*) born=$(bash "$HERE/coord-log.sh" run-start --session "$SESSION" 2> /dev/null) || return 1
+                    day=$(bash "$HERE/state-holding.sh" --session "$SESSION" --topic "$TOPIC" --read 2> /dev/null | jq -r '.dispatched // ""') || return 1
+                    [[ $day =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ && $born =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T && $day > ${born:0:10} ]]
+                    return ;;
+            *) return 1 ;;
+        esac
+    done
+}
 # plain_progress: whether this is a plain checkpoint message (see the header).
 plain_progress() {
-    local ev t
-    [ "${REPORT%% *}" = progress ] && [ "$SPENT$FIXED" = 00 ] && [ ! -s "$T/all.raw" ] || return 1
-    grep -qaE "$RE_ASKS|$RE_IDENT" "$T/report"
+    local ev
+    [ "${REPORT%% *}" = progress ] && [ "$SPENT$FIXED$UNPLACED" = 000 ] && [ ! -s "$T/all.raw" ] || return 1
+    grep -qaE "$RE_IDENT" "$T/report"
     [ $? -eq 1 ] || return 1
     ev=$(bash "$HERE/coord-log.sh" evidence --session "$SESSION" --state wait --where 'event=report|progress' 2> /dev/null) || return 1
     [ "$(printf '%s' "$ev" | jq -r '.fields.event // ""')" = progress ] || return 1
-    # Only koto's exit 1 says there is no wait_target: no `leg` tick yet.
-    "$KOTO" context exists "$SESSION" wait_target > /dev/null 2>&1
-    case $? in 0) ;; 1) return 0 ;; *) return 1 ;; esac
-    t=$("$KOTO" context get "$SESSION" wait_target 2> /dev/null) || return 1
-    printf '%s' "$t" | jq -e 'type == "object" and (.unentered // []) == []' > /dev/null 2>&1
+    # Missing (no `leg` tick yet) or unreadable: what is listed isn't known.
+    "$KOTO" context get "$SESSION" wait_target 2> /dev/null > "$T/target" || return 1
+    jq -e 'type == "object" and .unentered == []' "$T/target" > /dev/null 2>&1 || return 1
+    own_worker
 }
 ! plain_progress || verdict none
 if [ "$SPENT" = 1 ]; then

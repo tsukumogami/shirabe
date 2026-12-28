@@ -917,6 +917,23 @@ if to_reconciled rebrief "$(two_holdings rebrief | jq -c '.holdings[0].entry_poi
         rebrief|'') bad "13: sent leaves rebrief" "$(cat "$T/tick.err")" ;;
         *) ok "13: sent leaves rebrief" ;;
     esac
+    # A worker A dispatched may still address A after the takeover. wait_target
+    # lists only what is addressed to B by name, so the worker's plain
+    # checkpoint message is what brings the question in (shirabe#3560).
+    if ! q_have; then
+        echo "left out 13's question to the run taken over: no shirabe with the question commands (SHIRABE_BIN or target/release/shirabe)"
+    elif mkdir -p "$T/qf" && q_session "$T/qf" deliver-feat-1 --dispatched-by "$RA" \
+        && q_raise "$T/qf" deliver-feat-1 "session:$RA" "Pin the loader to v2?" loader-pin "pin" "float"; then
+        # What a leg tick writes when it lists no question. The tick itself
+        # can't run here: this case's request isn't in koto's store.
+        put "$S" wait_target '{"path":"none","passed_over":[],"waiting":[],"unentered":[]}'
+        eq "13: the read behind unentered doesn't list a question its worker addressed to A" false \
+            "$( (cd "$WD" && bash "$PS/state-decision.sh" --session "$S" --open-questions) | jq --arg q "$QI" 'any(.questions[]; .identity == $q)')"
+        eq "13: a plain progress from its raiser opens it" "decision_open $QI" \
+            "$(at --with-data '{"event":"progress","unit":"feat-1","report":"Checkpoint 1 reached: the loader is written."}') $( (cd "$WD" && koto context get "$S" coord/questions.json) | jq -r '[.[].identity // empty] | join(" ")')"
+    else
+        bad "13: A's worker asks A a question after the takeover" "$(cat "$T/q.err")"
+    fi
     export CLAUDE_CODE_SESSION_ID=$A_ID
 else
     bad "13: the sixth run opens and reconciles" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null)"

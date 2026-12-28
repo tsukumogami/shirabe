@@ -424,32 +424,52 @@ eq "identity: one that already has an entry adds none" "0 none" "$RC $(word)"
 # the list, and so does a plain one while wait_target lists a question here
 # with no entry. koto lists QA throughout, so `none` shows the list unread and
 # `questions 1` shows it read.
-EVENT=progress TARGET=
+NONE_LISTED='{"path":"none","passed_over":[],"waiting":[],"unentered":[]}'
+EVENT=progress TARGET=$NONE_LISTED LINK=
 plain_pre() {
     open_pre
     [ -z "$EVENT" ] || log_evidence "$S" wait "{\"event\":\"$EVENT\",\"unit\":\"w1\"}"
     [ -z "$TARGET" ] || { printf '%s' "$TARGET" > "$T/target"; koto context add "$S" wait_target --from-file "$T/target"; }
+    [ -z "$LINK" ] || { echo coordinate-roadmap-feat-before > "$T/link"; koto context add "$S" "$LINK" --from-file "$T/link"; }
     : > "$KOTO_STORE/calls"
 }
 lists() { grep -c -- "decisions open" "$KOTO_STORE/calls"; }
 # crossed: the exit, the verdict's first two words, and how often koto's list was read.
 crossed() { printf '%s %s, list read %s' "$RC" "$(printf '%s' "$OUT" | cut -d' ' -f1-2 | sed "s, sealed:.*,,")" "$(lists)"; }
+# unplaced: the verdict's count of lines that seem to ask something.
+unplaced() { printf '%s' "$OUT" | tr ' ' '\n' | sed -n 's/^unplaced://p'; }
 PLAIN='Checkpoint 1 reached: the loader is written. Next: its tests.'
 PRE=plain_pre OPEN="$QA:w1"
 VIA=progress run "progress none w1" "$PLAIN" "$WORKER"
 eq "plain progress: none, without koto's list" "0 none, list read 0" "$(crossed)"
 VIA=progress run "progress 12 w1" "$PLAIN" "$WORKER"
 eq "plain progress naming a pull request: none, without koto's list" "0 none, list read 0" "$(crossed)"
-TARGET='{"path":"none","passed_over":[],"waiting":[],"unentered":[]}'
+TARGET=
 VIA=progress run "progress none w1" "$PLAIN" "$WORKER"
-eq "plain progress, no question listed as unentered: without koto's list" "0 none, list read 0" "$(crossed)"
+eq "plain progress before any wait_target: koto's list is read" "0 questions 1, list read 1" "$(crossed)"
+TARGET='{"path":"none"}'
+VIA=progress run "progress none w1" "$PLAIN" "$WORKER"
+eq "plain progress with a wait_target that lists no unentered: koto's list is read" "0 questions 1, list read 1" "$(crossed)"
 TARGET="{\"path\":\"none\",\"unentered\":[{\"identity\":\"$QA\",\"raiser\":\"w1\"}]}"
 VIA=progress run "progress none w1" "$PLAIN" "$WORKER"
 eq "plain progress while a question is listed as unentered: koto's list is read and the question is an item" "0 questions 1, list read 1" "$(crossed)"
 TARGET='not json'
 VIA=progress run "progress none w1" "$PLAIN" "$WORKER"
 eq "plain progress with a wait_target that can't be read: koto's list is read" "0 questions 1, list read 1" "$(crossed)"
-TARGET=
+TARGET=$NONE_LISTED
+# A run that continues another (its log's created_at is 2026-09-26): the
+# worker is its own from the day after it opened.
+for LINK in koto/links/continues/coordinate-roadmap-feat-before coord/predecessor; do
+    for day in 2026-09-25 2026-09-26; do
+        ROW=$(holding w1 "{\"entry_point\":\"/shirabe:work-on\",\"dispatched\":\"$day\"}")
+        VIA=progress run "progress none w1" "$PLAIN" "$ROW"
+        eq "plain progress on a run with $LINK, its worker dispatched on $day: koto's list is read" "0 questions 1, list read 1" "$(crossed)"
+    done
+    ROW=$(holding w1 '{"entry_point":"/shirabe:work-on","dispatched":"2026-09-27"}')
+    VIA=progress run "progress none w1" "$PLAIN" "$ROW"
+    eq "plain progress on a run with $LINK, its worker dispatched the day after it opened: without koto's list" "0 none, list read 0" "$(crossed)"
+done
+LINK=
 # reads <label> <text>: a progress message with this text has koto's list read.
 reads() {
     VIA=progress run "progress none w1" "$2" "$WORKER"
@@ -457,11 +477,23 @@ reads() {
 }
 reads "a Questions part" "$(printf 'Checkpoint 1.\nQuestions:\n1. Pin v2\n')"
 eq "  ... and both questions are items" "$QA Pin v2" "$(list | jq -r '[.[] | .identity // .text] | join(" ")')"
-reads "a Questions line and nothing under it" "$(printf 'Checkpoint 1.\nQuestions:\nnone so far\n')"
+eq "  ... with nothing left unplaced" "" "$(unplaced)"
+# Text no question can be taken from: with none in koto either, the verdict
+# is none and counts the lines that seem to ask something.
+OPEN=
+# opens_none <label> <text> <n>
+opens_none() {
+    reads "$1" "$2"
+    eq "  ... and it opens nothing, its lines counted as unplaced" "0 none, unplaced $3" "$RC $(word), unplaced $(unplaced)"
+}
+opens_none "a Questions line and nothing under it" "$(printf 'Checkpoint 1.\nQuestions:\nnone so far\n')" 1
+opens_none "an unnumbered item under Questions" "$(printf 'Checkpoint 1.\nQuestions:\n- Pin v2 or v1\n')" 1
 reads "a line ending in a question mark" "$(printf 'Checkpoint 1.\nShould the loader pin v2?\n')"
-reads "a question inside a line" "Should the loader pin v2? I go on with v1 until I hear."
-reads "a question in a quoted line" "$(printf 'Checkpoint 1.\n> Should the loader pin v2?\n')"
-reads "a question in fenced code" "$(printf 'Checkpoint 1.\n```\nPin v2?\n```\n')"
+opens_none "a question inside a line" "Should the loader pin v2? I go on with v1 until I hear." 1
+opens_none "a question in a quoted line" "$(printf 'Checkpoint 1.\n> Should the loader pin v2?\n')" 1
+opens_none "a question in fenced code" "$(printf 'Checkpoint 1.\n```\nPin v2?\n```\n')" 1
+opens_none "a decision phrasing in a quoted line" "$(printf 'Checkpoint 1.\n> Please decide whether to ship.\n')" 1
+OPEN="$QA:w1"
 reads "a decision phrasing" "$(printf 'Checkpoint 1.\nPlease decide whether to ship.\n')"
 reads "the identity of a question" "Checkpoint 1. I raised $QA about the loader."
 reads "a coordinator's fixed line" "$(printf 'Checkpoint 1.\nWithdrawn: decision 4 round 1.\n')"
@@ -484,6 +516,10 @@ eq "progress from a worker with no holding: koto's list is read" "1" "$(lists)"
 EVENT=report
 run "holding none w1" "$PLAIN" "$WORKER"
 eq "a report with the same text: koto's list is read" "0 questions 1, list read 1" "$(crossed)"
+OPEN=
+run "holding none w1" "Should the loader pin v2? I go on with v1 until I hear." "$WORKER"
+eq "a report with a question inside a line: none, with nothing counted, as before" "0 none " "$RC $(word) $(unplaced)"
+OPEN="$QA:w1"
 PRE=open_pre OPEN="$QA:w1" VIA=
 # A question whose stored content koto refuses as incomplete is listed so, with
 # the command that withdraws it, and the readable one beside it is listed as
