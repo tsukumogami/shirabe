@@ -62,7 +62,8 @@
 # the predecessor held none, is the chain's first run's header session_id,
 # all in the same write as the driver (chain_set after it fills only a
 # lineage that write couldn't read). Its coordinator row takes this session's
-# name (which clears the told set), one takeover entry is appended, and
+# name (which clears the told set), one takeover entry is appended (none, with
+# the reason on stderr, when the entries there can't be read), and
 # record/meta's takeover_done is written last. Nothing is
 # cancelled, rebound or copied key by key. It prints `outcome=continued`,
 # `predecessor=<run>`, `session=<new>` and `predecessor_stopped=yes|no`: yes
@@ -1607,7 +1608,7 @@ successor_clear() {
 # record/host, one takeover entry, and record/meta's takeover_done last.
 # Then the result.
 finish_takeover() {
-    local succ=$1 pred=$2 stopped=$3 d aside
+    local succ=$1 pred=$2 stopped=$3 d aside try have entries
     # First, what the fence copied is made readable: every read and write
     # below takes the record whole. Before any write names this session, so a
     # re-run after one cut short comes back here.
@@ -1654,8 +1655,18 @@ finish_takeover() {
     # the copy, opened from the source host's plugin root, refuses every
     # record write.
     [ -z "$IMPORT" ] || host_facts "$succ" "$pred"
-    if ! bash "$HERE/state-entry.sh" --session "$succ" --list 2> "$T_ERR" \
-            | jq -e --arg p "takeover $succ:" 'any(.[]; .kind == "takeover" and (.text | startswith($p)))' > /dev/null; then
+    # A list that fails, or holds an entry that reads back empty, doesn't show
+    # that the entry is missing. It's read once more, and when that fails too
+    # the takeover goes on without writing one: stopping here would leave it
+    # half done, and a second entry couldn't be taken back.
+    have=unread
+    for try in 1 2; do
+        entries=$(bash "$HERE/state-entry.sh" --session "$succ" --list --refuse-empty < /dev/null 2> "$T_ERR") \
+            && have=$(jq -er --arg p "takeover $succ:" 'if type == "array" then "found:\(any(.[]; .kind == "takeover" and (.text | startswith($p))))" else "unread" end' <<< "$entries" 2> "$T_ERR") \
+            || have=unread
+        [ "$have" = unread ] || break
+    done
+    if [ "$have" != found:true ]; then
         d=$(mktemp "${TMPDIR:-/tmp}/coordinate-open-entry.XXXXXX") || takeover_failed "a scratch file for $succ's takeover entry couldn't be made"
         printf 'takeover %s: %s continues %s, which it fenced; %s was %s when it was taken over.\n' \
             "$succ" "$succ" "$pred" "$pred" "$([ "$stopped" = yes ] && echo live || echo "not live")" > "$d"
@@ -1663,9 +1674,17 @@ finish_takeover() {
         # entry holding what may be just why a row was set aside.
         [ -z "$aside" ] || printf 'Set aside in coord/set-aside.json, unreadable to this version: %s.\n' \
             "$(tr ',' '\n' <<< "$aside" | sed 's/:.*//; s/^legs\/.*/legs/' | sort | uniq -c | awk '{ printf "%s%s %s", (NR > 1 ? ", " : ""), $1, $2 }')" >> "$d"
-        bash "$HERE/state-entry.sh" --session "$succ" --kind takeover --text-file "$d" > /dev/null 2> "$T_ERR" \
-            || { rm -f "$d"; takeover_failed "$succ's takeover entry wasn't written: $(head -c 400 "$T_ERR")"; }
-        rm -f "$d"
+        if [ "$have" = unread ]; then
+            # The text stays in $d for the command.
+            printf "coordinate-open: %s's entries couldn't be read, twice (%s), so this can't tell whether %s holds its takeover entry, and it wrote none. The takeover goes on, and no later start writes the entry. Look for it with: %s; if it isn't there, write it with: %s\n" \
+                "$succ" "$(tr -s '\t\n' '  ' < "$T_ERR" | head -c 400)" "$succ" \
+                "$(printf 'bash %q --session %q --list --refuse-empty' "$HERE/state-entry.sh" "$succ")" \
+                "$(printf 'bash %q --session %q --kind takeover --text-file %q' "$HERE/state-entry.sh" "$succ" "$d")" >&2
+        else
+            bash "$HERE/state-entry.sh" --session "$succ" --kind takeover --text-file "$d" > /dev/null 2> "$T_ERR" \
+                || { rm -f "$d"; takeover_failed "$succ's takeover entry wasn't written: $(head -c 400 "$T_ERR")"; }
+            rm -f "$d"
+        fi
     fi
     fleet_ensure "$succ" "$pred"
     meta_set "$succ" '.takeover_done = true' \
