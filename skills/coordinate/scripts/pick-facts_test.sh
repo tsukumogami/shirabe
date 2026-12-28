@@ -1177,6 +1177,26 @@ eq "a second unit's merge is told beside one the key holds" "2 1 2" "$(told) $(e
 visit
 eq "  ... and then neither costs a read of the entries" "0 0" "$(entry_reads) $(entry_lists)"
 
+echo "== roadmap: the first visit after a merge outside the run, on a long record (shirabe#3587) =="
+# The entry that tells of a merge is never older than the merge, so the visit
+# reads what was written since, less a day, however long the record is.
+# long_run <n> [holdings]: told_run on n entries the log shows are months
+# older than the pull requests.
+long_run() {
+    told_run 0 "${2:-$MT_HOLDINGS}"
+    db '.prs |= map(.createdAt = "2026-09-26T07:00:00Z" | if .state == "MERGED" then .mergedAt = "2026-09-26T07:30:00Z" else . end)'
+    old_entries "$S" "$1"
+}
+for n in 12 48; do
+    long_run "$n"
+    visit
+    eq "on $n older entries: the merge is told" "0 1 $MT_TOLD" "$RC $(told) $(MT_KEY)"
+    entry_reads > "$T/visit-reads-$n"
+done
+a=$(cat "$T/visit-reads-12") b=$(cat "$T/visit-reads-48")
+[ "$a" = "$b" ] && ok "the visit reads as many entries of 48 as of 12" \
+    || bad "the visit reads as many entries of 48 as of 12" "$a of 12, $b of 48: its time grows with the number of entries"
+
 echo "== roadmap: runs that ended badly (shirabe#3041) =="
 # bad_pick [stderr]: a background run of the state that ended badly, as koto logs it.
 bad_pick() { log_ev "$S" default_action_executed "$(jq -nc --arg e "${1-pick-facts: reading pull-requests-and-workers}" '{state: "pick_facts", exit_code: -1, stderr: $e, stdout: ""}')"; }

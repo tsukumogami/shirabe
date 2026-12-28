@@ -1055,6 +1055,25 @@ eq "  ... the record as it was" "$BEFORE" "$(op_rec)"
 eq "  ... with the withdrawn entry" "off-path feat-1: landed|off-path feat-1: withdrawn" "$(op_entries)"
 OPREC=$OPREC_LINKED
 
+echo "== --off-path on a long record (shirabe#3587) =="
+# What was written before the check can't be this check's entry, so the write
+# and its withdrawal read what was written since, however long the record is.
+op_counted() { : > "$KOTO_STORE/calls"; op "$@"; }
+op_reads() { grep -c "^context get $SO record/entries/" "$KOTO_STORE/calls"; }
+for n in 12 48; do
+    op_db; op_run; old_entries "$SO" "$n"
+    op_counted --off-path; eq "on $n older entries: --off-path writes the outcome" 0 $?
+    op_reads > "$T/reads-write-$n"
+    op_counted --off-path --withdraw; eq "on $n older entries: --withdraw puts it back" 0 $?
+    op_reads > "$T/reads-withdraw-$n"
+    eq "  ... each with its one entry" "off-path feat-1: landed|off-path feat-1: withdrawn" "$(op_entries)"
+done
+for w in write withdraw; do
+    a=$(cat "$T/reads-$w-12") b=$(cat "$T/reads-$w-48")
+    [ "$a" = "$b" ] && ok "the $w reads as many entries of 48 as of 12" \
+        || bad "the $w reads as many entries of 48 as of 12" "$a of 12, $b of 48: its time grows with the number of entries"
+done
+
 echo "== the merged pull request kept in its own key (shirabe#3457) =="
 # A confirmed merge empties the Pull request cell, and the same write keeps
 # the link beside the row, in merged_pull_request. The land step's write takes
