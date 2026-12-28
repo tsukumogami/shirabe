@@ -418,6 +418,220 @@ OPEN="$QA:w1"
 run "holding none w1" "Done." "$WORKER" \
     "[{\"decision\":\"2\",\"round\":\"0\",\"question\":\"Which store?\",\"options\":\"\",\"state\":\"proposed\",\"source\":\"question $QA [20260926T070000Z report 3.1]\",\"updated\":\"2026-09-26T09:00Z\"}]"
 eq "identity: one that already has an entry adds none" "0 none" "$RC $(word)"
+# --- a plain checkpoint message ------------------------------------------------------------
+# A `progress` message that asks nothing and names no question is answered
+# without koto's list of open questions (shirabe#3560). Everything else reads
+# the list, and so does a plain one while wait_target lists a question here
+# with no entry. koto lists QA throughout, so `none` shows the list unread and
+# `questions 1` shows it read.
+NONE_LISTED='{"path":"none","passed_over":[],"waiting":[],"unentered":[]}'
+EVENT=progress TARGET=$NONE_LISTED LINK=
+# The worker has a request leg that koto reads here, so it's on this machine.
+MESSAGE_WORKER=$WORKER
+WORKER=$(holding w1 '{"entry_point":"/shirabe:work-on","return_path":"leg req-1:work-on"}')
+mkdir -p "$KOTO_STORE/requests"
+echo '{"request":{"request_id":"req-1","legs":{"work-on":{"disposition":"open"}}}}' > "$KOTO_STORE/requests/req-1.json"
+plain_pre() {
+    open_pre
+    [ -z "$EVENT" ] || log_evidence "$S" wait "{\"event\":\"$EVENT\",\"unit\":\"w1\"}"
+    [ -z "$TARGET" ] || { printf '%s' "$TARGET" > "$T/target"; koto context add "$S" wait_target --from-file "$T/target"; }
+    [ -z "$LINK" ] || { echo coordinate-roadmap-feat-before > "$T/link"; koto context add "$S" "$LINK" --from-file "$T/link"; }
+    : > "$KOTO_STORE/calls"
+}
+lists() { grep -c -- "decisions open" "$KOTO_STORE/calls"; }
+# crossed: the exit, the verdict's first two words, and how often koto's list was read.
+crossed() { printf '%s %s, list read %s' "$RC" "$(printf '%s' "$OUT" | cut -d' ' -f1-2 | sed "s, sealed:.*,,")" "$(lists)"; }
+# unplaced: the verdict's count of lines that seem to ask something.
+unplaced() { printf '%s' "$OUT" | tr ' ' '\n' | sed -n 's/^unplaced://p'; }
+PLAIN='Checkpoint 1 reached: the loader is written. Next: its tests.'
+PRE=plain_pre OPEN="$QA:w1"
+VIA=progress run "progress none w1" "$PLAIN" "$WORKER"
+eq "plain progress: none, without koto's list" "0 none, list read 0" "$(crossed)"
+VIA=progress run "progress 12 w1" "$PLAIN" "$WORKER"
+eq "plain progress naming a pull request: none, without koto's list" "0 none, list read 0" "$(crossed)"
+VIA=progress run "progress none w1" "$PLAIN" "$MESSAGE_WORKER"
+eq "plain progress from a message-path worker, which may be on another machine: koto's list is read" "0 questions 1, list read 1" "$(crossed)"
+VIA=progress run "progress none w1" "$PLAIN" "$(holding w1 '{"entry_point":"/shirabe:work-on","return_path":"leg req-2:work-on"}')"
+eq "plain progress from a worker whose request koto can't read here: koto's list is read" "0 questions 1, list read 1" "$(crossed)"
+VIA=progress run "progress none w1" "$PLAIN" "$(holding w1 '{"entry_point":"/shirabe:work-on","return_path":"leg req-1:deliver"}')"
+eq "plain progress from a worker whose leg its request doesn't have: koto's list is read" "0 questions 1, list read 1" "$(crossed)"
+VIA=progress run "progress none w1" "$PLAIN" "$(holding w1 '{"entry_point":"/shirabe:coordinate","return_path":"leg req-1:work-on"}')"
+eq "plain progress from a nested coordinator, whose own worker may be on another machine: koto's list is read" "1" "$(lists)"
+VIA=progress run "progress none w1" "$PLAIN" "$(holding w1 '{"entry_point":"coordinate","return_path":"leg req-1:work-on"}')"
+eq "the entry point without its prefix: plain progress from a nested coordinator, whose own worker may be on another machine: koto's list is read" "1" "$(lists)"
+TARGET=
+VIA=progress run "progress none w1" "$PLAIN" "$WORKER"
+eq "plain progress before any wait_target: koto's list is read" "0 questions 1, list read 1" "$(crossed)"
+TARGET='{"path":"none"}'
+VIA=progress run "progress none w1" "$PLAIN" "$WORKER"
+eq "plain progress with a wait_target that lists no unentered: koto's list is read" "0 questions 1, list read 1" "$(crossed)"
+TARGET="{\"path\":\"none\",\"unentered\":[{\"identity\":\"$QA\",\"raiser\":\"w1\"}]}"
+VIA=progress run "progress none w1" "$PLAIN" "$WORKER"
+eq "plain progress while a question is listed as unentered: koto's list is read and the question is an item" "0 questions 1, list read 1" "$(crossed)"
+TARGET='not json'
+VIA=progress run "progress none w1" "$PLAIN" "$WORKER"
+eq "plain progress with a wait_target that can't be read: koto's list is read" "0 questions 1, list read 1" "$(crossed)"
+TARGET=$NONE_LISTED
+# A run that continues another reads the list whatever its holding says: a
+# re-brief moves a taken-over worker's `dispatched` past the run's start.
+for LINK in koto/links/continues/coordinate-roadmap-feat-before coord/predecessor coord/predecessor_carry.json; do
+    for day in 2026-09-25 2026-09-27; do
+        ROW=$(holding w1 "{\"entry_point\":\"/shirabe:work-on\",\"return_path\":\"leg req-1:work-on\",\"dispatched\":\"$day\"}")
+        VIA=progress run "progress none w1" "$PLAIN" "$ROW"
+        eq "plain progress on a run with $LINK, its worker's date $day: koto's list is read" "0 questions 1, list read 1" "$(crossed)"
+    done
+done
+LINK=
+# reads <label> <text>: a progress message with this text has koto's list read.
+reads() {
+    VIA=progress run "progress none w1" "$2" "$WORKER"
+    eq "progress with $1: koto's list is read" "1" "$(lists)"
+}
+reads "a Questions part" "$(printf 'Checkpoint 1.\nQuestions:\n1. Pin v2\n')"
+eq "  ... and both questions are items" "$QA Pin v2" "$(list | jq -r '[.[] | .identity // .text] | join(" ")')"
+eq "  ... with nothing left unplaced" "" "$(unplaced)"
+# Text no question can be taken from: with none in koto either, the verdict
+# is none and counts the lines that seem to ask something.
+OPEN=
+# opens_none <label> <text> <n>
+opens_none() {
+    reads "$1" "$2"
+    eq "  ... and it opens nothing, its lines counted as unplaced" "0 none, unplaced $3" "$RC $(word), unplaced $(unplaced)"
+}
+opens_none "a Questions line and nothing under it" "$(printf 'Checkpoint 1.\nQuestions:\n')" 1
+opens_none "a sentence under Questions" "$(printf 'Checkpoint 1.\nQuestions:\n\nPin v2 or v1\n')" 1
+opens_none "an unnumbered item under Questions" "$(printf 'Checkpoint 1.\nQuestions:\n- Pin v2 or v1\n')" 1
+reads "a line ending in a question mark" "$(printf 'Checkpoint 1.\nShould the loader pin v2?\n')"
+opens_none "a question inside a line" "Should the loader pin v2? I go on with v1 until I hear." 1
+opens_none "a question in a quoted line" "$(printf 'Checkpoint 1.\n> Should the loader pin v2?\n')" 1
+opens_none "a question in fenced code" "$(printf 'Checkpoint 1.\n```\nPin v2?\n```\n')" 1
+opens_none "a decision phrasing in a quoted line" "$(printf 'Checkpoint 1.\n> Please decide whether to ship.\n')" 1
+for head in '**Questions:**' '## Questions' 'questions:' '**Open questions**' 'Question 1:' 'Questions for you:' \
+    '## Questions for the coordinator' 'Two questions for you:' 'Questions (2):' 'Question(s):' 'Questions.' '### Questions & blockers' \
+    'I have two questions that need your answer before I go on with the loader:' '**My questions about the pin and the loader so far**' \
+    '- Open questions:' '1. **Questions**' 'Checkpoint 1: two questions for you:' 'Checkpoint 1 reached: loader written. Questions:' \
+    '## Checkpoint 1: questions' '**Checkpoint 1: questions for you**' '## Questions for the coordinator about the loader: pinning' \
+    'open_questions:' 'No blocking questions:' 'No open questions: none yet' 'Questions: none yet' 'Questions: none.' \
+    'No blocking questions.' '## No open questions' '<summary>Questions</summary>' '<b>Questions</b>' '<h2>Questions</h2>'; do
+    opens_none "a numbered item under $head" "$(printf 'Checkpoint 1.\n%s\n1. Pin v2 or v1\n' "$head")" 1
+done
+opens_none "a single dash under a Questions line" "$(printf 'Questions\n-\n\nPin v2 or v1.\n')" 1
+opens_none "a question after Question:" "$(printf 'Checkpoint 1.\nQuestion: pin v2 or v1\n')" 1
+# A line that only speaks of a question can't be told from one that asks.
+for text in 'I have two questions for you before I go on: pin v2 or v1' 'Questions about the loader pin before I go on: pin v2 or v1' \
+    'Question - pin v2 or v1 for the loader' 'Question 1 - pin v2 or v1, I need to know' 'No blocking question: pin v2 or v1' \
+    'No open questions but one question is left on the pin' 'Q1: pin v2 or v1' '(Q1) pin v2 or v1' 'Q: pin v2 or v1' \
+    '[Q1] pin v2 or v1' 'a) Q1: pin v2 or v1' '<b>Q1</b>: pin v2 or v1' 'No open questions:' \
+    '**Q**: pin v2 or v1' '`Q`: pin v2 or v1' '<b>Q</b>: pin v2 or v1' '- [x] Q1: pin v2 or v1' '[1] Q1: pin v2 or v1' \
+    '1\. Q1: pin v2 or v1' '| 1 | Q1: pin v2 or v1 |' '<a href="x">Q1</a>: pin v2 or v1' '<br/>Q1: pin v2 or v1' 'Q：pin v2 or v1' \
+    '<Q1: pin v2 or v1>' '<Q: pin v2 or v1>' '- <Q1: pin v2 or v1>' '<Q1>: pin v2 or v1' \
+    'Pin v2？ I go on with v1.' \
+    'Checkpoint 1: loader written. Questions: none.' 'Loader written, no open questions.' \
+    'Questions: no. 1 is pin v2 or v1' 'Questions: no. 1: pin v2 or v1, no. 2: keep v1' 'Questions: 0) pin v2 or v1' \
+    'Questions: none. Pin v2 or v1' 'No open questions. Pin v2 or v1' 'blocked>question: pin v2 or v1' '| Case | Question | Owner |' \
+    'Checkpoint 1 reached: the questions view is written and its tests pass.' '- Renamed questions'; do
+    opens_none "the line [$text]" "$(printf 'Checkpoint 1.\n%s\n' "$text")" 1
+done
+# Every label form behind every mark: one message a mark, each form a part of its
+# own, and each has to be taken or counted.
+FORMS=('Q1: pin v2 or v1' 'Q1. pin v2 or v1' 'Q1) pin v2 or v1' 'Q1 pin v2 or v1' 'Q1 - pin v2 or v1' 'Q: pin v2 or v1' \
+    'Q. pin v2 or v1' 'Q - pin v2 or v1' 'q1: pin v2 or v1' 'q: pin v2 or v1' 'q：pin v2 or v1' 'Question: pin v2 or v1' 'Question 1: pin v2 or v1' \
+    'Pin v2 or v1?' 'Questions:' 'Questions' '## Questions' 'Open questions:' 'Questions for you:')
+LABELS=(Q1 Q 'Question 1' Question)
+each_counts() { # each_counts <mark, @ where the form stands> <form>...
+    local m=$1 f t='Checkpoint 1.'; shift
+    for f; do t+=$'\n\n'${m%%@*}$f${m#*@}$'\n\nNext: tests.'; done
+    reads "$# forms in [$m]" "$t"
+    eq "  ... and each is taken or counted" "$#" "$(($(list | jq length) + $(unplaced)))"
+}
+for mark in '@' '- @' '* @' '+ @' '1. @' '1) @' '(1) @' 'a) @' '- [ ] @' '- [x] @' '• @' '> @' '> - @' '> > @' '## @' '| 1 | @ |' \
+    '**@**' '__@__' '*@*' '_@_' '- **@**' '> **@**' '`@`' '- `@`' '~~@~~' '<@>' '- <@>' '[@]' '(@)' '"@"' '<b>@</b>' '<li>@</li>' \
+    '<p class="x">@</p>' '<!-- @ -->' '&nbsp;@'; do
+    each_counts "$mark" "${FORMS[@]}"
+done
+for mark in '**@**: pin v2 or v1' '**@:** pin v2 or v1' '**@** pin v2 or v1' '_@_: pin v2 or v1' '`@`: pin v2 or v1' '`@` pin v2 or v1' \
+    '<@>: pin v2 or v1' '<@> pin v2 or v1' '[@]: pin v2 or v1' '(@) pin v2 or v1' '<b>@</b> pin v2 or v1' '> **@** pin v2 or v1'; do
+    each_counts "$mark" "${LABELS[@]}"
+done
+VIA=progress run "progress none w1" 'Checkpoint 1: `grep -q` is gone from Q2x and the jq filter.' "$WORKER"
+eq "a small q as an option, or a Q inside a word, is no label" "0 none, list read 0" "$(crossed)"
+for text in 'I have two questions for you.' 'Questions for the coordinator on this checkpoint' '- Questions for you'; do
+    reads "an item under [$text]" "$(printf 'Checkpoint 1.\n%s\n1. Pin v2 or v1\n' "$text")"
+    eq "  ... and it's counted as unplaced" "0 none, yes" "$RC $(word), $([ "$(unplaced)" -ge 1 ] && echo yes)"
+done
+for none in 'No blocking questions:' 'No blocking questions.' 'None.' 'Questions: none'; do
+    for under in 'Pin v2 or v1' '(1) Pin v2 or v1'; do
+        opens_none "[$under] under [$none] in a questions part" "$(printf '## Questions\n%s\n%s\n' "$none" "$under")" 1
+    done
+done
+opens_none "a none line with a fenced question right under it" "$(printf 'Checkpoint 1.\nNo blocking questions:\n```\nPin v2 or v1\n```\n')" 1
+opens_none "a question under a heading that ends by saying there are no others" "$(printf '## Questions\n- Pin v2 or v1. No other questions.\n')" 1
+opens_none "the same with a number and a comma" "$(printf '## Questions\n\nPin v2 or v1, no further questions.\n\nNext: tests.\n')" 1
+opens_none "a label under a heading" "$(printf '## Questions\nQ1: pin v2 or v1, no other questions.\n')" 1
+opens_none "a none line right above the next line of a list" "$(printf -- '- No open questions.\n- Next: tests\n')" 1
+opens_none "text under a none line that ends in a colon" "$(printf 'Checkpoint 1.\nNo blocking questions:\nPin v2 or v1\n')" 1
+opens_none "an item under a none item that ends in a colon" "$(printf -- '- No blocking questions:\n  - Pin v2 or v1\n')" 1
+for none in 'No blocking questions.' 'None.' '- No open questions.'; do
+    opens_none "an item under [$none] in a questions part" "$(printf '## Questions\n%s\n1. Pin v2 or v1\n' "$none")" 1
+done
+opens_none "two items under a heading in another form" "$(printf 'Checkpoint 1.\n## Questions\n\n- Pin v2 or v1,\nfor the loader\n- Drop v1 or keep it\n\nNext: tests.\n')" 3
+# beside <label> <text> <taken> <n>: the questions taken, and the rest counted.
+beside() {
+    reads "$1" "$2"
+    eq "  ... the one in the right shape is an item, the other is counted" "$3, unplaced $4" "$(list | jq -r '[.[] | .text] | join("|")'), unplaced $(unplaced)"
+}
+beside "an unnumbered item after a numbered one" "$(printf 'Questions:\n1. Pin v2 or v1\n- Drop v1 or keep it\n')" "Pin v2 or v1" 1
+for item in '2.Drop v1 or keep it' 'b) Drop v1 or keep it' 'Drop v1 or keep it'; do
+    beside "[$item] after a numbered item" "$(printf 'Questions:\n1. Pin v2 or v1\n%s\n\nNext: tests.\n' "$item")" "Pin v2 or v1" 1
+done
+beside "a quoted question above one on a line of its own" "$(printf '> Drop v1?\nPin v2?\n')" "Pin v2?" 1
+beside "a question inside a line above one on a line of its own" "$(printf 'Pin v2? I go on with v1.\nWhich store?\n')" "Which store?" 1
+# Words that say there are none are plain.
+OPEN="$QA:w1"
+for text in 'Questions: none' 'Questions: none.' '**Questions**: none' '**No open questions**.' '`Questions`: none.' 'open_questions: none' 'Question(s): none' '**Questions:** none so far.' 'No questions.' \
+    'No open questions' '## No open questions' '**No open questions.**' '- No open questions.' 'No further questions for you.' \
+    'There are no questions for you right now.' 'No questions from my side.' "$(printf '## Questions\n\nNone.\n\nNext: tests.')" \
+    "$(printf '**Open questions:**\nNone.\n\nNext: tests.')" "$(printf '## Questions\nNo open questions.')" \
+    "$(printf '## Questions for you\n- None\n\nNext: tests.')" "$(printf 'Questions: none.\n\n1. Next: tests')"; do
+    VIA=progress run "progress none w1" "$(printf 'Checkpoint 1.\n%s\n' "$text")" "$WORKER"
+    eq "progress that asks nothing [$(printf '%s' "$text" | tr '\n' ' ')]: without koto's list" "0 none, list read 0" "$(crossed)"
+done
+reads "a decision phrasing" "$(printf 'Checkpoint 1.\nPlease decide whether to ship.\n')"
+reads "the identity of a question" "Checkpoint 1. I raised $QA about the loader."
+reads "an escalation's first line further down" "$(printf 'Checkpoint 1.\nDecision 4 round 1.\n')"
+reads "the same, quoted" "$(printf 'Checkpoint 1.\n> Decision 4 round 1.\n')"
+# A long line of marks: seconds, not minutes.
+AT=$SECONDS
+VIA=progress run "progress none w1" "$(printf 'Checkpoint 1.\n'; printf '%60000s\n' '' | tr ' ' '-')" "$WORKER"
+eq "a line of 60,000 dashes is plain" "0 none, list read 0" "$(crossed)"
+AT=$((SECONDS - AT)); [ "$AT" -le 15 ] && AT=soon
+eq "  ... and it is read soon" soon "$AT"
+reads "a coordinator's fixed line" "$(printf 'Checkpoint 1.\nWithdrawn: decision 4 round 1.\n')"
+VIA=progress run "progress none w1" "$(for i in 1 2 3 4 5 6 7 8 9 10 11; do echo "Question $i?"; done)" "$WORKER"
+eq "progress over the cap: overflow, as before" "0 overflow, list read 1" "$RC $(word), list read $(lists)"
+VIA=progress run "progress none w1" "" "$WORKER"
+eq "an empty progress message is unreadable, as before" "0 unreadable" "$RC $(word)"
+# Only the event decides: a report take_report demoted reads as progress too.
+EVENT=report
+VIA=progress run "progress none w1" "$PLAIN" "$WORKER"
+eq "a report demoted to progress: koto's list is read" "0 questions 1, list read 1" "$(crossed)"
+EVENT=
+VIA=progress run "progress none w1" "$PLAIN" "$WORKER"
+eq "a progress verdict with no event in the log: koto's list is read" "0 questions 1, list read 1" "$(crossed)"
+EVENT=progress
+VIA=progress run "refused w1 head" "$PLAIN" "$WORKER"
+eq "progress whose pull request was refused: koto's list is read" "1" "$(lists)"
+VIA=progress run "unknown w1" "$PLAIN" "$WORKER"
+eq "progress from a worker with no holding: koto's list is read" "1" "$(lists)"
+EVENT=report
+run "holding none w1" "$PLAIN" "$WORKER"
+eq "a report with the same text: koto's list is read" "0 questions 1, list read 1" "$(crossed)"
+OPEN=
+run "holding none w1" "Should the loader pin v2? I go on with v1 until I hear." "$WORKER"
+eq "a report with a question inside a line: none, with nothing counted, as before" "0 none " "$RC $(word) $(unplaced)"
+OPEN="$QA:w1"
+PRE=open_pre OPEN="$QA:w1" VIA=
+WORKER=$MESSAGE_WORKER
 # A question whose stored content koto refuses as incomplete is listed so, with
 # the command that withdraws it, and the readable one beside it is listed as
 # ever. Any other failed content read still stops the run.
