@@ -1664,8 +1664,10 @@ unit_entries() {
         && old=$(git -C "$ROOT" show "$MB:$MAP_PATH" | jq -c --arg id "$id" '.coverage[] | objects | select(.id == $id) | .run') \
         && [ -n "$old" ] || return 1
     # A map the head broke or deleted names nothing, and the runner refuses it.
-    new=$(git -C "$ROOT" show "$HEAD_SHA:$MAP_PATH" 2>/dev/null \
-        | jq -c --arg id "$id" '.coverage[]? | objects | select(.id == $id) | .run' 2>/dev/null) || new=""
+    # git or jq says why on stderr, and the line after it says what counts then.
+    new=$(git -C "$ROOT" show "$HEAD_SHA:$MAP_PATH" \
+        | jq -c --arg id "$id" '.coverage[]? | objects | select(.id == $id) | .run') || new=""
+    [ -n "$new" ] || echo "run-verification: the branch's verification map is missing, can't be read or has no unit $id, so the unit's suite list entry is taken from the map at the merge-base" >&2
     printf '%s\n' "$row" "$old" "$new" | jq -cs '[.[] | arrays
         | select(length == 5 and all(.[]; type == "string") and (.[0] | ltrimstr("./")) == "scripts/run-suites.sh"
                  and .[1] == "--list" and .[3] == "--only")
