@@ -77,7 +77,10 @@ packet" in your output, with the finding it served. You have a budget of
 <cap> tool calls. When you reach it, stop and return your verdict on what
 you have, and say the budget ran out. In any finding you return, the
 summary holds up to 1000 bytes and `lines` one range; when it needs more,
-return several findings, and shorten nothing.
+return several findings, each with a summary worded differently, and
+shorten nothing. `path` is only for a file in the repository, written from
+its root: for anything outside it leave `path` and `lines` out and name the
+place in the summary.
 
 If you run koto as a test, give it a session store of its own; a temporary
 HOME or KOTO_HOME alone isn't enough. Make one folder with `mktemp -d`, and

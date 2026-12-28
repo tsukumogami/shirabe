@@ -442,24 +442,15 @@ lacks() {
 fixture refusals
 plan scrutiny
 LONG=$(head -c 1001 /dev/zero | tr '\0' 'a')
-FIELDS="\"findings\":[{\"severity\":\"blocking\",\"summary\":\"$LONG\"}]"
-refused "a summary over 1000 bytes" "$(seats3 "\"test_edits\":[$T_OK]" "$FIELDS")" \
-    "1000 bytes" "split" "nothing cut"
-refused "two ranges in one lines field" \
-    "$(seats3 "\"test_edits\":[$T_OK]" '"findings":[{"severity":"blocking","summary":"both loops skip the last row","path":"src/a.sh","lines":"3-5, 9-12"}]')" \
-    "split" "one range per finding" "nothing cut"
 refused "two findings with one id" \
     "$(seats3 "\"test_edits\":[$T_OK]" '"findings":[{"severity":"blocking","summary":"twin","path":"src/a.sh","lines":"3-5"},{"severity":"blocking","summary":"twin","path":"src/a.sh","lines":"9-12"}]')" \
     "word their summaries apart" "drop no finding and cut none short" "--record"
-FIELDS="\"findings\":$(jq -nc '[range(51) | {severity: "advisory", summary: "fault \(.)"}]')"
-refused "51 findings in one entry" "$(seats3 "\"test_edits\":[$T_OK]" "$FIELDS")" \
-    "more than 50 findings" "combine" "same file" "1000 bytes" "every fault still named"
 FIELDS="\"test_edits\":[{\"path\":\"tests/t_test.sh\",\"judgment\":\"weakens\",\"reason\":\"$LONG\"}]"
 refused "a weakens reason over 1000 bytes" "$(seats3 "$FIELDS")" "1000 bytes" "put the rest in a finding"
 FIELDS="\"test_edits\":[{\"path\":\"tests/t_test.sh\",\"judgment\":\"corrects\",\"reason\":\"$LONG\"}]"
 refused "a corrects reason over 1000 bytes" "$(seats3 "$FIELDS")" "1000 bytes" "give a shorter reason"
 lacks "a corrects reason over 1000 bytes" "in a finding"
-lacks "a corrects reason over 1000 bytes" "shorten nothing"
+lacks "a corrects reason over 1000 bytes" "nothing cut"
 DECIDER='{"decider":{"state":"scrutiny","visit_seq":1,"gate":"scrutiny_decider","rule_id":"review/test-edit-weakens","declaration_hash":"0123abcd","outcome":"fail"}}'
 ROUND=$(seats3 "\"test_edits\":[$T_OK]")
 refused "a decider entry with no session log to read" "${ROUND%]},$DECIDER]" \
@@ -476,21 +467,34 @@ lacks "a round file that isn't there" "correct the form"
 refused "a re-verifier the round didn't plan" \
     "$(reverifier '"findings":[{"severity":"blocking","summary":"from nobody"}]')" "--record"
 FIELDS="\"test_edits\":[$T_OK,{\"path\":\"../t_test.sh\",\"judgment\":\"weakens\"}]"
-refused "weakens on an unsafe path" "$(seats3 "$FIELDS")" "a test_edits entry has an unsafe path: take the whole entry out" \
+refused "weakens on an unsafe path" "$(seats3 "$FIELDS")" "a test_edits entry has an unsafe path: write it as the packet lists it" "take the whole entry out" \
     "a finding that names the file in its summary" "--record"
 refused "a finding on an unsafe path" \
     "$(seats3 "\"test_edits\":[$T_OK]" '"findings":[{"severity":"blocking","summary":"outside","path":"../a.sh","lines":"3"}]')" \
-    "a finding has an unsafe path: leave path and lines out, and name the file in the summary" "--record"
-record scrutiny "$(seats3 "\"test_edits\":[$T_OK]" '"findings":[{"severity":"blocking","summary":"the first loop skips the last row","path":"src/a.sh","lines":"3-5"},{"severity":"blocking","summary":"the second loop skips the last row","path":"src/a.sh","lines":"9-12"}]')"
-expect_recorded "the two-range finding split in two"
-expect_eq "both halves are kept, each with its range" \
-    "$(jq -r '[.findings[] | "\(.location.lines) \(.summary)"] | sort | join("; ")' "$LEDGER")" \
-    "3-5 the first loop skips the last row; 9-12 the second loop skips the last row"
+    "a finding has an unsafe path: path is only for a file in the repository" "written from its root" \
+    "leave path and lines out, and name the file in the summary" "--record"
+refused "a planned seat with no valid run id" "$(jq -c 'map(if .seat == "intent" then .run = "r1" else . end)' <<<"$ROUND")" \
+    "seat [intent] has no valid run id" "scrutiny_scope.json" "[scrutiny-r1-intent]"
+refused "one test judged weakens twice" "$(seats3 '"test_edits":[{"path":"tests/t_test.sh","judgment":"weakens"},{"path":"tests/t_test.sh","judgment":"weakens"}]')" \
+    "word their summaries apart" "take one of the entries out"
+refused "an answer for an id the ledger doesn't hold" \
+    "$(seats3 "\"test_edits\":[$T_OK]" '"answers":[{"id":"0000000000000000","record":"holds"}]')" \
+    "does not hold: take the answer out" "goes in findings"
+refused "a decider entry that is malformed" "${ROUND%]},{\"decider\":{}}]" "a decider entry has no state" "correct it or take the entry out" "--record imports"
+refused "a decider entry on an inactive rule" "$(jq -c --argjson d "$DECIDER" '. + [$d | .decider.rule_id = "panel/no-such-rule"]' <<<"$ROUND")" \
+    "not an active registry entry" "correct the decider entry or take it out"
+lacks "a decider entry on an inactive rule" "leave rule_id out"
+record scrutiny "$ROUND"
+[ "$RC" -eq 0 ] || fail "setup: the seats' round: exit $RC: $ERR"
 
 edit tests/t_test.sh 3 three
 plan scrutiny
 refused "a seat the round kept" \
     '[{"seat":"intent","run":"scrutiny-r2-intent","findings":[{"severity":"blocking","summary":"from a kept seat"}]}]' "[scrutiny-r2-reverifier]" "--record"
+refused "a kept seat with no valid run id" '[{"seat":"intent","run":"r2"}]' "was kept" "adverse judgments, as findings," "[scrutiny-r2-reverifier]"
+lacks "a kept seat with no valid run id" "no valid run id"
+FIELDS="\"test_edits\":[$T_OK,{\"path\":\"tests/t_test.sh\",\"judgment\":\"weakens\"}]"
+refused "a due test judged twice" "$(reverifier "$FIELDS")" "judged [tests/t_test.sh] twice: keep one, a weakens if there is one" "another weakens says as a finding"
 refused "an observation judgment with no pair" \
     "$(reverifier "\"test_edits\":[$T_OK],\"observations\":{\"judgment\":\"not_shown\"}")" "no complete pair" "--record"
 
@@ -511,7 +515,7 @@ refused "two late entries" \
 expect_eq "two late entries: the advice is given once" "$(grep -oF -- "$LATE1" <<<"$ERR" | grep -c .)" 1
 refused "a late entry beside a problem of another kind" \
     '[{"seat":"reverifier","run":"scrutiny-r2-reverifier"},{"seat":"nosuch","run":"scrutiny-r2-nosuch"}]' \
-    "run [scrutiny-r2-reverifier] is already recorded" "take the entry out" "seat [nosuch] is not a scrutiny seat" "correct the form"
+    "run [scrutiny-r2-reverifier] is already recorded" "take the entry out" "seat [nosuch] is not a scrutiny seat (completeness justification intent)" "correct the form"
 refused "a kept seat once the planned run is recorded" \
     '[{"seat":"intent","run":"scrutiny-r2-intent","findings":[{"severity":"blocking","summary":"came late"}]}]' "was kept" "$LATE1" "$LATE2"
 lacks "a kept seat once the planned run is recorded" "[scrutiny-r2-reverifier]"
@@ -584,7 +588,74 @@ expect_eq "the scope is planned again, with the same run ids" "$(jq -c '[.decisi
 record scrutiny "$ROUND"
 expect_recorded "the round without its decider entry"
 expect_eq "the log's event is imported" "$(jq -c '[.findings[] | [.raiser.kind, .rule_id]]' "$LEDGER")" '[["decider","review/test-edit-weakens"]]'
-refused "an event an earlier entry used" "[$DECIDER]" "already backed an earlier entry" "$DECIDER_STEP"
+refused "an event an earlier entry used" "[$DECIDER]" "already backed an earlier entry" "$DECIDER_STEP" \
+    "run --record again if any entries are left"
+
+# The step a refusal names works when it is taken: each chain starts from the
+# refused round and changes, in the file that was refused, only what the
+# message says. change <jq filter>: the filter on completeness's findings.
+change() { jq -c "map(if .seat == \"completeness\" then .findings |= ($1) else . end)" "$WORKDIR/round.json"; }
+in_ledger() { jq -r "[.findings[] | $1] | sort | join(\"; \")" "$LEDGER"; }
+
+fixture two-ranges
+plan scrutiny
+refused "two ranges in one lines field" \
+    "$(seats3 "\"test_edits\":[$T_OK]" '"findings":[{"severity":"blocking","summary":"both loops skip the last row","path":"src/a.sh","lines":"3-5, 9-12"}]')" \
+    "split" "one range per finding" "nothing cut" "summaries worded apart"
+NEXT=$(change '[.[0] + {lines: ("3-5", "9-12")}]')
+refused "two ranges, split under one summary" "$NEXT" "two findings of one run share id" "word their summaries apart"
+NEXT=$(change '[.[0] + {summary: "the first loop skips the last row"}, .[1] + {summary: "the second loop skips the last row"}]')
+record scrutiny "$NEXT"
+expect_recorded "two ranges, split and worded apart"
+expect_eq "both halves are kept, each with its range" "$(in_ledger '"\(.location.path):\(.location.lines) \(.severity) \(.summary)"')" \
+    "src/a.sh:3-5 blocking the first loop skips the last row; src/a.sh:9-12 blocking the second loop skips the last row"
+
+fixture long-summary
+plan scrutiny
+TEXT=$(jq -nr '[range(150) | "fault-\(.)"] | join(" ")')
+FIELDS="\"findings\":[{\"severity\":\"blocking\",\"summary\":\"$TEXT\",\"path\":\"src/a.sh\",\"lines\":\"3-5\"}]"
+refused "a summary over 1000 bytes" "$(seats3 "\"test_edits\":[$T_OK]" "$FIELDS")" \
+    "1000 bytes" "split" "nothing cut" "summaries worded apart"
+NEXT=$(change '[.[0] + {summary: (.[0].summary | .[:900], .[900:])}]')
+record scrutiny "$NEXT"
+expect_recorded "a long summary split in two"
+expect_eq "the long summary became two findings" "$(jq '.findings | length' "$LEDGER")" 2
+expect_eq "the two parts together hold the whole text" \
+    "$(jq -r '[.findings[].summary] | sort_by(startswith("fault-0 ") | not) | add' "$LEDGER")" "$TEXT"
+
+fixture many-findings
+plan scrutiny
+FIELDS="\"findings\":$(jq -nc '[range(51) | {severity: (if . == 30 then "blocking" else "advisory" end), summary: "fault \(.).", path: "src/f\(.).sh", lines: "\(. + 1)"}]')"
+refused "51 findings on 51 files" "$(seats3 "\"test_edits\":[$T_OK]" "$FIELDS")" \
+    "more than 50 findings" "combine" "same file first" "1000 bytes" "every fault still named" \
+    "several files leaves path and lines out and names the files in its summary" \
+    "several ranges of one file leaves lines out" "holds a blocking finding is blocking"
+NEXT=$(change '[range(0; 51; 17) as $i | .[$i:$i + 17] | {severity: (if any(.[]; .severity == "blocking") then "blocking" else "advisory" end),
+    summary: (map("\(.path):\(.lines) \(.summary)") | join(" "))}]')
+record scrutiny "$NEXT"
+expect_recorded "51 findings combined into three"
+expect_eq "every fault is in the ledger, with its file" \
+    "$(jq '[.findings[].summary] as $s | [range(51) | "src/f\(.).sh:\(. + 1) fault \(.)." | select(. as $f | any($s[]; contains($f)))] | length' "$LEDGER")" 51
+expect_eq "only the combination that holds the blocking finding blocks" \
+    "$(in_ledger '"\(.severity) \(.location.kind) \(.summary | contains("fault 30."))"')" "advisory none false; advisory none false; blocking none true"
+expect_verdict "the combined blocking finding" 1 "fault 30."
+
+fixture many-answers
+FIELDS=$(jq -nc '[range(51) | {severity: "blocking", summary: "fault \(.)", path: "src/a.sh"}]')
+ROUND=$(jq -c --argjson f "$FIELDS" '.[0].findings = $f[:26] | .[1].findings = $f[26:]' <<<"$SCRUTINY_OK")
+seats_round scrutiny "$ROUND"
+edit src/a.sh 41 fixed
+plan scrutiny
+NEXT=$(jq -c '[{seat: "reverifier", answers: [.decisions[] | select(.seat == "reverifier") | .findings[] | {id, record: "reverified", reason: "the fix"}]}]' "$KEYS/scrutiny_scope.json")
+refused "51 answers" "$NEXT" "more than 50 answers: send 50" "stays open" "--mark-fixed scrutiny"
+NEXT=$(jq -c '.[0].answers |= .[:50]' "$WORKDIR/round.json")
+record scrutiny "$NEXT"
+expect_recorded "50 of the 51 answers"
+run --mark-fixed scrutiny "$SESSION" "$(finding "fault 50" .id)"
+expect_eq "the finding left unanswered is marked fixed: exit" "$RC" 0
+plan scrutiny
+expect_eq "only the finding left unanswered is due again" \
+    "$(jq '[.decisions[] | select(.decision != "keep") | .findings[]] | length' "$KEYS/scrutiny_scope.json")" 1
 
 echo "--- 8: the re-verifier is asked for every fault it notices"
 
@@ -602,6 +673,14 @@ says() {
 PLUGIN="$SCRIPT_DIR/../../.."
 says "the phase text takes findings in any round" "$PLUGIN/skills/work-on/references/phases/phase-4a-scrutiny.md" \
     'It may carry `findings` in any round' 'may carry `findings` only when'
+says "the phase text says how a finding is split" "$PLUGIN/skills/work-on/references/phases/phase-4a-scrutiny.md" \
+    "becomes several, each with a summary worded differently" "becomes several."
+says "the phase text says what path is for" "$PLUGIN/skills/work-on/references/phases/phase-4a-scrutiny.md" \
+    '`path` is only for a file in the repository' "becomes several."
+says "the seat preamble says how a finding is split" "$PLUGIN/references/review-seat-commissioning.md" \
+    "return several findings, each with a summary worded differently, and shorten nothing" "return several findings, and"
+says "the seat preamble says what path is for" "$PLUGIN/references/review-seat-commissioning.md" \
+    '`path` is only for a file in the repository, written from its root: for anything outside it leave `path` and `lines` out and name the place in the summary' "return several findings, and"
 says "the seat prompt asks for any fault noticed" "$PLUGIN/references/review-seat-commissioning.md" \
     "never hold back a fault you noticed" "and no other test"
 fixture packet

@@ -653,10 +653,10 @@ def open_blocking($panel):
     | sort_by([(.round // 0), (.raiser.name // ""), (.summary // "" | tostring)]);
 def bad_path:
     (type != "string") or (test(path_re) | not) or test("(^|/)[.][.](/|$)");
-def edit_path_problem($who): "\($who): a test_edits entry has an unsafe path: take the whole entry out, and return any fault it reports as a finding that names the file in its summary";
+def edit_path_problem($who): "\($who): a test_edits entry has an unsafe path: write it as the packet lists it; for a test the packet doesn'"'"'t list, take the whole entry out, and return any fault it reports as a finding that names the file in its summary";
 def lines_help:
     if tostring | test("[0-9][^0-9-]+[0-9]") then "lines that name two ranges: split it into several findings, one range per finding, nothing cut, summaries worded apart"
-    else "lines without a path, or malformed lines (one range, N or N-M)" end;
+    else "malformed lines: write one range, N or N-M, or leave lines out and name them in the summary" end;
 # Only an adverse judgment has a fault that a finding can carry the rest of.
 def rest_help($adverse): "a string of at most 1000 bytes: "
     + (if $adverse then "put the rest in a finding, nothing cut" else "give a shorter reason" end);
@@ -666,11 +666,13 @@ def finding_problem($seat):
         "seat [\($seat)]: a finding has no severity, or one that is not blocking or advisory"
     elif (.summary | type) != "string" or (.summary | length) == 0 then "seat [\($seat)]: a finding has no summary"
     elif (.summary | utf8bytelength) > 1000 then "seat [\($seat)]: a finding summary is over 1000 bytes: split it into several findings, nothing cut, summaries worded apart"
-    elif (.path // null) != null and (.path | bad_path) then "seat [\($seat)]: a finding has an unsafe path: leave path and lines out, and name the file in the summary"
-    elif (.lines // null) != null and (((.path // "") == "") or ((.lines | tostring) | test(lines_re) | not)) then
+    elif (.path // null) != null and (.path | bad_path) then "seat [\($seat)]: a finding has an unsafe path: path is only for a file in the repository, written from its root in letters, digits and . _ / @ + -; for any other, leave path and lines out, and name the file in the summary"
+    elif (.lines // null) != null and (.path // "") == "" then
+        "seat [\($seat)]: a finding has lines without a path: name the file in path, or leave lines out and name them in the summary"
+    elif (.lines // null) != null and ((.lines | tostring) | test(lines_re) | not) then
         "seat [\($seat)]: a finding has \(.lines | lines_help)"
     elif (.rule_id // null) != null and ((.rule_id | type) != "string" or (.rule_id | test(rule_re) | not)) then
-        "seat [\($seat)]: a finding has a malformed rule_id"
+        "seat [\($seat)]: a finding has a malformed rule_id: leave rule_id out and name the rule in the summary"
     elif (.category // null) != null and (.category != "security" and .category != "correctness" and .category != "other") then
         "seat [\($seat)]: a finding has a category that is not security, correctness or other"
     else empty end;
@@ -679,22 +681,22 @@ def answer_problem($seat; $d; $l; $panel):
     | if type != "object" then "seat [\($seat)]: an answer is not an object"
       elif (.id | type) != "string" or (.id | test("^[0-9a-f]{16}$") | not) then "seat [\($seat)]: an answer has a malformed id"
       elif ((($l.findings // {})[.id] // null) == null) or ($l.findings[.id].panel != $panel) then
-          "seat [\($seat)] answers id [\(.id)], which the \($panel) ledger does not hold"
+          "seat [\($seat)] answers id [\(.id)], which the \($panel) ledger does not hold: take the answer out, and a fault seen there goes in findings"
       elif $d == null or ([($d.findings // [])[] | .id] | index($a.id)) == null then
-          "seat [\($seat)] answers id [\(.id)], which its decision did not plan for it: the finding keeps its status, and a fault seen there goes in findings"
+          "seat [\($seat)] answers id [\(.id)], which its decision did not plan for it: take the answer out, the finding keeps its status, and a fault seen there goes in findings"
       elif (.record != "holds" and .record != "reverified" and .record != "dismissed") then
           "seat [\($seat)]: an answer record is not holds, reverified or dismissed"
       elif (.reason // "") != "" and ((.reason | type) != "string" or (.reason | utf8bytelength) > 1000) then
           "seat [\($seat)]: an answer reason is not \(rest_help(.record == "holds"))"
-      elif .record == "dismissed" and $seat == "reverifier" then "the reverifier may answer only holds or reverified"
+      elif .record == "dismissed" and $seat == "reverifier" then "the reverifier may answer only holds or reverified: answer holds for one it would dismiss"
       elif .record == "dismissed" and (.reason // "") == "" then "seat [\($seat)]: a dismissed answer needs a reason"
       elif .record == "dismissed" and ($l.findings[.id].raiser.name != $seat) then
-          "seat [\($seat)] dismissed id [\(.id)], which another raiser raised"
+          "seat [\($seat)] dismissed id [\(.id)], which another raiser raised: answer holds or reverified"
       elif .record == "reverified" and $seat == "reverifier" and (.reason // "") == "" then
           "the reverifier answered reverified for id [\(.id)] without a reason"
-      elif (.path // null) != null and (.path | bad_path) then "seat [\($seat)]: an answer has an unsafe path"
+      elif (.path // null) != null and (.path | bad_path) then "seat [\($seat)]: an answer has an unsafe path: leave path and lines out"
       elif (.lines // null) != null and (((.path // "") == "") or ((.lines | tostring) | test(lines_re) | not)) then
-          "seat [\($seat)]: an answer has lines without a path, or malformed lines"
+          "seat [\($seat)]: an answer has lines without a path, or malformed lines: leave path and lines out"
       else empty end;
 # Every seat summary of the panel follows from the findings: a seat is
 # blocking exactly while it raised an unclosed blocking finding, and its
@@ -1275,7 +1277,7 @@ if [ "$MODE" = "--record" ]; then
     # refuse_decider <problem>: a decider entry no reviewer wrote. The panel's
     # events are imported from koto's log below, so the round needs no entry.
     refuse_decider() {
-        die 65 "round file [$ROUND_FILE] refused: $1. Nothing was recorded: correct the decider entry or take it out, since --record imports the panel's decider events from koto's log itself, keep everything else, and run --record again"
+        die 65 "round file [$ROUND_FILE] refused: $1. Nothing was recorded: correct the decider entry or take it out, since --record imports the panel's decider events from koto's log itself, keep everything else, and run --record again if any entries are left"
     }
     # Where a finding, or a judgment that would become one, goes when no run of
     # this round can take it any more. LATE_ENTRY is that advice as the checks
@@ -1300,7 +1302,7 @@ if [ "$MODE" = "--record" ]; then
         || die 68 "round file [$ROUND_FILE]: HEAD moved since ${PANEL}_scope.json was planned at $scope_head. Nothing was recorded: keep the file, tick koto without evidence to re-plan, give every finding and adverse judgment in it to the re-planned round's reviewer, to return again if it still holds, then record that round. If the new plan runs nobody, $LATE"
     [ -f "$ROUND_FILE" ] || die 65 "round file [$ROUND_FILE] not found. Nothing was recorded: check the path, and run --record again"
     jq -e 'type == "array" and length > 0 and all(.[]; type == "object")' "$ROUND_FILE" >/dev/null \
-        || refuse_round "is not a JSON array of runs"
+        || refuse_round "is not a JSON array of runs, or is empty, which leaves nothing to record"
 
     # Every problem in the round file, one per line. Empty means it may be
     # recorded. The checks need the scope (which runs were planned, which ids
@@ -1313,10 +1315,10 @@ if [ "$MODE" = "--record" ]; then
         | (($scope // {}).decisions // []) as $decs
         | ([$decs[] | select(.decision != "keep" and (($l.runs // {})[.run // ""].recorded // false) != true)
             | "[\(.run // .seat)]"] | join(", ")
-           | if . == "" then "\($late)" else "its findings and adverse judgments go in the entry of a run this round planned: \(.)" end) as $goes
+           | if . == "" then "\($late)" else "its findings, and its adverse judgments, as findings, go in the entry of a run this round planned: \(.)" end) as $goes
         | [ .[] | . as $e
             | if (.decider? != null) then
-                (.decider | if type != "object" then "a decider entry is not an object"
+                [.decider | if type != "object" then "a decider entry is not an object"
                  else ( (if (.state | type) != "string" or .state == "" then "a decider entry has no state" else empty end),
                         (if (.visit_seq | type) != "number" then "a decider entry has no visit_seq" else empty end),
                         (if (.gate | type) != "string" or (.gate | test(name_re) | not) then "a decider entry has no valid gate" else empty end),
@@ -1327,32 +1329,36 @@ if [ "$MODE" = "--record" ]; then
                          elif ($e.run | type) != "string" or ($e.run | test(run_re) | not) then "a decider entry has a malformed run id"
                          elif (($l.runs // {})[$e.run].recorded // false) then "run [\($e.run)] is already recorded"
                          else empty end) )
-                 end)
+                 end]
+                | if length == 0 then empty
+                  else "\(join(", ")): correct it or take the entry out, since --record imports the panel'"'"'s decider events from koto'"'"'s log itself" end
               else
                 (.seat // "") as $seat
                 | ([$decs[] | select(.seat == $seat)][0] // null) as $d
-                | ( (if ($seat | type) != "string" or $seat == "" then "an entry names no seat"
-                     elif ($real | index($seat)) == null and ($seat != "reverifier" or $d == null) then "seat [\($seat)] is not a \($panel) seat"
+                | ( (if ($seat | type) != "string" or $seat == "" then "an entry names no seat: name the one its run was planned for"
+                     elif ($real | index($seat)) == null and ($seat != "reverifier" or $d == null) then "seat [\($seat)] is not a \($panel) seat (\($seats))"
                      else empty end),
-                    (if ($e.run | type) != "string" or ($e.run | test(run_re) | not) then "seat [\($seat)] has no valid run id"
-                     elif $d != null and ($d.run // null) != null and $d.run != $e.run then "seat [\($seat)] names run [\($e.run)], but the scope minted [\($d.run)]"
-                     elif ($scope != null) and $d == null then "seat [\($seat)] was not planned in \($panel)_scope.json; \($goes)"
+                    (if ($scope != null) and $d == null then "seat [\($seat)] was not planned in \($panel)_scope.json; \($goes)"
                      elif $d != null and $d.decision == "keep" then "seat [\($seat)] was kept, not spawned, in \($panel)_scope.json; \($goes)"
+                     elif ($e.run | type) != "string" or ($e.run | test(run_re) | not) then "seat [\($seat)] has no valid run id: "
+                         + (if ($d.run // null) != null then "it is in \($panel)_scope.json, which planned [\($d.run)] for this seat"
+                            else "\($panel)_scope.json, where a run id is planned, has none for this seat, so give it one the ledger does not hold, of 4 or more letters, digits and dashes" end)
+                     elif $d != null and ($d.run // null) != null and $d.run != $e.run then "seat [\($seat)] names run [\($e.run)], but the scope minted [\($d.run)]: name that one"
                      elif (($l.runs // {})[$e.run].recorded // false) then "run [\($e.run)] is already recorded; \($late)"
                      else empty end),
                     (if ($e.findings // []) | type != "array" then "seat [\($seat)]: findings is not an array"
-                     elif ($e.findings // [] | length) > 50 then "seat [\($seat)]: more than 50 findings: combine the ones about the same file into one summary of at most 1000 bytes, every fault still named"
+                     elif ($e.findings // [] | length) > 50 then "seat [\($seat)]: more than 50 findings: combine them, those about the same file first, into summaries of at most 1000 bytes, every fault still named, in fewer words where they don'"'"'t fit; one that covers several files leaves path and lines out and names the files in its summary, one that covers several ranges of one file leaves lines out and names them there, and one that holds a blocking finding is blocking"
                      else ($e.findings // [])[] | finding_problem($seat) end),
                     (if ($e.answers // []) | type != "array" then "seat [\($seat)]: answers is not an array"
-                     elif ($e.answers // [] | length) > 50 then "seat [\($seat)]: more than 50 answers"
+                     elif ($e.answers // [] | length) > 50 then "seat [\($seat)]: more than 50 answers: send 50; a finding whose answer is left out stays open, and running --mark-fixed \($panel) on it plans a round that asks for it again"
                      else ($e.answers // [])[] | answer_problem($seat; $d; $l; $panel) end),
                     (if ($e.cited // []) | type != "array" then "seat [\($seat)]: cited is not an array" else empty end),
                     (if ($e.escalate // null) == null then empty
                      elif ($e.escalate | type) != "boolean" then "seat [\($seat)]: escalate is not true or false"
-                     elif $e.escalate and ($panel != "light" or $seat != "reviewer") then "seat [\($seat)]: only the reviewer of the light panel returns escalate"
+                     elif $e.escalate and ($panel != "light" or $seat != "reviewer") then "seat [\($seat)]: only the reviewer of the light panel returns escalate: leave it out"
                      else empty end) )
               end ]
-        + ( [ .[] | select(.run? != null) | .run ] | group_by(.) | map(select(length > 1) | "run [\(.[0])] appears twice in the round file") )
+        + ( [ .[] | select(.run? != null) | .run ] | group_by(.) | map(select(length > 1) | "run [\(.[0])] appears twice in the round file: put all it returned in one entry") )
         | .[]' "$ROUND_FILE" 2>"$WORK/jq.err") || refuse_round "could not be read: $(head -n 1 "$WORK/jq.err")"
     # When every problem is an entry that came too late, no form can be put
     # right: the entries go, and only what is left is recorded.
@@ -1363,9 +1369,13 @@ if [ "$MODE" = "--record" ]; then
     fi
     [ -z "$problems" ] || refuse_round "refused: $(head -n 5 <<<"$problems" | paste -sd ';' -)"
 
-    # Every rule id a finding names must be an active registry entry now.
-    for rid in $(jq -r '[.[] | (.findings // [])[] | .rule_id? // empty] + [.[] | .decider?.rule_id? // empty] | unique | .[]' "$ROUND_FILE"); do
+    # Every rule id a finding or a decider entry names must be an active
+    # registry entry now.
+    for rid in $(jq -r '[.[] | (.findings // [])[] | .rule_id? // empty] | unique | .[]' "$ROUND_FILE"); do
         "$REGISTRY" ref "$rid" >/dev/null 2>&1 || refuse_round "names rule [$rid], which is not an active registry entry: leave rule_id out and name the rule in the summary"
+    done
+    for rid in $(jq -r '[.[] | .decider?.rule_id? // empty] | unique | .[]' "$ROUND_FILE"); do
+        "$REGISTRY" ref "$rid" >/dev/null 2>&1 || refuse_decider "a decider entry names rule [$rid], which is not an active registry entry"
     done
 
     # Every seat of the panel that ran judges every edited test as corrects or
@@ -1417,7 +1427,7 @@ if [ "$MODE" = "--record" ]; then
               | select([($e.test_edits // [])[] | select(type == "object" and .path == $p)] | length == 0)
               | "the reverifier did not judge the due test [\($p)] as corrects or weakens" ),
             ( [(.test_edits // [])[] | select(type == "object") | .path] | group_by(.) | map(select(length > 1))[]
-              | "the reverifier judged [\(.[0])] twice" )
+              | "the reverifier judged [\(.[0])] twice: keep one, a weakens if there is one, and return what another weakens says as a finding" )
           end' "$ROUND_FILE" 2>"$WORK/jq.err") \
         || refuse_round "has reverifier test_edits that can't be read: $(head -n 1 "$WORK/jq.err")"
     [ -z "$problems" ] || refuse_round "refused, rule review/test-edit-judgment: $(head -n 5 <<<"$problems" | paste -sd ';' -)"
@@ -1633,9 +1643,9 @@ if [ "$MODE" = "--record" ]; then
     done < "$WORK/canon"
     problems=$(jq -rs --slurpfile lf "$WORK/ledger.json" '
         ($lf[0]) as $l
-        | ( group_by(.i) | map(group_by(.id) | map(select(length > 1) | "two findings of one run share id \(.[0].id): word their summaries apart")) | flatten[] ),
+        | ( group_by(.i) | map(group_by(.id) | map(select(length > 1) | "two findings of one run share id \(.[0].id): word their summaries apart, or, when they come from one test judged weakens twice, take one of the entries out")) | flatten[] ),
         ( .[] | . as $f | ($l.findings // {})[$f.id] // null | select(. != null and .canon != $f.canon)
-          | "finding id \($f.id) collides with a different finding already in the ledger" )' "$WORK/ids")
+          | "finding id \($f.id) collides with a different finding already in the ledger: word its summary differently" )' "$WORK/ids")
     [ -z "$problems" ] || refuse_round "refused: $(head -n 3 <<<"$problems" | paste -sd ';' -)"
 
     # A seat's earlier citations carry forward, but their line ranges are in
