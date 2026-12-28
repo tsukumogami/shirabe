@@ -74,8 +74,8 @@ fold_default_merge() {
 
 # default_branch_tip: prints the commit the default branch is at, read from the
 # same ref default_merge_base reads, or nothing. The two choose that ref alike and
-# have to change together. They differ only where a tag is named main too: this one
-# reads the branch.
+# have to change together. They differ only where a tag or another branch has
+# the same short name: this one reads the full ref.
 default_branch_tip() {
     local ref="" tip=""
     ref=$(git symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null) || ref=""
@@ -380,7 +380,7 @@ _own_difference() {
     fi
 
     if [ "$replay" = conflict ]; then
-        why="so its text was put together by hand"
+        why="so its text was chosen by hand or by a merge option"
         [ "${_od_mode[4]}" != none ] || why="and it is deleted now"
         _od_say changed conflict "$lines" "merging the default branch conflicts in it, $why"
     elif cmp -s "$_od_dir/before" "$_od_dir/after"; then

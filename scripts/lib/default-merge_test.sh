@@ -55,17 +55,18 @@ fold() {
     (cd "$R" && fold_default_merge "$1" && printf '%s %s\n' "$FOLDED_BASE" "$FOLDED_DEFAULT")
 }
 
-# default_branch_tip and default_merge_base read the same ref, whichever that is. Each
-# ref here is at a commit of its own that HEAD's history holds, so both print it.
-# tip_is <name> <commit>
+# default_branch_tip and default_merge_base read the same ref, whichever that is. Most
+# refs here are at a commit HEAD's history holds, so both print it; for one that has
+# moved past HEAD's history the third argument is the merge base.
+# tip_is <name> <tip> [<merge base>]
 tip_is() {
-    local tip mb
+    local tip mb want_mb="${3-$2}"
     tip=$(cd "$R" && default_branch_tip)
     mb=$(cd "$R" && default_merge_base)
-    if [ "$tip" = "$2" ] && [ "$mb" = "$2" ]; then
+    if [ "$tip" = "$2" ] && [ "$mb" = "$want_mb" ]; then
         ok "default_branch_tip: $1"
     else
-        bad "default_branch_tip: $1: tip [$tip] merge base [$mb] expected [$2]"
+        bad "default_branch_tip: $1: tip [$tip] merge base [$mb] expected [$2] and [$want_mb]"
     fi
 }
 repo tips
@@ -76,10 +77,13 @@ tip_is "origin/main before local main" "$(git -C "$R" rev-parse HEAD~2)"
 git -C "$R" update-ref refs/remotes/origin/trunk HEAD~1
 git -C "$R" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk
 tip_is "what origin/HEAD names before origin/main" "$(git -C "$R" rev-parse HEAD~1)"
+AHEAD=$(git -C "$R" commit-tree -m ahead -p HEAD~1 "HEAD^{tree}")
+git -C "$R" update-ref refs/remotes/origin/trunk "$AHEAD"
+tip_is "a default branch with a commit HEAD lacks" "$AHEAD" "$(git -C "$R" rev-parse HEAD~1)"
 git -C "$R" update-ref refs/remotes/origin/trunk "$(git -C "$R" commit-tree -m unrelated "HEAD^{tree}")"
 tip_is "local main when origin's branch shares no history" "$BASE"
 git -C "$R" branch -q -D main
-tip_is "nothing when no ref is left to read" ""
+tip_is "nothing, not origin/main, when origin's branch shares no history and there is no local main" ""
 git -C "$R" branch -q main refs/remotes/origin/trunk
 tip_is "nothing when local main shares no history either" ""
 
@@ -346,7 +350,7 @@ on_work rm t.txt
 compare
 answers "a file the merge conflicted in, deleted since" changed conflict 2
 [ "$OWN_DIFF_WHY" = "merging the default branch conflicts in it, and it is deleted now" ] \
-    && ok "own_difference: a deleted file isn't called put together by hand" \
+    && ok "own_difference: a deleted file's text isn't called chosen by hand" \
     || bad "own_difference: a deleted file's reason is [$OWN_DIFF_WHY]"
 
 # What the lines and the replay tell apart.

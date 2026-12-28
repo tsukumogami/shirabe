@@ -322,7 +322,9 @@ replays the merge from the judged commit. `own_difference` in
   change is another one now, the replayed merge gives another text, the merge
   conflicted in the file, or what couldn't be read. A merge of some other branch,
   or of a default branch this clone has only an older copy of, ends here too when it
-  changed the file, unless one reader can settle it as said below.
+  changed the file, unless one reader can settle it as said below. A conflict settled
+  so that the file only adds lines to the default branch's text isn't asked about: it
+  counts as an added test.
 
 A merge can also leave the test's text just as it was judged and drop what the
 default branch changed there: a conflict settled with `--ours`, or `git merge -s ours`.
@@ -336,7 +338,7 @@ instead, but for one that left the test alone: it has the test as at the merge b
 Two branches that merged each other have more than one, and then it has to be as at
 every one, or as it was judged. A test only the merge changed is still due then, since nobody can tell whose
 lines those are. One reader settles it, from a packet that names the merged commit.
-After several merges the panels do, when an earlier one didn't have that text yet. When the default branch
+After several merges the panels do, when any of them doesn't have that text. When the default branch
 has one merge but not a later one that changed the test, the later commit is asked
 about as well.
 With a default branch that is behind, `git fetch` and another look clear it as well.
