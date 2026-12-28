@@ -29,6 +29,12 @@
 # host_on starts koto through env, which can't start a shell function, so
 # pass_next itself can't be handed to it.
 #
+#   pass_gave_up <file>
+#       Whether the file, where the suite keeps a tick's stderr, says that
+#       pass_next used up its ticks. A suite that ticks in a loop of its own
+#       until the run gets somewhere leaves the loop on it: each turn would
+#       otherwise make all those ticks again.
+#
 # Where a suite also sources testdata/engine-why.sh, pass_next keeps the session
 # and the last answer for it.
 
@@ -36,6 +42,7 @@
 # read; five leaves room. A pass takes up to half a minute, so a run that never
 # gets through costs a suite about three minutes.
 PASS_RETICKS=5
+PASS_GAVE_UP="still answers pending after"
 
 declare -F engine_koto > /dev/null || engine_koto() { koto "$@"; }
 
@@ -51,12 +58,14 @@ pass_left() {
         | (.stderr // "") | rtrimstr("\n") | split("\n") | last // "it named nothing"' "$log"
 }
 
+pass_gave_up() { grep -q "^reconcile_pass $PASS_GAVE_UP " "$1"; }
+
 pass_next() {
     local s=$1 out rc left n=0
     out=$(engine_koto next "$@"); rc=$?
     while [ "$(jq -r '.state // empty' <<< "$out")" = reconcile_pass ] && left=$(pass_left "$s"); do
         if [ "$n" -ge "$PASS_RETICKS" ]; then
-            echo "reconcile_pass still answers pending after $((n + 1)) ticks: $left" >&2
+            echo "reconcile_pass $PASS_GAVE_UP $((n + 1)) ticks: $left" >&2
             break
         fi
         n=$((n + 1))

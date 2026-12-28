@@ -23,10 +23,11 @@
 # pointed at dummy paths and a dummy bucket, are gone before koto is first
 # called; a suite without the guard hands them straight to koto; one that
 # can't be cleared (readonly), a GIT_ALLOW_PROTOCOL or GIT_EXEC_PATH that
-# can't be set (readonly), a session directory outside the guard's own, a
-# failing `koto session dir`, a missing guard file and a directory that can't
-# be made each stop the suite before its cases, the first of them before any
-# koto call; no koto on PATH and a failing mktemp don't; the guard's directory
+# can't be set (readonly), a git that doesn't name the directory of its
+# programs, a session directory outside the guard's own, a failing
+# `koto session dir`, a missing guard file and a directory that can't be made
+# each stop the suite before its cases, the first of them before any koto
+# call; no koto on PATH and a failing mktemp don't; the guard's directory
 # is gone after a suite that sets no trap; a suite that hands its cleanup to
 # ktg_on_exit leaves TMPDIR empty, runs its cleanup and keeps its exit status,
 # a second call replaces the first command, a call with two arguments stops
@@ -275,6 +276,14 @@ for v in GIT_ALLOW_PROTOCOL GIT_EXEC_PATH; do
     run honest "$BIN:$PATH" "$T/tmp" "$G/scripts/ro_test.sh"
     stopped "$v that can't be set: the suite stops, and it is named" "FAIL: koto-test-guard: $v could not be set"
 done
+
+# A git that is there but can't say where its programs are: the guard has
+# nothing to replace, and says so.
+mkdir "$T/nogit"
+printf '#!/bin/sh\nexit 1\n' > "$T/nogit/git"
+chmod +x "$T/nogit/git"
+run honest "$BIN:$T/nogit:$SYS" "$T/tmp" "$G/scripts/s_test.sh"
+stopped "a git that names no directory of programs: the suite stops, and it is named" "FAIL: koto-test-guard: git --exec-path named no directory"
 
 run outside "$BIN:$SYS" "$T/tmp" "$G/scripts/s_test.sh"
 stopped "a session directory outside the guard's: the suite stops"

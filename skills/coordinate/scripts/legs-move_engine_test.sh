@@ -249,9 +249,9 @@ i=0
 if [ -n "$TAKEOVER" ]; then
     # The new run opens at the template's first state and reconciles on B
     # from its first ticks, through its find to the hub.
-    while [ "$STATE" != reconcile ] && [ -n "$STATE" ] && [ "$i" -lt 20 ]; do STATE=$(at); i=$((i + 1)); done
+    while [ "$STATE" != reconcile ] && [ -n "$STATE" ] && [ "$i" -lt 20 ] && ! pass_gave_up "$T/tick.err"; do STATE=$(at); i=$((i + 1)); done
 else
-    while [ "$STATE" = reconcile_pass ] && [ "$i" -lt 20 ]; do STATE=$(at); i=$((i + 1)); done
+    while [ "$STATE" = reconcile_pass ] && [ "$i" -lt 20 ] && ! pass_gave_up "$T/tick.err"; do STATE=$(at); i=$((i + 1)); done
 fi
 eq "the reconcile seals on B" reconcile "$STATE"
 NEW_RP=$(row moved | jq -r .return_path)

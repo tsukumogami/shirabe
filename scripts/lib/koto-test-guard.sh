@@ -67,15 +67,19 @@
 #     a script that says on stderr that this guard blocks the host, and exits
 #     128, so no fetch, push or ls-remote of such a remote leaves the machine.
 #     It holds whatever HOME, GIT_CONFIG_GLOBAL or other git config a suite
-#     sets afterwards, and a suite adds no line for it. Nothing else is
-#     replaced: ssh and git:// stay open in a script that allows them itself,
-#     and so do git-http-fetch, git-http-push and git-imap-send in one that
-#     runs them by name (none does either);
-#   - a koto that runs a command in the environment it recorded for a session
-#     hands it HOME and PATH but neither of those two variables, so HOME's git
-#     config also sends https reads and pushes of github.com to a proxy on a
-#     loopback port nothing listens on, whose name says what blocks them
-#     (ktg_git_home, below). NO_PROXY and no_proxy, which git obeys over a
+#     sets afterwards, and a suite adds no line for it, but only in a command
+#     that inherits GIT_EXEC_PATH. No other program is replaced: what a script
+#     reaches over ssh or git:// once it allows them, or with a git program
+#     that connects by itself, such as git-imap-send, stays open. With no git
+#     on PATH there is nothing to replace, and a git found later keeps its own
+#     helpers;
+#   - a command that is handed HOME and PATH but neither of those two
+#     variables, as one koto runs in the environment it recorded for a session
+#     or one started with `env -i`, has only HOME's git config. That sends
+#     https reads and pushes of github.com to a proxy on a loopback port
+#     nothing listens on, whose name says what blocks them (ktg_git_home,
+#     below). Every other host, http:// and ssh are open to such a command.
+#     NO_PROXY and no_proxy, which git obeys over a
 #     configured proxy, name this machine alone, so a suite's own server on
 #     127.0.0.1 is still reached directly. It isn't a URL rewrite
 #     (url.<path>.insteadOf): teardown-act.sh pins its URL against one, and one
@@ -86,7 +90,8 @@
 #
 # Anything else exits the suite 1 with a FAIL line, before the suite's own
 # code runs: a variable that can't be unset or set (readonly), a directory that
-# can't be made, a `koto session dir` that fails or points anywhere else.
+# can't be made, a git that doesn't name the directory of its programs, a
+# `koto session dir` that fails or points anywhere else.
 # A suite may set HOME or KOTO_SESSIONS_BASE to its own directory afterwards.
 # A suite that sets HOME for a session koto records the environment of calls
 #
@@ -95,8 +100,11 @@
 # on the new HOME: it makes the directory when it is missing and adds the
 # proxy setting to its .gitconfig. The shared engine setup
 # (testdata/coordinate-engine-lib.sh) and the stand-in hosts
-# (testdata/cloud-hosts.sh) do. A suite that turns koto's recorded
-# environment off (scripts/lib/koto-legacy-env.sh) needs no such call.
+# (testdata/cloud-hosts.sh) do. Nothing makes a suite call it, and one that
+# writes another .gitconfig over it loses the setting. A suite that turns
+# koto's recorded environment off (scripts/lib/koto-legacy-env.sh) needs no
+# such call, unless it is run with SHIRABE_KOTO_LEGACY_ENVIRONMENT=0, which
+# leaves that environment on.
 #
 # KOTO_TEST_GUARD_DIR is removed on exit by the EXIT trap set here. A suite
 # with its own exit cleanup hands it to ktg_on_exit instead of setting
@@ -173,16 +181,18 @@ ktg_git_home() {
 
 # _ktg_git_exec: point GIT_EXEC_PATH at git's own programs with the four
 # git-remote-* ones for http and ftp replaced (see the header). No git, no
-# change.
+# change; a git that can't say where they are stops the suite.
 _ktg_git_exec() {
     local real dir="$KOTO_TEST_GUARD_DIR/git-exec" h
-    real=$(git --exec-path 2>/dev/null) && [ -d "$real" ] || return 0
+    type -P git >/dev/null || return 0
+    real=$(git --exec-path 2>/dev/null) && [ -d "$real" ] || _ktg_fail "git --exec-path named no directory: [$real]"
     mkdir "$dir" && ln -s "$real"/* "$dir/" || _ktg_fail "could not fill $dir"
-    # git calls a helper with the remote and its URL. The host alone is shown,
-    # since a URL can carry a credential.
+    # git calls a helper with the remote and its URL. A URL can carry a
+    # credential, so only its host and port are shown: what stands before the
+    # first /, ? or #, and after an @.
     cat > "$KOTO_TEST_GUARD_DIR/git-remote-blocked" <<'BLOCKED'
 #!/bin/sh
-u=${2-${1-}}; u=${u#*://}; u=${u%%/*}; u=${u##*@}
+u=${2-${1-}}; u=${u#*://}; u=${u%%[/?#]*}; u=${u##*@}
 echo "koto-test-guard.sh: blocked git's request to $u: a test suite reads and pushes to no network host" >&2
 exit 128
 BLOCKED
@@ -251,17 +261,17 @@ trap _ktg_cleanup EXIT
 # HOME may be unset, and the suite may run under set -u. ${VAR+set}, not
 # ${VAR:-}: an empty value is the caller's choice to keep the directory hidden.
 if [ -z "${RUSTUP_HOME+set}" ] && [ -n "${HOME:-}" ] && [ -d "$HOME/.rustup" ]; then
-    export RUSTUP_HOME="$HOME/.rustup"
+    export RUSTUP_HOME="$HOME/.rustup" || _ktg_fail "RUSTUP_HOME could not be set"
 fi
 if [ -z "${CARGO_HOME+set}" ] && [ -n "${HOME:-}" ] && [ -d "$HOME/.cargo" ]; then
-    export CARGO_HOME="$HOME/.cargo"
+    export CARGO_HOME="$HOME/.cargo" || _ktg_fail "CARGO_HOME could not be set"
 fi
 export GIT_ALLOW_PROTOCOL=file || _ktg_fail "GIT_ALLOW_PROTOCOL could not be set"
-export HOME="$KOTO_TEST_GUARD_DIR/home"
+export HOME="$KOTO_TEST_GUARD_DIR/home" || _ktg_fail "HOME could not be set"
 mkdir "$HOME" || _ktg_fail "could not make $HOME"
 ktg_git_home "$HOME"
 export NO_PROXY=localhost,127.0.0.1 no_proxy=localhost,127.0.0.1 \
-    || _ktg_fail "NO_PROXY could not be set"
+    || _ktg_fail "NO_PROXY or no_proxy could not be set"
 _ktg_git_exec
 
 if command -v koto >/dev/null; then

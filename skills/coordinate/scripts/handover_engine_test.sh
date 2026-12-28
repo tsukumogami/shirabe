@@ -361,7 +361,7 @@ if [ -n "$TAKEOVER" ]; then
     # state and reconciles on B from its first ticks, through its find.
     S=$SUCC
     STATE=$(at); i=0
-    while [ "$STATE" != reconcile ] && [ -n "$STATE" ] && [ "$i" -lt 20 ]; do STATE=$(at); i=$((i + 1)); done
+    while [ "$STATE" != reconcile ] && [ -n "$STATE" ] && [ "$i" -lt 20 ] && ! pass_gave_up "$T/tick.err"; do STATE=$(at); i=$((i + 1)); done
     eq "the new run's first ticks bring it to reconcile on B" reconcile "$STATE"
 else
     eq "it is at reconcile" reconcile "$(at)"
@@ -470,7 +470,7 @@ if [ -n "$TAKEOVER" ]; then
     # until its own reconcile on C.
     run reconcile-report-get.sh --check >/dev/null 2>&1; eq "the hub's check is not clear on C before the new run's first tick" 1 $?
     STATE=$(at); i=0
-    while [ "$STATE" != reconcile ] && [ -n "$STATE" ] && [ "$i" -lt 20 ]; do STATE=$(at); i=$((i + 1)); done
+    while [ "$STATE" != reconcile ] && [ -n "$STATE" ] && [ "$i" -lt 20 ] && ! pass_gave_up "$T/tick.err"; do STATE=$(at); i=$((i + 1)); done
     eq "the new run's first ticks take it through a full reconcile on C" reconcile "$STATE"
 else
     OUT=$(host_on c bash "$PS/coordinate-open.sh" --plugin-root "$PR" "$T/args.json" 2>"$T/open.err")
