@@ -511,9 +511,8 @@ FRONT=list PATH="$T/front:$PATH" tick --with-data "{\"teardown\":\"stopped\",\"h
 eq  "the entries can't be listed: the run stays at teardown_defect" teardown_defect "$(at)"
 echo "An entry that has nothing to do with the defect." >"$T/other.txt"
 eq  "another entry is written while it waits there" record/entries/000001 "$(cd "$W" && bash "$S2/state-entry.sh" --session "$SESS" --kind entry --text-file "$T/other.txt" 2>"$T/other.err")"
-FRONT=empty PATH="$T/front:$PATH" tick
+(cd "$W" && FRONT=empty PATH="$T/front:$PATH" koto next "$SESS" --no-cleanup >"$T/shown.json" 2>"$T/shown.err")
 eq  "that entry reads back empty: the run stays there" "teardown_defect 0" "$(at) $(real_defects)"
-grep '^{' "$T/next.json" >"$T/shown.json"
 SHOWN=$(jq -r '.blocking_conditions[0].output.stderr' "$T/shown.json")
 has "  ... koto's one-line finding says that there's a way on" "$(jq -r '.blocking_conditions[0].failure.findings[0].message' "$T/shown.json")" "the lines before this one give the commands"
 has "  ... koto next shows which entry it is" "$SHOWN" "record/entries/000001 reads back empty and may be this defect"

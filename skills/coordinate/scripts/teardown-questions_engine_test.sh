@@ -1297,7 +1297,8 @@ on_list "$QP" && [ -f "$UPF" ] || fail "via passing $QP up: $(cat "$T/passup.out
 chmod u+w "$UPF"
 echo '{}' >"$UPF"
 tq torn2
-[ "$RC" -eq 1 ] && [ ! -s "$T/links" ] && ! grep -q '^carried ' "$T/tq.out" && tail -n 1 "$T/tq.out" | grep -F "via/${UPF##*/}" | grep -qF "$QA" \
+LAST=$(tail -n 1 "$T/tq.out")
+[ "$RC" -eq 1 ] && [ ! -s "$T/links" ] && ! grep -q '^carried ' "$T/tq.out" && grep -qF "via/${UPF##*/}" <<<"$LAST" && grep -qF "$QA" <<<"$LAST" \
     && pass "a damaged pass-up beside an answered question: the refusal names the session and the file" \
     || fail "a damaged pass-up beside an answered question, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
 
