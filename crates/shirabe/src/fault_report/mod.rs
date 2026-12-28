@@ -4,7 +4,8 @@
 //! [`record`] holds the folder, its lock and the record; [`text`] a text in
 //! its canonical form and the digest an approval names; [`settings`] the
 //! person's, a repository's and a task's value; [`asks`] which run will ask
-//! about a line; [`sums`] the checksums of the plugin's files.
+//! about a line; [`sums`] the checksums of the plugin's files; [`access`] who
+//! may see or handle an entry.
 //!
 //! No text of a report ever reaches an error. A [`Fault`] is built from words
 //! of this program and, at most, a path of the folder itself; what a parser or
@@ -12,6 +13,7 @@
 //! types that hold a text have no `Debug`, so no `unwrap` or `{:?}` can print
 //! one.
 
+pub mod access;
 pub mod asks;
 pub mod record;
 pub mod settings;
