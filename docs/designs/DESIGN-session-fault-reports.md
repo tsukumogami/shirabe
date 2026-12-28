@@ -868,7 +868,7 @@ approvals, for the person only.
 2. The session sorts, confirms, writes; `seal` checks. The text is in the folder only.
 3. `look` sends names from "Where" and shirabe's messages to GitHub's search, and gets
    issues back.
-4. The reader reads the pack and answers by command. The pass ends as held, "Waiting for
+4. The reader reads the pack, and the session passes its words on. The pass ends as held, "Waiting for
    you".
 5. When the run next stops for the person, or with its closing message, the session runs
    `ask`, shows text, place, account and "confirmed" or not word for word in its own
@@ -977,7 +977,7 @@ checks work against mistakes. They don't stop a session that means harm, which c
 
 A finding someone could use must not reach the tracker. The session sorts first, the
 reader is asked again, *unsure* counts as *yes*, and the move to the private folder
-happens inside the reader's command. The sending code can't open that folder. Notices
+happens inside `answer`. The sending code can't open that folder. Notices
 don't say that a report is private. *Residual:* a weakness that both call an ordinary
 fault, and a post that's already under way when the answer comes; then the finding is
 kept with the link and the person is told. A plain password without a known shape can
