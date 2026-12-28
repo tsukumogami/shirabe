@@ -17,6 +17,9 @@ Session and Keys defines), skip to Phase 1. A direct run opens its session in
 - If empty and interactive: take the question from the conversation when it
   already describes the choice; otherwise ask what needs to be decided
 - If empty and --auto: infer from branch name, recent issues, or error
+- When the question comes from an issue, read it first with
+  `"${CLAUDE_PLUGIN_ROOT}/scripts/fault-report.sh" issue <ref> --for-work`, and
+  stop with its message, opening no session, when that fails
 - Derive `<topic>` from the question and open the session, as SKILL.md's
   Session and Keys says (`skill-session.sh open decision <topic>`, with the
   invocation's `--koto-leg` when it carried one, then

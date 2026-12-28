@@ -164,6 +164,14 @@ How to drive it:
   and submit the entry evidence {"mode": "plan_backed", "issue_source":
   "{{ISSUE_SOURCE}}", "issue_number": "{{ISSUE_NUMBER}}"}. When it exists, go
   on from the state it reports.
+- When {{ISSUE_SOURCE}} is `github` and the child exists and isn't at a
+  terminal, first run this in the checkout, since only the open above asks
+  whether the issue is a fault report nobody accepted:
+  `{{PLUGIN_ROOT}}/scripts/fault-report.sh issue {{ISSUE_NUMBER}} --for-work`
+  When that command fails, or the open prints `refused=not-accepted` or
+  `refused=unreadable`, open no session, build nothing and leave a child that
+  exists where it is. Put the open's `next=` line, or the command's message, on
+  line 3 of your report, with `state=none` on line 1 when there is no session.
 - If the child exists, hasn't passed plan_validation, and can't read the PLAN
   it was opened with (at plan_context_injection the PLAN its directive names
   doesn't exist; at plan_validation the step_detail gate refuses with `plan

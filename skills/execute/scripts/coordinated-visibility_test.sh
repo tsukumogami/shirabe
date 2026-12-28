@@ -25,6 +25,9 @@
 #   a public home, the same PLAN, repo-b private
 #     the private node's dispatch is refused by repo-visibility.sh (exit 77)
 #     before any work: no branch pushed for it, no PR opened in repo-b
+#   a node whose GitHub issue is a fault report nobody accepted
+#     the cut stops with 67, nothing is made or recorded, and the same
+#     dispatch:<node> is printed again; once accepted, the cut goes through
 #
 # Usage: coordinated-visibility_test.sh
 # Exit codes: 0 all pass, 1 a failure
@@ -49,6 +52,8 @@ command -v jq >/dev/null 2>&1 || { echo "FAIL: jq is required" >&2; exit 1; }
 
 # shellcheck source=coord-test-helpers.sh
 . "$SCRIPT_DIR/coord-test-helpers.sh"
+# shellcheck source=../../../scripts/lib/gh-issue-testlib.sh
+. "$SCRIPT_DIR/../../../scripts/lib/gh-issue-testlib.sh"
 
 S=execute-t
 db() { jq -c "$1" "$GH_CALL_LOG.d/db.json"; }
@@ -180,6 +185,38 @@ fi
 grep -q "lands in a private repository" "$CASE/walk.log" && ! grep "refused" "$CASE/walk.log" | grep -q "acme/repo-b" \
     && pass "the refusal names the node, never the private repository" \
     || fail "the refusal: $(grep refused "$CASE/walk.log")"
+
+# --- a node whose issue is a fault report nobody accepted ----------------------------
+
+# cut_issue: the dispatch action's cut for a node whose work item is issue 1.
+cut_issue() {
+    (cd "$HOME_CO" && PATH="$ISSUES:$PATH" bash "$CUT" t "$NODE" --repo acme/repo-a --github-issues 1) 2>>"$CASE/walk.log"
+}
+
+setup issue-node private public
+ISSUES="$CASE/issues"
+(gh_issue_stand_in "$ISSUES")
+BEFORE=$(next)
+NODE=${BEFORE#dispatch:}
+gh_issue_report "$ISSUES" 1 1
+OUT=$(cut_issue)
+RC=$?
+AFTER=$(next)
+if [ "$RC" -eq 67 ] && [ "$BEFORE" = dispatch:pr-repo-a-default ] && [ "$AFTER" = "$BEFORE" ]; then
+    pass "a report nobody accepted: the cut stops with 67 and the same node is printed again"
+else
+    fail "a report nobody accepted: exit $RC [$OUT], first [$BEFORE], then [$AFTER]"
+fi
+if [ -z "$(git -C "$HOME_CO" branch --list 'impl/t-*')" ] && [ ! -e "$CASE/ctx/$S/run/node/$NODE" ]; then
+    pass "a report nobody accepted: no branch is cut and the node isn't recorded"
+else
+    fail "a report nobody accepted: branches [$(git -C "$HOME_CO" branch --list 'impl/t-*')] or a node record"
+fi
+gh_issue_report "$ISSUES" 1 0
+case "$(cut_issue)" in
+    *cut=new*) pass "once it is accepted, the same cut makes the branch" ;;
+    *) fail "once it is accepted: $(tail -3 "$CASE/walk.log")" ;;
+esac
 
 echo
 echo "Results: $PASS_COUNT passed, $FAIL_COUNT failed"

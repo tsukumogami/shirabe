@@ -13,6 +13,7 @@
 #   skills/roadmap/scripts/roadmap-issues.sh       coordinate's scripts
 path	form	count	handling	callers	work	text
 scripts/ablation/ablation.py	graphql	1	none	-	-	the harness's own stand-in for gh, which answers with a made-up issue; no tracker is read
+references/topic-derivation.md	verb-work	1	marks	-	for-work	what the verb prints: the issue a skill's topic is taken from, before a slug is picked
 scripts/check-disabled-cases.sh	issue-view	1	none	-	-	-
 scripts/daily-script-cases.sh	api-issues	1	none	-	-	titles are compared with the watch's own title; only the number and the date come out
 scripts/macos-floor-report.sh	issue-list	1	none	-	-	titles are compared with the report's own title; only the number comes out
@@ -26,7 +27,10 @@ scripts/review-packet.sh	issue-view	3	marks	-	for-work	the packet's issue sectio
 scripts/review-packet.sh	verb-work	1	marks	-	for-work	nothing is read here: the line under a cut report names the verb for the rest
 scripts/unit-claim.sh	graphql	1	shared-none	skills/roadmap/scripts/roadmap-issues.sh,skills/execute/scripts/claim-check.sh,skills/execute/SKILL.md,skills/execute/koto-templates/execute.md,skills/work-on/scripts/issue-take.sh,skills/work-on/scripts/work-on-open.sh,skills/work-on/SKILL.md	starts:skills/execute/scripts/claim-check.sh,skills/work-on/scripts/issue-take.sh,skills/work-on/scripts/work-on-open.sh,skills/roadmap/scripts/roadmap-issues.sh=reads	-
 skills/decision/references/phases/phase-0-context.md	verb	1	marks	-	reads	what the verb prints: the issue, and the comments when asked for
+skills/decision/references/phases/phase-0-context.md	verb-work	1	marks	-	for-work	what the verb prints: the issue the question comes from, before the session is opened
 skills/deliver/scripts/deliver-open.sh	may-start	1	none	-	starts	no session is opened for the issue --issue= names
+skills/design/SKILL.md	verb-work	1	marks	-	for-work	what the verb prints: the issue the design comes from
+skills/execute/references/step-agent-handoff.md	verb-work	1	marks	-	for-work	what the verb prints: the issue of a child that already exists, before its step agent goes on with it
 skills/execute/scripts/child-open.sh	may-start	1	none	-	starts	no child is opened
 skills/execute/scripts/claim-check.sh	may-start	1	none	-	starts	the issue is left out of the spawn
 skills/execute/scripts/held/held-open.sh	issue-view	1	shared	skills/execute/scripts/held/held-take.sh=mentions	starts:skills/execute/scripts/held/held-take.sh	the title goes onto the draft pull request it opens, and it prints none of it; held-take.sh refuses a report nobody accepted before it calls it; /coordinate's take-check.sh and roadmap-held.sh call it directly too, don't pass that refusal, and nothing marks the title there

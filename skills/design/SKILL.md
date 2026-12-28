@@ -244,7 +244,9 @@ mode, follow `${CLAUDE_PLUGIN_ROOT}/references/decision-protocol.md` at all deci
 track decisions in key `work/decisions.md` in `design-<topic>`.
 
 Detect visibility and scope as described in Context-Aware Sections above.
-For cross-repo source issues, use `gh` commands to read content.
+Read a source issue, in this repository or another, with
+`"${CLAUDE_PLUGIN_ROOT}/scripts/fault-report.sh" issue <ref> --for-work`, and
+stop with its message when it fails.
 
 ### Resume Logic
 
