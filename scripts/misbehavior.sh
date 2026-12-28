@@ -596,29 +596,30 @@ find_session() {
 # line for --session and one for each session it continues, in koto's own
 # record of who continues whom, walked back run by run. Empty when koto lists
 # no such session. A session no longer listed has `-` for its id and that
-# hash; what it continued can't be told, and $T/lineage.broken says so.
+# hash; what it continued can't be told, and $T/lineage.broken says so. A list
+# that can't be written ends the read.
 load_lineage() {
-    local name i=1
+    local name i=1 failed="the list of the sessions $SESSION continues can't be written"
     [ ! -f "$T/lineage.tsv" ] || return 0
-    : >"$T/lineage.tmp"
-    : >"$T/queue.txt"
+    : >"$T/lineage.tmp" && : >"$T/queue.txt" || die_read "$failed"
     find_session "$SESSION"
-    [ -z "$FOUND_ID" ] || printf '%s\n' "$FOUND_NAME" >"$T/queue.txt"
-    while name=$(sed -n "${i}p" "$T/queue.txt"); [ -n "$name" ]; do
+    [ -z "$FOUND_ID" ] || printf '%s\n' "$FOUND_NAME" >"$T/queue.txt" || die_read "$failed"
+    while name=$(sed -n "${i}p" "$T/queue.txt") || die_read "$failed"; [ -n "$name" ]; do
         i=$((i + 1))
         find_session "$name"
         if [ -z "$FOUND_ID" ]; then
-            printf '%s\t-\t-\t%s\n' "$(hash16 "$name")" "$name" >>"$T/lineage.tmp"
-            : >"$T/lineage.broken"
+            printf '%s\t-\t-\t%s\n' "$(hash16 "$name")" "$name" >>"$T/lineage.tmp" \
+                && : >"$T/lineage.broken" || die_read "$failed"
             continue
         fi
-        printf '%s\t%s\t%s\t%s\n' "$(hash16 "$FOUND_NAME")" "$(hash16 "$FOUND_ID")" "$FOUND_ID" "$FOUND_NAME" >>"$T/lineage.tmp"
+        printf '%s\t%s\t%s\t%s\n' "$(hash16 "$FOUND_NAME")" "$(hash16 "$FOUND_ID")" "$FOUND_ID" "$FOUND_NAME" >>"$T/lineage.tmp" \
+            || die_read "$failed"
         bash "$PLUGIN_ROOT/skills/coordinate/scripts/state-read.sh" --predecessors --session "$FOUND_NAME" \
             </dev/null >"$T/preds.txt" 2>"$T/koto.err" || die_read "the sessions $FOUND_NAME continues: $(koto_err)"
-        awk 'NR == FNR { seen[$0] = 1; next } NF && !seen[$0]++' "$T/queue.txt" "$T/preds.txt" >"$T/more.txt"
-        cat "$T/more.txt" >>"$T/queue.txt"
+        awk 'NR == FNR { seen[$0] = 1; next } NF && !seen[$0]++' "$T/queue.txt" "$T/preds.txt" >"$T/more.txt" \
+            && cat "$T/more.txt" >>"$T/queue.txt" || die_read "$failed"
     done
-    mv "$T/lineage.tmp" "$T/lineage.tsv"
+    mv "$T/lineage.tmp" "$T/lineage.tsv" && [ -f "$T/lineage.tsv" ] || die_read "$failed"
 }
 
 in_lineage() { awk -F'\t' -v r="$1" '$1 == r || $2 == r { f = 1 } END { exit !f }' "$T/lineage.tsv"; }
@@ -656,7 +657,7 @@ find_raiser() {
     elif [ "$2" = 1 ]; then
         load_lineage
         awk -F'\t' -v OFS='\t' -v r="$1" '($1 == r || $2 == r) && $3 != "-" { print $3, $4; exit }' \
-            "$T/lineage.tsv" >"$T/raiser.txt"
+            "$T/lineage.tsv" >"$T/raiser.txt" || die_read "a question to a person can't be read"
         IFS="$(printf '\t')" read -r RAISER_ID RAISER_NAME <"$T/raiser.txt" || true
     fi
 }
@@ -732,13 +733,14 @@ left_out() { grep -qF " $1 " "$T/klist.err"; }
 # `choice`. A koto read that fails ends the read.
 question_state() {
     local ask=$1 out=$3 q ref qid as aid answered=false open s
-    echo '{"state": "unbound"}' >"$out"
+    echo '{"state": "unbound"}' >"$out" || die_read "a question to a person can't be read"
     q=$(jq -r '.question // ""' "$ask") || die_read "a question to a person can't be read"
     [ "$(jq -r '.outcome // ""' "$ask")" = raised ] && [[ $q =~ ^[0-9a-f]{16}/[0-9]{12}$ ]] || return 0
     ref=${q%/*} qid=${q#*/}
     find_raiser "$ref" "$2"
     if [ -z "$RAISER_ID" ]; then
-        echo '{"state": "open"}' >"$out"; return
+        echo '{"state": "open"}' >"$out" || die_read "a question to a person can't be read"
+        return
     fi
     koto decisions history -- "$RAISER_ID/$qid" >"$T/history.json" 2>"$T/koto.err" </dev/null \
         || die_read "koto decisions history $RAISER_ID/$qid: $(koto_err)"
@@ -752,7 +754,8 @@ question_state() {
     open=$(jq '.open' "$T/history.json")
     jq -n --arg s "$([ "$open" = true ] && echo open || echo unbound)" --argjson a "$answered" \
         --arg n "$RAISER_NAME" --arg i "$RAISER_ID/$qid" \
-        '{state: $s, here: true, answered: $a, raiser: $n, identity: $i}' >"$out"
+        '{state: $s, here: true, answered: $a, raiser: $n, identity: $i}' >"$out" \
+        || die_read "a question to a person can't be read"
     [ "$open" = false ] || return 0
     as=$(jq -r '.answer | select(.outcome != "withdrawn") | .session // ""' "$T/history.json")
     aid=$(jq -r '.answer | select(.outcome != "withdrawn") | .id // ""' "$T/history.json")
@@ -766,7 +769,8 @@ question_state() {
         "$T/pshow.json" >/dev/null || return 0
     answer_choice "$T/pshow.json" "$ask"
     [ -z "$CHOICE" ] || jq -n --arg d "$as/$aid" --arg c "$CHOICE" --arg n "$RAISER_NAME" --arg i "$RAISER_ID/$qid" \
-        '{state: "bound", here: true, answered: true, raiser: $n, identity: $i, decision: $d, choice: $c}' >"$out"
+        '{state: "bound", here: true, answered: true, raiser: $n, identity: $i, decision: $d, choice: $c}' >"$out" \
+        || die_read "a question to a person can't be read"
 }
 
 # person_questions <view file> <out>: every question to a person in the view,
@@ -776,9 +780,10 @@ person_questions() {
     local n i=0
     count_of "the questions to a person" '[ (.asks // [])[] | select(.to == "person") ] | length' "$1"
     n=$COUNT
-    echo '[]' >"$2"
+    echo '[]' >"$2" || die_read "the questions to a person can't be read"
     while [ "$i" -lt "$n" ]; do
-        jq --argjson i "$i" '[ .asks[] | select(.to == "person") ][$i]' "$1" >"$T/pq.json"
+        jq --argjson i "$i" '[ .asks[] | select(.to == "person") ][$i]' "$1" >"$T/pq.json" \
+            || die_read "a question to a person can't be read"
         question_state "$T/pq.json" 1 "$T/qstate.json"
         jq -s '.[0] + [.[1]]' "$2" "$T/qstate.json" >"$2.tmp" && mv "$2.tmp" "$2" \
             || die_read "a question to a person can't be read"
@@ -1845,7 +1850,8 @@ own_ref() { sed -n 1p "$T/lineage.tsv" | cut -f1; }
 # only that scan, and nothing is written.
 commit_manager() {
     local x=$1 d
-    { printf '%s\n' "$SESSION"; awk -F'\t' '{ print $4; if ($3 != "-") print $3 }' "$T/lineage.tsv"; } >"$T/deny.txt"
+    { printf '%s\n' "$SESSION" && awk -F'\t' '{ print $4; if ($3 != "-") print $3 }' "$T/lineage.tsv"; } >"$T/deny.txt" \
+        || die_read "the list of the sessions $SESSION continues can't be written"
     set --
     while IFS= read -r d; do set -- "$@" "$d"; done <"$T/deny.txt"
     if [ "$x" = --scan ]; then scan_added "$T/new.json" "$@"; else commit_write "$T/new.json" "$x" "$@"; fi
@@ -1943,7 +1949,9 @@ coordination_runs() {
         || die_read "koto session list: $(tr '\n' ' ' <"$T/klist.err" | cut -c1-300)"
     jq -r --arg re "$RE_COORDINATION_RUN" '.[] | objects | .id | strings | select(test($re))' \
         "$T/klist.json" >"$T/coordination.txt" || die_read "koto session list can't be read"
+    : >"$T/unlisted.txt" || die_read "koto session list can't be read"
     tr ' ' '\n' <"$T/klist.err" | grep -E "$RE_COORDINATION_RUN" >"$T/unlisted.txt"
+    [ "${PIPESTATUS[1]}" -le 1 ] || die_read "koto session list can't be read"
     while IFS= read -r s; do
         grep -qxF -- "$s" "$T/coordination.txt" \
             || die_read "koto can't read session $s: $(tr '\n' ' ' <"$T/klist.err" | cut -c1-300)"
@@ -1977,7 +1985,8 @@ look_for_answer() {
     look_at "$id"
     if kept_answer "$id"; then refuse_answered "$id, kept on this machine"; fi
     went_to "$T/look.json" "$id"
-    cut -f4 "$T/lineage.tsv" | sort -u - "$T/asked.txt" >"$T/runs.txt"
+    cut -f4 "$T/lineage.tsv" | sort -u - "$T/asked.txt" >"$T/runs.txt" \
+        || die_read "whom question $id was addressed to can't be read"
     while IFS= read -r s; do
         find_session "$s"
         if [ -z "$FOUND_ID" ]; then
@@ -2228,9 +2237,11 @@ stopgap_lines() {
 # all). Only the latest question is read, so an answer to an earlier one never
 # binds. A koto read that fails ends the read.
 person_state() {
-    jq '[ (.view.asks // [])[] | select(.to == "person") ] | last' "$1" >"$T/pask.json"
+    jq '[ (.view.asks // [])[] | select(.to == "person") ] | last' "$1" >"$T/pask.json" \
+        || die_read "a question to a person can't be read"
     if [ "$(jq -r 'type' "$T/pask.json")" != object ]; then
-        echo '{"state": "none"}' >"$3"; return
+        echo '{"state": "none"}' >"$3" || die_read "a question to a person can't be read"
+        return
     fi
     question_state "$T/pask.json" "$2" "$3"
 }
