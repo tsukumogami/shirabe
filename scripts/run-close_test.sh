@@ -1308,8 +1308,9 @@ shim() {
     printf '#!/bin/bash\nREAL=%q\n%s\n' "$(PATH="$PATH" command -v "$1")" "$2" >"$WORKDIR/shim/$1"
     chmod +x "$WORKDIR/shim/$1"
 }
+# The record is cut from a file, so koto has always finished writing it.
 # shellcheck disable=SC2016 # the stand-ins' own text
-shim koto 'if [ "$1 $2 $4" = "context get closing_baseline" ]; then "$REAL" "$@" | head -c 60; exit 1; fi; exec "$REAL" "$@"'
+shim koto 'if [ "$1 $2 $4" = "context get closing_baseline" ]; then "$REAL" "$@" >"$0.whole"; head -c 60 "$0.whole"; exit 1; fi; exec "$REAL" "$@"'
 OUT=$(cd "$REPO" && PATH="$WORKDIR/shim:$PATH" "$RC" check "$S" 2>&1); eq "a record that can't be read to its end can't tell" 2 $?
 has "saying so" "could not read closing_baseline" "$OUT"
 rm -r "$WORKDIR/shim"

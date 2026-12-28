@@ -973,7 +973,9 @@ done
 cat "$T/hurt.saved" >"$HF"
 
 # The listing itself. The stand-in changes what koto answers for hurt, as
-# LISTS says, and hands every other call to koto.
+# LISTS says, and hands every other call to koto. half cuts a file: a pipe
+# into head can close before koto has written everything, and koto then says
+# "Broken pipe" on stderr, which is another refusal.
 cat >"$T/bin/listing" <<'EOF'
 #!/usr/bin/env bash
 [ "$1 $2 $3" = "decisions list hurt" ] || exec koto "$@"
@@ -984,7 +986,7 @@ case "$LISTS" in
     killed) kill -KILL $$ ;;
     slow) sleep 20; exec koto "$@" ;;
     nothing) exit 0 ;;
-    half) koto "$@" | head -c 200 ;;
+    half) koto "$@" >"$0.whole" || exit; head -c 200 "$0.whole" ;;
     twice) koto "$@"; koto "$@" ;;
     other) echo '{"v":2,"decisions":[]}' ;;
     warns) koto "$@"; echo "koto: 1 entry was left out" >&2 ;;
