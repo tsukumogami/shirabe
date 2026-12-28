@@ -73,11 +73,11 @@
 # [{attempt, status, conclusion, updated_at}]}], the earlier attempts), and
 # GET repos/R/actions/runs?head_sha=<sha>&per_page=<n>&page=<k> (the same runs
 # on that head, as {total_count, workflow_runs: [{id, head_sha, run_attempt,
-# status, conclusion, updated_at}]}, one page of them, with workflow_id, event,
-# created_at and run_started_at where the run sets workflowId, event, createdAt
-# and startedAt; a run whose headSha is "@head" is on whatever head is asked
-# for; "runs_page_bad":
-# {"<sha>": <k>} answers that page with JSON outside the shape), and GET
+# status, conclusion, updated_at}]}, one page of them, with workflow_id, path,
+# event, created_at and run_started_at where the run sets workflowId, path,
+# event, createdAt and startedAt; a run whose headSha is "@head" is on whatever
+# head is asked for; "runs_page_bad": {"<sha>": <k>} answers that page with JSON
+# outside the shape), and GET
 # repos/R/actions/runs/<id>/jobs?... (all of "run_jobs": {"<id>": [{id, name,
 # status, conclusion, run_attempt}]}, on one page; 404 for a run of R that isn't
 # in "runs" or has no entry there).
@@ -458,7 +458,7 @@ case "$W1 $W2" in
             if ((.runs_page_bad // {})[$s] // 0) == $pg then {workflow_runs: "not a list"}
             else [(.runs // [])[] | select(.repo == $r and (.headSha == $s or .headSha == "@head")) | .headSha = $s
                   | {id: .databaseId, head_sha: .headSha, run_attempt: .attempt, status, conclusion, updated_at: .updatedAt}
-                    + (. as $x | {workflow_id: "workflowId", event: "event", created_at: "createdAt", run_started_at: "startedAt"}
+                    + (. as $x | {workflow_id: "workflowId", path: "path", event: "event", created_at: "createdAt", run_started_at: "startedAt"}
                        | map_values($x[.]) | with_entries(select(.value != null)))] as $all
               | {total_count: ($all | length), workflow_runs: $all[(($pg - 1) * $per):($pg * $per)]} end' "$GH_DB")
         emit "$out"
