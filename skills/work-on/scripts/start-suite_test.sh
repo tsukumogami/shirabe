@@ -335,7 +335,7 @@ held_start() {
 held_start gap
 kill -KILL "$holder"
 wait "$holder" 2>/dev/null
-if gone_soon "$held"; then ok "a script killed before the record: the process it launched ends by itself"; else no "a script killed before the record: the process it launched ends by itself"; fi
+if gone_soon "$held" && ! kill -0 -- "-$held" 2>/dev/null; then ok "a script killed before the record: the process it launched ends by itself"; else no "a script killed before the record: the process it launched ends by itself"; fi
 : > "$W/answer"
 eq "a script killed before the record: it leaves its pipe" yes "$([ -p "$locks/session-a/gate" ] && echo yes || echo no)"
 run after -- true
@@ -369,17 +369,32 @@ run plain -- bash -c '
     [ "$(ps -o pgid= -p $$ | tr -d " ")" = "$$" ] && echo "leads its group"'
 eq "the command has an empty standard input, no end of the pipe and a group of its own" \
     "$(printf 'stdin:1:\nleads its group')" "$(cat "$(result plain)/log")"
-cat > "$W/missing.sh" <<'EOF'
+# Three programs that can't start, each run by the shell itself, without the
+# lock and with it. The shell's own code for the last one differs by version.
+mkdir -p "$W/cannot"
+echo true > "$W/cannot/not-executable"
+echo '#!/no/such/interpreter' > "$W/cannot/no-interpreter"
+chmod +x "$W/cannot/no-interpreter"
+cat > "$W/cannot/start.sh" <<'EOF'
 . "$1/suite-start-lib.sh" || exit 1
-suite_start_run 60 "$2/missing.log" "$2/no-such-command"
+"$2/$3" 2>/dev/null
+echo "shell:$?"
+suite_start_run 60 "$2/log" "$2/$3"
 echo "without the lock:$SS_EXIT"
-suite_start_take "$2/missing" key it || exit 1
-suite_start_run 60 "$2/missing.log" "$2/no-such-command"
+suite_start_take "$2/state" key it || exit 1
+suite_start_run 60 "$2/log" "$2/$3"
 echo "with it:$SS_EXIT"
 suite_start_drop
 EOF
-eq "a command that doesn't exist: 127, with the lock and without it" \
-    "$(printf 'without the lock:127\nwith it:127')" "$(bash "$W/missing.sh" "$HERE" "$W" 2>&1)"
+cannot() { bash "$W/cannot/start.sh" "$HERE" "$W/cannot" "$1" 2>&1; }
+eq "a program that doesn't exist: 127, with the lock and without it" \
+    "$(printf 'shell:127\nwithout the lock:127\nwith it:127')" "$(cannot missing)"
+eq "a program that isn't executable: 126, with the lock and without it" \
+    "$(printf 'shell:126\nwithout the lock:126\nwith it:126')" "$(cannot not-executable)"
+out=$(cannot no-interpreter)
+code=$(sed -n 's/^shell://p' <<<"$out")
+eq "a program whose interpreter is missing: the shell's own code, with the lock and without it" \
+    "$(printf 'shell:%s\nwithout the lock:%s\nwith it:%s' "$code" "$code" "$code")" "$out"
 
 # --- the result ------------------------------------------------------------------
 run kept -- sh good_test.sh "two words"

@@ -302,6 +302,15 @@ suite_start_ended() {
     SS_EXIT=$? SS_ENDED=true
 }
 
+# Prints the command's standard input. While the lock is held, it first waits
+# for the line suite_start_run sends once the command is recorded. When the
+# pipe closes without one, it prints nothing: the redirection then fails, and
+# the command doesn't start.
+ss_input() {
+    [ -z "$LCI_SLOT" ] || IFS= read -r -u 98 || return
+    echo /dev/null
+}
+
 suite_start_run() {
     local limit="$1" log="$2" start n=0
     shift 2
@@ -314,16 +323,10 @@ suite_start_run() {
     # Job control gives the command a process group whose id is its pid. It is
     # on for the launch alone.
     set -m
-    # With a lock, this waits for the line sent below, and ends without the
-    # command when the pipe closes first. It keeps no writing end, or it would
-    # never see that. exec keeps the pid, the start time and the group.
-    (
-        [ -z "$LCI_SLOT" ] || IFS= read -r -u 98 || exit 125
-        exec 98<&-
-        # Bash 3.2's exec gives 126 for a program that isn't there, not 127.
-        if type -P -- "$1" >/dev/null; then exec -- "$@"; fi
-        "$@"
-    ) 99>&- </dev/null >"$log" 2>&1 &
+    # The launched process sets up these redirections from left to right before
+    # it becomes the command, so ss_input holds it back. It closes its writing
+    # end first, or ss_input would never see the pipe close.
+    "$@" 99>&- >"$log" 2>&1 <"$(ss_input)" 98<&- &
     SS_PID=$!
     set +m
     local pid=$SS_PID
