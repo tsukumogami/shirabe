@@ -50,6 +50,8 @@ NOKOTO_PATH = NOKOTO_BIN + os.pathsep + "/usr/bin" + os.pathsep + "/bin"
 def constant(path, name):
     spec = importlib.util.spec_from_file_location("loaded", path)
     module = importlib.util.module_from_spec(spec)
+    # No __pycache__ left beside the script in the work tree.
+    sys.dont_write_bytecode = True
     spec.loader.exec_module(module)
     return getattr(module, name)
 
