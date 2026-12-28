@@ -1796,33 +1796,36 @@ fn check_recipient_resolves(recipient: &str) -> Result<(), Failure> {
 /// Whether the session or anchor a question waits on can still answer it:
 /// `live`; `stopped`, an anchor that has closed (koto holds its `-closed`
 /// record) or a koto session at a terminal state; or `missing`, a name koto
-/// holds nothing for. `None` for a person addressee. No cache here: the one
-/// caller, `read_standings`, reads each distinct addressee once.
+/// holds nothing for. An anchor is judged by its close record however the
+/// addressee names it: a dispatch link keeps it as `session:<name>`, and
+/// `koto status` reads an anchor as open after it has closed. `None` for a
+/// person addressee. No cache here: the one caller, `read_standings`, reads
+/// each distinct addressee once.
 fn addressee_standing(addressee: &str) -> Result<Option<&'static str>, Refused> {
-    let Some((name, anchor)) = recipient_name(addressee) else {
+    let Some((name, named_anchor)) = recipient_name(addressee) else {
         return Ok(None);
     };
-    let standing = match koto::run(&["session", "origin", "--", name]) {
-        Err(r) if r.not_found() => "missing",
+    let origin = match koto::run(&["session", "origin", "--", name]) {
+        Ok(origin) => origin,
+        Err(r) if r.not_found() => return Ok(Some("missing")),
         Err(r) => return Err(r),
-        Ok(_) if anchor => {
-            let closed = format!("{name}{ANCHOR_CLOSED}");
-            match koto::run(&["session", "origin", "--", &closed]) {
-                Ok(_) => "stopped",
-                Err(r) if r.not_found() => "live",
-                Err(r) => return Err(r),
-            }
-        }
-        Ok(_) => {
-            let st = koto::run(&["status", name])?;
-            if st.get("is_terminal").and_then(Value::as_bool) == Some(true) {
-                "stopped"
-            } else {
-                "live"
-            }
-        }
     };
-    Ok(Some(standing))
+    // koto gives an anchor's origin with `via` the anchor's own name, also
+    // when another session dispatched the anchor. For any other session `via`
+    // is null or the anchor that holds it.
+    let anchor = named_anchor || origin.get("via").and_then(Value::as_str) == Some(name);
+    let stopped = if anchor {
+        let closed = format!("{name}{ANCHOR_CLOSED}");
+        match koto::run(&["session", "origin", "--", &closed]) {
+            Ok(_) => true,
+            Err(r) if r.not_found() => false,
+            Err(r) => return Err(r),
+        }
+    } else {
+        let st = koto::run(&["status", name])?;
+        st.get("is_terminal").and_then(Value::as_bool) == Some(true)
+    };
+    Ok(Some(if stopped { "stopped" } else { "live" }))
 }
 
 /// The suffix of the session koto records when an anchor closes.

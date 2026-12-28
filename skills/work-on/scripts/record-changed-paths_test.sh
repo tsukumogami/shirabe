@@ -672,6 +672,10 @@ ln -s "$PLUGIN_ROOT/skills/work-on/references" "$FAKE_ROOT/skills/work-on/refere
 ln -s "$PLUGIN_ROOT/skills/work-on/scripts/fix-kind.sh" "$FAKE_ROOT/skills/work-on/scripts/fix-kind.sh"
 mkdir -p "$FAKE_ROOT/scripts"
 ln -s "$PLUGIN_ROOT/scripts/lib" "$FAKE_ROOT/scripts/lib"
+# implementation's gate on the local suites, its library and the lock's.
+ln -s "$PLUGIN_ROOT/skills/work-on/scripts/start-suite.sh" "$FAKE_ROOT/skills/work-on/scripts/start-suite.sh"
+ln -s "$PLUGIN_ROOT/skills/work-on/scripts/suite-start-lib.sh" "$FAKE_ROOT/skills/work-on/scripts/suite-start-lib.sh"
+ln -s "$PLUGIN_ROOT/scripts/local-ci" "$FAKE_ROOT/scripts/local-ci"
 # take_issue's action and the claim read it runs, the same way.
 ln -s "$PLUGIN_ROOT/skills/work-on/scripts/issue-take.sh" "$FAKE_ROOT/skills/work-on/scripts/issue-take.sh"
 ln -s "$PLUGIN_ROOT/scripts/unit-claim.sh" "$FAKE_ROOT/scripts/unit-claim.sh"
@@ -793,7 +797,7 @@ else
     fail "analysis: state [$STATE], impl_base [$base]"
 fi
 commit_file docs/guide.md
-tick e-route '{"implementation_status":"complete"}'
+tick e-route '{"implementation_status":"complete","local_suites":"left_to_verification"}'
 if [ "$STATE" = issue_type_routing ] && [ "$ACTION" = evidence_required ] \
     && [ "$(printf '%s' "$RESP" | jq -c '.expects.fields | keys')" = '["issue_type"]' ]; then
     pass "complete with no issue_type crosses changed_paths_record and stops at issue_type_routing asking for issue_type"
@@ -836,7 +840,7 @@ if [ "$STATE" = implementation ] && [ "$base" = "$(head_sha origin/main)" ] && [
 else
     fail "late run: state [$STATE], impl_base [$base], origin/main $(head_sha origin/main), HEAD $(head_sha)"
 fi
-tick e-late '{"implementation_status":"complete"}'
+tick e-late '{"implementation_status":"complete","local_suites":"left_to_verification"}'
 if [ "$STATE" = issue_type_routing ] && ctx get e-late changed_paths.txt | grep -q '^A	src/early.go$'; then
     pass "the commit made before analysis is in changed_paths.txt"
 else
@@ -847,7 +851,7 @@ fi
 # passed until a commit exists.
 fixture e-code
 to_implementation e-code
-tick e-code '{"implementation_status":"complete"}'
+tick e-code '{"implementation_status":"complete","local_suites":"left_to_verification"}'
 tick e-code '{"issue_type":"code"}'
 if [ "$STATE" = scrutiny ]; then
     pass "code reaches scrutiny with no commits since impl_base"
@@ -873,7 +877,7 @@ fi
 
 fixture e-task
 to_implementation e-task
-tick e-task '{"implementation_status":"complete"}'
+tick e-task '{"implementation_status":"complete","local_suites":"left_to_verification"}'
 tick e-task '{"issue_type":"task"}'
 if at_verification e-task; then
     pass "task with no commits reaches verification"
@@ -883,7 +887,7 @@ fi
 
 fixture e-docs-empty
 to_implementation e-docs-empty
-tick e-docs-empty '{"implementation_status":"complete"}'
+tick e-docs-empty '{"implementation_status":"complete","local_suites":"left_to_verification"}'
 tick e-docs-empty '{"issue_type":"docs"}'
 if [ "$STATE" = issue_type_routing ]; then
     pass "docs with no commits does not advance"
@@ -894,7 +898,7 @@ fi
 # The record cannot be written: changed_paths_record stops, and both exits work.
 fixture e-override
 to_implementation e-override "$FAKE_ROOT"
-tick e-override '{"implementation_status":"complete"}'
+tick e-override '{"implementation_status":"complete","local_suites":"left_to_verification"}'
 if [ "$STATE" = changed_paths_record ] && ! ctx exists e-override changed_paths.txt >/dev/null; then
     pass "script fails, changed_paths.txt absent: changed_paths_record stops for the agent ($ACTION)"
 else
@@ -909,7 +913,7 @@ fi
 
 fixture e-blocked
 to_implementation e-blocked "$FAKE_ROOT"
-tick e-blocked '{"implementation_status":"complete"}'
+tick e-blocked '{"implementation_status":"complete","local_suites":"left_to_verification"}'
 tick e-blocked '{"paths_status":"blocked","detail":"no base"}'
 if [ "$STATE" = done_blocked ]; then
     pass "paths_status blocked reaches done_blocked"
@@ -954,7 +958,7 @@ stale_lap() {
         (cd "$FX/repo" && git remote remove origin && git branch -D main) >/dev/null 2>&1
     fi
     printf '%s\n' "$3" > "$WORKDIR/refuse"
-    tick "$1" '{"implementation_status":"complete"}'
+    tick "$1" '{"implementation_status":"complete","local_suites":"left_to_verification"}'
 }
 for verb in remove add; do
     stale_lap "e-stale-$verb" task "$verb"
@@ -1035,7 +1039,7 @@ printf 'plan\n' | ctx add e-plan plan.md
 tick e-plan '{"plan_outcome":"plan_ready"}'
 raise_level e-plan
 commit_file src/mine.go
-tick e-plan '{"implementation_status":"complete"}'
+tick e-plan '{"implementation_status":"complete","local_suites":"left_to_verification"}'
 if ctx get e-plan changed_paths.txt | grep -q sibling; then
     fail "plan-backed: a sibling's earlier commit leaked into changed_paths.txt"
 else
