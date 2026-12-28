@@ -49,10 +49,14 @@
 #       detaches from its parent and moves group within that second can
 #       be missed. However the command ends, what it started is stopped
 #       before this returns. A group is signalled only when the last list of
-#       processes shows that one in it is the command's: a number is given
-#       away again once its group is empty. Without the lock there is no
-#       helper, so what a command leaves behind can be missed when it ends
-#       before the first list. Sets SS_EXIT, SS_TIMED_OUT and SS_SECS.
+#       processes that could be read shows that one in it is the command's: a
+#       number is given away again once its group is empty. While the lock is
+#       held, a helper process keeps the command's own group from that, and is
+#       ended last, with whatever is still in the group. A command that waits
+#       until its group is empty waits until <limit secs>. Without the lock
+#       there is no helper, and a process started after the last list that
+#       showed the command can be missed. Sets SS_EXIT, SS_TIMED_OUT and
+#       SS_SECS.
 #       While the lock is held, the command starts only once the lock's
 #       `command` file names it. A script killed before that leaves no command
 #       running, and one killed later leaves one the next start stops. When
@@ -306,6 +310,15 @@ ss_signal() {
     for g in $SS_GROUPS; do kill "-$1" -- "-$g" 2>/dev/null; done
 }
 
+# ss_last_signal: ends the helper, and with it what no list showed. As long as
+# the helper is in the command's group, that group is the command's.
+ss_last_signal() {
+    local helper="" group=""
+    [ -z "$LCI_SLOT" ] || IFS= read -r helper 2>/dev/null < "$(ss_helper_file)"
+    [ -z "$helper" ] || group=$(ps -o pgid= -p "$helper")
+    if [ -n "$group" ] && [ "$((group))" = "$SS_PID" ]; then kill -KILL -- "-$SS_PID" 2>/dev/null; fi
+}
+
 suite_start_stop() {
     local n=0 running
     [ -n "$SS_PID" ] || return 0
@@ -322,6 +335,7 @@ suite_start_stop() {
         n=$((n + 1))
     done
     ss_signal KILL
+    ss_last_signal
     SS_PID="" SS_GROUPS="" SS_OURS=""
 }
 
@@ -349,11 +363,13 @@ ss_launch() {
     if [ -n "$LCI_SLOT" ]; then
         # Its own writing end first, or it would never see the pipe close.
         exec 99>&-
-        IFS= read -r -u 98 || exit
+        # An exported TMOUT would end this wait, and the helper's.
+        (unset TMOUT; IFS= read -r -u 98) || exit
         # Not the command's own child, or a command that waits for all of its
-        # children would wait for the helper.
+        # children would wait for the helper. A redirection of the command can't
+        # start it either: a process started there is in this script's group.
         (
-            (trap '' HUP INT TERM; IFS= read -r -u 98) < /dev/null > /dev/null 2>&1 &
+            (trap '' HUP INT TERM; unset TMOUT; IFS= read -r -u 98) < /dev/null > /dev/null 2>&1 &
             echo $! > "$(ss_helper_file)"
         )
         exec 98<&-
@@ -396,7 +412,8 @@ suite_start_run() {
         # The ps in there may outlive this script, so it gets no end of the pipe.
         (exec 98<&- 99>&-; echo "$pid"; lci_proc_start "$pid") > "$record"
         { read -r && IFS= read -r born && ss_known "$pid" "$born"; } < "$record"
-        echo go >&99
+        # Not after a signal: the command then ends without having started.
+        [ -n "$SS_HELD" ] || echo go >&99
         # The writing end stays open until the end: the helper waits on it.
         exec 98<&-
     fi
@@ -418,7 +435,7 @@ suite_start_run() {
         wait "$pid" 2>/dev/null
         SS_EXIT=$? SS_ENDED=true
         ss_follow
-        if [ -n "$SS_GROUPS" ]; then suite_start_stop; fi
+        if [ -n "$SS_GROUPS" ]; then suite_start_stop; else ss_last_signal; fi
     fi
     SS_PID="" SS_GROUPS="" SS_OURS=""
     [ -z "$LCI_SLOT" ] || exec 99>&-

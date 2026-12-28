@@ -340,10 +340,46 @@ eq "at the time limit, a list that shows neither the command nor what it left: r
 name="at the time limit: a process the command leaves behind is over, also when a list showed neither of them running"
 if gone_soon "$(cat "$W/left")"; then ok "$name"; else no "$name"; fi
 
+# The same in the last list: the command has ended, and a process it left behind
+# starts one more and ends while ps reads. No list shows the new one.
+mkdir -p "$W/torn-ps"
+cat > "$W/torn-ps/ps" <<EOF
+#!/usr/bin/env bash
+[ "\$1" = -A ] || exec $(type -P ps) "\$@"
+over() { case "\$($(type -P ps) -o stat= -p "\$(cat "\$1")" || echo Z)" in Z*) return 0 ;; esac; return 1; }
+if [ -s "$W/leader" ] && over "$W/leader"; then
+    : > "$W/asked"
+    for ((n = 0; n < 100; n++)); do [ ! -s "$W/left" ] || ! over "$W/child" || break; sleep 0.1; done
+fi
+$(type -P ps) "\$@" | awk -v left="\$(cat "$W/left" 2>/dev/null)" '\$1 != left'
+EOF
+chmod +x "$W/torn-ps/ps"
+cat > "$W/child.sh" <<'EOF'
+trap : TERM
+echo $$ > "$1/child"
+while [ ! -e "$1/asked" ]; do sleep 0.1; done
+sleep 60 &
+echo $! > "$1/left"
+EOF
+for how in ended timeout; do
+    rm -f "$W/left" "$W/leader" "$W/child" "$W/asked"
+    limit=60 want=0 name="a process that the last list misses is over once the command ended"
+    [ "$how" = ended ] || limit=3 want=124 name="at the time limit: a process that the last list misses is over"
+    # shellcheck disable=SC2016 # the command's shell expands it
+    PATH="$W/torn-ps:$PATH" run "torn-$how" --timeout "$limit" -- bash -c '
+        echo $$ > "$0/leader"
+        bash "$0/child.sh" "$0" &
+        while [ ! -s "$0/child" ]; do sleep 0.1; done
+        [ "$1" = ended ] || wait' "$W" "$how"
+    eq "$name: the list was read, and the exit code is kept" "yes|$want" "$([ -s "$W/left" ] && echo yes)|$RC"
+    if gone_soon "$(cat "$W/left")"; then ok "$name"; else no "$name"; kill -KILL "$(cat "$W/left")"; fi
+done
+
 # Once a group is empty, its number may go to somebody else's process. This ps
-# changes the lists read after the command ended. With `unseen`, the command's
-# group holds one process only, which no earlier list had. With `again`, the
-# process that leads a group of its own has another start time than before.
+# is what the script sees after the command ended. With `unseen`, it ends the
+# helper, so the command's group holds one process only, which no earlier list
+# had. With `again`, the process that leads a group of its own has another start
+# time than before.
 mkdir -p "$W/other-ps"
 cat > "$W/other-ps/ps" <<EOF
 #!/usr/bin/env bash
@@ -351,9 +387,13 @@ cat > "$W/other-ps/ps" <<EOF
 for ((n = 0; n < 100; n++)); do [ ! -s "$W/left" ] || break; sleep 0.1; done
 over=false
 case "\$($(type -P ps) -o stat= -p "\$(cat "$W/leader")" || echo Z)" in Z*) over=true ;; esac
-$(type -P ps) "\$@" | awk -v how="\$(cat "$W/how")" -v over="\$over" -v left="\$(cat "$W/left")" -v lead="\$(cat "$W/leader")" '
+if [ "\$over" = true ] && [ "\$(cat "$W/how")" = unseen ]; then
+    helper=\$(cat "$locks/session-a/helper")
+    kill -KILL "\$helper" 2>/dev/null
+    for ((n = 0; n < 100; n++)); do kill -0 "\$helper" 2>/dev/null || break; sleep 0.1; done
+fi
+$(type -P ps) "\$@" | awk -v how="\$(cat "$W/how")" -v over="\$over" -v left="\$(cat "$W/left")" '
     how == "unseen" && over == "false" && \$1 == left { next }
-    how == "unseen" && over == "true" && \$3 == lead && \$1 != left { next }
     how == "again" && over == "true" && \$1 == left { \$NF = 1999 }
     { print }'
 echo "\$over" >> "$W/lists"
@@ -399,7 +439,7 @@ for how in ended TERM KILL timeout; do
     limit=60
     [ "$how" != timeout ] || limit=3
     # shellcheck disable=SC2016 # the command's shell expands it
-    "$SUITE" run --run "helper-$how" --timeout "$limit" -- bash -c 'echo $$ > "$0/up"; read -r < "$0/hold"' "$W" > "$W/helper.out" 2>&1 &
+    TMOUT=1 "$SUITE" run --run "helper-$how" --timeout "$limit" -- bash -c 'unset TMOUT; echo $$ > "$0/up"; read -r < "$0/hold"' "$W" > "$W/helper.out" 2>&1 &
     holder=$!
     wait_for "$W/up" || no "the command with a helper started"
     held=$(helper "$(cat "$W/up")")
@@ -408,12 +448,15 @@ for how in ended TERM KILL timeout; do
             files=$(open_files "${held:-none}")
             has "the helper waits on the lock's pipe" /gate "$files"
             hasnt "the helper doesn't keep the command's output open" /log "$files"
+            sleep 2
+            if kill -0 "$held" 2>/dev/null; then ok "the helper stays, whatever TMOUT says"; else no "the helper stays, whatever TMOUT says"; fi
             echo > "$W/hold" ;;
         TERM|KILL) kill "-$how" "$holder" ;;
     esac
     wait "$holder" 2>/dev/null
     if gone_soon "$held"; then ok "the helper is over after the script ($how)"; else no "the helper is over after the script ($how)" "helper: [$held]"; fi
-    kill -KILL "$(cat "$W/up")" 2>/dev/null
+    # Nothing else stops the command then.
+    [ "$how" != KILL ] || kill -KILL "$(cat "$W/up")"
 done
 
 rm -f "$W/left"
@@ -496,6 +539,7 @@ kill -TERM "$holder"
 wait "$holder"
 eq "a signal before the record: stopped, not passed or failed" "143|stopped" "$?|$(field early .outcome)"
 if gone_soon "$held"; then ok "a signal before the record: the command is over"; else no "a signal before the record: the command is over"; fi
+eq "a signal before the record: the command never ran" no "$([ -e "$W/up" ] && echo yes || echo no)"
 
 # A start that is refused removes the lock's files. This start sends itself a
 # signal while it names the first of them.
@@ -570,13 +614,16 @@ export SHELLOPTS BASH_ENV="$2/it's a \$file"
 suite_start_take "$2/state" key it || exit 1
 env > "$2/before"
 suite_start_run 60 "$2/after" env
+suite_start_drop
+suite_start_take "$2/state" key it || exit 1
 suite_start_run 60 "$2/where" pwd
 suite_start_drop
 EOF
 # A few variables only, since a failing case prints them.
 env -i PATH="$PATH" HOME="$W" bash "$W/env/start.sh" "$HERE" "$W/env" > /dev/null 2>&1
 # Every bash that starts sets SHLVL and _, and an old one drops OLDPWD. Job
-# control, on for the launch, shows in an exported SHELLOPTS.
+# control, on for the launch, shows in an exported SHELLOPTS. PATH is what the
+# test itself was started with.
 own_env() { grep -vE '^(SHLVL|_|OLDPWD|PATH)=' "$1" | sed '/^SHELLOPTS=/s/:monitor//' | LC_ALL=C sort; }
 has "the environment to compare has a function with a dash in its name" a-b "$(cat "$W/env/before")"
 eq "the command gets the script's environment as it is" "$(own_env "$W/env/before")" "$(own_env "$W/env/after")"
