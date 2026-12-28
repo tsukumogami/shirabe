@@ -275,17 +275,19 @@
 #       no `wake` a report, progress or checks event (a worker's message, or a
 #       checks finish ticked by hand). Its window runs to the next `wait`
 #       evidence, except that the follow-up `leg` ticks after a ring, which
-#       carry no `wake`, stay in the ring's window.
+#       carry no `wake`, stay in the ring's window. That holds after leg_pick
+#       has offered none too, unlike ring-tick below: a plain `leg` tick made
+#       later for a quiet worker still counts in the ring's window.
 #       cause: `checks` and `bound` as the wake says (a checks event is
 #       `checks` whatever its `wake`); a `message` (or unmarked) wake is
 #       `report` for a report event and `message` for any other; a `ring` is
 #       `question` when a QUESTIONS capture in its window reads `questions`,
 #       and `report` otherwise, a ring that found neither included. So a
 #       `report` with acted false is a ring whose ticks took nothing in, not a
-#       worker's report: count reports as `report` with acted true. (A
-#       worker's report reads so only while its own tick is unfinished, before
-#       the run has left resume_read.) It keeps the cause so a count of the
-#       wakes that acted on nothing still holds it.
+#       worker's report. (A worker's report reads so only while its own tick
+#       is unfinished, before the run has left resume_read.) Acted true alone
+#       doesn't make a ring a report either: one that found a refused,
+#       abandoned or missing leg reads so too.
 #       The capture that tells the two rings apart is QUESTIONS, the verdict
 #       report_questions seals into the log: a leg tick that entered a
 #       question took it in through report_questions, whose `questions`

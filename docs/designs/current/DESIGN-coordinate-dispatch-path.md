@@ -506,13 +506,15 @@ the message itself as `report`, and a notification that a leg may have
 resolved is submitted as `event: leg`. Whenever it can read the record,
 `wait-target.sh select` in `leg_pick` prints a token and writes
 `wait_target`: a leg with a result waiting if any untaken one has, else the
-oldest open leg, else `none`. A tick a ring brought (`wake: ring`) takes the
-first of these or `none`: it doesn't open a leg that is still open. With
-`none`, `leg_target` fails and the workflow goes back to `wait`. On an open leg, a later notification is
-submitted as `watch: rescan`, so a leg that resolved elsewhere is picked up,
-and a message that arrives meanwhile goes `watch: back` to `wait`, where it's
-submitted as a report event. It never polls, and it checks a quiet worker no
-more than once per 30 minutes, as the prose skill already says.
+oldest open leg, else `none`. A tick a ring brought (`wake: ring`), and the
+`leg` ticks without a `wake` that follow it until one is answered `none`, take
+the first of these or `none`: they don't open a leg that is still open. With
+`none`, `leg_target` fails and the workflow goes back to `wait`. On an open
+leg, a later notification is submitted as `watch: rescan`, so a leg that
+resolved elsewhere is picked up, and a message that arrives meanwhile goes
+`watch: back` to `wait`, where it's submitted as a report event. It never
+polls, and it checks a quiet worker no more than once per 30 minutes, as the
+prose skill already says.
 
 The `classify_report` field:
 

@@ -27,12 +27,13 @@
 # What a ring was about can't be said. A wake line in koto's wake file is an
 # opaque token that means only "look again", and `koto request watch` prints
 # the session, whether it woke and the cursor, never the source: a leg's
-# result, a question answered or readdressed and a declared wait ending all
-# ring alike. One thing a ring can leave to act on is in wait_target, written
-# on every select, the ones that pick nothing included: `unentered`, the
-# questions addressed here with no entry yet. An answer to a question this run
-# raised, and a declared wait that ended, aren't listed there: the question's
-# own history and the wait's own record in koto show those.
+# result, a question raised, answered or readdressed and a declared wait
+# ending, among others, all ring alike. One thing a ring can leave to act on
+# is in wait_target, written on every select, the ones that pick nothing
+# included: `unentered`, the questions addressed here with no entry yet. An
+# answer to a question this run raised, and a declared wait that ended, aren't
+# listed there: the question's own history and the wait's own record in koto
+# show those.
 #
 # Only holdings the record shows as dispatched, with a return path of the form
 # <request-id>:<leg>, are candidates. Message-path workers aren't watched here:
@@ -121,9 +122,8 @@
 #       a token: an empty capture would fail the action instead of letting the
 #       state stop for evidence, which is the wait.
 #
-#       koto 0.14.0 records a wake on a resolved leg (koto#250), but this
-#       workflow doesn't watch for it yet; the
-#       coordinator ticks the workflow on each message or notification.
+#       The coordinator ticks the workflow on each ring, message or
+#       notification.
 #
 #   leg --session <s>
 #       Prints the leg name from wait_target and writes its topic to

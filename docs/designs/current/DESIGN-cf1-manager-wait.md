@@ -397,12 +397,12 @@ whose log can't be read.
 The record doesn't say what an empty ring was about, because koto can't tell.
 A line in the wake file is an opaque token meaning "look again", and `koto
 request watch` prints the session, whether it woke and the cursor. A leg's
-result, a question answered or readdressed and a declared wait ending all ring
-the same way. `wait_target`, which every `leg` tick writes, shows one thing such
-a ring can leave to act on: `unentered` lists the questions addressed to the run
-that have no entry. An answer to a question the run raised and a declared wait
-that ended aren't listed there; the question's own history and the wait's own
-record in koto show those.
+result, a question raised, answered or readdressed and a declared wait ending,
+among others, all ring the same way. `wait_target`, which every `leg` tick
+writes, shows one thing such a ring can leave to act on: `unentered` lists the
+questions addressed to the run that have no entry. An answer to a question the
+run raised and a declared wait that ended aren't listed there; the question's
+own history and the wait's own record in koto show those.
 
 The waiting step's Waking paragraph is rewritten in fewer bytes: run
 `wait-watch.sh --check` on every visit and arm on `armed=no`; map each cause
@@ -600,9 +600,11 @@ ring is an append that a watch reads as one wake however many appends
 arrived since its cursor, so a burst of raised questions costs one turn,
 and a watcher re-armed with the cursor its last wake printed doesn't wake
 again for appends it already covered. A worker that keeps raising questions
-one at a time still costs a turn each; the wake record shows it as one unit
-with many `ring` wakes, which the existing misbehavior finding path takes
-up. The koto change's own review carries the rate point.
+one at a time still costs a turn each. While its leg is open, the wake record
+shows those rings as `report` wakes with acted false and no unit, and
+`wait_target`'s `unentered` names who raised each question; the existing
+misbehavior finding path takes it up. The koto change's own review carries the
+rate point.
 
 **The wake file.** koto creates `<koto home>/wakes/<session>` under the user's
 koto directory with the user's permissions, and it validates the session

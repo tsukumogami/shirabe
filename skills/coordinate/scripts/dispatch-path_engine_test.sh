@@ -655,9 +655,8 @@ foreign() {
 # The tick a ring brought (wake: ring) and the leg ticks after it, until one is
 # answered with none, don't open a leg that is still open; the next leg tick
 # after that is the manager's own, such as one for a worker gone quiet, and
-# does. A
-# ring's window reads acted false until a leg's result, or its end with none,
-# is taken in.
+# does. A ring's window reads acted false until a leg's result, or its end
+# with none, is taken in.
 if section "coordinate deliver execute scope work-on" "a ring's leg tick"; then
 rings() { (cd "$W" && bash "$S/coord-log.sh" wake-record --session "$SESS") | jq -r '"\(.cause) [\(.unit)] \(.acted)"' | tr '\n' '|'; }
 REQR=$(koto request create --role scope --template scope.md --inputs '{"TOPIC":"w21"}' \
