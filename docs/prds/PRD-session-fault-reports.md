@@ -10,7 +10,8 @@ goals: |
   person's own setting allows it. The report says nothing about the person's
   work, anything doubtful stays on their machine, and their work goes on as
   before.
-upstream: docs/briefs/BRIEF-session-fault-reports.md
+absorbed:
+  - docs/briefs/BRIEF-session-fault-reports.md
 ---
 
 # PRD: Reporting a fault in shirabe from the session that met it
@@ -18,6 +19,27 @@ upstream: docs/briefs/BRIEF-session-fault-reports.md
 ## Status
 
 Accepted
+
+Absorbed [BRIEF-session-fault-reports](docs/briefs/BRIEF-session-fault-reports.md); carried in Absorbed Brief.
+
+## Absorbed Brief
+
+The feature exists because a session that meets a fault in shirabe has nobody to
+tell. It works around the fault, and what it learned ends with the run, or it
+starts repairing shirabe, which nobody asked for. The quickest report it could
+write is a paste of the person's own work into a public tracker, and a person
+who can't be sure what a report would say is right to want none sent.
+
+The outcome wanted is that a person decides once whether their sessions may
+report, and never has their work held up by it. Reports they allowed leave their
+machine without a trace of that work, and doubtful ones wait with a reason. They
+hear of a finding someone could misuse whatever they chose. A maintainer can
+follow a report without asking anything back.
+
+The people it was written for are in the User Stories below: a developer who
+reads every report first, the owner of machines that work unattended, someone
+whose fault is already known, a new user who never chose, and whoever looks after
+shirabe. The boundary it set is the Requirements and the Out of Scope list.
 
 ## Problem Statement
 
