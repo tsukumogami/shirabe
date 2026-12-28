@@ -991,30 +991,31 @@ wouldn't show that. The entry is any that the unit's `run` names at the merge-ba
 head, also when its `commands` row starts the check itself. A unit whose list can't be read on one of the two sides is held back too.
 
 A later attempt doesn't lose what an earlier one learned. When an attempt with the same
-merge-base recorded the unit `definition-changed` and the runner gives no answer this time,
-the unit runs in the working tree, but under its old definition, so a pass there is recorded
+merge-base recorded the unit `definition-changed` and the runner gives no answer this time, the
+unit runs in the working tree, but under its old definition, so a pass there is recorded
 `definition-changed`, with no record for a hosted job to settle. That holds for an attempt at
-the same head, at another head of the same session, and, in a fix round, of the original run
-and of every round before it, also when the round carries nothing. Only results still on disk
-count, and the notes attempts leave beside them (`attempts/<n>/units.json`), so moving a
-result aside doesn't end it: a session keeps its newest 10 heads. A failure or a timeout there counts as it is. For
-each unit the newest record that speaks of it decides, and one that can't be read is treated
-like a `definition-changed` one. Only what was recorded `definition-changed` is remembered: a
-unit recorded `failed`, because another of its lines failed or the record couldn't be used,
-isn't.
+the same head, at another head of the same session, and, in a fix round, of the original run and
+of every round before it, also when the round carries nothing. Only what is still on disk
+counts, and a session keeps its newest 10 heads. The notes attempts leave beside their results
+(`attempts/<n>/units.json`) count too, so moving a result aside doesn't always end the hold. A
+failure or a timeout there counts as it is. For each unit the newest record that speaks of it
+decides, and one that can't be read is treated like a `definition-changed` one. Only what was
+recorded `definition-changed` is remembered: a unit recorded `failed`, because another of its
+lines failed or the record couldn't be used, isn't.
 
 A fix round doesn't carry such a unit either, even when the run it follows had passed it. All
 this covers what runs on this host. A unit that a hosted plan leaves to its hosted job rests on
 that job.
 
-The way out is the runner's own pass: later attempts then start from it. That is so also when
-a later commit takes the change back, since a run in the working tree can't show that it did.
-A runner that reports the unit not run here, for want of a container runtime, say, gives no
-pass (a unit that is `signoff_only` is then skipped, as elsewhere). On a host like that the hold lasts until the merge-base is another one. A record that can't
-be read holds at any merge-base, until the runner passes the unit, or until it is moved aside
-with each result that recorded the unit `definition-changed` because of it. A fix round whose
-keys don't say which runs came before it holds every unit until they do, and so do the results
-made meanwhile. Without koto on the `PATH`, only the session's own results are read.
+The way out is the runner's own pass: later attempts then start from it. That is so also when a
+later commit takes the change back, since a run in the working tree can't show that it did. A
+runner that reports the unit not run here, for want of a container runtime, say, gives no pass
+(a unit that is `signoff_only` is then skipped, as elsewhere). On a host like that the hold
+lasts until the merge-base is another one. A record that can't be read holds at any merge-base,
+until the runner passes the unit, or until it is moved aside with each result that recorded the
+unit `definition-changed` because of it. A fix round whose keys don't say which runs came before
+it holds every unit until they do, and so do the results made meanwhile. Without koto on the
+`PATH`, only the session's own results are read.
 
 At exit 16 nothing passes without a line that says so. With a record that can't be read,
 every unit of the call is `failed`; a unit the record has no line for is `failed`; and a
