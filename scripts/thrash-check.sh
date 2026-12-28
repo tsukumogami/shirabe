@@ -12,11 +12,13 @@
 # integer, and turns and after_tokens, both or neither, each once, in any
 # order. Empty lines are skipped.
 #
-# Stopping a session helps only when a replacement would start with more room
-# than its own compactions leave it. The limit for that is 3/8 of the window
-# (105000 of 280000), or 105000 when the window isn't an integer. A compaction
-# that left more than the limit counts as near the window, and so does one with
-# no turn before the next (`noturn` in after_tokens).
+# Stopping a session helps only when a replacement would gain enough room to be
+# worth the handover: at least an eighth of the window over what the session's
+# own compactions leave it. A replacement starts at about 3/8 of the window, so
+# the limit is half the window (140000 of 280000), or 140000 when the window
+# isn't an integer. A compaction that left more than the limit counts as near
+# the window, and so does one with no turn before the next (`noturn` in
+# after_tokens).
 #
 # A session can't continue when:
 #   - its newest compaction is at most 30 turns old, and its last three fall
@@ -28,8 +30,9 @@
 # applies.
 #
 # A session whose last three fall within 30 turns, the newest at most 30 turns
-# old, but that came back small from any of them goes on: its compaction works
-# and it refills fast, so the advice line tells it how to read less.
+# old, but that came back at or below the limit from any of them goes on: its
+# compaction works and it refills fast, so the advice line tells it how to read
+# less. Five within 240 with any at or below the limit goes on with no advice.
 #
 # A report with no turns and after_tokens lines comes from an older
 # context-size.sh. Its newest compaction counts as recent, and three within 30
@@ -80,8 +83,8 @@ MAX_BYTES=65536
 SPAN=30
 LONG=5
 LONG_SPAN=240
-# The limit without an integer window: 3/8 of 280000.
-DEFAULT_LIMIT=105000
+# The limit without an integer window: half of 280000.
+DEFAULT_LIMIT=140000
 
 refuse() {
     printf '%s: %s\n' "$PROG" "$1" >&2
@@ -246,7 +249,7 @@ near=0
 if [ -n "$after" ]; then
     limit=$DEFAULT_LIMIT
     if is_int "$window"; then
-        limit=$((window * 3 / 8))
+        limit=$((window / 2))
     fi
     if [ "$after" = "none" ]; then
         set --

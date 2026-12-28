@@ -109,8 +109,8 @@ dispatched, so the window has to follow the dispatch.
 **Who stops anyway (R19-R21).** A supervising session writes what a person
 tells it to its record on arrival, and re-reads and re-arms after each
 compaction. A session can't continue when it thrashes (its latest compactions
-come close together and each leaves it more than a replacement would start
-with, Decision 4), passes its hard stop, loses its
+come close together and each leaves it so full that a replacement would gain
+real room, Decision 4), passes its hard stop, loses its
 instance or host, is blocked, or no longer has the authority the work needs.
 It is deliberately replaced to pick up a new shirabe release or a changed
 authority.
@@ -602,31 +602,65 @@ The advice tells the session to do its large reads through local agents that
 return short answers, and says when it ends. It is a second line under
 `status: continue`, exit 0, so a caller written for the two statuses goes on.
 
-**The limit is 3/8 of the window,** 105,000 tokens of 280,000, and 105,000
-when the window isn't an integer. Stopping a session helps only when its
-replacement starts with more room than the session's own compactions leave it.
-The one replacement measured stood at 103,851 tokens at its first report, after
-its startup, briefs, notes and skill (#3054). The first version of this check
-looked at pace alone, over the whole history, and stopped three working
-sessions for good. Each had three compactions within 22 to 28 turns and came
-back at 47,296 to 68,368 tokens each time, a sixth to a quarter of its window.
-They refilled fast from large reads, and a replacement gained no room. A 58K
-floor under a 100K window, the case that did thrash, is above the limit.
+**The limit is half the window,** 140,000 tokens of 280,000, and 140,000 when
+the window isn't an integer. Stopping a session helps only when its
+replacement gains enough room to be worth the handover, and that is at least
+an eighth of the window, 35,000 tokens of 280,000. Two starts were measured,
+each with its skill and first inputs loaded: 103,851 tokens at a replacement's
+first report (#3054), and 100,802 in another session's first minute (#3169).
+Both are about 3/8 of the window, and an eighth on top of that makes a half.
 
-**Five within 240** is for a session that compaction leaves near half its
+An eighth is a judgment, made from what it buys. Compaction fires at about
+250,000 of 280,000. A session left at 140,000 has about 110,000 tokens before
+its next one, and a replacement that starts near 104,000 has about 146,000, a
+third more. With a smaller gain, reading the brief and the code again uses up
+most of the difference, and the handover still costs the work in progress.
+
+The limit was 3/8 at first, just above what one replacement started with. That
+asks whether a replacement would start smaller at all, not whether it would
+gain enough. It stopped sessions that had 93,000 to 119,000 tokens free
+(#3169), and none of them would have gained an eighth:
+
+| Window 280,000: size after each compaction | At turns | Answer |
+|---|---|---|
+| 114,495 / 112,597 / 123,568 | 25, 39, 48 | continue, with advice |
+| 122,358 / 132,966 / 127,693 | 16, 26, 45 | continue, with advice |
+| 130,919, the newest of six; the others aren't known | not recorded | continue, with advice, if three fall within 30 turns |
+| 116,578, the newest of six; the others aren't known | 97 | the same |
+
+The first version of this check looked at pace alone, over the whole history,
+and stopped three working sessions for good. Each had three compactions within
+22 to 28 turns and came back at 47,296 to 68,368 tokens each time, a sixth to a
+quarter of its window. They refilled fast from large reads, and a replacement
+gained no room. A 58K floor under a 100K window, the case that did thrash, is
+above the limit.
+
+Replayed over the 719 transcripts above 200 KB on one host, which hold 1,700
+compactions with a median of 114,167 tokens left, the 3/8 limit stops 30
+sessions at some point on three within 30 turns and 63 on five within 240. Half
+the window stops 1 and 2.
+The transcripts don't record their window, so the replay takes 280,000 for all
+of them.
+
+**Five within 240** is for a session that compaction leaves above half its
 window. It has some room each time, so three rarely fall within 30 turns, but
 it rereads its rules into what is left and keeps cutting. 240 turns is 60 for
 each gap on average, less than half the 142 of the tightest healthy span below.
-The figure is set from that healthy side: none of the issue's sessions reaches
-this rule.
+The figure is set from that healthy side.
+
+Five within 240 that come back at or below the limit get a plain continue, with
+no advice: five at 130,919 do, and so does a run of ten that came back at
+116,000 to 127,000, which the 3/8 limit stopped. Such a session goes about 60
+turns between compactions, so no burst of large reads stands out for the advice
+to name. If three of them fall within 30 turns, it gets the advice for that.
 
 Known limits. The limit follows the window, but what a replacement starts with
-doesn't: under a 200,000 window the limit is 75,000, and a replacement that
-loads a heavy skill may itself start above that, so a stop there can gain
-nothing. The check keeps nothing between runs, so a session that ignores the
-advice keeps getting it and is never stopped while its compactions leave it
-small. And the size of a replacement rests on one measurement: the limit was
-checked against the issue's three sessions and no others.
+doesn't: under a 200,000 window the limit is 100,000, about where a replacement
+that loads a heavy skill starts, so a stop just above it can gain little. The
+check keeps nothing between runs, so a session that ignores the advice keeps
+getting it and is never stopped while its compactions leave it at or below the
+limit. And the size of a replacement rests on two measurements, though the
+median of the replayed sessions at turn 20, 105,077 tokens, agrees with them.
 
 **Reports across releases.** The two lines come last and are read together or
 not at all. Without them, three within 30 turns gives the advice and never a
@@ -682,6 +716,19 @@ it; the design records that as a change to that role's cost.
 - **Three boundaries within 60 turns.** Rejected: the only span seen between 30
   and 60 belongs to a session of #3054 that its compactions left small, so the
   change would add advice and no stop.
+- **Comparing what a compaction left with the size the session started with.**
+  Rejected: that size has no fixed turn to read it at. Over the same
+  transcripts the first turn reads 28,417 to 72,391 tokens, before the skill
+  and the first inputs are in, and by turn 20 the median is 105,077 with a
+  range of 58,574 to 247,141. Against the first turn, even a compaction that
+  works looks poor: the median session comes back 66,989 tokens above it.
+  `context-size.sh` would also need a new line, which every older check refuses
+  with no status, and a session whose start can't be read would still need the
+  fixed limit.
+- **A limit between 3/8 and a half.** Rejected: 7/16 of the window, 122,500,
+  still stops 7 sessions of the replay on three within 30 turns and 8 on five
+  within 240, for a gain of about 20,000 tokens. One of #3169's sessions
+  would have been spared by only 142 tokens.
 - **Pace alone, over recent turns only.** Rejected: the status would recover,
   but a session whose compaction works would still be stopped in the meantime,
   for a replacement with no more room.

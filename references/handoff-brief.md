@@ -1124,20 +1124,22 @@ what the session sent. It has three answers:
   both hold. `reason: hard_stop` with both figures: `context_tokens` is above
   `hard_stop`. `reason: thrash` with the turns: the last three compactions fall
   within 30 assistant turns, or the last five within 240, and every one of
-  them left the session above 3/8 of its window (105,000 of 280,000, and
-  105,000 when the window isn't an integer). A `noturn` counts as above.
+  them left the session above half its window (140,000 of 280,000, and
+  140,000 when the window isn't an integer). A `noturn` counts as above.
 - `status: continue` and an `advice:` line, exit 0: the last three fall within
   30 turns, but not all of them are known to have left the session above that
-  limit. A replacement isn't known to gain room, so the session does its large
-  reads through local agents that return short answers, and goes on.
-- `status: continue` alone, exit 0, otherwise.
+  limit. A replacement isn't known to gain enough room to be worth the
+  handover, so the session does its large reads through local agents that
+  return short answers, and goes on.
+- `status: continue` alone, exit 0, otherwise. That includes five within 240
+  turns when any of them left the session at or below the limit.
 
 Compactions count only while the newest is at most 30 turns old, so the advice
 and a thrash stop both end once the stretch is over. The advice is a line and
 not a status of its own, so a caller that knows only the two statuses, or reads
 the exit code, goes on as it should. The check keeps nothing between runs: a
 session that ignores the advice keeps getting it, and is not stopped while its
-compactions leave it small.
+compactions leave it at or below the limit.
 
 **Exit 2 is not a stop.** It means the check refused the report and knows
 nothing about the session, and it prints no status. The two scripts can come
@@ -1170,9 +1172,10 @@ received, before any line is read.
 
 The values are the design's (`docs/designs/DESIGN-handoff-brief.md`, Decision
 4): three within 30, and five within 240, both sit far from the tightest
-healthy three-boundary span, 284 turns, and 3/8 of the window is just above
-the 103,851 tokens one replacement session stood at by its first report. The
-hard stop is 1.25
+healthy three-boundary span, 284 turns. Two replacement-sized starts were
+measured, 100,802 and 103,851 tokens, about 3/8 of a 280,000 window, and a
+stop is worth the handover only when the replacement gains an eighth of the
+window or more, which puts the limit at half. The hard stop is 1.25
 times the window, and every role runs the same window and stop: 350K over
 280K (`docs/designs/DESIGN-compaction-default-dispatch.md`). Compaction fires
 below the window, not at it: the measured cuts at 280K sit at about 88% to
