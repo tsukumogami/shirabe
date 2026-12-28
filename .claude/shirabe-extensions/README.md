@@ -59,7 +59,8 @@ and **fails closed** (never reads as "verified").
   that check the skill's hand-offs with the tree's `scripts/lib/script-cases.py --for
   <skill>`: the skill's own `grader: script` cases and every other skill's whose `handoff`
   names it, so a change to `/execute` fails the cases `/deliver` and `/coordinate` keep on
-  their hand-offs to it. Each failing case is named as `script case: <skill> <id> <name>`.
+  their hand-offs to it. Each failing case is named as `script case: <skill> <id> <name>`,
+  or `<skill> <name>` when it has no id.
   Last, it runs `scripts/check-pipe-readers.sh` and `scripts/check-mktemp-guards.sh` over
   the skill's directory. It needs `shirabe`, `koto`,
   `python3` and `git`, and fails closed (exit 2) when one is missing. It never starts
@@ -288,7 +289,7 @@ tail. Results still print in the glob's order. `scripts/check-skill.sh --changed
 branch whose only change is under an `evals/` selects few suites or none, and the cases
 still run, since a hand-off can break without any of the skill's suites changing.
 `--changed --list` prints them after the suites, one `script case: <skill> <id> <name>`
-line each.
+line each, without the id when a case has none.
 
 CI never uses `--changed`. Each skill's workflow runs every suite on every pull request
 that touches it, so whatever the selection misses, CI still catches before merge.

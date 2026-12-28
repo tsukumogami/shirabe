@@ -149,6 +149,7 @@ cost	session-finished_test.sh	21
 cost	state-read_test.sh	21
 cost	dispatch-path_engine_test.sh	20
 cost	legacy-records_engine_test.sh	20
+cost	parent-word_test.sh	20
 cost	authority-resume_engine_test.sh	19
 cost	coordinate-question-leg_engine_test.sh	19
 cost	owed-answer_test.sh	19

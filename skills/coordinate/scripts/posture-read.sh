@@ -118,6 +118,11 @@
 # without it close is `deny` only when both are refused. Every refused
 # operation under the three points is listed in grant_check.gate_denies.
 #
+# The parent. The answer's `parent` object (session_name, session_id,
+# session_source, instance, ...) is carried into grant_check as niwa wrote it;
+# parent-read.sh reads the parent's address from it, and nothing here decides
+# on it.
+#
 # Held-since times. The answer's `since` (and `since_at_or_before`) for each
 # held authority, and `level_since` (and `level_since_at_or_before`) for the
 # level, are carried into grant_check: `held` lists {authority, since?,
