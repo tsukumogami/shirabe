@@ -1614,8 +1614,8 @@ states:
       # 0 a change, 3 a fix, 4 no kind recorded, 1 UNIT_KIND disagrees with
       # the ledger, 2 PLUGIN_ROOT doesn't reach the plugin, 66 a read of koto
       # or of the session log failed, 5 a kind is recorded but this visit
-      # submitted blocked. A route can't ask whether kind_status was left out,
-      # so the gate reads the submission from the log.
+      # submitted blocked. A route can't ask that nothing was submitted, so
+      # the gate reads the log for a submission.
       kind_route:
         type: command
         command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/fix-kind.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/fix-kind.sh" kind "{{SESSION_NAME}}" --exit --current "{{UNIT_KIND}}" --log "{{SESSION_DIR}}/koto-{{SESSION_NAME}}.state.jsonl"'
@@ -1626,10 +1626,11 @@ states:
       kind_status:
         type: enum
         values: [blocked]
+        required: true
         description: >-
           Submitted only to stop the run when no determination can be
-          recorded. The passing path submits nothing: the tick that records
-          the kind routes on it.
+          recorded; every submission here carries it. The passing path
+          submits nothing: the tick that records the kind routes on it.
       detail:
         type: string
         description: Why no determination could be recorded.

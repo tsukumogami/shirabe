@@ -391,18 +391,25 @@ reported() {
 cp "$GH_ISSUES"/2.json "$WORKDIR/issue-2.json"
 cp "$GH_ISSUES"/3.json "$WORKDIR/issue-3.json"
 
+NOT_ACCEPTED="pass it to the role that accepts fault reports"
 # worked <session>: how often the run entered a state that does the work.
 worked() { echo "$(visits "$1" reproduce)|$(visits "$1" implementation)"; }
-# stopped <label> <session> <kind> <worked before>: the run is held at
-# fix_determination with <kind> recorded; a tick with nothing submitted leaves
-# it there, and blocked ends it.
+# stopped <label> <session> <kind> <worked before> <why>: the run is held at
+# fix_determination with <kind> recorded, by a refusal that says <why>; a tick
+# with nothing submitted, or with a submission that leaves out kind_status,
+# leaves it there, and blocked ends it.
 stopped() {
     local l=$1 s=$2 was=$4
+    case "$RESP" in *"$5"*) pass "$l: held for that reason" ;; *) fail "$l: the response doesn't say [$5]: $RESP" ;; esac
     [ "$(koto context get "$s" fix_kind.jsonl 2>/dev/null | jq -rs 'last.kind')" = "$3" ] \
         && pass "$l: the ledger records a $3" || fail "$l: fix_kind.jsonl is [$(koto context get "$s" fix_kind.jsonl 2>/dev/null)]"
     expect_state "$l: refused" fix_determination
     tick "$s"
     expect_state "$l: a tick with nothing submitted" fix_determination
+    tick "$s" '{"detail":"the report is not accepted"}'
+    expect_state "$l: detail submitted alone" fix_determination
+    tick "$s" '{}'
+    expect_state "$l: an empty object submitted" fix_determination
     tick "$s" '{"kind_status":"blocked","detail":"the report is not accepted"}'
     expect_state "$l: blocked submitted" done_blocked
     [ "$(left "$s" fix_determination release_issue)|$(worked "$s")" = "1|$was" ] \
@@ -415,7 +422,7 @@ if walk_to_analysis "$S" 3; then
     "$FK" declare "$S" --reason "the report calls it wrong" >/dev/null 2>&1 || fail "$S: declare failed"
     reported 3
     tick "$S" '{"plan_outcome":"plan_ready"}'
-    stopped "not accepted, a recorded fix" "$S" fix "0|0"
+    stopped "not accepted, a recorded fix" "$S" fix "0|0" "$NOT_ACCEPTED"
     cp "$WORKDIR/issue-3.json" "$GH_ISSUES/3.json"
 fi
 
@@ -426,7 +433,7 @@ if walk "$S" 2; then
     expect_state "the change goes back to plan" analysis
     reported 2
     tick "$S" '{"plan_outcome":"plan_ready"}'
-    stopped "not accepted, a recorded change" "$S" change "0|1"
+    stopped "not accepted, a recorded change" "$S" change "0|1" "$NOT_ACCEPTED"
     cp "$WORKDIR/issue-2.json" "$GH_ISSUES/2.json"
 fi
 
@@ -435,7 +442,7 @@ if walk_to_analysis "$S" 3; then
     "$FK" declare "$S" --reason "the report calls it wrong" >/dev/null 2>&1 || fail "$S: declare failed"
     rm "$GH_ISSUES/3.json"
     tick "$S" '{"plan_outcome":"plan_ready"}'
-    stopped "a failed read, a recorded kind" "$S" fix "0|0"
+    stopped "a failed read, a recorded kind" "$S" fix "0|0" "could not read issue 3 with gh"
     cp "$WORKDIR/issue-3.json" "$GH_ISSUES/3.json"
 fi
 
@@ -452,7 +459,7 @@ if koto init "$S" --template "$TEMPLATE" --var ISSUE_NUMBER=3 --var ARTIFACT_PRE
     expect_state "a plan's child that overrode the read" analysis
     "$FK" declare "$S" --reason "the report calls it wrong" >/dev/null 2>&1 || fail "$S: declare failed"
     tick "$S" '{"plan_outcome":"plan_ready"}'
-    stopped "a plan's child, a recorded fix" "$S" fix "0|0"
+    stopped "a plan's child, a recorded fix" "$S" fix "0|0" "$NOT_ACCEPTED"
     cp "$WORKDIR/issue-3.json" "$GH_ISSUES/3.json"
 else
     fail "$S: koto init failed: $(cat "$WORKDIR/init.err")"

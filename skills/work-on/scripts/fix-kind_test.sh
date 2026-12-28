@@ -29,7 +29,7 @@
 #              value, is a usage error; with --log, 5 when blocked was
 #              submitted in this visit to fix_determination, not in an
 #              earlier one, and 66 when the log can't be read
-#   failures  gh can't read the issue, the rebind fails, the ledger write
+#   failures   gh can't read the issue, the rebind fails, the ledger write
 #              fails (the variable is put back), a duplicate Fix Labels
 #              header, and usage errors
 #   refused    a context read koto refuses fails kind and resolve with 66 and
