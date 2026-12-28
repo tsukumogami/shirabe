@@ -1247,11 +1247,16 @@ fn a_copy_is_found_under_its_marks() {
         "(harvest seven ledgers now)",
         "\u{201c}harvest seven ledgers now\u{201d}.",
         "(\"harvest seven ledgers now\")",
+        "harvest seven ledgers now \u{2014}",
     ] {
         s.refuses(ended);
     }
     // Of twenty characters with the sign, when the longer line has it too.
-    for ended in ["harvest nine ledger.", "(harvest nine ledge)"] {
+    for ended in [
+        "harvest nine ledger.",
+        "(harvest nine ledge)",
+        "\"harvest nine ledg\".",
+    ] {
         let mut s = Scene::new();
         let longer = json!(format!("we saw {ended} then it went on"));
         s.calls(BEFORE, "Bash", shell("make"), longer);
@@ -1411,6 +1416,30 @@ fn the_text_an_edit_takes_away_is_not_the_sessions() {
     s.calls(LATER, "Read", json!({"file_path": file}), shown);
     s.places();
     assert_eq!(s.look_in(&places, &line(1)).found.len(), 1);
+}
+
+#[test]
+fn what_a_failed_command_wrote_first_is_the_sessions() {
+    let (mut s, places, file) = of_the_checked_file();
+    let write = format!("cat > {file} <<'EOF'\n{}\nEOF", line(1));
+    s.calls(AFTER, "Bash", shell(&write), json!("exit code 1"));
+    let last = s.entries.last_mut().unwrap();
+    last["message"]["content"][0]["is_error"] = json!(true);
+    let shown = json!({"shown": line(1)});
+    s.calls(LATER, "Read", json!({"file_path": file}), shown);
+    s.places();
+    assert!(s.look_in(&places, &line(1)).found.is_empty());
+}
+
+#[test]
+fn a_very_long_row_of_signs_takes_no_longer_than_words() {
+    let s = Scene::new();
+    let places = s.places();
+    s.w.write("repo/a.csv", &"\"\",".repeat(1 << 21));
+    let start = std::time::Instant::now();
+    let looked = s.look_for(&places, "Short.", Duration::from_secs(60));
+    assert!(looked.passed());
+    assert!(start.elapsed() < Duration::from_secs(30));
 }
 
 #[test]

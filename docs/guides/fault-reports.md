@@ -74,7 +74,7 @@ counted from 1 and end at white space, so the `-` of a list counts as one.
 The session that wrote the text runs it. The harness's record of that session
 says which folders it and its helpers worked in, and the check takes the names
 and the files of every repository there, besides the one it runs in. Of a
-repository the session only reached by a full path or one that starts with `~/`,
+repository the session only reached by a full path or one that starts with `~`,
 in `cd`, `git -C` or a file tool's path, the names count and the files aren't
 read. What a command showed of them is still in the record. When there is no
 repository at all, the check says so and looks at the rest.

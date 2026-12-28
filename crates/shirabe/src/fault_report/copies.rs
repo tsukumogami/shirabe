@@ -166,7 +166,13 @@ fn fold(text: &str) -> String {
                 blank = false;
             }
             '\u{1b}' => match chars.next() {
-                Some('[') => while chars.next().is_some_and(|c| !('@'..='~').contains(&c)) {},
+                Some('[') => {
+                    while let Some(c) = chars.next_if(|c| *c != '\n') {
+                        if ('@'..='~').contains(&c) {
+                            break;
+                        }
+                    }
+                }
                 Some(']') => {
                     // One that isn't closed in its line wasn't such a code.
                     while let Some(c) = chars.next_if(|c| *c != '\n') {
@@ -223,15 +229,23 @@ fn fold(text: &str) -> String {
     out
 }
 
-/// A folded line without the marks at its ends, the signs a sentence ends with
-/// and brackets, in whatever order they stand. It can be too short to be looked
-/// for when the line itself isn't.
-fn inner(line: &str) -> &str {
-    const SIGNS: &[char] = &['.', ',', ':', ';', '!', '?', '(', ')', '[', ']', '\u{2026}'];
+/// A folded line without the marks at its ends, the signs a sentence ends with,
+/// dashes and brackets, in whatever order they stand, as long as `enough` is
+/// true of what's left.
+fn inner(line: &str, enough: impl Fn(&str) -> bool) -> &str {
+    const SIGNS: &[char] = &[
+        '.', ',', ':', ';', '!', '?', '(', ')', '[', ']', '-', '\u{2026}',
+    ];
     let mut line = line;
     loop {
-        let less = bare(line).trim_matches(SIGNS);
-        if less == line {
+        // Only the lengths are compared, here and in `bare`: a line can be long.
+        let less = bare(line);
+        let less = if less.len() < line.len() {
+            less
+        } else {
+            line.trim_matches(SIGNS)
+        };
+        if less.len() == line.len() || !enough(less) {
             return line;
         }
         line = less;
@@ -258,7 +272,7 @@ fn bare(line: &str) -> &str {
                 line = rest;
             }
         }
-        if line == before {
+        if line.len() == before.len() {
             return line;
         }
     }
@@ -400,8 +414,7 @@ impl Wanted {
                 }
                 before = Some(*no);
                 // A sign at its end counts when it's too short without.
-                let whole = bare(&folded);
-                let piece = [inner(whole), whole].into_iter().find(|p| long(p));
+                let piece = Some(inner(&folded, long)).filter(|p| long(p));
                 let piece = piece.map(str::to_string);
                 lines.push(Sought {
                     no: *no,
@@ -475,7 +488,7 @@ impl Wanted {
         for line in text.split('\n').filter(|l| l.len() >= LEAST) {
             // Also without the sign a sentence ends with, or the brackets.
             let whole = bare(line);
-            let inner = Some(inner(whole)).filter(|i| *i != whole);
+            let inner = Some(inner(whole, |_| true)).filter(|i| *i != whole);
             let parts = [Some(whole), inner].into_iter().chain(unprefixed(line));
             for part in parts.flatten() {
                 let Some(start) = part.as_bytes().first_chunk::<LEAST>() else {
@@ -1674,6 +1687,7 @@ mod tests {
             fold("A \t b\r\n\u{1b}[31mred\u{1b}[0m \u{1b}(B \n c ~~d~~ Caf\u{e9} e\u{301}"),
             "a b\n\nred\nc d cafe e"
         );
+        assert_eq!(fold("a\u{1b}[\nb\u{1b}[3\nc"), "a\nb\nc");
         assert_eq!(fold("a\u{1b}]\nb\u{1b}]0;x\u{7}c"), "a\nbc");
         assert_eq!(fold("_a_ __b__ c_d e__f _ g"), "a b c_d e__f g");
         for marked in [

@@ -927,6 +927,17 @@ fn the_names_of_a_repository_a_call_reached_by_a_full_path_count() {
         assert_eq!(said.code, 1, "{command}: {}", said.all());
         assert!(!said.err.contains("are gone"), "{command}: {}", said.all());
     }
+    // Or the home itself is one.
+    let of_home = Checked::new();
+    of_home
+        .w
+        .write("account/.git/HEAD", "ref: refs/heads/cinderpath\n");
+    for dir in ["account/.git/objects", "account/.git/refs/heads"] {
+        fs::create_dir_all(of_home.w.at(dir)).unwrap();
+    }
+    of_home.accepts(&text);
+    calls(&of_home, &own, shell("cd ~".to_string()));
+    of_home.refuses(&text, "names", "cinderpath");
     // By a link that leads into it.
     std::os::unix::fs::symlink(format!("{p}/src"), c.w.at("saffron")).unwrap();
     c.w.write(&format!("account/.claude/projects/p/{own}"), &before);
