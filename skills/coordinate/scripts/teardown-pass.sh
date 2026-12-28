@@ -971,12 +971,18 @@ unit_questions() {
             || refused "can't write its list ksess.names, so this can't tell whether the unit left an open question"
     done <"$T/koto.dirs"
     [ -s "$T/ksess.names" ] || return 0
+    : >"$T/questions.out" || refused "can't write its list questions.out, so this can't tell whether the unit left an open question"
     # shellcheck disable=SC2046 # one session name per line, checked by the script
     KOTO="$KOTO" bash "$HERE/teardown-questions.sh" --to "$SESSION" \
         --reason "the unit $TOPIC was retired at teardown, so the question moves to $SESSION, which dispatched it" \
         $(cat "$T/ksess.names") >"$T/questions.out" 2>"$T/questions.err"
     QRC=$?
     while IFS= read -r l; do say "$l"; done <"$T/questions.out"
+    # Exit 74: a line couldn't be written. Exit 0 without the script's last line
+    # means that lines are missing too, and one may be a person's question.
+    if [ "$QRC" -eq 74 ] || { [ "$QRC" -eq 0 ] && ! tail -n 1 "$T/questions.out" | grep -q '^teardown-questions: done '; }; then
+        refused "can't write its list questions.out, so this can't tell which questions of the unit were carried or stay with a person; a carry already made stands"
+    fi
     [ "$QRC" -eq 0 ] || refused "a question of the unit wasn't carried: $(tail -n 1 "$T/questions.out" | sed 's/^teardown-questions: refused: //')$(head -c 300 "$T/questions.err" | tr '\n' ' ')"
     person_entries
 }

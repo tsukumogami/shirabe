@@ -718,8 +718,8 @@ unread "an answered question's history that can't be read" history "refused: kot
 
 # w12 has no answered question, so the script reads a history only to follow an
 # open one: before any write, right before its carry and right after it. The
-# stand-in fails the read numbered NTH of READ_Q's history, or stores the
-# carry without counting it.
+# stand-in fails the read numbered NTH of READ_Q's history, in the way HOW says,
+# or stores the carry without counting it.
 raise w12 rotate "Which host should the nightly jobs rotate to?" --to session:peer || finish
 QS=$QID
 raise w12 lock "Which lock should the nightly jobs take?" || finish
@@ -731,7 +731,11 @@ case "\$1 \$2" in
     "decisions history")
         if [ "\$3" = "\$READ_Q" ]; then
             echo x >>"$T/reads"
-            [ "\$(grep -c x "$T/reads")" != "\$NTH" ] || { echo '{"error":{"code":"read_deadline"}}'; exit 4; }
+            [ "\$(grep -c x "$T/reads")" != "\$NTH" ] || case "\${HOW:-}" in
+                slow) sleep 20 ;;
+                killed) kill -KILL \$\$ ;;
+                *) echo '{"error":{"code":"read_deadline"}}'; exit 4 ;;
+            esac
         fi ;;
     "decisions carry") [ "\$NTH" != uncounted ] || { echo '{"counts":false,"anomaly":{"reason":"made up"}}'; exit; } ;;
 esac
@@ -764,6 +768,17 @@ nth 3 "$QS"
     && grep -qF "refused: $QS was carried to session:coord, and koto's history of it can't be read afterwards" "$T/tq.out" \
     && pass "a history that can't be read right after the carry refuses, saying the carry stands" \
     || fail "the history read after the carry failing, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
+# That read has the limit of each read too, and says when it was stopped or
+# killed, in the last line, which the pass quotes.
+for how in slow killed; do
+    raise w12 "after-$how" "Which host should the $how jobs move to?" --to session:peer || finish
+    case "$how" in slow) words="took longer than 3 seconds and was stopped" ;; *) words="was killed" ;; esac
+    HOW=$how TEARDOWN_LIST_SECS=3 nth 3 "$QID"
+    [ "$RC" -eq 1 ] && carried_to "$QID" coord \
+        && case "$(tail -n 1 "$T/tq.out")" in *"refused: $QID was carried to session:coord, "*"koto decisions history $QID $words"*) true ;; *) false ;; esac \
+        && pass "the history read right after the carry, $how: refuses saying why, and that the carry stands" \
+        || fail "the history read after the carry, $how, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
+done
 "$SHIRABE" question settle "$QD" --in coord --chosen cron --reason "coord keeps the jobs on cron" >"$T/settle.out" 2>&1 || fail "settle of $QD: $(cat "$T/settle.out")"
 KOTO=koto bash "$TQ" --to coord --reason "$REASON" w12 >"$T/tq.out" 2>"$T/tq.err"
 RC=$?
@@ -1167,6 +1182,8 @@ while read -r list at; do
         && pass "the list $list can't be added to: refuses naming it, with nothing linked or carried" \
         || fail "the list $list can't be added to, exit $RC, links $(cat "$T/links"): $(cat "$T/tq.out" "$T/tq.err")"
 done <<EOF
+all decisions open --at full
+raised decisions raised full
 involved decisions history $QA
 answered decisions history $QA
 links decisions history $QP
@@ -1225,6 +1242,20 @@ WRITE=yes made full
     && grep -qxF "carried $QS to session:coord" "$T/tq.out" && [ "$(tail -n 1 "$T/tq.out")" = "teardown-questions: done 1 carried" ] \
     && pass "after those refusals the same unit passes: one link, one carry, the answer named" \
     || fail "full after the refusals, exit $RC, links $(cat "$T/links"): $(cat "$T/tq.out" "$T/tq.err")"
+
+# What the script prints is the pass's list of the unit's questions, so a line
+# it can't print stops it, here the answered one, before the carry. Nobody reads
+# the pipe.
+raise full region "Which region should the nightly jobs run in?" --to session:peer || finish
+: >"$T/links"
+(trap '' PIPE
+ WRITE=yes BLOCK="" AT="" HANG="" HOW="" PATH="$T/made:$PATH" KOTO="$T/made/koto" \
+     bash "$TQ" --to coord --reason "$REASON" full 2>"$T/tq.err"
+ echo $? >"$T/tq.rc") | :
+RC=$(cat "$T/tq.rc")
+[ "$RC" -eq 74 ] && ! grep -q carry "$T/links" && grep -qF "teardown-questions: can't write what it prints" "$T/tq.err" \
+    && pass "what the script prints can't be written: exit 74, with nothing carried" \
+    || fail "what the script prints can't be written, exit $RC, links $(cat "$T/links"): $(cat "$T/tq.err")"
 
 # A damaged pass-up beside a question the owner answered: the answered one's
 # history is read first, and it has to say where the damage is.

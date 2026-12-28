@@ -1176,7 +1176,8 @@ run_pass
 # A list of the questions step that the pass can't write, at its start or
 # partway (LATE, at the first basename, so the line of the unit's second
 # session is lost): a folder stands in its place. Passed over, it would show
-# no question.
+# no question. questions.out, which teardown-questions.sh prints to, is emptied
+# at that script's first sort instead: its lines are lost, though it exits 0.
 mkdir -p "$T/blockbin"
 cat >"$T/blockbin/mktemp" <<EOF
 #!$(command -v bash)
@@ -1193,7 +1194,13 @@ L=\$($(command -v cat) "$T/blockdir")/\$BLOCK
 [ -z "\$LATE" ] || [ ! -f "\$L" ] || { $(command -v rm) "\$L"; $(command -v mkdir) "\$L"; }
 exec $(command -v basename) "\$@"
 EOF
-chmod +x "$T/blockbin/mktemp" "$T/blockbin/basename"
+cat >"$T/blockbin/sort" <<EOF
+#!$(command -v bash)
+L=\$($(command -v cat) "$T/blockdir")/questions.out
+[ "\$BLOCK \$LATE" != "questions.out late" ] || [ ! -f "\$L" ] || { $(command -v rm) "\$L"; : >"\$L"; }
+exec $(command -v sort) "\$@"
+EOF
+chmod +x "$T/blockbin/mktemp" "$T/blockbin/basename" "$T/blockbin/sort"
 while read -r list late; do
     setup_run
     if [ -n "$late" ]; then
@@ -1202,8 +1209,10 @@ while read -r list late; do
     fi
     open_q issue_7 aaaa/000000000002 aaaa/000000000004 aaaa/000000000006
     LATE=$late BLOCK=$list PATH="$T/blockbin:$PATH" run_pass
-    # person.left is written after the carries, the others before them.
-    [ "$RC" = 1 ] && no_removal && [ "$(entries_for aaaa)" = 0 ] && { [ "$list" = person.left ] || [ -z "$(line_of 'koto decisions carry')" ]; } \
+    # person.left is written after the carries, and what questions.out lost is
+    # only seen after them; the others are written before.
+    case "$list $late" in "person.left "|"questions.out late") early="" ;; *) early=1 ;; esac
+    [ "$RC" = 1 ] && no_removal && [ "$(entries_for aaaa)" = 0 ] && { [ -z "$early" ] || [ -z "$(line_of 'koto decisions carry')" ]; } \
         && case "$LAST" in "teardown-pass: refused: can't write its list $list, so "*) true ;; *) false ;; esac \
         && ok "the list $list can't be written${late:+, partway}: refuses the pass naming it, with nothing recorded or removed" \
         || bad "the list $list can't be written${late:+, partway}: refuses the pass naming it, with nothing recorded or removed" "exit $RC: $OUT $ERR"
@@ -1213,6 +1222,8 @@ decisions.read
 koto.dirs
 ksess.names
 ksess.names late
+questions.out
+questions.out late
 person.left
 EOF
 

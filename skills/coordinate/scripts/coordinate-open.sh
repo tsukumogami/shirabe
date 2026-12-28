@@ -1608,7 +1608,7 @@ successor_clear() {
 # record/host, one takeover entry, and record/meta's takeover_done last.
 # Then the result.
 finish_takeover() {
-    local succ=$1 pred=$2 stopped=$3 d aside try have entries
+    local succ=$1 pred=$2 stopped=$3 d aside try have entries empty
     # First, what the fence copied is made readable: every read and write
     # below takes the record whole. Before any write names this session, so a
     # re-run after one cut short comes back here.
@@ -1675,10 +1675,14 @@ finish_takeover() {
         [ -z "$aside" ] || printf 'Set aside in coord/set-aside.json, unreadable to this version: %s.\n' \
             "$(tr ',' '\n' <<< "$aside" | sed 's/:.*//; s/^legs\/.*/legs/' | sort | uniq -c | awk '{ printf "%s%s %s", (NR > 1 ? ", " : ""), $1, $2 }')" >> "$d"
         if [ "$have" = unread ]; then
-            # The text stays in $d for the command.
-            printf "coordinate-open: %s's entries couldn't be read, twice (%s), so this can't tell whether %s holds its takeover entry, and it wrote none. The takeover goes on, and no later start writes the entry. Look for it with: %s; if it isn't there, write it with: %s\n" \
+            # The text stays in $d for the command. The plain list, since one
+            # that refuses an empty entry would fail again; it leaves that
+            # entry out without a word, so the message names it.
+            empty=$(sed -n 's/.*\(record\/entries\/[0-9]*\) reads back with no entry in it.*/\1/p' "$T_ERR" | head -n 1)
+            printf "coordinate-open: %s's entries couldn't be read, twice (%s), so this can't tell whether %s holds its takeover entry, and it wrote none. The takeover goes on, and no later start writes the entry. Look for it with: %s (the list leaves out an entry that reads back empty%s); if it isn't there, write it with: %s\n" \
                 "$succ" "$(tr -s '\t\n' '  ' < "$T_ERR" | head -c 400)" "$succ" \
-                "$(printf 'bash %q --session %q --list --refuse-empty' "$HERE/state-entry.sh" "$succ")" \
+                "$(printf 'bash %q --session %q --list' "$HERE/state-entry.sh" "$succ")" \
+                "${empty:+, as $empty did, which may be this one}" \
                 "$(printf 'bash %q --session %q --kind takeover --text-file %q' "$HERE/state-entry.sh" "$succ" "$d")" >&2
         else
             bash "$HERE/state-entry.sh" --session "$succ" --kind takeover --text-file "$d" > /dev/null 2> "$T_ERR" \

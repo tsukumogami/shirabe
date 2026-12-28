@@ -13,9 +13,15 @@
 # the next run adds only the row. The unit stays on disk and its row stays in the
 # record. teardown_topic is cleared by the state's edge, not here.
 #
-# Usage: teardown-defect.sh --session <s>
+# Usage: teardown-defect.sh --session <s> [--entry <n>]
 # Prints `defect-recorded sealed:<seq>:<sha256>`. Exit 0 sealed; 2 a read or the
-# seal failed; 64 usage. bash 3.2.
+# seal failed; 64 usage; 65 --entry names no entry of this defect. bash 3.2.
+#
+# --entry is run by hand, when an entry that keeps reading back empty stops the
+# step: it takes the number of this defect's entry (or its record/entries/ key),
+# checks that the entry is there with a text and is this defect's, and stores
+# only the row. The next tick then seals. The step's own refusal gives the
+# commands.
 set -uo pipefail
 
 PROG=teardown-defect
@@ -24,10 +30,11 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/dispatch-common.sh"
 KOTO="${KOTO:-koto}"
 
-SESSION=""
+SESSION="" ENTRY=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --session) [ $# -ge 2 ] || exit 64; SESSION=$2; shift 2 ;;
+        --entry) [ $# -ge 2 ] && [[ ${2#record/entries/} =~ ^[0-9]{1,6}$ ]] || exit 64; ENTRY=${2#record/entries/}; shift 2 ;;
         *) exit 64 ;;
     esac
 done
@@ -71,12 +78,40 @@ esac
 
 KEY="$TOPIC|$CAUSE"
 ROWKEY="coord/teardown_defect/unit-$TOPIC.json"
-# post <why>: the defect entry, with that reason. Returns state-entry.sh's exit.
-post() {
+# entry_text <why>: the defect entry's text, with that reason.
+entry_text() {
     printf 'Teardown defect: key %s. The teardown of %s ended at a state with no safe next step (%s): %s. The unit stays where it is and its row stays in the record. No question was raised.' \
-        "$KEY" "$TOPIC" "$FROM" "$1" | clean 1500 >"$T/entry.txt"
+        "$KEY" "$TOPIC" "$FROM" "$1" | clean 1500
+}
+# post <why>: writes that entry. Returns state-entry.sh's exit.
+post() {
+    entry_text "$1" >"$T/entry.txt"
     bash "$HERE/state-entry.sh" --session "$SESSION" --kind entry --text-file "$T/entry.txt" </dev/null >"$T/entry.out" 2>"$T/entry.err"
 }
+store_row() {
+    jq -nc --arg k "$KEY" '{key: $k}' >"$T/row.json"
+    "$KOTO" context add "$SESSION" "$ROWKEY" --from-file "$T/row.json" >/dev/null 2>&1 || die2 "cannot store the defect row"
+}
+# by_hand <key>: the way on when <key> reads back empty, on stderr. The entry's
+# text stays in a file for the second command.
+by_hand() {
+    local f
+    f=$(mktemp "${TMPDIR:-/tmp}/teardown-defect-entry.XXXXXX") && entry_text "$WHY" >"$f" || die2 "cannot write the entry's text to a file"
+    {
+        printf '%s: %s reads back empty and may be this defect, so nothing was written. If it still does at the next tick, go on by hand:\n' "$PROG" "$1"
+        printf '1. List the other entries, which leaves %s out: bash %q --session %q --list --written-since %q\n' "$1" "$HERE/state-entry.sh" "$SESSION" "$ARRIVED"
+        printf '2. If none starts with "Teardown defect: key %s. ", write it (if its text is refused, take the reason out of the file first): bash %q --session %q --kind entry --text-file %q\n' "$KEY" "$HERE/state-entry.sh" "$SESSION" "$f"
+        printf "3. Name that entry, by the list's id or by what the second command printed, then tick again: bash %q --session %q --entry <id>\n" "$HERE/teardown-defect.sh" "$SESSION"
+    } >&2
+}
+if [ -n "$ENTRY" ]; then
+    bash "$HERE/state-entry.sh" --session "$SESSION" --list --written-since "$ARRIVED" </dev/null >"$T/entries.json" 2>"$T/entry.err" \
+        || die2 "cannot list the record's entries: $(tail -n 1 "$T/entry.err" | clean 200)"
+    jq -e --argjson n "$((10#$ENTRY))" --arg k "Teardown defect: key $KEY. " 'any(.[]; .id == $n and (.text | startswith($k)))' "$T/entries.json" >/dev/null 2>&1 \
+        || { echo "$PROG: refused: entry $ENTRY isn't this defect's: it has to start with \"Teardown defect: key $KEY. \", not read back empty, and be written since the run came here; no row was stored" >&2; exit 65; }
+    store_row
+    exit 0
+fi
 NEW=1
 if ROW=$("$KOTO" context get "$SESSION" "$ROWKEY" 2>/dev/null) && [ "$(jq -r '.key // ""' <<<"$ROW" 2>/dev/null)" = "$KEY" ]; then
     NEW=0
@@ -89,8 +124,11 @@ if [ "$NEW" = 1 ]; then
     # row is there, so only an entry written since it arrived can be that one,
     # and a long record on a slow store doesn't take the action past koto's limit.
     # One that reads back empty stops the step: it may be that entry.
-    bash "$HERE/state-entry.sh" --session "$SESSION" --list --refuse-empty --written-since "$ARRIVED" </dev/null >"$T/entries.json" 2>"$T/entry.err" \
-        || die2 "cannot list the record's entries: $(tail -n 1 "$T/entry.err" | clean 200)"
+    bash "$HERE/state-entry.sh" --session "$SESSION" --list --refuse-empty --written-since "$ARRIVED" </dev/null >"$T/entries.json" 2>"$T/entry.err" || {
+        EMPTY=$(sed -n 's/.*\(record\/entries\/[0-9]*\) reads back with no entry in it.*/\1/p' "$T/entry.err" | head -n 1)
+        [ -z "$EMPTY" ] || by_hand "$EMPTY"
+        die2 "cannot list the record's entries: $(tail -n 1 "$T/entry.err" | clean 200)"
+    }
     HAVE=$(jq -r --arg t "Teardown defect: key $TOPIC|" --arg k "Teardown defect: key $KEY. " \
         '[.[].text | select(startswith($t))] | last // "" | startswith($k)' "$T/entries.json" 2>/dev/null) || die2 "the entry list is not JSON"
     if [ "$HAVE" != true ]; then
@@ -101,7 +139,6 @@ if [ "$NEW" = 1 ]; then
         [ "$RC" != 65 ] || { post "its reason can't be kept in this record"; RC=$?; }
         [ "$RC" = 0 ] || die2 "no record entry: $(tail -n 1 "$T/entry.err" | clean 200)"
     fi
-    jq -nc --arg k "$KEY" '{key: $k}' >"$T/row.json"
-    "$KOTO" context add "$SESSION" "$ROWKEY" --from-file "$T/row.json" >/dev/null 2>&1 || die2 "cannot store the defect row"
+    store_row
 fi
 bash "$HERE/coord-log.sh" seal --session "$SESSION" --state teardown_defect --token defect-recorded || die2 "cannot seal the verdict"

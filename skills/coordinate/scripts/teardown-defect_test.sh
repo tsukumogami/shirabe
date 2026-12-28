@@ -632,6 +632,47 @@ for how in empty get list; do
     eq "  ... and once it reads again: one entry and one row" "0 1 w5|confirm-incomplete" "$rc $(defect_entries) $(defect_row)"
 done
 
+# Another entry, written since the run came here, that always reads back empty:
+# the step can't go on by itself, and the commands it prints get it through
+# while that entry stays empty. --entry takes only this defect's entry.
+defect_setup
+echo "An entry that has nothing to do with the defect." >"$T/other.txt"
+OTHER=$(bash "$HERE/state-entry.sh" --session "$SR" --kind entry --text-file "$T/other.txt" 2>"$T/err")
+echo "Another one, which can be read." >"$T/other.txt"
+READS=$(bash "$HERE/state-entry.sh" --session "$SR" --kind entry --text-file "$T/other.txt" 2>>"$T/err")
+eq "a defect beside another entry that reads back empty: both others are there" "record/entries/000001 record/entries/000002" "$OTHER $READS"
+mkdir -p "$T/oneempty"
+cat >"$T/oneempty/koto" <<EOF
+#!/usr/bin/env bash
+case "\$*" in "context get "*" $OTHER") exit 0 ;; esac
+exec "$(command -v koto)" "\$@"
+EOF
+chmod +x "$T/oneempty/koto"
+OUT=$(PATH="$T/oneempty:$PATH" bash "$HERE/teardown-defect.sh" --session "$SR" 2>"$T/err"); rc=$?
+eq "  ... the step stops with nothing written" "2 0  " "$rc $(defect_entries) $(defect_row) $OUT"
+grep -qF "$OTHER reads back empty and may be this defect" "$T/err" && ok "  ... and names the empty entry" || bad "  ... and names the empty entry" "$(cat "$T/err")"
+sed -n 's/^1\. .* out: //p' "$T/err" >"$T/hand1.sh"
+sed -n 's/^2\. .*file first): //p' "$T/err" >"$T/hand2.sh"
+sed -n 's/^3\. .*tick again: //p' "$T/err" >"$T/hand3.txt"
+hand() { PATH="$T/oneempty:$PATH" bash "$@"; }
+eq "  ... the first command lists the other entry only" "2" "$(hand "$T/hand1.sh" 2>>"$T/err" | jq -r 'map(.id) | join(" ")')"
+for bad_one in "$OTHER" "$READS" 000009; do
+    sed "s|<id>|$bad_one|" "$T/hand3.txt" >"$T/hand3.sh"
+    hand "$T/hand3.sh" >/dev/null 2>"$T/hand.err"; rc=$?
+    eq "  ... --entry $bad_one is refused and stores no row" "65 " "$rc $(defect_row)"
+    grep -q "isn't this defect's" "$T/hand.err" && ok "  ...   and says why" || bad "  ...   and says why" "$(cat "$T/hand.err")"
+done
+WROTE=$(hand "$T/hand2.sh" 2>"$T/hand.err"); rc=$?
+eq "  ... the second command writes the defect" "0 record/entries/000003 1" "$rc $WROTE $(defect_entries)"
+sed "s|<id>|$WROTE|" "$T/hand3.txt" >"$T/hand3.sh"
+OUT=$(hand "$T/hand3.sh" 2>"$T/hand.err"); rc=$?
+eq "  ... the third stores its row, with no verdict" "0 w5|confirm-incomplete " "$rc $(defect_row) $OUT"
+OUT=$(PATH="$T/oneempty:$PATH" bash "$HERE/teardown-defect.sh" --session "$SR" 2>"$T/err"); rc=$?
+eq "  ... and the step then finishes, the defect there once" "0 1" "$rc $(defect_entries)"
+case "$OUT" in "defect-recorded sealed:"*) ok "  ... sealing defect-recorded" ;; *) bad "  ... sealing defect-recorded" "$OUT $(cat "$T/err")" ;; esac
+bash "$HERE/teardown-defect.sh" --session "$SR" --entry x >/dev/null 2>&1
+eq "--entry with something that isn't a number is a usage error" 64 "$?"
+
 # A reason the record refuses (a home-directory path, on a public host) is
 # refused every time, and the entry now goes first: without its own answer the
 # defect would never be recorded and every visit would end here.

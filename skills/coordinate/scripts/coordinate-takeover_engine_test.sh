@@ -871,6 +871,7 @@ if to_reconciled unfinished "$(two_holdings unfinished)"; then
 case "$ES_HOW $*" in
     "empty context get "*" record/entries/"*) exit 0 ;;
     "fails context get "*" record/entries/"*|"fails context list --prefix record/entries/ "*) echo "made up" >&2; exit 3 ;;
+    "other context get "*" $ES_KEY") exit 0 ;;
     "once context get "*" record/entries/"*) [ -e "$US_T/es-once" ] || { : > "$US_T/es-once"; exit 0; } ;;
 esac
 exec "$US_REAL" "$@"
@@ -921,6 +922,25 @@ EOF
     eq "12 entry missing:   ... and the command it gives writes it" "0 1" "$? $(takeovers)"
     opener unfinished "$T/work2"
     eq "12 entry missing:   ... a later start resumes and adds none" "0 resumed 1" "$ORC $(line outcome) $(takeovers)"
+    # Another entry that always reads back empty: the takeover finishes without
+    # its own, the message names the empty one, and both commands it gives work
+    # while that entry stays empty.
+    keep_entries 0
+    echo "An entry that has nothing to do with the takeover." > "$T/es-other.txt"
+    ES_KEY=$(cd "$T/work2" && bash "$PS/state-entry.sh" --session "$SUCC" --kind entry --text-file "$T/es-other.txt" 2> "$T/es-other.err")
+    export ES_KEY
+    case "$ES_KEY" in record/entries/*) ok "12 entry other: another entry is there" ;; *) bad "12 entry other: another entry is there" "$(cat "$T/es-other.err")" ;; esac
+    cut_done
+    ES_HOW=other PATH="$T/eshim:$PATH" opener unfinished "$T/work2"
+    eq "12 entry other: the takeover finishes without its entry" "0 continued true 0" "$ORC $(line outcome) $(meta "$SUCC" "$T/work2" .takeover_done) $(takeovers)"
+    grep -qF "as $ES_KEY did, which may be this one" "$T/open.err" && ok "12 entry other:   ... and names the empty one" || bad "12 entry other:   ... and names the empty one" "$(cat "$T/open.err")"
+    sed -n 's/.*Look for it with: \(.*\) (the list leaves out .*/\1/p' "$T/open.err" > "$T/es-look.sh"
+    sed -n 's/.*, write it with: //p' "$T/open.err" > "$T/es-write.sh"
+    look() { (cd "$T/work2" && ES_HOW=other PATH="$T/eshim:$PATH" bash "$T/es-look.sh" 2> "$T/es-look.err") | jq '[.[] | select(.kind == "takeover")] | length'; }
+    eq "12 entry other:   ... the look-up command lists the others, none the takeover's" 0 "$(look)"
+    (cd "$T/work2" && ES_HOW=other PATH="$T/eshim:$PATH" bash "$T/es-write.sh") > /dev/null 2> "$T/es-write.err"
+    eq "12 entry other:   ... and the entry it writes is in that list" "0 1" "$? $(look)"
+    (cd "$T/work2" && koto context remove "$SUCC" "$ES_KEY" < /dev/null > /dev/null)
 else
     bad "12: the fifth run opens and reconciles" "$(cat "$T/open.err" "$T/tick.err" 2>/dev/null)"
 fi

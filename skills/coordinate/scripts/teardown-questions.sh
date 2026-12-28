@@ -147,7 +147,8 @@
 # involved, a person's question isn't on
 # that person's list or that list can't be read, one can't be brought to the
 # dispatcher's list, a question moved while the script ran, a carry took one
-# from a person, or a carry failed (the carries before it stand); 64 usage.
+# from a person, or a carry failed (the carries before it stand); 64 usage; 74 a
+# line above can't be written (the links and carries before it stand).
 #
 # Environment: KOTO names the tool (tests). TEARDOWN_LIST_SECS bounds each read
 # of koto, in seconds (default 60, at most 110: koto gives up by itself on a
@@ -155,8 +156,9 @@
 # before the first write together (default 300, at most 540, below the ten
 # minutes the pass may have): many slow ones could each keep their own limit
 # and still outlast the caller, which then stops the pass without a last line.
-# After the first write only the limit of each read holds. A read over either
-# limit, or killed, refuses and says which. `koto session origin` is never
+# After the first write only the limit of each read holds, and the links and
+# carries made before a refusal stand. A read over either limit, or killed,
+# refuses and says which. `koto session origin` is never
 # stopped (see ask), so one that never ends hangs the script; one that ends
 # after the limit for all reads refuses. The writes, `session link` and
 # `decisions carry`, have no limit: one stopped halfway wouldn't say whether
@@ -175,7 +177,9 @@ READS_SECS="${TEARDOWN_READS_SECS:-300}"
 TAB=$(printf '\t')
 
 usage() { echo "usage: $PROG --to <dispatcher> --reason <text> <session>..." >&2; exit 64; }
-say() { printf '%s\n' "$*"; }
+# The caller takes these lines for its list of the unit's questions, so one that
+# can't be written ends the script.
+say() { printf '%s\n' "$*" || { echo "$PROG: can't write what it prints" >&2; exit 74; }; }
 refused() { say "$PROG: refused: $*"; exit 1; }
 not_name() { case "$1" in ''|-*|*/*|*[[:space:]]*) return 0 ;; esac; return 1; }
 
@@ -214,7 +218,7 @@ trap 'rm -rf "${T:?}"' EXIT
 unwritten() { refused "can't write its list $1; nothing was carried"; }
 # begin <list>...: each list, empty.
 begin() { local l; for l in "$@"; do : >"$T/$l" || unwritten "$l"; done; }
-# keep <list> <line>: the line, added to the list.
+# keep <list> <lines>: one line or more, added to the list.
 keep() { printf '%s\n' "$2" >>"$T/$1" || unwritten "$1"; }
 
 # ask <out> <err> <koto arguments>...: one read of koto, under both limits.
@@ -277,12 +281,13 @@ for s in "$@"; do
     fi
     jq -e '.questions | arrays' "$T/open.json" >/dev/null 2>"$T/jq.err" \
         || refused "koto decisions open --at $s printed no question list"
-    jq -c '.questions[] | . as $q | ((.addressee | objects) // {}) as $a
+    rows=$(jq -c '.questions[] | . as $q | ((.addressee | objects) // {}) as $a
         | (($a.kind | strings) // "") as $kind
         | ((if $kind == "person" then $a.handle elif $kind == "session" or $kind == "anchor" then $a.name
             else $a.name // $a.handle end | strings) // "") as $to
-        | {identity: $q.identity, id: $q.id, raiser: $q.session, kind: $kind, to: $to, addressee: "\($kind):\($to)"}' "$T/open.json" >>"$T/all" 2>"$T/jq.err" \
+        | {identity: $q.identity, id: $q.id, raiser: $q.session, kind: $kind, to: $to, addressee: "\($kind):\($to)"}' "$T/open.json" 2>"$T/jq.err") \
         || refused "koto decisions open --at $s printed no question list"
+    [ -z "$rows" ] || keep all "$rows"
 done
 # One line per question, with every holder the listings gave it: two mean it
 # moved between the reads, which the loop that sorts the questions refuses.
@@ -468,9 +473,10 @@ for s in "$@"; do
     if ! ask "$T/raised.json" "$T/raised.err" decisions raised "$s" || ! jq -e '.needs | arrays' "$T/raised.json" >/dev/null 2>>"$T/jq.err"; then
         refused "koto decisions raised $s ${ASK_WHY:-failed}$(said raised); nothing was carried"
     fi
-    jq -r '.needs[] | select(.state == "settled" and .decider.kind == "person")
-        | "\(.identity) person:\(.decider.handle.value // "unknown")"' "$T/raised.json" >>"$T/raised" 2>>"$T/jq.err" \
+    rows=$(jq -r '.needs[] | select(.state == "settled" and .decider.kind == "person")
+        | "\(.identity) person:\(.decider.handle.value // "unknown")"' "$T/raised.json" 2>>"$T/jq.err") \
         || refused "koto decisions raised $s printed no list of questions"
+    [ -z "$rows" ] || keep raised "$rows"
 done
 sort -u "$T/raised" >"$T/raised.once" || unwritten raised.once
 cat "$T/sessions" >"$T/involved" || unwritten involved
@@ -627,7 +633,9 @@ while IFS= read -r q; do
         say "carried $id to $DEST"
         N=$((N + 1))
         CARRIED="$CARRIED $id"
-        if ! read_history "$id" || ! from=$(taken_from); then
+        if ! read_history "$id"; then
+            TAKEN="$id was carried to $DEST, and koto's history of it can't be read afterwards, so this can't tell whether a person held it: $WHY"
+        elif ! from=$(taken_from); then
             TAKEN="$id was carried to $DEST, and koto's history of it can't be read afterwards, so this can't tell whether a person held it"
         elif [ -n "$from" ]; then
             TAKEN="$id waited on $from when it was carried to $DEST, passed up to them just before; pass it back up to them"
