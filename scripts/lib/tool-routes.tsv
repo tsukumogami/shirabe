@@ -40,11 +40,14 @@
 # tsuku-source, whose dry run resolves there too (#1450, #1471). They carry no
 # version, so tsuku installs the newest or updates to it.
 #
-koto	tsuku	any	tsuku tsuku-source tsukumogami/koto	tsuku install tsukumogami/koto && . ~/.tsuku/env	-
-shirabe	tsuku	any	tsuku tsuku-source tsukumogami/shirabe	tsuku install tsukumogami/shirabe && . ~/.tsuku/env	-
-niwa	tsuku	any	tsuku tsuku-source tsukumogami/niwa	tsuku install tsukumogami/niwa && . ~/.tsuku/env	-
+# The env path is "$HOME/..." because the public-content check refuses a tilde
+# path on added lines. Keep the quotes: a home path may hold a space.
+#
+koto	tsuku	any	tsuku tsuku-source tsukumogami/koto	tsuku install tsukumogami/koto && . "$HOME/.tsuku/env"	-
+shirabe	tsuku	any	tsuku tsuku-source tsukumogami/shirabe	tsuku install tsukumogami/shirabe && . "$HOME/.tsuku/env"	-
+niwa	tsuku	any	tsuku tsuku-source tsukumogami/niwa	tsuku install tsukumogami/niwa && . "$HOME/.tsuku/env"	-
 gh	tsuku	linux	never	-	tsukumogami/tsuku#2245
-gh	tsuku	darwin	tsuku tsuku-info	tsuku install gh@latest && . ~/.tsuku/env	-
+gh	tsuku	darwin	tsuku tsuku-info	tsuku install gh@latest && . "$HOME/.tsuku/env"	-
 gh	homebrew	darwin	brew -	brew install gh	-
 gh	apt-get	linux	apt-get -	sudo apt-get install -y gh	-
 #

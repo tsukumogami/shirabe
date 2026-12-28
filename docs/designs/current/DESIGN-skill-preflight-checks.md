@@ -847,9 +847,7 @@ design does not build one.
 
 R13 requires four distinguishable unsatisfied outcomes and forbids collapsing
 either split. All four are rendered here, as a reader sees them, because
-a shape stated in prose and never shown is a shape an implementer invents. The
-update commands below write `$HOME` where the report prints `~`, since this
-repository's public-content check refuses a tilde path in added text.
+a shape stated in prose and never shown is a shape an implementer invents.
 
 *Resolves-but-incomplete, missing subcommand:*
 
@@ -866,7 +864,7 @@ exiting 2 with an unrecognized-subcommand error.
 
 Update to the newest koto:
 
-  tsuku install tsukumogami/koto && . $HOME/.tsuku/env
+  tsuku install tsukumogami/koto && . "$HOME/.tsuku/env"
 
 This check reads the installed binary's advertised surface and nothing
 else. It cannot tell you whether any released koto has `context
@@ -890,7 +888,7 @@ will fail as written.
 
 Update to the newest shirabe:
 
-  tsuku install tsukumogami/shirabe && . $HOME/.tsuku/env
+  tsuku install tsukumogami/shirabe && . "$HOME/.tsuku/env"
 
 This check reads the installed binary's advertised surface and nothing
 else. It cannot tell you whether any released shirabe has --no-issues.
@@ -1087,16 +1085,15 @@ adding a driver is a code change, not a data change. That is the property that
 lets the Security section call this file an emitted-command source with a bounded
 grammar.
 
-The koto, shirabe, niwa and `gh` records, with `gh` showing all four route kinds.
-The file itself writes `~` where these commands have `$HOME`:
+The koto, shirabe, niwa and `gh` records, with `gh` showing all four route kinds:
 
 ```
 #schema	tool-routes/v1
-koto	tsuku	any	tsuku tsuku-source tsukumogami/koto	tsuku install tsukumogami/koto && . $HOME/.tsuku/env	-
-shirabe	tsuku	any	tsuku tsuku-source tsukumogami/shirabe	tsuku install tsukumogami/shirabe && . $HOME/.tsuku/env	-
-niwa	tsuku	any	tsuku tsuku-source tsukumogami/niwa	tsuku install tsukumogami/niwa && . $HOME/.tsuku/env	-
+koto	tsuku	any	tsuku tsuku-source tsukumogami/koto	tsuku install tsukumogami/koto && . "$HOME/.tsuku/env"	-
+shirabe	tsuku	any	tsuku tsuku-source tsukumogami/shirabe	tsuku install tsukumogami/shirabe && . "$HOME/.tsuku/env"	-
+niwa	tsuku	any	tsuku tsuku-source tsukumogami/niwa	tsuku install tsukumogami/niwa && . "$HOME/.tsuku/env"	-
 gh	tsuku	linux	never	-	tsukumogami/tsuku#2245
-gh	tsuku	darwin	tsuku tsuku-info	tsuku install gh@latest && . $HOME/.tsuku/env	-
+gh	tsuku	darwin	tsuku tsuku-info	tsuku install gh@latest && . "$HOME/.tsuku/env"	-
 gh	homebrew	darwin	brew -	brew install gh	-
 gh	apt-get	linux	apt-get -	sudo apt-get install -y gh	-
 ```
