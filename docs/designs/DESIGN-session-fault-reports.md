@@ -325,6 +325,16 @@ branches with each of their parts, the git and system user, the host, and the se
 They're collected at each check, and those from the place of writing are kept in the
 record for a later send from somewhere else.
 
+A report made from a noted line has one more such place, the checkout where the line was
+noted. `start --from-note` collects the names there too and keeps them in the record,
+and every check compares both sets. When that folder is gone, isn't recorded or can't be
+read, the record says so. The pass then ends as held, "Refused by a check", and the
+message says why and what the person can do: look through the text for names from there,
+correct it, and then send or delete it. Only the person can send such a report, after a
+line that says those names weren't checked. A delegate is refused, and nothing goes out
+by itself. That's on purpose also for a line noted outside any repository, since the
+record doesn't tell that from a folder that was gone.
+
 The two lists are plain files in `scripts/fault-report/`, one entry a line:
 
 - `invented-names.txt` holds names, addresses and folder paths an example may use.
@@ -518,11 +528,12 @@ harness's question tool, with the id in the question; the program then finds tha
 in the session's record, as `shirabe question answer` does today, and reads which of the
 four answers was picked. It also makes sure that the person had the whole thing in front
 of them: title, text, place, account, "confirmed" or not, and the line that a repository
-or the task says *never*, or that a repository's value can't be read or understood, where
-that's so. All of it must stand word for word in a message of the session, or in the
-question, between `ask` and the pick. A summary or "the report above" doesn't count, and
-`picked` then says to show it again. Each pick is used once. Only an answer found this
-way sends, or changes the setting. Without such a record the report stays held.
+or the task says *never*, that a repository's value can't be read or understood, or that
+the names of the place where a line was noted weren't checked, where that's so. All of
+it must stand word for word in a message of the session, or in the question, between
+`ask` and the pick. A summary or "the report above" doesn't count, and `picked` then
+says to show it again. Each pick is used once. Only an answer found this way sends, or
+changes the setting. Without such a record the report stays held.
 
 Other commands say for whom they act: nobody, `--as person`, or `--as delegate --session
 <name>`. Without a harness session in the environment, it's the person's own terminal.
@@ -764,7 +775,7 @@ writer's and reader's own look don't set it.
 
 | Field | Content |
 |---|---|
-| origin | the calling run and who started it, the harness session that wrote it, whether *always* applied when it was written (one yes or no, set by `start` and never changed; missing or unreadable counts as no), the repository's path, the names the machine listed there, the plugin's folder, the versions of shirabe and koto, the operating system |
+| origin | the calling run and who started it, the harness session that wrote it, whether *always* applied when it was written (one yes or no, set by `start` and never changed; missing or unreadable counts as no), the repository's path, the names the machine listed there, for a report made from a noted line the same two for the place where the line was noted, or that its names can't be found out, the plugin's folder, the versions of shirabe and koto, the operating system |
 | text | title and body in canonical form, and the comment made from them when it becomes one |
 | ground | which ground confirmed the fault, or none; attempts made; the named shirabe file |
 | check | the last mechanical result; sums of lines refused as copied |
@@ -785,7 +796,7 @@ What each approval covers, and for how long:
 | Comparer's words | the full text, the texts of the issues it got, its sheet | its own pass. They choose or stop and approve nothing |
 | Reader's answer | the final text, both lists the reader got, the named shirabe file, the question sheet | its own pass |
 | Chosen place | the search terms of the text and the look it came from | its own pass; picked by a person or delegate, until they change it or the text's subject changes |
-| The yes | text, place, account, confirmed or not, the line shown for each of the two repositories, if any (says *never*, gone or can't be read, not one of the three words), and for a task that says *never*, person or delegate | one send |
+| The yes | text, place, account, confirmed or not, the line shown for each of the two repositories, if any (says *never*, gone or can't be read, not one of the three words), for a task that says *never*, and for a noted line's place whose names weren't checked, person or delegate | one send |
 
 An automatic send never looks at a yes. It checks each condition of *always* itself,
 that the fault is confirmed among them, which is judged after this pass's reading, so a
@@ -794,7 +805,8 @@ ever held for another reason than "Couldn't be sent" or "Limit reached". The rec
 say that *always* applied when the report was written, and the present values must say
 so too: the person's setting is *always*, neither repository is gone, and neither of
 them nor the task of the session that sends names anything stricter or a value that
-can't be read or understood.
+can't be read or understood. A report made from a noted line needs the names of that
+line's place checked too.
 
 ### The reporting workflow
 
@@ -904,7 +916,8 @@ session of its own, so it's asked.
 
 What the session reads is `closing-question.md`: the question, that a fault in code it
 was asked to work on is filed directly, that proposals and remarks about cost aren't
-reports, that whatever isn't meant for other sessions belongs in a private line, and how
+reports, that whatever isn't meant for other sessions belongs in a private line, that
+among the lines from another folder those another run left are to be left alone, and how
 to start one. Under *never* `closing` prints the other form, which asks only about
 private findings. Each form has a second version for a run that was asked before, about
 what happened since. The copies in the templates hold the part common to both.
@@ -916,9 +929,18 @@ as "Noted, not looked into".
 
 `lines` and `drop` need no `--as`. Any session on the account can read and drop a run's
 ordinary lines when it names the run, one that carries the run on after a takeover among
-them. A session has to name somebody else's run to get its lines, so it hardly happens by
-mistake, and a limit wouldn't be a lock, since any program on the same account can open
-the files.
+them. A limit wouldn't be a lock, since any program on the same account can open the
+files.
+
+A run is known by its name alone, and koto lets a new run take the name of a finished
+one, in another repository too. So a run can get lines that a run of the same name left
+in another project. `lines` prints each line with its date and the folder of the
+checkout it was noted in, both from the record. Those from another folder than the
+caller's, or with none recorded, come last under a heading of their own: left by another
+run, or by this one in another repository or checkout; leave another run's lines here
+alone. A run that works in several repositories can still deal with its own there, and a
+child run's line from the same folder isn't meant. The folders are printed by `lines`
+only: `closing` prints fixed words and counts.
 
 A private line is for the session that wrote it and for the person. Inside a session,
 `lines` prints it and `drop` removes it only when the session's id is the one in the
@@ -1129,7 +1151,8 @@ A session or a person can leave a line about a fault and find it later. Delivera
 Anyone can run the mechanical check on a text before they file it by hand. Deliverables:
 - First, the rule on who may see or handle an entry and the reader of the harness's
   session record, moved from the command files into the library, and then private lines
-  kept to the session that wrote them and the person
+  kept to the session that wrote them and the person, and then `lines` with the date and
+  folder of each line and a group for other folders
 - `check` and the two lists in `scripts/fault-report/`
 - Tests with one sample of each kind in a title, a body and a comment
 

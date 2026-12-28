@@ -429,6 +429,9 @@ Words used below:
     and dropped only by the session that wrote it, its helpers included, and by
     the person. Any other session is told that there may be private lines and
     how the person sees them, in the same words whether there are any or not.
+    Each line is shown with its date and the folder of the repository it was
+    noted in. Lines from another folder stand in a group of their own, since a
+    run in another project can have had the same name.
   - The person can list, read, edit, send and delete held reports. A private
     finding, and a report that R12 says nobody can send, can be listed, read and
     deleted, never edited or sent.
@@ -442,7 +445,7 @@ Words used below:
   | Reason | From |
   |---|---|
   | Waiting for you | R6 under *ask*, private findings, and, while none can be sent yet (R27), a report that would be sent or be held as "Couldn't be sent" |
-  | Refused by a check | R5 |
+  | Refused by a check | R5, R19 |
   | Fault not confirmed | R9, also when it turns out later that shirabe's files had been edited when the report was written, or that their version was never published (R12) |
   | May be known already | R8, also when an update has the fix or the comparer's words can't be used |
   | Couldn't be sent | R12, also when the published list can't be read (R9) |
@@ -470,7 +473,8 @@ Words used below:
   delegate. It gets R11's notice like any session that started a run, and no
   more. When a delegate is refused for such a report, the message says that the
   person can decide on it, and how. The report stays held, and no run waits for
-  it.
+  it. A delegate is refused in the same way for a report R19 leaves to the
+  person.
 
 - **R16. Limits.** Automatic sends are limited, those of R13 included: three new
   issues per run, and in any 24 hours five new issues and ten comments per
@@ -534,11 +538,21 @@ Words used below:
   finding, or one that may be private, is marked so and is kept and listed as a
   private finding. Under *never*, no other line can be noted.
 
+  A report made from a noted line is checked against the names of two places:
+  where the line was noted and where the report is sent from. R13's place of
+  writing counts as well when it's a third one. When the names of the place
+  where the line was noted can't be found out any more, the report is held as
+  "Refused by a check", and nobody but the person can send it. They're told why,
+  and that they can look through the text for names from there, correct it, and
+  then send or delete it. Before they send it, a line says again that those
+  names weren't checked. The other checks run as always.
+
 - **R20. Once at each ending.** Each run asks its session one question
   before it closes: did it meet a fault in shirabe, or a private finding, that
   hasn't been dealt with? It reads back the lines R19 left. The session answers
   it, not the person. It also says that whatever isn't meant for other sessions
-  belongs in a private line.
+  belongs in a private line, and that among the lines from another folder those
+  another run left are to be left alone.
   - It's asked on every ending the run reaches by its own answer, an unfinished
     one too, and only once for that ending.
   - A run that stops at such an ending and is continued later is asked at both.
@@ -894,10 +908,11 @@ tracker or starts an agent. The last two groups are checked as they say.
   about what happened since the first, and reads back only lines noted since. A
   gate that refuses several times doesn't bring it up. Under *never* it asks
   only about private findings. It says that whatever isn't meant for other
-  sessions belongs in a private line. A child run in the same session doesn't
-  ask, and its noted line shows up in the parent's question. One whose parent
-  has no such question asks, and so does a child run in its own session. A *no*
-  starts no reporting workflow.
+  sessions belongs in a private line, and that among the lines from another
+  folder those another run left are to be left alone. A child run in the same
+  session doesn't ask, and its noted line shows up in the parent's question. One
+  whose parent has no such question asks, and so does a child run in its own
+  session. A *no* starts no reporting workflow.
 - [ ] **AC26 (R23):** The change adds no skill folder. The only lines it adds to a
   SKILL.md or a reference file are R18's marking at places that tell a session to
   read an issue.
@@ -918,7 +933,9 @@ tracker or starts an agent. The last two groups are checked as they say.
   drop one by its id, with a delegate named in the person's file and without.
   It's told that there may be private lines and how the person sees them, in the
   same words when there are none. The session that wrote a private line, a helper
-  it started, and the person in a terminal read it and can drop it.
+  it started, and the person in a terminal read it and can drop it. With two
+  repositories and one run name, each line shows its date and folder, and the
+  one from the other repository stands in the group for other folders.
 - [ ] **AC35 (R15, a coordinator):** A coordinator that only sent a run out, and
   is named in the person's file, can list, read, edit, send and delete the run's
   held reports.
@@ -926,6 +943,13 @@ tracker or starts an agent. The last two groups are checked as they say.
   was to be asked about the line, is refused as the writing session is. The
   message names the person as the one who can decide, and how. The report is
   still held afterwards, and the calling run goes on and finishes.
+- [ ] **AC37 (R19, names of two places):** With two repositories and one run
+  name, a line noted in the first is made into a report in the second. A name
+  that only the first has is refused, and so is one that only the second has.
+  When the first is gone or its names can't be read, the report is held as
+  "Refused by a check" under *ask* and *always* alike, and it says why and what
+  the person can do. No automatic send and no delegate sends it. The person can,
+  after a line that says those names weren't checked.
 
 ### Before and after the release
 
@@ -1072,11 +1096,15 @@ Each of these could have gone another way.
 16. **A session that names a run can read and drop its ordinary lines (R14).**
     Limiting them to those who work on the run would need a lookup of who holds
     it, which misses some sessions that carry a run on, so their lines would get
-    stuck. A session gets another's lines only when it names that run itself, so
-    it hardly happens by mistake. Nor would a limit be a lock, since any program
-    on the same account can open the files. What isn't meant for other sessions
-    goes into a private line, which only the session that wrote it and the person
-    get from a command. That needs no lookup, only the session's id.
+    stuck. Nor would a limit be a lock, since any program on the same account
+    can open the files. A session can get another's lines without meaning to: a
+    run is known by its name alone, and a later run in another project can have
+    the name of one that left a line. So each line shows its date and folder,
+    the question says to leave another run's lines from another folder alone,
+    and a report made from a line is checked against the names of both places
+    (R19). What isn't meant for other sessions goes into a private line, which
+    only the session that wrote it and the person get from a command. That needs
+    no lookup, only the session's id.
 17. **The figures are starting values:** two rewrites, two full reproduction
     attempts and four in all, 60 seconds for a send and 20 for the published
     list, three new issues a run, five new issues and ten comments in 24 hours,

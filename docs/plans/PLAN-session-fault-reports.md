@@ -231,6 +231,11 @@ copied line it lets through can't be taken back once a report is public.
   command, and that the writing session and the person's terminal get the line. The
   guide says in one sentence who gets a private line; it replaces the one that ties this
   to an unclear `delegate` line (AC24, AC33)
+- [ ] The third change is a commit of its own. `lines` prints each line's date and the
+  folder of the checkout it was noted in. Those from another folder than the caller's,
+  or with none recorded, come last under the design's heading. The folder is escaped as
+  the text is. A test has two repositories and one run name, and the existing test on
+  the exact output of `lines` changes with it (AC33)
 - [ ] A test has a coordinator that only sent the run out as the delegate: it can list,
   read, edit and delete the run's entries (AC35)
 - [ ] A delegate whose run started the writing run, or was to ask about the line, is
@@ -567,6 +572,11 @@ run.
 - [ ] `start` without `--task` is refused as wrong usage, names the four values and
   creates nothing (AC8). `start --from-note` takes a noted line over, and the closing
   question doesn't bring that line up again
+- [ ] `start --from-note` keeps the names of the checkout where the line was noted beside
+  those of the present one, and the check uses both. A test with two repositories and
+  one run name has a name that only one of them has, once for each. With the first
+  repository gone, unreadable or not recorded, the report is held as "Refused by a
+  check", under *always* too, and the message says why and what the person can do (AC37)
 - [ ] `start` notes the checksums of the plugin's files beside the report, and a report
   held with the list out of reach still has them (AC13)
 - [ ] `start` notes in the record, once, whether *always* applied: yes only when the
@@ -737,6 +747,10 @@ one for another text, would publish under the person's name.
 - [ ] `place` picks the place of a report the table held, an issue the account already
   commented on included. The comparison still runs on the picked issue, and a weakness
   together with it makes the finding private (AC17)
+- [ ] A report whose noted line comes from a place whose names can't be found out is
+  refused to a delegate and to an automatic send. The person can send it, after a line
+  that says those names weren't checked; a yes given without that line doesn't cover it
+  (AC37)
 - [ ] A name from the place of writing is refused when the report is sent from
   elsewhere, and so is one from the place of sending. A line refused as copied stays
   refused until it's changed (AC17)
@@ -793,6 +807,10 @@ and a post can't be recalled.
 - [ ] A test shows a report in the question, answers *Yes* with a harness record in
   which both helpers read their packs, and finds the posted text equal to the one shown
   (AC7)
+- [ ] A report made from a noted line is posted only when it was checked against the
+  names of both places, or when the person said yes after the line on the missing names.
+  The test with two repositories and one run name runs through to the post, and this
+  item doesn't merge without it (AC37)
 - [ ] The stand-in for GitHub gains a post that lands without an answer, a search that
   lags and an issue that changes between two reads. After a lost answer one issue
   exists, whether the retry comes at once or after the report was held; when the look at
@@ -952,9 +970,10 @@ It changes every ending of the four most used workflows; a mistake would stop ru
   code the session was asked to work on is filed directly and that proposals and remarks
   about cost aren't reports, and a *no* starts no reporting workflow (AC25, AC28)
 - [ ] The question says in half a sentence, in each of its forms, that whatever isn't
-  meant for other sessions belongs in a private line. The number it gives counts private
-  lines only when this session wrote them, and it names `lines` also when the number is
-  zero (AC25)
+  meant for other sessions belongs in a private line, and it says to leave another run's
+  lines from another folder alone. `closing` prints no folder; those are in what `lines`
+  prints. The number the question gives counts private lines only when this session
+  wrote them, and it names `lines` also when the number is zero (AC25)
 - [ ] With `closing` broken, timed out or an outdated program, the question is still
   asked and the run still ends. The run's record differs by at most its answers (AC21)
 - [ ] `closing` prints fixed words and counts only. A marker phrase from a noted line is
