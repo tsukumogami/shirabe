@@ -30,7 +30,7 @@
 # the panel round's size and the review packet all measure one change.
 #
 # Callers run under `set -u`; no function here exits the shell, and each always
-# returns 0.
+# returns 0, but for default_branch_tip, which returns 1 when git couldn't say.
 
 FOLDED_BASE=""
 FOLDED_DEFAULT=""
@@ -74,18 +74,22 @@ fold_default_merge() {
 
 # default_branch_tip: prints the commit the default branch is at, read from the
 # same ref default_merge_base reads, or nothing. The two choose that ref alike and
-# have to change together. They differ only where a tag or another branch has
-# the same short name: this one reads the full ref.
+# have to change together. They differ where a tag or another branch has the same
+# short name, since this one reads the full ref, and where a git call fails: this one
+# prints nothing and returns 1, since another ref's commit, or none, would be a wrong
+# answer.
 default_branch_tip() {
-    local ref="" tip=""
-    ref=$(git symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null) || ref=""
-    [ -n "$ref" ] || ref=refs/remotes/origin/main
-    if git merge-base HEAD "$ref" >/dev/null 2>&1; then
-        tip=$(git rev-parse --verify -q "$ref^{commit}" 2>/dev/null) || tip=""
-    elif git merge-base HEAD refs/heads/main >/dev/null 2>&1; then
-        tip=$(git rev-parse --verify -q "refs/heads/main^{commit}" 2>/dev/null) || tip=""
-    fi
-    [ -z "$tip" ] || printf '%s\n' "$tip"
+    local ref tip rc=0
+    # Exit 1 is git's word for an origin/HEAD that isn't there or names no other ref.
+    ref=$(git symbolic-ref -q refs/remotes/origin/HEAD 2>/dev/null) || rc=$?
+    case "$rc" in 0) ;; 1) ref=refs/remotes/origin/main ;; *) return 1 ;; esac
+    for ref in "$ref" refs/heads/main; do
+        tip=$(printf '%s^{commit}\n' "$ref" | git cat-file --batch-check='%(objectname)' 2>/dev/null) || return 1
+        case "$tip" in *' missing') continue ;; ''|*[!0-9a-f]*) return 1 ;; esac
+        rc=0
+        git merge-base HEAD "$tip" >/dev/null 2>&1 || rc=$?
+        case "$rc" in 0) printf '%s\n' "$tip"; return 0 ;; 1) ;; *) return 1 ;; esac
+    done
     return 0
 }
 

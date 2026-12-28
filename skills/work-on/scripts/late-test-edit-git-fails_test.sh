@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
 # late-test-edit-git-fails_test.sh -- a git call that fails never lets one
 # judgment in place clear a late test edit that a condition excludes
-# (references/red-first.md, A late edit, judged once in place). Each git call
-# of panel-scope.sh --late-open fails in turn.
+# (references/red-first.md, A late edit, judged once in place), and never makes
+# test-change.sh status count a test whose change from the default branch a merge
+# dropped. Each git call of panel-scope.sh --late-open fails in turn, and so does each
+# one status makes where it decides on such a merge.
 #
 # Usage: bash skills/work-on/scripts/late-test-edit-git-fails_test.sh
+#        LATE_EDIT_EVERY_GIT_CALL=1 bash ... fails every git call of those status runs,
+#        about eight times as many. No hosted job does; run it by hand after a change to
+#        what status asks git.
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 # shellcheck source=testdata/late-edit-testlib.sh
@@ -75,6 +80,156 @@ for on in "cat-file --batch-check*" "merge-base --is-ancestor * HEAD" "rev-list 
         bad "git [$on] failing leaves it undecided" "exit $ORC: $(cat "$W/out" "$W/err")"
     fi
 done
+
+# ------------------------------------- status, after a merge dropped main's change
+
+# The stand-in fails call number NTH_FAILS of those made inside the function NTH_IN, or
+# inside one NTH_IN names with its callers, or of all with NTH_IN empty. A shell function
+# in front of it, which every bash that status starts reads from BASH_ENV, passes on who
+# called. The names don't start with GIT_: own_difference clears those.
+cat > "$W/failbin/git" <<SHIM
+#!/bin/sh
+case "\$NTH_CALLER" in *" \$NTH_IN "*) ;; *) [ -z "\$NTH_IN" ] || exec "$(type -P git)" "\$@" ;; esac
+echo \$\$ >> "\$NTH_DIR/calls"
+n=0
+while read -r pid; do n=\$((n + 1)); [ "\$pid" != \$\$ ] || break; done < "\$NTH_DIR/calls"
+if [ "\$n" = "\$NTH_FAILS" ]; then
+    printf '%s [git %s]\n' "\$NTH_CALLER" "\$*" > "\$NTH_DIR/failed"
+    exit 128
+fi
+exec "$(type -P git)" "\$@"
+SHIM
+cat > "$W/caller.sh" <<'EOF'
+git() {
+    local NTH_CALLER=" ${FUNCNAME[*]:1} "
+    export NTH_CALLER
+    command git "$@"
+}
+EOF
+# one.sh <k>: status with that call failing, on a copy of the session, its output in
+# $NTH_TOP/<k>/out and its exit in rc.
+cat > "$W/one.sh" <<'EOF'
+#!/bin/sh
+d="$NTH_TOP/$1"
+mkdir -p "$d/store" && cp -R "$NTH_STORE/$NTH_SESSION" "$d/store/$NTH_SESSION" && : > "$d/calls" || exit 1
+rc=0
+SHIM_STORE="$d/store" SHIRABE_STATE_DIR="$d/state" NTH_DIR="$d" NTH_FAILS="$1" BASH_ENV="$NTH_ENV" \
+    PATH="$NTH_BIN:$PATH" bash "$NTH_STATUS" status "$NTH_SESSION" > "$d/out" 2> "$d/err" || rc=$?
+echo "$rc" > "$d/rc"
+EOF
+export NTH_BIN="$W/failbin" NTH_ENV="$W/caller.sh" NTH_STATUS="$TC" NTH_STORE="$STORE" NTH_CALLER=""
+
+# What status asks to find what a merge dropped. It asks the same once more to see whether
+# a reader may judge, which these cases leave to LATE_EDIT_EVERY_GIT_CALL.
+UNDONE="late_undone due_items main"
+
+# none_passes <name> <function>: with no failure status sends the test to the panels
+# (exit 3), and with any one git call of that function failing it neither counts the
+# test nor offers it to a reader. Four at a time: each run has a store of its own.
+none_passes() {
+    local calls k passed="" asked=0
+    export NTH_IN="$2" NTH_SESSION="$S" NTH_TOP="$W/nth-$S"
+    [ -z "${LATE_EDIT_EVERY_GIT_CALL:-}" ] || NTH_IN=""
+    mkdir -p "$NTH_TOP"
+    sh "$W/one.sh" 0
+    fixture_eq "with no failure the test is sent to the panels" 3 "$(cat "$NTH_TOP/0/rc")"
+    fixture_has "for what the merge did" "one reader can't stand in" "$(cat "$NTH_TOP/0/out")"
+    calls=$(wc -l < "$NTH_TOP/0/calls" | tr -d ' ')
+    [ "$calls" -gt 0 ] || fixture_bad "$2 calls git" ""
+    [ "$FIXTURE_BAD" -eq 0 ] || return
+    k=0
+    while [ "$k" -lt "$calls" ]; do k=$((k + 1)); echo "$k"; done | xargs -n 1 -P 4 sh "$W/one.sh"
+    k=0
+    while [ "$k" -lt "$calls" ]; do
+        k=$((k + 1))
+        # edited_tests takes a lookup of impl_base that fails for no impl_base, and on a
+        # branch the default one has already it then finds no edited test. That holds with
+        # no merge and no late edit too, so it isn't asked here.
+        case "$(cat "$NTH_TOP/$k/failed" 2>/dev/null)" in
+            "") continue ;;
+            " edited_tests "*"rev-parse --verify -q $BASE^{commit}]") continue ;;
+        esac
+        asked=$((asked + 1))
+        if [ "$(cat "$NTH_TOP/$k/rc")" = 0 ] || grep -q -- --late-plan "$NTH_TOP/$k/out"; then
+            passed="$passed; exit $(cat "$NTH_TOP/$k/rc"), call $k$(cat "$NTH_TOP/$k/failed")"
+        fi
+    done
+    [ "$asked" -gt 0 ] || { bad "$1" "no call failed"; return; }
+    if [ -z "$passed" ]; then ok "$1: none of $asked git calls, failing, lets it pass"; else bad "$1: a failing git call lets it pass" "${passed#; }"; fi
+}
+
+on_main() {
+    git checkout -q main
+    "$@"
+    git commit -q -am "main: a change" || fixture_bad "main commits" "$*"
+    git checkout -q "b-$S"
+}
+# shellcheck disable=SC2016  # the fixture script's own expansion
+add_check() { echo '[ -n "$out" ] || { echo "expected a greeting"; exit 1; }' >> "$T"; }
+comment() { LC_ALL=C awk '{ print } NR == 1 { print "# main says so" }' "$T" > "$W/t" && cat "$W/t" > "$T"; }
+# dropped <session>: main adds a check to the judged test, and the merge that conflicts
+# there is settled for the branch's side alone.
+dropped() {
+    case_of "$1"
+    on_main add_check
+    git merge -q --no-edit main >"$W/out" 2>&1
+    git checkout -q --ours -- "$T" && git commit -q -am "merge main" || fixture_bad "the conflict is settled" "$(cat "$W/out")"
+    fixture_eq "the test has the text the panels judged" "$(git rev-parse "$JUDGED:$T")" "$(git rev-parse "HEAD:$T")"
+    at_pass_counting
+}
+main_at() { git branch -q -f main "$1"; }
+origin_at() {
+    git update-ref refs/remotes/origin/main "$1"
+    git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+}
+
+dropped dropped_knows
+none_passes "main has what was merged" "$UNDONE"
+main_at "$BASE"
+
+dropped dropped_behind
+main_at "$BASE"
+none_passes "main is behind what was merged" "$UNDONE"
+
+dropped dropped_has_head
+main_at HEAD
+none_passes "main has HEAD already" "$UNDONE"
+main_at "$BASE"
+
+# With origin's branch to ask, local main is another answer, and none is one too.
+dropped dropped_origin_knows
+origin_at main
+main_at "$BASE"
+none_passes "origin's branch has what was merged, and local main doesn't" default_branch_tip
+
+dropped dropped_origin_behind
+origin_at "$BASE"
+none_passes "origin's branch is behind what was merged, and local main isn't" default_branch_tip
+git symbolic-ref -d refs/remotes/origin/HEAD
+git update-ref -d refs/remotes/origin/main
+main_at "$BASE"
+
+# Two readers judged two late edits, and the merge takes the second out again. From the
+# newer judgment the branch's change is another one, from the older it is the same, so
+# with the newer missed a reader would be asked. One panel: the others would still say no.
+case_of two_readers
+jq '.seats |= with_entries(select(.key | startswith("review/"))) | .judgments |= {review}
+    | .history |= map(select(.panel == "review")) | .runs |= with_entries(select(.value.panel == "review"))' \
+    "$STORE/$S/verdict_ledger.json" > "$W/l" && cp "$W/l" "$STORE/$S/verdict_ledger.json"
+late_edit
+at_ci
+judged_as corrects
+echo '# the second edit' >> "$T"
+commit_all "test: a remark"
+at_ci
+judged_as corrects
+on_main comment
+git merge -q --no-edit --no-commit main >"$W/out" 2>&1
+LC_ALL=C awk '$0 != "# the second edit"' "$T" > "$W/t" && cat "$W/t" > "$T"
+git commit -q -am "merge main" || fixture_bad "the merge is committed" "$(cat "$W/out")"
+at_ci
+none_passes "the newest reader's judgment stands" late_read_at
+main_at "$BASE"
 
 echo
 echo "late-test-edit-git-fails: $PASS passed, $FAIL failed"

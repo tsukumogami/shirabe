@@ -580,7 +580,7 @@ late_at() {
 # Returns 1 when git could not say.
 late_merge_since() {
     local at="$1" tip line c on off kind=none rc=0
-    tip=$(default_branch_tip)
+    tip=$(default_branch_tip) || return 1
     if [ -z "$tip" ]; then
         late_brought "$at" > "$WORK/late.brought" || return 1
         [ ! -s "$WORK/late.brought" ] || kind=other
@@ -637,9 +637,30 @@ late_brought() {
     done < "$WORK/late.parents" || return 1
 }
 
+# late_in_history <commit> <later>: 0 when the commit is the later one or in its
+# history, 1 when it isn't, which is git's exit 1 alone, and 2 when git could not say.
+late_in_history() {
+    local rc=0
+    git merge-base --is-ancestor "$1" "$2" || rc=$?
+    [ "$rc" -le 1 ] || rc=2
+    return "$rc"
+}
+
+# late_behind_head <id>: late_in_history of HEAD for an id a record holds, 1 also when it
+# is no full commit id or its commit is gone. Not is_commit: a lookup that failed would
+# read as a commit that isn't there.
+late_behind_head() {
+    local got
+    case "$1" in *[!0-9a-f]*) return 1 ;; esac
+    [ "${#1}" -eq 40 ] || return 1
+    got=$(printf '%s^{commit}\n' "$1" | git cat-file --batch-check='%(objectname)') || return 2
+    case "$got" in "$1") late_in_history "$1" HEAD ;; *' missing') return 1 ;; *) return 2 ;; esac
+}
+
 # late_tip_silent <tip>: 0 when the default branch can't say anything about what was
-# merged: this clone has none, or it holds HEAD already.
-late_tip_silent() { [ -z "$1" ] || git merge-base --is-ancestor HEAD "$1"; }
+# merged: this clone has none, or it holds HEAD already. 1 when it can, and 2 when git
+# could not tell.
+late_tip_silent() { [ -z "$1" ] || late_in_history HEAD "$1"; }
 
 # late_left_alone <commit> <merged commit> <item>: 0 when what was merged has the test
 # as it was at the merge base of the two, so that it brought the test no change. After
@@ -719,11 +740,12 @@ late_came_in() {
 # This and late_kept, for the commits that came in, are what ask own_difference.
 # Returns 1 when git could not say what was merged.
 late_merged() {
-    local p="$1" item="$2" at="$3" kind why merge tip was now kept="" behind=1
+    local p="$1" item="$2" at="$3" kind why merge tip was now rc=0 kept="" behind=1
     kind=$(late_merge_since "$at") || return 1
     [ "$kind" != none ] || { printf 'late\t-\t-\n'; return 0; }
-    tip=$(default_branch_tip)
-    [ "$kind" = other ] || git merge-base --is-ancestor HEAD "$tip" || behind=""
+    tip=$(default_branch_tip) || return 1
+    [ "$kind" = other ] || late_in_history HEAD "$tip" || rc=$?
+    case "$rc" in 0) ;; 1) behind="" ;; *) return 1 ;; esac
     own_difference . "$at" "$HEAD" "$tip" "$item"
     if [ -n "$behind" ] && was=$(late_git rev-parse -q --verify "$at:$item") \
         && now=$(late_git rev-parse -q --verify "HEAD:$item") && [ "$was" = "$now" ]; then
@@ -762,12 +784,13 @@ late_merged() {
 # nothing: each commit that came in is asked about too. Returns 1 when git could not
 # say what was merged.
 late_touched() {
-    local at="$1" kind tip c from to base
+    local at="$1" kind tip c from to base rc=0
     kind=$(late_merge_since "$at") || return 1
     [ "$kind" != none ] || return 0
-    tip=$(default_branch_tip)
+    tip=$(default_branch_tip) || return 1
     printf '%s\n' "$tip" > "$WORK/late.tips" || return 1
-    if late_tip_silent "$tip"; then : > "$WORK/late.tips" || return 1; fi
+    late_tip_silent "$tip" || rc=$?
+    case "$rc" in 0) : > "$WORK/late.tips" || return 1 ;; 1) ;; *) return 1 ;; esac
     if [ "$kind" = other ] || [ ! -s "$WORK/late.tips" ]; then
         late_brought "$at" > "$WORK/late.brought" || { printf '%s\tall\t\n' "$at"; return; }
         cat "$WORK/late.brought" >> "$WORK/late.tips" || return 1
@@ -796,7 +819,7 @@ late_touched() {
 # among those whose row would count, once for all panels. Returns 1 when git could
 # not say.
 late_undone() {
-    local at item content row
+    local at item content row rc
     touch "$WORK/late.asked" "$WORK/late.touched"
     LC_ALL=C awk -F '\t' 'FILENAME == ARGV[1] { sub(/^\t+/, ""); now[$1 "\t" $2]; next }
         $1 != "observation" && ($1 "\t" $2) in now && !seen[$0]++ { print $3 "\t" $1 "\t" $2 }' \
@@ -806,7 +829,9 @@ late_undone() {
     while IFS= read -r at; do
         printf '%s\tseen\t\n' "$at" >> "$WORK/late.touched"
         # A commit that is gone or not in HEAD's history counts for nothing anyway.
-        is_commit "$at" && git merge-base --is-ancestor "$at" HEAD || continue
+        rc=0
+        late_behind_head "$at" || rc=$?
+        case "$rc" in 0) ;; 1) continue ;; *) return 1 ;; esac
         late_touched "$at" >> "$WORK/late.touched" || return 1
     done < "$WORK/late.commits" || return 1
     LC_ALL=C awk -F '\t' 'FILENAME == ARGV[1] { asked[$1 "\t" $2 "\t" $3]; next }
@@ -828,7 +853,7 @@ late_undone() {
 # says nothing, and neither does a head the default branch has already.
 late_own_gone() {
     local tip now at item kind was rc=0
-    tip=$(default_branch_tip)
+    tip=$(default_branch_tip) || return 1
     [ -n "$tip" ] || return 0
     git merge-base --is-ancestor HEAD "$tip" || rc=$?
     [ "$rc" -ne 0 ] || return 0
@@ -850,15 +875,18 @@ late_own_gone() {
 # at which a reader judged the test as corrects in the panel's place, whose rows
 # are in $WORK/late.reads; empty when there is none. Only a commit after LATE_AT
 # counts: what the panel has judged since a reader did replaces that judgment.
-# Returns 1 when the rows can't be read.
+# Of two on sides merged later, neither newer, the first row's counts. Returns 1 when
+# the rows can't be read or git could not say: with one judgment missed, an older
+# one would answer in its place.
 late_read_at() {
-    local item content at
+    local item content at rc
+    LATE_READ_AT=""
     while IFS=$'\t' read -r item content at; do
-        [ "$item" = "$1" ] && is_commit "$at" && git merge-base --is-ancestor "$at" HEAD || continue
-        [ "$at" != "$LATE_AT" ] && git merge-base --is-ancestor "$LATE_AT" "$at" || continue
-        printf '%s\n' "$at"
-    done < "$WORK/late.reads" > "$WORK/late.read_at" || return 1
-    LATE_READ_AT=$(pick_commit newest < "$WORK/late.read_at")
+        [ "$item" = "$1" ] && [ "$at" != "$LATE_AT" ] || continue
+        rc=0
+        { late_behind_head "$at" && late_in_history "${LATE_READ_AT:-$LATE_AT}" "$at"; } || rc=$?
+        case "$rc" in 0) LATE_READ_AT=$at ;; 1) ;; *) return 1 ;; esac
+    done < "$WORK/late.reads" || return 1
 }
 
 # late_merges <panel>...: writes a `<panel>\t<item>\t<answer>\t<bases>\t<why>`

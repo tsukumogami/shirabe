@@ -79,6 +79,17 @@ tip_is "origin/main before local main" "$(git -C "$R" rev-parse HEAD~2)"
 git -C "$R" update-ref refs/remotes/origin/trunk HEAD~1
 git -C "$R" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/trunk
 tip_is "what origin/HEAD names before origin/main" "$(git -C "$R" rev-parse HEAD~1)"
+# A git call that fails isn't a branch that isn't there: another ref's commit would be a
+# wrong answer.
+for call in symbolic-ref cat-file merge-base; do
+    rc=0
+    tip=$(cd "$R" && git() { [ "$1" != "$call" ] || return 128; command git "$@"; } && default_branch_tip) || rc=$?
+    if [ "$rc" = 1 ] && [ -z "$tip" ]; then
+        ok "default_branch_tip: git $call failing gives no tip, and 1"
+    else
+        bad "default_branch_tip: git $call failing gives no tip, and 1: exit $rc, tip [$tip]"
+    fi
+done
 AHEAD=$(git -C "$R" commit-tree -m ahead -p HEAD~1 "HEAD^{tree}")
 git -C "$R" update-ref refs/remotes/origin/trunk "$AHEAD"
 tip_is "a default branch with a commit HEAD lacks" "$AHEAD" "$(git -C "$R" rev-parse HEAD~1)"
