@@ -21,7 +21,14 @@
 #     past it; a run that turns up in between starts the window over, and so
 #     does a new head;
 #   - a matrix job the row names bare: every leg has to pass;
-#   - a draft marked ready: the second run decides;
+#   - a draft marked ready: the second run decides, here for a matrix built
+#     from the draft state;
+#   - a written-out matrix with fewer checks than it has legs, or one listed
+#     under `include` with fewer than it has entries: 2;
+#   - a job whose name other jobs' names start with: its own checks decide,
+#     whether the others were skipped under their unexpanded names or failed,
+#     and so do the others' own, for a row that names one of them or one of
+#     its legs;
 #   - a record from before placements, and one the old plan wrote that left a
 #     check to a job this change never starts, still end, the second here,
 #     even when a push or pull_request_target run passed that job;
@@ -120,7 +127,52 @@ on:
 jobs:
   one: {runs-on: ubuntu-latest, steps: [{run: "true"}]}
   legs: {strategy: {matrix: {v: [a, b]}}, runs-on: ubuntu-latest, steps: [{run: "true"}]}
+  drafts:
+    strategy:
+      matrix:
+        v: ${{ fromJSON(github.event.pull_request.draft && '["a"]' || '["a", "b"]') }}
+    runs-on: ubuntu-latest
+    steps: [{run: "true"}]
 EOF
+# test: a matrix job whose plain name two other jobs' names start with, which a
+# draft skips.
+STARTS=.github/workflows/test.yml
+cat > $STARTS <<'EOF'
+name: Tests
+on:
+  pull_request:
+jobs:
+  test:
+    name: Test
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest]
+    steps: [{run: "true"}]
+  macos-unit:
+    name: Test (macOS unit, ${{ matrix.part }})
+    if: github.event.pull_request.draft == false
+    runs-on: macos-latest
+    strategy:
+      matrix:
+        include:
+          - part: internal/cli 1 of 4
+            cli_index: '0'
+          - part: other packages
+            cli_index: ''
+    steps: [{run: "true"}]
+  macos-functional:
+    name: Test (macOS functional, ${{ matrix.shard }} of 4)
+    if: github.event.pull_request.draft == false
+    runs-on: macos-latest
+    strategy:
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps: [{run: "true"}]
+EOF
+# The same three jobs, all of them started by every pull request.
+ALL=.github/workflows/all.yml
+sed -e 's/^name: Tests$/name: All/' -e '/^    if: /d' $STARTS > $ALL
 cat > .github/workflows/far.yml <<'EOF'
 name: Far
 on:
@@ -150,15 +202,25 @@ on:
 jobs:
   pushed: {runs-on: ubuntu-latest, steps: [{run: "true"}]}
 EOF
-jq -n --arg ci "$CI" --arg far .github/workflows/far.yml --arg maybe "$MAYBE" --arg pushed "$PUSHED" '{schema: "shirabe-verification-map/v1",
+jq -n --arg ci "$CI" --arg far .github/workflows/far.yml --arg maybe "$MAYBE" --arg pushed "$PUSHED" --arg starts "$STARTS" --arg all "$ALL" '{schema: "shirabe-verification-map/v1",
     commands: {
         one: {run: ["true"], hosted: [{workflow: $ci, job: "one", runs: "one"}]},
         legs: {run: ["true"], hosted: [{workflow: $ci, job: "legs", runs: "legs"}]},
+        drafts: {run: ["true"], hosted: [{workflow: $ci, job: "drafts", runs: "drafts"}]},
+        vet: {run: ["true"], hosted: [{workflow: $starts, job: "test", runs: "vet"}]},
+        unit: {run: ["true"], hosted: [{workflow: $all, job: "macos-unit", runs: "unit"}]},
+        functional: {run: ["true"], hosted: [{workflow: $all, job: "macos-functional", runs: "functional"}]},
+        shard: {run: ["true"], hosted: [{workflow: $all, job: "Test (macOS functional, 2 of 4)", runs: "one shard"}]},
         far: {run: ["true"], hosted: [{workflow: $far, job: "far", runs: "far"}]},
         always: {run: ["true"], hosted: [{workflow: $far, job: "always", runs: "always"}]},
         maybe: {run: ["true"], hosted: [{workflow: $maybe, job: "maybe", runs: "maybe"}]},
         pushed: {run: ["true"], hosted: [{workflow: $pushed, job: "pushed", runs: "pushed"}]}},
     entries: [{paths: ["legs/**"], commands: ["legs"]},
+              {paths: ["drafts/**"], commands: ["drafts"]},
+              {paths: ["vet/**"], commands: ["vet"]},
+              {paths: ["unit/**"], commands: ["unit"]},
+              {paths: ["functional/**"], commands: ["functional"]},
+              {paths: ["shard/**"], commands: ["shard"]},
               {paths: ["mixed/**"], commands: ["one", "far", "always"]},
               {paths: ["maybe/**"], commands: ["maybe"]},
               {paths: ["pushed/**"], commands: ["pushed"]}],
@@ -241,15 +303,83 @@ twin_gh_reset; twin_gh_run 1 $CI; twin_gh_job 1 "legs (a)"; twin_gh_job 1 "legs 
 is "both legs passed: open" legs 0
 twin_gh_reset; twin_gh_run 1 $CI completed failure; twin_gh_job 1 "legs (a)"; twin_gh_job 1 "legs (b)" completed failure
 is "one leg failed: hold" legs 2
+twin_gh_reset; twin_gh_run 1 $CI; twin_gh_job 1 "legs (a)"
+is "one leg of two is listed: hold" legs 2
+has "stderr says how many are listed" "1 of its 2 checks" "$ERR"
 
 echo "--- a draft marked ready"
-twin_gh_reset; twin_gh_run 1 $CI; twin_gh_job 1 "legs (a)"
-is "the draft's one leg passed: open" legs 0
-twin_gh_run 2 $CI in_progress; twin_gh_job 2 "legs (a)"
-is "the ready run goes on: hold" legs 2
-twin_gh_reset; twin_gh_run 1 $CI; twin_gh_job 1 "legs (a)"
-twin_gh_run 2 $CI; twin_gh_job 2 "legs (a)"; twin_gh_job 2 "legs (b)"
-is "the ready run passed both legs: open" legs 0
+plan drafts drafts/a
+eq "the check is left to a matrix built from the draft state" 0 "$RC"
+twin_gh_run 1 $CI; twin_gh_job 1 "drafts (a)"
+is "the draft's one leg passed: open" drafts 0
+twin_gh_run 2 $CI in_progress; twin_gh_job 2 "drafts (a)"
+is "the ready run goes on: hold" drafts 2
+twin_gh_reset; twin_gh_run 1 $CI; twin_gh_job 1 "drafts (a)"
+twin_gh_run 2 $CI; twin_gh_job 2 "drafts (a)"; twin_gh_job 2 "drafts (b)"
+is "the ready run passed both legs: open" drafts 0
+
+echo "--- a job whose name other jobs' names start with"
+UNIT='Test (macOS unit, ${{ matrix.part }})'
+FUNCTIONAL='Test (macOS functional, ${{ matrix.shard }} of 4)'
+# judged <name> <exit code>: as is, printing what stderr said on a mismatch.
+judged() { is "$1" vet "$2"; [ "$RC" = "$2" ] || printf '%s\n' "$ERR"; }
+plan vet vet/a
+eq "the check is left to it" 0 "$RC"
+twin_gh_run 1 $STARTS; twin_gh_job 1 "Test (ubuntu-latest)"
+twin_gh_job 1 "$UNIT" completed skipped; twin_gh_job 1 "$FUNCTIONAL" completed skipped
+judged "its own check passed and the draft skipped the others: open" 0
+twin_gh_reset; twin_gh_run 1 $STARTS completed failure; twin_gh_job 1 "Test (ubuntu-latest)"
+twin_gh_job 1 "Test (macOS unit, internal/cli 1 of 4)" completed failure
+judged "its own check passed and another job failed: open" 0
+twin_gh_reset; twin_gh_run 1 $STARTS completed failure; twin_gh_job 1 "Test (ubuntu-latest)" completed failure
+twin_gh_job 1 "$UNIT" completed skipped; twin_gh_job 1 "$FUNCTIONAL" completed skipped
+judged "its own check failed: hold" 2
+has "stderr names it" "$STARTS/test: Test (ubuntu-latest) failure" "$ERR"
+twin_gh_reset; twin_gh_run 1 $STARTS
+twin_gh_job 1 "Test (macOS unit, other packages)"; twin_gh_job 1 "Test (macOS functional, 1 of 4)"
+judged "only the other jobs are listed, and passed: hold at first" 2
+age vet 700
+judged "only the other jobs are listed, past ten minutes: the check runs here" 1
+# all_run <conclusion of Test> <of the last unit leg> <of the last functional leg>
+all_run() {
+    twin_gh_reset; twin_gh_run 1 $ALL completed failure
+    twin_gh_job 1 "Test (ubuntu-latest)" completed "$1"
+    twin_gh_job 1 "Test (macOS unit, internal/cli 1 of 4)"; twin_gh_job 1 "Test (macOS unit, other packages)" completed "$2"
+    twin_gh_job 1 "Test (macOS functional, 1 of 4)"; twin_gh_job 1 "Test (macOS functional, 2 of 4)"
+    twin_gh_job 1 "Test (macOS functional, 3 of 4)"; twin_gh_job 1 "Test (macOS functional, 4 of 4)" completed "$3"
+}
+plan unit unit/a
+eq "the check is left to a job whose name starts with another's" 0 "$RC"
+all_run failure success failure
+is "its own checks passed and the two other jobs failed: open" unit 0
+all_run success failure success
+is "one of its own checks failed: hold" unit 2
+twin_gh_reset; twin_gh_run 1 $ALL; twin_gh_job 1 "Test (ubuntu-latest)"
+twin_gh_job 1 "Test (macOS unit, internal/cli 1 of 4)"
+twins unit
+case "$ERR" in *"1 of its 2 checks are listed"*) COUNT="1 of 2" ;; *) COUNT="no count" ;; esac
+eq "one of its two checks is missing: hold, and stderr counts them" "2, 1 of 2" "$RC, $COUNT"
+plan functional functional/a
+eq "the check is left to the other of them" 0 "$RC"
+all_run failure failure success
+is "all four of its checks passed and the two other jobs failed: open" functional 0
+all_run success success failure
+is "one of its four checks failed: hold" functional 2
+all_run success success success; twin_gh_job 1 "Test (macOS functional, 5 of 4)"
+is "all four passed, and so did a name the matrix doesn't give: open" functional 0
+all_run success success success; twin_gh_job 1 "Test (macOS functional, 5 of 4)" completed failure
+is "all four passed, and a name the matrix doesn't give failed: hold" functional 2
+twin_gh_reset; twin_gh_run 1 $ALL; twin_gh_job 1 "Test (macOS functional, 1 of 4)"
+twin_gh_job 1 "Test (macOS functional, 2 of 4)"; twin_gh_job 1 "Test (macOS functional, 3 of 4)"
+twin_gh_job 1 "Test (macOS functional, 5 of 4)"
+is "one of the four is missing, and a name the matrix doesn't give passed: hold" functional 2
+plan shard shard/a
+eq "the check is left to one leg of a job whose name starts with another's" 0 "$RC"
+all_run failure failure failure
+is "that leg passed and others failed: open" shard 0
+twin_gh_reset; twin_gh_run 1 $ALL completed failure; twin_gh_job 1 "Test (ubuntu-latest)"
+twin_gh_job 1 "Test (macOS functional, 1 of 4)"; twin_gh_job 1 "Test (macOS functional, 2 of 4)" completed failure
+is "that leg failed: hold" shard 2
 
 echo "--- records written before this check"
 plan old src/b
