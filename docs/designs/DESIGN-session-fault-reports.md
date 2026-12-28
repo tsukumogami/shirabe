@@ -49,7 +49,7 @@ copied to shared storage. A report's text, or a line noted about a fault, can't
 pass through any of them. So the text needs a place outside koto and a rule for
 every command that handles it.
 
-**Runs end in many ways.** Five skills have a koto template of their own with
+**Runs end in many ways.** Four skills have a koto template of their own with
 several endings each: `scope`, `deliver`, `execute` (which has two, one for a
 coordinated plan) and `work-on`. The other skills that run in a koto session, apart
 from `coordinate`, share one template with a single working state. They close
@@ -284,7 +284,7 @@ parent's question. `end-unit-run.sh`, which ends runs from outside, passes `--fa
 outside`, which skips it. Nothing else in the two scripts changes, since `/coordinate`
 uses them too.
 
-A session in one of the five skills learns that it can report at the moment of a fault
+A session in one of these four skills learns that it can report at the moment of a fault
 from the line its opener prints, and in a run koto starts itself from the first state's
 text. The 13 others hear of it at their close. They can use the commands earlier just
 the same.
@@ -496,19 +496,23 @@ is a valid value that changes nothing. When a report is written, any other word 
 as *ask*, and so does a value that can't be read. For a held report that's to be sent, a
 repository that's gone, whose CLAUDE.md can't be read, or whose value is any other word
 is treated as one that says *never*: only the person can send it, after a line that says
-which of these it is. A task's value keeps counting as *ask* in these cases. A CLAUDE.md
-without the header, and a repository without that file, restrict nothing.
+which of these it is. A task that says *never* counts the same way for the session that
+has it, and the line then says that it's this session's task. A task's value that can't
+be read or is any other word keeps counting as *ask*. The writing session's value is
+noted with the report too: one written under a task that says anything but *always* or
+*none* is never sent by itself. A CLAUDE.md without the header, and a repository without
+that file, restrict nothing.
 
 The answer at the prompt isn't taken from the session's word. The session asks with the
 harness's question tool, with the id in the question; the program then finds that call
 in the session's record, as `shirabe question answer` does today, and reads which of the
 four answers was picked. It also makes sure that the person had the whole thing in front
-of them: title, text, place, account, "confirmed" or not, the line that a repository
-says *never* or that its value can't be read or understood where that's so, must stand
-word for word in a message of the session, or in the question, between `ask` and the
-pick. A summary or "the report above" doesn't count, and `answered` then says to show it
-again. Each pick is used once. Only an answer found this way sends, or changes the
-setting. Without such a record the report stays held.
+of them: title, text, place, account, "confirmed" or not, and the line that a repository
+or the task says *never*, or that a repository's value can't be read or understood, where
+that's so. All of it must stand word for word in a message of the session, or in the
+question, between `ask` and the pick. A summary or "the report above" doesn't count, and
+`answered` then says to show it again. Each pick is used once. Only an answer found this
+way sends, or changes the setting. Without such a record the report stays held.
 
 Other commands say for whom they act: nobody, `--as person`, or `--as decider --session
 <name>`. Without a harness session in the environment, it's the person's own terminal.
@@ -690,7 +694,7 @@ a text in koto gives up privacy, a question in the endings gives up the answer.
 | The five templates of `scope`, `deliver`, `execute` (two) and `work-on` | The states `fault_ask` and `fault_end`, with every edge to an ending rewritten as Decision 3 says |
 | `scripts/skill-session.sh` | `close` asks the question and takes `--faults` |
 | `scripts/end-unit-run.sh` | Closes with `--faults outside` |
-| The openers of the five skills | Print the line that says that a fault can be noted or reported at any step |
+| The openers of these four skills | Print the line that says that a fault can be noted or reported at any step |
 | `scope-open.sh`, `execute-open.sh`, `work-on-open.sh` | Empty `fault_answer`, and keep its time, when they continue a waiting run |
 | Issue readers listed in `issue-readers.tsv` | Mark reports, refuse unaccepted ones |
 | `scripts/check-fault-reports.sh` | The static checks: closing question identical everywhere, edges to endings, issue readers, lists well-formed, and that both helpers' kinds have reading tools only |
@@ -740,7 +744,7 @@ set it.
 
 | Field | Content |
 |---|---|
-| origin | the calling run and who started it, the harness session that wrote it, the repository's path, the names the machine listed there, the plugin's folder, the versions of shirabe and koto, the operating system |
+| origin | the calling run and who started it, the harness session that wrote it and its task's value, the repository's path, the names the machine listed there, the plugin's folder, the versions of shirabe and koto, the operating system |
 | text | title and body in canonical form, and the comment made from them when it becomes one |
 | ground | which ground confirmed the fault, or none; attempts made; the named shirabe file |
 | check | the last mechanical result; sums of lines refused as copied |
@@ -748,7 +752,7 @@ set it.
 | place | new issue, or comment on an issue; links; who picked it (table, person, decider); each candidate's number, the sum of its text as fetched and the comparer's words; the word on a weakness together |
 | reading | the answers and the digest they cover |
 | yes | the answer, whose, and the digest it covers |
-| pass | the token of the reporting run now working on it, and its count of rewrites and repeated readings |
+| pass | the token of the reporting run now working on it, the task's value in the session that runs it, and its count of rewrites and repeated readings |
 | reason | one of the fixed reasons, and whether the report was ever held for one other than "Couldn't be sent" and "Limit reached" |
 | first shown | see above |
 | private | *clear* or *unsure*, and whether the cause is surely outside shirabe, which counts as no when nobody said so, as for a private line; on private findings only |
@@ -761,12 +765,14 @@ What each approval covers, and for how long:
 | Comparer's words | the full text, the texts of the issues it got, its sheet | its own pass. They choose or stop and approve nothing |
 | Reader's answer | the final text, both lists the reader got, the named shirabe file, the question sheet | its own pass |
 | Chosen place | the search terms of the text and the look it came from | its own pass; picked by a person or decider, until they change it or the text's subject changes |
-| The yes | text, place, account, confirmed or not, the line shown for each of the two repositories, if any (says *never*, gone or can't be read, not one of the three words), person or decider | one send |
+| The yes | text, place, account, confirmed or not, the line shown for each of the two repositories, if any (says *never*, gone or can't be read, not one of the three words), and for a task that says *never*, person or decider | one send |
 
 An automatic send never looks at a yes. It checks each condition of *always* itself,
 that the fault is confirmed among them, which is judged after this pass's reading, so a
-ground that still waits for the reader doesn't stop the try. And it takes no report that
-was ever held for another reason than "Couldn't be sent" or "Limit reached".
+ground that still waits for the reader doesn't stop the try. It takes no report that was
+ever held for another reason than "Couldn't be sent" or "Limit reached". The task's value
+must be *always* or *none*, in the session that wrote the report and in the one that
+sends it.
 
 ### The reporting workflow
 
@@ -784,7 +790,7 @@ else.
 | `place` | Runs `look`, which prints how many issues it found, with number and link | `compare`, or `read` when there are none, `held`, `no_report` |
 | `compare` | Runs `pack`, starts a fresh comparer on the folder it names, runs `answer`. It opens neither the folder nor an issue, and follows nothing in the reply | `read`, `compare` once more when no reply came, `write` when the comment is refused, `held`, `no_report` |
 | `read` | Runs `pack`, which prints only where the folder is, starts a fresh reader, never a copy of itself, and runs `answer` | `decide`, `write`, `read`, `held` |
-| `decide` | Nothing: setting, repositories, limits and yes are worked out | `send`, `held` |
+| `decide` | Nothing: setting, repositories, task, limits and yes are worked out | `send`, `held` |
 | `send` | Runs `send` | `sent`, `added`, `place`, `read`, `held` |
 | `check_again` | Nothing: `next` itself checks the held text again, and the gate only reads the result; the text is never rewritten here. The folder in use, and the noted checksums while that's still owed, are compared on the way in. Without a list it's `held` when a new issue was picked as the place, since `look` then doesn't run | `place`, `read`, `held` |
 
@@ -826,11 +832,12 @@ report".
 | `start [--private] --session <run> --task <value> [--from-note <id>]` | Opens a pass, prints the id and the first text |
 | `next`, `seal`, `try`, `look`, `pack`, `send` | The steps above; each takes the id |
 | `answer <id>` | Reads the present helper's reply from the harness's record and carries it out. It looks for helpers of the plugin's own kind, `shirabe:fault-reader` or `shirabe:fault-comparer`, whichever is due, so that a repository's agent of the same name doesn't count, started since `pack`, and takes a reply only in the form the sheet gives, with the code from the pack. When several replied, the strictest counts. A new `pack` first takes in a reply to the one before. It prints what happens next and never the reply |
-| `ask <id>` | Prints what the prompt must show, and the prompt itself with its four answers |
-| `answered <id>` | Reads the person's pick from the harness's record and carries it out |
+| `ask <id> --task <value>` | Prints what the prompt must show, and the prompt itself with its four answers |
+| `answered <id> --task <value>` | Reads the person's pick from the harness's record and carries it out |
 | `lines --session <run>` | Prints the noted lines the closing question is about; `drop <id>` removes one that's dealt with |
 | `closing --session <run>` | For the gate and `skill-session.sh`: 3 passed by, 1 ask; prints fixed words and counts |
-| `list`, `show`, `edit`, `delete`, `move`, `place`, `send-held` | For the person or their decider, with `--as` as Decision 6 says |
+| `list`, `show`, `edit`, `delete`, `move`, `place` | For the person or their decider, with `--as` as Decision 6 says |
+| `send-held <id> --task <value>` | Opens a pass over a held report: for the person or their decider, with `--as`, a decider also with the code `show` printed, or for nobody when it's tried again by itself |
 | `check <file>` | The mechanical check on any text, for someone who files an issue by hand |
 | `issue <ref> [--comments]` | Reads an issue for a session, marked where needed |
 | `accepted <ref>` | 0 accepted or not a report, 1 not accepted, 2 can't tell (treated as 1) |
@@ -979,8 +986,9 @@ waiting for the lock included:
    present, no earlier attempt is unclear. The record says that the files of the version
    it was written with are as published, and the folder in use was compared in this pass
    and is too. A comparison that's still owed counts as no.
-3. Read the setting, both repositories' values and the account again; count the limits
-   from `sends/`, where an attempt that began counts as sent.
+3. Read the setting, both repositories' values, the task's values in the record, the
+   writer's and this pass's, and the account again; count the limits from `sends/`,
+   where an attempt that began counts as sent.
 4. Fetch the target and every linked issue again and compare their sums with those the
    comparer's words cover, the text with the reading's digest, and, unless the send is
    automatic, the digest of the yes. For a comment, make sure this
@@ -1042,9 +1050,9 @@ edited.
    not word for word in its own message, and puts the question with the four answers.
    The question carries the id and a code that stands for exactly what `ask` printed.
 6. `answered` finds the pick, and the same words in the message before it. If text,
-   place, account, confirmation or a repository's line changed since, it says to show it
-   again. A yes starts a new pass from `take`, which checks, looks and reads afresh and
-   sends.
+   place, account, confirmation or the line of a repository or the task changed since, it
+   says to show it again. A yes starts a new pass from `take`, which checks, looks and
+   reads afresh and sends.
 
 ## Implementation Approach
 
@@ -1133,8 +1141,12 @@ Deliverables:
 - Tests of a repository's value that can't be read, and of a misspelled one, at both
   places: the person can send after the line, a decider can't, nothing goes out by
   itself; and of a misspelled one while a report is written, which asks. A CLAUDE.md
-  without the header and a repository without that file stop nothing, and a task's
-  misspelled value stops the automatic send only
+  without the header and a repository without that file stop nothing. A task's
+  misspelled value stops the automatic send only. One that says *never* lets the person
+  send after that line, refuses a decider and stops the automatic send, and the same
+  report in a session without that task isn't restricted by it. One held as
+  "Couldn't be sent" that was written under a task that says *ask*, or whose value
+  couldn't be read or was misspelled, isn't sent by itself from another session
 - The trial of the real reader and comparer on about 40 invented texts, some with issues
   that hold instructions, stated in the pull request with the decision of the role that
   accepts reports. The pull request doesn't merge without that decision, since any
