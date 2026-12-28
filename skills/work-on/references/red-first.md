@@ -346,8 +346,8 @@ the pull request and after a later merge, and whoever drives it looks which of t
 two it was.
 
 This is asked only when something was merged between the judged commit and HEAD. A
-side branch of the branch's own that started from the judged commit doesn't count,
-unless the default branch was merged on it.
+side branch of the branch's own that started from the judged commit or later doesn't
+count, unless the default branch was merged on it.
 With no merge in between, an edit is a late edit under the conditions above. The
 reader runs on Opus in both cases, since its one answer stands in for up to three
 panels ([`review-seat-commissioning.md`](../../../references/review-seat-commissioning.md),

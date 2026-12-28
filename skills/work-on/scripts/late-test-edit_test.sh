@@ -13,7 +13,7 @@
 #   refused    answers, and reader ids, --late-record stores nothing of
 # late-test-edit-sent-back_test.sh, late-test-edit-head_test.sh,
 # late-test-edit-git-fails_test.sh, late-test-edit-merge_test.sh,
-# late-test-edit-doubts_test.sh and
+# late-test-edit-undone_test.sh, late-test-edit-doubts_test.sh and
 # late-test-edit-forms_test.sh cover the edits it isn't open for.
 #
 # Usage: bash skills/work-on/scripts/late-test-edit_test.sh

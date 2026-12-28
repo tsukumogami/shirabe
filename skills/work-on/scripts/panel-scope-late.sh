@@ -5,7 +5,7 @@
 # change to it is still the one that was judged, by the panels or since then by a
 # reader in their place (late_merges).
 #
-# Serves three modes of panel-scope.sh:
+# Serves four modes of panel-scope.sh:
 #
 #   --late-open <session>    0 open; 1 closed, 2 can't decide and 3 can't
 #                            decide because a read of the pull request failed,
@@ -31,6 +31,10 @@
 #                            character, kept as the entry's
 #                            `reader` so the judgment can be traced; without a
 #                            usable one it is a usage error (67).
+#   --late-gone <session>    a line for each judged test with no change of the
+#                            branch's own left after a merge (late_own_gone).
+#                            Exits 0 with or without one, 65 when git could not
+#                            say. Writes nothing to the session.
 #
 # The question fails towards closed: a read that fails, a value that doesn't
 # parse and a state it doesn't know all close it, which costs the run only the
@@ -624,20 +628,37 @@ late_brought() {
 # merged: this clone has none, or it holds HEAD already.
 late_tip_silent() { [ -z "$1" ] || git merge-base --is-ancestor HEAD "$1"; }
 
-# late_kept <commit> <item> [<tip>]: 0 when the branch's own change to the test is the
+# late_left_alone <commit> <merged commit> <item>: 0 when what was merged has the test
+# as it was at the merge base of the two, so that it brought the test no change. After
+# two branches merged each other there is more than one base. Then it has to be as at
+# every one, or as at the commit: as at one base alone, it may be a change put back.
+late_left_alone() {
+    local base bases theirs n=0 differs=""
+    bases=$(git merge-base --all "$1" "$2") && theirs=$(git ls-tree --full-tree "$2" -- "$3") || return 1
+    for base in $bases; do
+        n=$((n + 1))
+        [ "$(git ls-tree --full-tree "$base" -- "$3" || echo unread)" = "$theirs" ] || differs=1
+    done
+    [ "$n" -gt 0 ] || return 1
+    [ -n "$differs" ] || return 0
+    [ "$n" -gt 1 ] && [ "$(git ls-tree --full-tree "$1" -- "$3" || echo unread)" = "$theirs" ]
+}
+
+# late_kept <commit> <item> [<tip>|all]: 0 when the branch's own change to the test is the
 # same as at the commit, asked of own_difference with each commit a merge brought in
-# since in the default branch's place. It is for when the default branch can't answer:
-# this clone's copy is behind what was merged, or has HEAD already. With <tip>, only
-# the commits the default branch doesn't hold and that changed the test are asked
-# about, since it answered for the others. Otherwise OWN_DIFF_WHY says what differs.
+# since in the default branch's place, but for one that left the test alone. It is for
+# when the default branch can't answer: this clone's copy is behind what was merged,
+# or has HEAD already. With <tip>, the commits the default branch holds are left out
+# too, since it answered for them. With `all`, no commit is left out: the answer then
+# also says that the branch's own change to the test is still there. Otherwise
+# OWN_DIFF_WHY says what differs.
 late_kept() {
-    local c base
+    local c
     late_brought "$1" > "$WORK/late.brought" || { OWN_DIFF_WHY="what was merged can't be read"; return 1; }
     while IFS= read -r c; do
-        if [ -n "${3:-}" ]; then
-            ! git merge-base --is-ancestor "$c" "$3" || continue
-            # Two merge bases are two lines, which name no commit.
-            base=$(git merge-base --all "$1" "$c") && git diff --quiet --no-renames "$base" "$c" -- ":(literal,top)$2" 2>"$WORK/late.git" && continue
+        if [ "${3:-}" != all ]; then
+            [ -z "${3:-}" ] || ! git merge-base --is-ancestor "$c" "$3" || continue
+            ! late_left_alone "$1" "$c" "$2" || continue
         fi
         own_difference . "$1" "$HEAD" "$c" "$2"
         [ "$OWN_DIFF" = same ] || return 1
@@ -656,7 +677,7 @@ late_came_in() {
         [ "$(git rev-parse -q --verify "$c:$2")" != "$now" ] || LATE_CAME_IN=$c
     done < "$WORK/late.brought"
     [ -n "$LATE_CAME_IN" ] || return 1
-    late_kept "$1" "$2" || rc=1
+    late_kept "$1" "$2" all || rc=1
     OWN_DIFF_WHY="it has the text the merge brought in, which no panel has judged"
     return "$rc"
 }
@@ -664,7 +685,9 @@ late_came_in() {
 # late_merged <panel> <item> <commit>: how a merge bears on a test due for the
 # panel that judged at <commit>. Prints one `<answer>\t<bases>\t<why>` row:
 #
-#   late   nothing a merge brought in: the rules for a late edit hold
+#   late   the rules for a late edit hold: no merge brought the test a change, or
+#          its text is just what a merged commit has and the default branch here
+#          can't say whose that is (late_came_in)
 #   read   the default branch changed the file and the branch's own change to it
 #          is the same; <bases> are the default branch's commits before and after
 #   no     it isn't the same, or can't be told, and <why> says so
@@ -715,7 +738,7 @@ late_merged() {
 # nothing: each commit that came in is asked about too. Returns 1 when git could not
 # say what was merged.
 late_touched() {
-    local at="$1" kind tip c from to
+    local at="$1" kind tip c from to base
     kind=$(late_merge_since "$at") || return 1
     [ "$kind" != none ] || return 0
     tip=$(default_branch_tip)
@@ -726,11 +749,16 @@ late_touched() {
         cat "$WORK/late.brought" >> "$WORK/late.tips"
     fi
     while IFS= read -r c; do
-        # Two merge bases come out as two lines, which diff-tree refuses.
-        from=$(git merge-base --all "$at" "$c") && to=$(git merge-base --all HEAD "$c") \
-            && git diff-tree -r -z --no-renames --name-only "$from" "$to" > "$WORK/late.paths" 2>"$WORK/late.git" \
+        from=$(git merge-base --all "$at" "$c") && to=$(git merge-base --all HEAD "$c") && [ -n "$from" ] \
             || { printf '%s\tall\t\n' "$at"; continue; }
-        tr '\0' '\n' < "$WORK/late.paths" | LC_ALL=C awk -v at="$at" '{ print at "\tfile\t" $0 }'
+        # With more than one base before, a file counts when it differs from any, and
+        # late_merged decides. Two after are two lines, which diff-tree refuses.
+        : > "$WORK/late.paths"
+        for base in $from; do
+            git diff-tree -r -z --no-renames --name-only "$base" "$to" >> "$WORK/late.paths" 2>"$WORK/late.git" \
+                || { printf '%s\tall\t\n' "$at"; continue 2; }
+        done
+        tr '\0' '\n' < "$WORK/late.paths" | LC_ALL=C awk -v at="$at" '!seen[$0]++ { print at "\tfile\t" $0 }'
     done < "$WORK/late.tips"
 }
 

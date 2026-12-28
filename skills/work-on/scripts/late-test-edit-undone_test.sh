@@ -50,6 +50,7 @@ main_at() { git branch -q -f main "$1"; }
 at_both() {
     local f="$1" name="$2" at
     shift 2
+    declare -F "$f" >/dev/null || { bad "$name" "no function $f here"; return; }
     for at in at_pass_counting at_ci; do
         "$at"
         "$f" "$name (${at#at_})" "$@"
@@ -65,6 +66,7 @@ gone() {
 }
 
 BY_CONFLICT="and one reader can't stand in for the panels: merging the default branch conflicts in it"
+BY_BASES="more than one merge base"
 BY_DIFFERENCE="and one reader can't stand in for the panels: the branch's own change to it is another one now"
 
 # ------------------------------------------- the default branch's change dropped
@@ -175,6 +177,12 @@ in_packet() {
     [ "$FIXTURE_BAD" -eq 0 ] || return
     if grep -qF -- "$2" "$W/packet"; then ok "$1"; else bad "$1" "no [$2] in: $(cat "$W/packet")"; fi
 }
+
+case_of edit_no_merge
+comment "$T"
+commit_all "test: a line of the branch's own"
+cp "$STORE/$S/verdict_ledger.json" "$W/ledger.kept"
+at_both one_reader "edit_no_merge: a late edit without a merge keeps its own way" "$T"
 
 case_of behind_never_own
 on_main "another wording" reword "$U"
@@ -317,6 +325,65 @@ merged
 cp "$STORE/$S/verdict_ledger.json" "$W/ledger.kept"
 at_both one_reader "side_beside_main: main's line came in with a merge of its own" "$T"
 main_at "$BASE"
+
+# The two had merged each other when the panels judged, so they have two merge bases.
+case_of side_crossed
+side_start
+cp greet.sh side.md
+side_commit "a page"
+git checkout -q "b-$S"
+comment "$T"
+commit_all "test: a line"
+OWN=$(git rev-parse HEAD)
+git merge -q --no-ff --no-edit "side-$S"
+rejudged "$T"
+AT=$(git rev-parse HEAD)
+git checkout -q "side-$S"
+git merge -q --no-ff --no-edit "$OWN"
+side_end
+fixture_eq "the two have two merge bases" 2 "$(git merge-base --all "$AT" "side-$S" | awk 'END { print NR }')"
+at_both counts "side_crossed: merging a side that had merged the branch undoes no judgment"
+
+# Two merge bases again, but main put a line back that it had taken out.
+line_out() { LC_ALL=C awk 'NR != 2' "$1" > "$W/t" && cat "$W/t" > "$1"; }
+case_of crossed_put_back
+main_at "$JUDGED"
+OWN=$(git rev-parse HEAD)
+unrelated early
+EARLY=$(git rev-parse HEAD)
+on_main "a line out" line_out "$T"
+merged --no-ff
+rejudged "$T"
+AT=$(git rev-parse HEAD)
+git checkout -q main
+git merge -q --no-ff --no-edit "$EARLY"
+git checkout -q "b-$S"
+on_main "it is back" git checkout -q "$OWN" -- "$T"
+fixture_eq "main and the branch have two merge bases" 2 "$(git merge-base --all "$AT" main | awk 'END { print NR }')"
+merged -s ours
+at_both sent_back "crossed_put_back: main's change is dropped" "$BY_BASES"
+main_at "$JUDGED"
+at_both sent_back "crossed_put_back: and this clone's main is behind" "$BY_BASES"
+main_at HEAD
+at_both sent_back "crossed_put_back: and main has the head already" "$BY_BASES"
+main_at "$BASE"
+
+# A merge that put an older text in the place of the branch's own later edit: that
+# is no change that came in, which one reader could settle.
+case_of own_edit_taken_out
+add_check "$T"
+commit_all "test: a check nobody judged alone"
+git checkout -q -B "side-$S"
+cp greet.sh side.md
+side_commit "a page"
+git checkout -q "b-$S"
+comment "$T"
+commit_all "test: a line"
+rejudged "$T"
+git merge -q --no-commit --no-ff "side-$S" >"$W/out" 2>&1
+git checkout -q "side-$S" -- "$T" && git commit -q -m "merge the side" || fixture_bad "the merge takes the side's test" "$S"
+fixture_eq "the test has the side's text" "$(git rev-parse "side-$S:$T")" "$(git rev-parse "HEAD:$T")"
+at_both sent_back "own_edit_taken_out: the merge took the branch's later edit out" "it has the text the merge brought in, which no panel has judged"
 
 # With no default branch in this clone, what was merged is asked about by itself.
 case_of side_no_default
