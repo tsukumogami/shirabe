@@ -166,6 +166,20 @@ asst_rec p4 0 30000 0 | linked r8 r7 >>"$TR"
 OUT=$(run "$TR" 2>&1); rc=$?
 check "a message that answers the late one is new" '[ "$rc" -eq 0 ] && [ "$(val after_tokens)" = "70000 30000" ]'
 check "and is one more turn" '[ "$(val turns)" = 4 ] && [ "$(val boundary_turns)" = "1 3" ]'
+TR="$T/ws/inst/late-earlier.jsonl"
+{
+    asst_rec p1 0 80000 0 | linked r1 ""
+    boundary_rec | linked r2 ""
+    user_rec | linked r3 r2
+    boundary_rec | linked r4 ""
+    boundary_rec | linked r5 ""
+    asst_rec p2 0 20000 0 | linked r6 r3
+    asst_rec p2 0 20500 0 | linked r7 r6
+    asst_rec p3 0 70000 0 | linked r8 r7
+} >"$TR"
+OUT=$(run "$TR" 2>&1); rc=$?
+check "the first to begin after an earlier compaction: its last size is what that one left" '[ "$rc" -eq 0 ] && [ "$(val after_tokens)" = "20500 noturn 70000" ]'
+check "and it is a turn before both later ones" '[ "$(val turns)" = 3 ] && [ "$(val boundary_turns)" = "1 2 2" ]'
 TR="$T/ws/inst/late-unknown.jsonl"
 {
     asst_rec p1 0 80000 0 | linked r1 ""

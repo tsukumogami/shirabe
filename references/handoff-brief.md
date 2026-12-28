@@ -1094,10 +1094,10 @@ after_tokens: 61204 58990
   when the window is an integer.
 - `turns` is the assistant turns so far.
 - `after_tokens` is what each of the latest five compactions at most left: the
-  input total of the first assistant turn after it, in the order of
+  input total of the first assistant turn that began after it, in the order of
   `boundary_turns`. The whole line is `none` when there is no boundary.
-  `noturn` has two meanings. Before the last entry, another compaction followed
-  that one before any turn. As the last entry, no new message has begun since
+  `noturn` has two meanings. Before the last entry, no turn began between that
+  compaction and the next. As the last entry, no new message has begun since
   the newest compaction, so what it left isn't known yet: a message that began
   before the compaction carries the size from before it, and the reader doesn't
   print that there. `turns` equals the newest of `boundary_turns` until the
@@ -1106,11 +1106,12 @@ after_tokens: 61204 58990
 
 An assistant turn is one message id. Claude Code writes a record per content
 block, so records sharing an id count as one turn, and the figure comes from
-that id's last record. A message began before a compaction when a record with
-its id, or the parent its first record names, was written before it; it counts as
-a turn before the compaction, wherever its records stand. One first written after
-the compaction that names no parent from the transcript counts as new (the
-design's known limits say what follows).
+that id's last record. A message began before a compaction when a main-chain
+record with its id, or the main-chain record its first one names as its parent,
+was written before it. Wherever its records stand, it is a turn before that
+compaction, and when it was the first to begin after an earlier one, its size is
+what that earlier one left. One first written after the compaction counts as new
+when it names no such parent (the design's known limits say what follows).
 
 A sidechain record is never a turn or a boundary, and a `<synthetic>` assistant
 record (written with no model call behind it) is not a turn. A missing usage

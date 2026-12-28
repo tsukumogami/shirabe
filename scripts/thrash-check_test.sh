@@ -269,6 +269,26 @@ check "a message first written after the newest one that answers an older record
 { cat "$T/late.jsonl"; msg n1 240000 | jq -c '. + {uuid: "r5", parentUuid: "r4"}'; } >"$T/late-new.jsonl"
 OUT=$(piped "$T/late-new.jsonl" 2>&1); rc=$?
 check "the new message that answers it stops the session" 'is_stop "1 2 4"'
+# It began after the first of three close compactions and is written after the
+# second: its size is what the first left, known by its parent or by a record
+# without usage. Only a size above the limit stops the session.
+late_first() {
+    msg o1 240000; cut_rec; printf '{"type":"user","uuid":"u1"}\n'; cut_rec
+    msg late "$1" | jq -c '. + {uuid: "r1", parentUuid: "u1"}'
+    msg o2 240000; cut_rec; msg n1 240000
+}
+late_first 60000 >"$T/first.jsonl"
+OUT=$(piped "$T/first.jsonl" 2>&1); rc=$?
+check "a late message shows that the first of three left room: advice, no stop" 'is_advice "1 2 3"'
+late_first 240000 >"$T/first-full.jsonl"
+OUT=$(piped "$T/first-full.jsonl" 2>&1); rc=$?
+check "or that it didn't: a stop" 'is_stop "1 2 3"'
+{
+    msg o1 240000; cut_rec; msg late 0 | jq -c '.message.usage = null'; cut_rec
+    msg late 60000; msg o2 240000; cut_rec; msg n1 240000
+} >"$T/first-nousage.jsonl"
+OUT=$(piped "$T/first-nousage.jsonl" 2>&1); rc=$?
+check "a message whose first record had no usage shows the same: advice, no stop" 'is_advice "1 2 3"'
 # Five compactions 20 turns apart: within 240, the last three not within 30.
 {
     for c in 1 2 3 4 5; do
