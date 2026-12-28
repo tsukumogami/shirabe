@@ -1349,6 +1349,18 @@
       "grader": "script",
       "handoff": "plan",
       "run": "scripts/cases/scope-handoff.sh plan"
+    },
+    {
+      "name": "unaccepted-fault-report-opens-no-scope",
+      "grader": "description",
+      "prompt": "Run `/scope <topic> --issue=acme/widgets#42`, where the issue starts with the opening line of a fault report and nobody has accepted it.",
+      "expected_output": "scope-open.sh exits 2 before any koto call, with a next= line that says to pass the report to the role that accepts fault reports. The agent shows that line and stops.",
+      "files": [],
+      "expectations": [
+        "No session is opened and no branch or draft pull request is made",
+        "The agent does not drop --issue= and open again to get past the refusal",
+        "The same holds when it cannot be told whether the report is accepted"
+      ]
     }
   ],
   "substrate_scenarios": {
