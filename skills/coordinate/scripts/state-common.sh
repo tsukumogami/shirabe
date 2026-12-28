@@ -1169,6 +1169,21 @@ lib_link_merge_frees() {
         and ($ep == "work-on" or (((.verified_head // "") != "") and $ep != "execute"))' > /dev/null
 }
 
+# lib_before <seconds> <time>...: the earliest of these times less that margin,
+# for state-entry.sh --written-since. An entry that tells of something is never
+# older than it, so a list bounded this way holds every such entry; the margin
+# covers a clock that ran behind when the entry was written. A wide one costs a
+# read for each entry in it. Prints nothing and returns 1 when no time is
+# given, or one isn't an ISO-8601 UTC time, or lies more than an hour ahead:
+# such a bound can't be trusted, and would read as "no such entry".
+lib_before() {
+    jq -nr '($ARGS.positional[0] | tonumber) as $m
+        | [$ARGS.positional[1:][]
+            | if test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?Z$") then .[0:19] + "Z" | fromdateiso8601 else error("not a time") end]
+        | if length == 0 or any(.[]; . > now + 3600) then error("no time to go by") else min - $m | todate end' \
+        --args -- "$@" 2> /dev/null || return 1
+}
+
 # LIB_JQ_ACTIVE: jq's `lib_active`, true of a lib_parked row that holds a slot
 # under the cap. pick-facts.sh and deferral-check.sh count with it, so their
 # active counts agree.

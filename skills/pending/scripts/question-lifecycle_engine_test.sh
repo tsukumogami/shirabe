@@ -40,31 +40,35 @@
 #  11. on a machine with no owner key, the owner's pick to a question raised
 #      there is recorded (answer prints the pick, verified, and the
 #      history shows the answer in the session it was recorded in);
-#  12. with a throwaway key enrolled on host a (an owner-typed `koto owner
-#      trust`) and host a's copy of host b's raiser taken from the bucket, the
-#      owner's pick in the prompt `render --person owner --in anchor-top`
-#      builds there is recorded by answer (exit 0) in anchor-top, signed by
-#      host-a; on host b, which doesn't trust host-a, that answer reads
-#      unverified (untrusted_key), is not the answer in effect, and the
-#      question stays listed waiting on the owner with it unverified;
-#  13. once host b trusts host-a's key (`koto owner trust --add`, in a change
+#  12. with a throwaway key enrolled on host b (an owner-typed `koto owner
+#      trust`), the owner's pick there to a question raised there is recorded
+#      by answer (exit 0), signed by host-b; on host a, which doesn't trust
+#      host-b, that answer reads unverified (untrusted_key), and the question
+#      stays listed waiting on the owner with it unverified;
+#  13. once host a trusts host-b's key (`koto owner trust --add`, in a change
 #      the owner answered), the same answer reads verified there, signed by
-#      host-a, and koto's open read on host b no longer lists the question;
+#      host-b, and koto's open read on host a no longer lists the question;
 #  14. with 50 more anchors in the tree, moot and settle --on-intent each
 #      finish inside the 10-second read bound;
-# 14b. so does a signed answer to a fresh question raised on host b;
+# 14b. so does a signed answer on host b to a fresh question raised there;
 #  15. question adopt in an unattended session whose latest turn the owner
 #      typed links an anchor outside the tree under anchor-top (koto's origin
 #      for it: dispatched, by anchor-top, changed_by adopted), and pending at
 #      anchor-top then lists the adopted anchor's owner question;
 #  16. anchor-top moots that question: the dispatcher chain follows the
 #      adoption, and pending no longer lists it;
+# 16b. on koto 0.64.0 and later, the owner's pick on host a, which has a key of
+#      its own and a copy of host b's raiser taken from the bucket, is refused
+#      (exit 4, session_place_unread): the raiser runs on host b, no answer is
+#      recorded on either host, and the question stays open and listed there.
+#      An older koto records that pick, so there the case prints a NOTE and
+#      counts as neither passed nor failed;
 #  17. a question carried to a lane's successor (koto init --continues
 #      --supersede, then the open step's carry) is listed once at the
 #      successor with its raiser and age, not at the fenced predecessor.
 #
 # The cases that need a person's answer or typed turn (11, 12, 13, the answers
-# of 13b and 13c, 14b, 15 and 16) install harness records. They go under a
+# of 13b and 13c, 14b, 15, 16 and 16b) install harness records. They go under a
 # stand-in account home, which only debug builds of koto and shirabe read
 # (KOTO_TEST_ACCOUNT_HOME). With release builds they go under the real one
 # only on a GitHub-hosted Actions runner; anywhere else each of those cases
@@ -490,14 +494,14 @@ answer() { on "$1" "$SH" question answer "$Q5" --in "$2" --call toolu_1 --positi
 h0=$(hist "$Q5" b)
 out=$(answer a anchor-top); rc=$?
 msg=$(printf '%s' "$out" | jq -r '.error.message // empty')
-# q5_listed <host> <at>: LISTED is how many of the owner's open items there are
-# Q5, or `unknown` when no listing was complete.
-q5_listed() {
+# listed_on <host> <at> <identity>: LISTED is how many of the owner's open items
+# there are that question, or `unknown` when no listing was complete.
+listed_on() {
     LISTED=unknown
     complete_listing "$1" koto decisions open --person owner --at "$2" --format v1 || return 0
-    LISTED=$(jq -r --arg q "$Q5" '[.items[] | select(.identity == $q)] | length' <<<"$LISTING")
+    LISTED=$(jq -r --arg q "$3" '[.items[] | select(.identity == $q)] | length' <<<"$LISTING")
 }
-q5_listed a anchor-top
+listed_on a anchor-top "$Q5"
 if [ "$rc" -ne 0 ] && [ "$(code_of <<<"$out")" = key ] && grep -qF host-b <<<"$msg" && grep -qF "koto owner trust" <<<"$msg" \
     && [ "$(hist "$Q5" b)" = "$h0" ] && [ "$LISTED" = 1 ]; then
     pass "a keyless answer to another machine's question is refused naming that machine, nothing written, still listed"
@@ -508,8 +512,8 @@ fi
 # Cases 11 to 13 each need a harness record. The body keeps its indentation.
 if [ -z "$RECORDS" ]; then
     skip_record "11. a keyless machine's owner answer to a question raised there"
-    skip_record "12. the owner's pick on host a, signed by its key and unverified on host b"
-    skip_record "13. the same answer once host b trusts host-a's key"
+    skip_record "12. the owner's pick on host b, signed by its key and unverified on host a"
+    skip_record "13. the same answer once host a trusts host-b's key"
 else
 
 # 11. the raising machine needs no key: the owner's pick on host b, keyless,
@@ -535,64 +539,69 @@ else
     fail "same machine (exit $PICK_RC, own key $own_b): $got $(cat "$T/pick.out")"
 fi
 
-# 12. a throwaway key on host a, and the owner's pick there recorded and
-# signed (the harness records it needs are written as described above case 10).
+# 12. a throwaway key on host b, and the owner's pick there, where the raiser
+# runs, recorded and signed (the harness records it needs are written as
+# described above case 10).
+# own_key <host>: enroll a key on that host in a change the owner answered,
+# koto's output in $T/trust-<host>.out, and print its public half.
+own_key() {
+    local hid
+    on "$1" koto owner trust >"$T/ask-$1.json" 2>/dev/null
+    hid=$(owner_yes "$T/ask-$1.json")
+    on "$1" env CLAUDE_CODE_SESSION_ID="$hid" koto owner trust --prompt "$hid/$CALL/1" >"$T/trust-$1.out" 2>&1
+    on "$1" koto owner trust --list | jq -r '.own.public_key // empty'
+}
 # a_at_b <command...>: run as host a (its home, key and store) from host b's
-# workspace path, as a machine with the same checkout does.
+# workspace path, as a machine with the same checkout does. koto finds host
+# b's sessions in the bucket under the prefix of that path.
 a_at_b() {
     local b
     b=$(cd "$T/hosts/b/work" && pwd -P) || return 1
     (cd "$b" && exec env -u CLAUDE_CODE_SESSION_ID -u KOTO_HOME -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY \
         HOME="$T/hosts/a/userhome" XDG_CACHE_HOME="$T/hosts/a/cache" KOTO_MACHINE_NAME=host-a "$@")
 }
-# take_copy <session>: host a takes its copy of host b's session from the
-# bucket (`session resolve --keep remote`), so koto's answer on host a can
-# read the question it is aimed at.
-take_copy() { a_at_b koto session resolve "$1" --keep remote; }
-# The answer entry in Q5's history as host <h> reads it: the session it is
-# in, whether it is the answer in effect, the reading and the attestation's
-# reading, signer, reason and machine.
-reading_on() {
-    on "$1" koto decisions history -- "$Q5" | jq -c '(.answer.id) as $in
-        | [.entries[] | select(.entry == "answer")] | last // {}
-        | {session, in_effect: (.id == $in), reading, a: (.attestation // {} | {reading, signer, reason, machine})}' 2>/dev/null
+# The answer <id> in session <s> as host a reads it: the reading and the
+# attestation's reading, signer, reason and machine. Host a holds no copy of
+# the session, so koto reads it from the bucket; its output is in $T/show.out.
+read_on_a() {
+    a_at_b koto decisions show "$1" "$2" >"$T/show.out" 2>&1
+    jq -c '{reading, a: (.attestation // {} | {reading, signer, reason, machine})}' "$T/show.out" 2>/dev/null
 }
-on a koto owner trust >"$T/ask-a.json" 2>/dev/null
-HID=$(owner_yes "$T/ask-a.json")
-on a env CLAUDE_CODE_SESSION_ID="$HID" koto owner trust --prompt "$HID/$CALL/1" >"$T/trust.out" 2>&1
-KEY_A=$(on a koto owner trust --list | jq -r '.own.public_key // empty')
-cp_ok=0
-if a_at_b koto config trust >/dev/null 2>&1 && take_copy anchor-far >"$T/copy.out" 2>&1; then
-    cp_ok=1
-fi
-QA=$Q5
-owner_pick a --person owner --in anchor-top
-on_a=$(on a koto decisions history -- "$Q5" | jq -c '.answer | {session, outcome, machine: .attestation.machine}' 2>/dev/null)
-before=$(reading_on b)
-q5_listed b anchor-far
-unv_b=$(jq -r --arg q "$Q5" '[.items[] | select(.identity == $q) | .unverified_answers[] | .attestation.reading] | join(",")' <<<"$LISTING")
-if [ -n "$KEY_A" ] && [ "$cp_ok" = 1 ] && [ "$PICK_RC" -eq 0 ] \
-    && [ "$on_a" = '{"session":"anchor-top","outcome":"answered","machine":"host-a"}' ] \
-    && [ "$(jq -r '.session + "/" + (.in_effect | tostring) + "/" + .a.reading' <<<"$before")" = anchor-top/false/unverified ] && [ "$(jq -r '.a.reason' <<<"$before")" = untrusted_key ] \
-    && [ "$(jq -r '.a.machine' <<<"$before")" = host-a ] && [ "$LISTED" = 1 ] && [ "$unv_b" = unverified ]; then
-    pass "the owner's pick on host a is recorded and signed by host-a's throwaway key, and reads unverified on host b, still waiting there"
+# The workspace path's own koto settings name the bucket; host a takes them.
+a_at_b koto config trust >/dev/null 2>&1
+KEY_B=$(own_key b)
+QA=$Q5 PICK_IN=anchor-far
+owner_pick b --person owner --in anchor-far
+PICK_IN=
+# As in case 11, the answer is in the answering harness session's anchor.
+rec=$(jq -r '.recorded_in // empty' "$T/pick.out" 2>/dev/null)
+ans=$(jq -r '.id // empty' "$T/pick.out" 2>/dev/null)
+on_b=$(on b koto decisions history -- "$Q5" | jq -c '.answer | {session, outcome, machine: .attestation.machine}' 2>/dev/null)
+want=$(jq -n -c --arg s "$rec" '{session: $s, outcome: "answered", machine: "host-b"}')
+before=$(read_on_a "$rec" "$ans")
+listed_on a anchor-top "$Q5"
+unv_a=$(jq -r --arg q "$Q5" '[.items[] | select(.identity == $q) | .unverified_answers[] | .attestation.reading] | join(",")' <<<"$LISTING")
+if [ -n "$KEY_B" ] && [ "$PICK_RC" -eq 0 ] && [ -n "$rec" ] && [ "$on_b" = "$want" ] \
+    && [ "$(jq -r '.a.reading' <<<"$before")" = unverified ] && [ "$(jq -r '.a.reason' <<<"$before")" = untrusted_key ] \
+    && [ "$(jq -r '.a.machine' <<<"$before")" = host-b ] && [ "$LISTED" = 1 ] && [ "$unv_a" = unverified ]; then
+    pass "the owner's pick on host b is recorded and signed by host-b's throwaway key, and reads unverified on host a, still waiting there"
 else
-    fail "signed answer on a (key ${KEY_A:-none}, copy $cp_ok, exit $PICK_RC, listed on b $LISTED, unverified $unv_b): $(cat "$T/pick.out") | on a: $on_a | on b: $before | $(head -c 300 "$T/trust.out") $(head -c 300 "$T/copy.out"); $(listing_report)"
+    fail "signed answer on b (key ${KEY_B:-none}, exit $PICK_RC, listed on a $LISTED, unverified $unv_a): $(cat "$T/pick.out") | on b: $on_b | on a: ${before:-$(head -c 400 "$T/show.out")} | $(head -c 300 "$T/trust-b.out"); $(listing_report)"
 fi
 
-# 13. host b trusts host a's key, in a change the owner answered, and reads
+# 13. host a trusts host b's key, in a change the owner answered, and reads
 # the same answer verified; Q5 no longer waits on the owner there.
-on b koto owner trust --add host-a --key "$KEY_A" >"$T/ask-b.json" 2>/dev/null
-HID=$(owner_yes "$T/ask-b.json")
-on b env CLAUDE_CODE_SESSION_ID="$HID" koto owner trust --add host-a --key "$KEY_A" --prompt "$HID/$CALL/1" >"$T/trust-b.out" 2>&1
-trusted=$(on b koto owner trust --list | jq -r --arg k "$KEY_A" '[.trusted[] | select(.public_key == $k) | .alias] | join(",")')
-after=$(reading_on b)
-q5_listed b anchor-far
-if [ "$trusted" = host-a ] && [ "$(jq -r '.in_effect' <<<"$after")" = true ] && [ "$(jq -r '.reading' <<<"$after")" = verified ] && [ "$(jq -r '.a.reading' <<<"$after")" = verified ] \
-    && [ "$(jq -r '.a.signer' <<<"$after")" = host-a ] && [ "$LISTED" = 0 ]; then
-    pass "once host b trusts host-a's key the answer reads verified there, signed by host-a, and is no longer listed"
+on a koto owner trust --add host-b --key "$KEY_B" >"$T/ask-add.json" 2>/dev/null
+HID=$(owner_yes "$T/ask-add.json")
+on a env CLAUDE_CODE_SESSION_ID="$HID" koto owner trust --add host-b --key "$KEY_B" --prompt "$HID/$CALL/1" >"$T/trust-add.out" 2>&1
+trusted=$(on a koto owner trust --list | jq -r --arg k "$KEY_B" '[.trusted[] | select(.public_key == $k) | .alias] | join(",")')
+after=$(read_on_a "$rec" "$ans")
+listed_on a anchor-top "$Q5"
+if [ "$trusted" = host-b ] && [ "$(jq -r '.reading' <<<"$after")" = verified ] && [ "$(jq -r '.a.reading' <<<"$after")" = verified ] \
+    && [ "$(jq -r '.a.signer' <<<"$after")" = host-b ] && [ "$LISTED" = 0 ]; then
+    pass "once host a trusts host-b's key the answer reads verified there, signed by host-b, and is no longer listed"
 else
-    fail "trusted on b ($trusted, listed $LISTED): $after $(head -c 400 "$T/trust-b.out"); $(listing_report)"
+    fail "trusted on a ($trusted, listed $LISTED): ${after:-$(head -c 400 "$T/show.out")} $(head -c 400 "$T/trust-add.out"); $(listing_report)"
 fi
 fi # cases 11 to 13
 
@@ -695,24 +704,26 @@ else
     fail "read bound: ${t1}s, ${t2}s, $st, ${LEAVES:-no} of 50 leaves listed, failed opens:${LEAF_FAILED:- none}"
 fi
 
-# 14b to 16 each need a harness record. The body keeps its indentation.
+# 14b to 16b each need a harness record. The body keeps its indentation.
 if [ -z "$RECORDS" ]; then
-    skip_record "14b. a signed cross-machine answer inside 10 s on a tree of 50+ anchors"
+    skip_record "14b. a signed answer inside 10 s on a tree of 50+ anchors"
     skip_record "15. an owner-typed adopt links the session, whose owner questions the dispatcher then lists"
     skip_record "16. the adopter moots the adopted session's question, and pending no longer lists it"
+    skip_record "16b. the owner's pick on a host the raiser doesn't run on is refused"
 else
 
-# 14b. the same bound on a signed answer to a question raised on host b.
+# 14b. the same bound on a signed answer, on host b to a question raised there:
+# a host with a key of its own answers without the combined read of the tree.
 a=$(on b "$SH" question attempt --in anchor-far --what store --result undecided | jq -r .id)
 Q8=$(on b "$SH" question raise --in anchor-far --content "$CONTENT" --attempt "$a" --to person:owner | jq -r .identity)
-take_copy anchor-far >/dev/null 2>&1
-QA=$Q8
+QA=$Q8 PICK_IN=anchor-far
 PICK_SECS=none
-owner_pick a "$Q8" --in anchor-top
+owner_pick b "$Q8" --in anchor-far
+PICK_IN=
 t3=$PICK_SECS
-st=$(on a koto decisions history -- "$Q8" | jq -r '.answer.outcome')
-if [ "$PICK_RC" -eq 0 ] && [ "$t3" -lt 10 ] && [ "$st" = answered ]; then
-    pass "a signed cross-machine answer finishes inside 10 s on a tree of 50+ anchors (${t3}s)"
+st=$(on b koto decisions history -- "$Q8" | jq -r '.answer | "\(.outcome)/\(.attestation.machine)"')
+if [ "$PICK_RC" -eq 0 ] && [ "$t3" -lt 10 ] && [ "$st" = answered/host-b ]; then
+    pass "a signed answer finishes inside 10 s on a tree of 50+ anchors (${t3}s)"
 else
     fail "read bound of a signed answer (exit $PICK_RC): ${t3}s, $st $(head -c 300 "$T/pick.out")"
 fi
@@ -756,7 +767,38 @@ if [ "$rc" -eq 0 ] && [ "$(on a koto decisions history -- "$QS" | jq -r .open)" 
 else
     fail "moot by adopter (exit $rc): $out $(hist "$QS"); $(listing_report)"
 fi
-fi # cases 14b to 16
+
+# 16b. koto records a person's answer only where the asking session runs, from
+# 0.64.0 on. Host a gets everything else it needs: a key of its own, without
+# which shirabe refuses the answer itself (case 10), and a copy of the raiser.
+KOTO_VERSION=$(koto version | sed -n '1s/^koto v\{0,1\}\([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p')
+if [ -z "$KOTO_VERSION" ]; then
+    fail "16b: no version in what \`koto version\` prints: $(koto version 2>&1 | head -c 200)"
+elif [ "${KOTO_VERSION%%.*}" -eq 0 ] && [ "${KOTO_VERSION#*.}" -lt 64 ]; then
+    echo "NOTE: 16b doesn't apply to koto $KOTO_VERSION and didn't run: koto refuses an answer away from the asking session's machine from 0.64.0 on"
+else
+# answers <host>: how many answers Q9's history holds as that host reads it.
+answers() { on "$1" koto decisions history -- "$Q9" | jq '[.entries[] | select(.entry == "answer")] | length'; }
+KEY_A=$(own_key a)
+a=$(on b "$SH" question attempt --in anchor-far --what store --result undecided | jq -r .id)
+Q9=$(on b "$SH" question raise --in anchor-far --content "$CONTENT" --attempt "$a" --to person:owner | jq -r .identity)
+cp_ok=0
+a_at_b koto session resolve anchor-far --keep remote >"$T/copy.out" 2>&1 && cp_ok=1
+h0=$(hist "$Q9" b)
+QA=$Q9
+owner_pick a "$Q9" --in anchor-top
+# pick.out holds shirabe's line for the person above its JSON.
+code=$(grep '^{' "$T/pick.out" | code_of)
+left="$(answers a)/$(answers b)/$(on b koto decisions history -- "$Q9" | jq -r .open)"
+listed_on b anchor-far "$Q9"
+if [ -n "$KEY_A" ] && [ "$cp_ok" = 1 ] && [ "$PICK_RC" -eq 4 ] && [ "$code" = session_place_unread ] \
+    && [ "$left" = 0/0/true ] && [ "$(hist "$Q9" b)" = "$h0" ] && [ "$LISTED" = 1 ]; then
+    pass "the owner's pick on a host the raiser doesn't run on is refused, nothing recorded, still listed where it runs"
+else
+    fail "answer away from the raiser (key ${KEY_A:-none}, copy $cp_ok, exit $PICK_RC, code ${code:-none}, answers on a/on b/open $left, listed on b $LISTED): $(head -c 600 "$T/pick.out") $(head -c 300 "$T/copy.out"); $(listing_report)"
+fi
+fi # a koto that refuses it
+fi # cases 14b to 16b
 
 fi # part machines
 

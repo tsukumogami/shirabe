@@ -473,8 +473,20 @@ back on the next `leg` tick, so tick `leg`: a leg-bound worker that raised one
 and stopped at its waiting terminal is offered once for its question, its
 report opens the entry by identity, and the re-brief is refused while the
 question is open; its leg comes back while the question has no entry, and is
-held as waiting until a question closes. One from a message-path worker opens
-its entry when that worker's report comes in.
+held as waiting until a question closes. One the `leg` tick leaves listed, from
+a message-path worker or a leg-bound one still running, opens its entry when its
+raiser's next message comes in. To open it sooner, tick `progress` with the
+holding's topic as `unit` and the question's identity as `report`. Both work
+only when the raiser is that holding's own session, named by its topic or
+`<skill>-<topic>`. A question that stays listed after that has another raiser:
+have the worker send it on a numbered line under `Questions:`.
+
+On a run that continues no other, a `progress` message that asks nothing,
+from a worker with a request leg that is no coordinator itself, doesn't read
+koto's list of questions while `unentered` is empty, so a question its worker
+raised in koto beside it isn't seen on the way. It stands in `unentered` after
+the next `leg` tick, the one the question's own ring brings. If no ring was
+heard, tick `leg` once when you arm the watcher.
 
 Closing is held too: the handover gate at `reconcile` fails while a question
 addressed to this run has no entry, or one that is neither escalated, queued
@@ -483,10 +495,10 @@ with its age. Dispatching other units stays open on purpose:
 one open question never stalls the rest.
 
 The limits: a question from a message-path worker, or a session further down,
-isn't brought in through a leg; it gets its entry when its raiser's report
-comes in, and until then only the handover gate holds on it. That gate runs at
-`reconcile` only, so a run that stops with `end`, a roadmap close and a
-rotation end don't pass it.
+isn't brought in through a leg; it gets its entry when its raiser's report or
+that `progress` comes in, and until then only the handover gate holds on it.
+That gate runs at `reconcile` only, so a run that stops with `end`, a roadmap
+close and a rotation end don't pass it.
 
 The owner's answers. An answer the owner gave through a question prompt, in
 any session, is the owner's, and takes effect when `shirabe question answer`
@@ -960,7 +972,7 @@ the bound, and appends it already covered don't wake it again. Hold the
 cursor in your turn, never in the record or a file. With no cursor in hand
 (a fresh start, or after a compaction lost it), arm without `--since`: the
 first slice reads from now, and the check on the next visit is the backstop
-for anything that arrived in between.
+for anything that arrived in between. For a question it isn't: tick `leg` once.
 
 **The ticks.** Each cause's tick carries `wake` with the cause, since the
 run's log is the wake record (`coord-log.sh wake-record`). `cause=ring`

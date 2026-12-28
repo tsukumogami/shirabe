@@ -11,9 +11,9 @@
 # at the same head and merge-base that ran it: a held skip
 # (verification-eligibility.sh's verification_held_skips). So may a coverage
 # unit whose definition the commit changes (definition-changed), which nothing
-# ran locally, under conditions of its own: "A changed unit" below. This script holds
-# every decision the route makes, so the verdict, the gates and the body check
-# share one implementation:
+# ran locally under that definition, on conditions of its own: "A changed unit"
+# below. This script holds every decision the route makes, so the verdict, the
+# gates and the body check share one implementation:
 # check-verification.sh sources it for --open's check (in-process, never a
 # second process), check-pr-output.sh sources it for the body-line check, and
 # the work-on template's gates run its modes.

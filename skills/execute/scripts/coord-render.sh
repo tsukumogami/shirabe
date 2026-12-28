@@ -44,11 +44,13 @@
 #   6. render (cb_render_plain): a private repository under a public
 #      coordination PR is body=refused:execute:visibility (exit 77; the
 #      diagnostic names the node, never the repository); a body over 60,000
-#      bytes is body=full; any other refusal body=stale. The render goes
-#      through scripts/lib/plain-body.sh's pb_strip, so a run marker line or
-#      a record line an older body carried in its Part 1 is dropped;
-#   7. check it with `shirabe validate --coordination-body`; a refusal is
-#      body=stale;
+#      bytes is body=full; any other refusal body=stale. The Part 1 it gets
+#      went through scripts/lib/plain-body.sh's pb_strip, so a run marker
+#      line, a record line or a section an older body carried there is
+#      dropped, and the `---` below Part 1 is not;
+#   7. check it with `shirabe validate --coordination-body` and with
+#      `scripts/coordination-gate-refs.sh --is-coordination`; a refusal of
+#      either is body=stale;
 #   8. a render equal to the live body (a difference of trailing newlines at
 #      the very end aside, which GitHub may drop) is body=unchanged, with no
 #      post;
@@ -279,8 +281,17 @@ fi
 printf '%s' "$CJSON" | jq -j '.body // ""' > "$WORK/live.md" || stale "the live body could not be staged"
 HAS_P1=0
 if cb_part1 "$WORK/live.md" > "$WORK/part1.md"; then HAS_P1=1; fi
+# What an older Part 1 carried is dropped before the render, so the separator
+# below it stays. The blank lines Part 1 ends with stay as they were.
+P1_TAIL=$(awk '/^[ \t\r]*$/ { t = t $0 "\n"; next } { t = "" } END { printf "%s.", t }' "$WORK/part1.md") \
+    || stale "Part 1 could not be read"
+cp "$WORK/part1.md" "$WORK/part1-plain.md" && pb_strip "$WORK/part1-plain.md" \
+    || stale "Part 1 could not be stripped of tool content"
+if [ -s "$WORK/part1-plain.md" ]; then
+    printf '%s' "${P1_TAIL%.}" >> "$WORK/part1-plain.md" || stale "Part 1 could not be staged"
+fi
 printf '%s' "$REC" > "$WORK/record.json" || stale "the record could not be staged"
-jq -n --rawfile p1 "$WORK/part1.md" --argjson has "$HAS_P1" --slurpfile rec "$WORK/record.json" \
+jq -n --rawfile p1 "$WORK/part1-plain.md" --argjson has "$HAS_P1" --slurpfile rec "$WORK/record.json" \
     --arg topic "$SLUG" --arg run "" --arg home "$HOME_REPO" --argjson pr "$C_NUM" \
     --arg hv "$HOME_VIS" --argjson vis "$VIS" --argjson states "$STATES" '
     $rec[0] as $r
@@ -299,7 +310,7 @@ jq -n --rawfile p1 "$WORK/part1.md" --argjson has "$HAS_P1" --slurpfile rec "$WO
        home: {repo: $home, pr: $pr, visibility: $hv},
        visibility: $vis}' > "$WORK/doc.json" || stale "the render document could not be built"
 
-# 6. The render, plain, with anything an older Part 1 carried stripped.
+# 6. The render, plain.
 cb_render_plain "$WORK/doc.json" > "$WORK/body.md"
 case $? in
     0) ;;
@@ -307,16 +318,17 @@ case $? in
     4) echo "$PROG: the rendered body is over the cap; the coordination PR's body was not posted" >&2; finish full ;;
     *) stale "the record could not be rendered" ;;
 esac
-pb_strip "$WORK/body.md" || stale "the rendered body could not be stripped of tool content"
 
 # A held coordination PR keeps the line that closes its issue, whatever its
 # Part 1 says now: the line is what holds the issue until the merge.
 "$BASH" "$COORD_SELF_DIR/held/held-body.sh" keep --pr "$HOME_REPO#$C_NUM" --session "$SESSION" --body "$WORK/body.md" </dev/null >&2 \
     || stale "the held pull request's closing line could not be kept"
 
-# 7. The validator, on what would be posted.
+# 7. The validator and the detector, on what would be posted.
 "${SHIRABE_BIN:-shirabe}" validate --coordination-body "$WORK/body.md" </dev/null >&2 \
     || stale "shirabe validate --coordination-body refused the rendered body"
+"$BASH" "$COORD_SELF_DIR/../../../scripts/coordination-gate-refs.sh" --is-coordination < "$WORK/body.md" >&2 \
+    || stale "the rendered body isn't recognised as a coordination PR's"
 
 # 8. No difference, no post.
 SAME=$(jq -nr --rawfile a "$WORK/live.md" --rawfile b "$WORK/body.md" \

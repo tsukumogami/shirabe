@@ -60,7 +60,8 @@
 #           under its instance path (TEARDOWN_KOTO_SESSIONS, default
 #           $HOME/.koto/sessions); the dispatch is the earliest coordinator
 #           request their request-leg.toml files name (archive-common.sh
-#           ac_dispatch_request); none keeps the record: no coordinator;
+#           ac_dispatch_request); none keeps the record: no coordinator,
+#           and so does a list of them that can't be written: read failed;
 #         - the topic is that request's coordinator_of_record without
 #           `coordinate-`, matched to ^[a-z0-9][a-z0-9-]{0,62}$, else the
 #           record is deleted: invalid input;
@@ -329,7 +330,7 @@ sweep_record() {
     IFS='	' read -r did sid ip <<<"$row"
 
     # The dispatching coordinator, from the unit's koto request.
-    ac_koto_find "$T" "$KOTO_SESSIONS" "$ip"
+    ac_koto_find "$T" "$KOTO_SESSIONS" "$ip" || { outcome "$f" "$did" "read failed"; return 0; }
     set --
     while IFS= read -r d; do [ -n "$d" ] && set -- "$@" "$d"; done <"$T/koto.dirs"
     ac_dispatch_request "$@" || { outcome "$f" "$did" "no coordinator"; return 0; }
