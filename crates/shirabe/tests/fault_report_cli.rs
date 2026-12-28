@@ -12,7 +12,7 @@ use shirabe::fault_report::record::{Certainty, Origin, Place, Private};
 mod fault_report_support;
 use fault_report_support::{id_in, run, Said, Who, World, MARKER};
 
-const VERBS: [&str; 8] = [
+const VERBS: [&str; 9] = [
     "note",
     "lines",
     "drop",
@@ -21,6 +21,7 @@ const VERBS: [&str; 8] = [
     "edit",
     "delete",
     "not-private",
+    "check",
 ];
 
 fn by(session: &str, run: &str) -> Origin {
@@ -491,6 +492,60 @@ fn a_named_delegate_looks_after_the_reports() {
 
     assert_eq!(w.run(boss, &on_entry("delete", &id)).code, 0);
     assert_eq!(w.place(&id), None);
+}
+
+/// A line noted in the run `scope-x`, which `anchor-boss` started by `via`.
+fn noted_below_the_delegate(w: &World, via: &str) -> String {
+    w.setting("delegate = anchor-boss\n");
+    let tree = format!(
+        r#"{{"members":[{{"joined_by":[{{"holder":"scope-x","via":"{via}","target":"anchor-boss"}}]}}]}}"#
+    );
+    w.write("koto/hierarchy-scope-x", &tree);
+    w.write("koto/status-scope-x", r#"{"is_terminal":false}"#);
+    w.note(Who::Alone("one"), &NOTE[1..], &format!("{MARKER}\n"))
+}
+
+#[test]
+fn a_delegate_that_only_sent_the_run_out_handles_its_entries() {
+    let w = World::new();
+    let id = noted_below_the_delegate(&w, "dispatched-by link");
+    let boss = Who::Alone("boss");
+    let list = ["list", "--as", "delegate", "--session", "anchor-boss"];
+    assert!(w.run(boss, &list).out.contains(&id));
+    let show = w.run(boss, &on_entry("show", &id));
+    assert!(show.out.contains(MARKER), "{}", show.all());
+    let edit = w.run_with(boss, &on_entry("edit", &id), "new\n");
+    assert_eq!(edit.code, 0, "{}", edit.all());
+    assert_eq!(w.run(boss, &on_entry("show", &id)).out, "new\n");
+    let delete = w.run(boss, &on_entry("delete", &id));
+    assert_eq!(delete.code, 0, "{}", delete.all());
+    assert_eq!(w.place(&id), None);
+}
+
+#[test]
+fn a_delegate_that_started_the_run_is_told_that_the_person_decides_and_how() {
+    let started = World::new();
+    let id = noted_below_the_delegate(&started, "parent_workflow");
+    let asked = World::new();
+    asked.setting("delegate = anchor-boss\n");
+    let origin = Origin {
+        asks: "anchor-boss".into(),
+        ..by("one", "scope-x")
+    };
+    let to_ask = asked.keep(Place::Open, origin, None);
+    for (w, id) in [(&started, &id), (&asked, &to_ask)] {
+        let place = w.place(id);
+        assert!(place.is_some());
+        for verb in ["show", "edit", "delete"] {
+            let said = w.run_with(Who::Alone("boss"), &on_entry(verb, id), "new\n");
+            assert_eq!(said.code, 1, "{verb} {}", said.all());
+            for part in ["the person decides", "terminal", "show, edit or delete"] {
+                assert!(said.err.contains(part), "{verb} {}", said.all());
+            }
+            assert!(!said.all().contains(MARKER));
+        }
+        assert_eq!(w.place(id), place);
+    }
 }
 
 #[test]
@@ -1235,7 +1290,7 @@ fn a_program_fault_prints_one_fixed_line() {
 fn the_contract_number_is_all_contract_prints() {
     let w = World::new();
     let said = w.run(Who::Terminal, &["contract"]);
-    assert_eq!((said.code, said.out.as_str()), (0, "1\n"));
+    assert_eq!((said.code, said.out.as_str()), (0, "2\n"));
     assert!(!w.at("state").exists());
     let help = w.run(Who::Terminal, &["help"]);
     assert_eq!(help.code, 0);

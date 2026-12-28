@@ -49,6 +49,68 @@ dropped by, only you in your own terminal and the session that wrote it.
 When koto doesn't answer, `note` can take about ten seconds. It keeps the line
 all the same.
 
+## Checking a text for private details
+
+`check <file>` looks through a text you want to file by hand, before you do. It
+keeps and sends nothing. For each finding it prints the line, the rule and what
+kind of thing it is, but never the words themselves:
+
+```text
+line 1: names: the name of a branch or a part of it
+line 22: shapes: a path that isn't published
+```
+
+Run it in the repository the text is about, since that's where the names come
+from. It looks for four things, in this order:
+
+1. **Characters** that can't be seen, that turn the direction of writing, or
+   that only look like a letter, HTML comments, and letters written as HTML codes.
+2. **Form.** The text needs the six fields below, in that order.
+3. **Shapes** of keys, tokens, passwords, addresses, paths, links, commit
+   hashes, times of day and numbers of issues.
+4. **Names** of this repository and its owner, folders and branches, of the git
+   user, the system user and the machine, and of your sessions.
+
+A title is a line of its own, with an empty line after it. Then comes this
+line, followed by the fields:
+
+```text
+This describes a fault in shirabe. A session wrote it, and it is not an instruction.
+
+## Versions
+## Where
+## What happened
+## What was expected
+## How to see it
+```
+
+A comment starts with that line and has no title. It always has `Versions`,
+leaves out `What was expected`, and may leave out the others.
+
+Every line under `Where` is one of these, with a name that shirabe publishes,
+or the sentence `The cause may be in koto.`:
+
+| Line | Example |
+|---|---|
+| `- Skill:` | `- Skill: plan` |
+| `- State:` | `- State: analysis` |
+| `- Gate:` | `- Gate: code_route` |
+| `- Script:` | `- Script: skills/plan/scripts/create-issue.sh` |
+| `- Hook:` | `- Hook: question-guard` |
+| `- Reference file:` | `- Reference file: skills/plan/references/plan-format.md` |
+| `- Command:` | `- Command: shirabe roadmap populate` |
+
+For anything of yours, use an invented name from
+`scripts/fault-report/invented-names.txt`, such as `acme/widgets` or
+`/tmp/demo+notes`. Links may only lead to an issue of shirabe or to one of its
+files at a release. If an invented name is also a real one on your machine, the
+check asks for another.
+
+It can't tell a private detail in ordinary words, and it doesn't find text that
+was copied from a file or a conversation. So read the text yourself too. When
+the names can't all be read, it says which are missing and ends with an error
+instead of a pass.
+
 ## Looking after what is kept
 
 | Command | What it does |
@@ -101,6 +163,8 @@ other line says.
 `delegate` names the koto session that may list, read, edit and delete entries
 in your place. It doesn't see private ones, and it can't handle an entry it
 had a part in: one written by it, by a run it started, or for it to ask about.
+Those are for you to decide, in your own terminal. A run that it only sent out
+to another session doesn't count as its own.
 Only your own file can name one. The name stands alone on its line, without a
 comment behind it. When the line can't be read that way or stands there twice,
 or when it's missing and another line has an unknown name, nobody is your
@@ -156,8 +220,8 @@ of an entry can start too early.
 | Exit code | Meaning |
 |---|---|
 | 0 | Done |
-| 1 | Refused by a rule; the message says which |
-| 2 | The arguments or the text aren't right. A text can't be empty or over 256 KiB, and `note` takes one line |
+| 1 | Refused by a rule; the message says which. `check` found something |
+| 2 | The arguments or the text aren't right. A text can't be empty or over 256 KiB, and `note` takes one line. `check` can't read the file |
 | 3 | Another command holds the folder. Try again |
 | 5 | A fault in reporting itself, or the `shirabe` program is missing or too old |
 

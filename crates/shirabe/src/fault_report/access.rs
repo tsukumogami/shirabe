@@ -117,7 +117,8 @@ pub fn allowed(held: &Held, id: &str, actor: &Actor, caller: &dyn Caller) -> Res
     let (_, record) = held.get(id)?.ok_or_else(missing)?;
     if had_a_part(name, &record.origin, caller) {
         return Err(Fault::refused(
-            "this session had a part in writing it, so it's not for it to handle",
+            "this session had a part in it, so the person decides: with show, edit or delete and \
+             the id, in a terminal of their own",
         ));
     }
     Ok(place)

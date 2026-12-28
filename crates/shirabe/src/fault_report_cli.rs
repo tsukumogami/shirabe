@@ -9,13 +9,13 @@
 //! rule, 2 usage, 3 busy, 5 a fault in reporting itself.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use clap::Subcommand;
+use clap::{CommandFactory, Subcommand};
 use serde_json::Value;
 
 use shirabe::dashboard::time::Timestamp;
@@ -23,13 +23,15 @@ use shirabe::fault_report::access::{
     allowed, delegate_here, had_a_part, hidden, own_terminal, Actor, Caller,
 };
 use shirabe::fault_report::asks::{self, Runs, Starters};
+use shirabe::fault_report::check::{check, Draft, Published};
+use shirabe::fault_report::names::Names;
 use shirabe::fault_report::record::{
     id_ok, missing, root_from, Certainty, Held, Origin, Place, Private, Record, Store,
 };
 use shirabe::fault_report::settings::{self, session_name_ok, Delegate, Named, Person, Repo, Task};
 use shirabe::fault_report::sums::{self, Sums};
 use shirabe::fault_report::text::{Text, MAX_BYTES};
-use shirabe::fault_report::Fault;
+use shirabe::fault_report::{hidden_character, Fault};
 use shirabe::harness_record::harness_id;
 
 use crate::question::{koto, run_mode, session, RunMode};
@@ -38,7 +40,7 @@ use crate::question::{koto, run_mode, session, RunMode};
 /// arguments and the exit codes. Raised when one is added, so that a script
 /// never talks to a program that is too old for it. A script also accepts a
 /// higher number: what an older one uses is never changed or taken away.
-const CONTRACT: u32 = 1;
+const CONTRACT: u32 = 2;
 
 const HELP: &str = "\
 shirabe fault-report: note a fault in shirabe, and look after what was noted.
@@ -55,6 +57,8 @@ A text is read from standard input. Nothing is sent anywhere.
   delete <id>          delete an entry
   not-private <id>     put an unsure private finding among the ordinary ones,
                        in a terminal of your own
+  check <file>         look for private details in a text before you file it;
+                       prints the rule and the line, never the words
   contract             print the number the calling script checks
   help                 print this
 
@@ -117,6 +121,8 @@ enum Verb {
     #[command(override_help = HELP)]
     NotPrivate { id: String },
     #[command(override_help = HELP)]
+    Check { file: PathBuf },
+    #[command(override_help = HELP)]
     Contract,
     #[command(override_help = HELP)]
     Help,
@@ -168,6 +174,7 @@ pub fn run(args: Args) -> ExitCode {
         Verb::Edit { id, acting } => edit(&id, &acting),
         Verb::Delete { id, acting } => delete(&id, &acting),
         Verb::NotPrivate { id } => not_private(plugin, &id),
+        Verb::Check { file } => check_file(plugin, &file),
     };
     match done {
         Ok(()) => ExitCode::SUCCESS,
@@ -193,34 +200,6 @@ fn print(text: &str) -> Result<(), Fault> {
         }
         _ => Ok(()),
     }
-}
-
-/// Whether `c` leaves nothing to see or turns the reading order around: the
-/// characters Unicode ignores by default when it shows a text, and with them
-/// the line and paragraph separators, the blank Braille pattern and the marks
-/// around annotations.
-fn hidden_character(c: char) -> bool {
-    matches!(
-        c,
-        '\u{ad}'
-            | '\u{34f}'
-            | '\u{61c}'
-            | '\u{115f}'..='\u{1160}'
-            | '\u{17b4}'..='\u{17b5}'
-            | '\u{180b}'..='\u{180f}'
-            | '\u{200b}'..='\u{200f}'
-            | '\u{2028}'..='\u{202e}'
-            | '\u{2060}'..='\u{206f}'
-            | '\u{2800}'
-            | '\u{3164}'
-            | '\u{fe00}'..='\u{fe0f}'
-            | '\u{feff}'
-            | '\u{ffa0}'
-            | '\u{fff0}'..='\u{fffb}'
-            | '\u{1bca0}'..='\u{1bca3}'
-            | '\u{1d173}'..='\u{1d17a}'
-            | '\u{e0000}'..='\u{e0fff}'
-    )
 }
 
 /// A text for a terminal: what would steer one, and every
@@ -818,4 +797,61 @@ fn not_private(plugin: Option<&Path>, id: &str) -> Result<(), Fault> {
         )));
     }
     held()?.ok_or_else(missing)?.not_private(id)
+}
+
+// ---------------------------------------------------------------------------
+// The mechanical check
+
+/// How long the names of this machine may take. Nobody's step waits for this
+/// command, so a large repository gets its time.
+const NAMES_LIMIT: Duration = Duration::from_secs(20);
+
+/// Check the text in `file` and print the rule and the line of each finding.
+/// A source that can't be read is a failure, never a pass.
+fn check_file(plugin: Option<&Path>, file: &Path) -> Result<(), Fault> {
+    let plugin =
+        plugin.ok_or_else(|| Fault::usage("say with --plugin which folder shirabe is in"))?;
+    let mut bytes = Vec::new();
+    std::fs::File::open(file)
+        .and_then(|f| f.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes))
+        .map_err(|_| Fault::usage("the file can't be read"))?;
+    let draft = Draft::parse(&bytes)?;
+    let published = Published::read(plugin, published_commands())?;
+    let cwd = std::env::current_dir()
+        .map_err(|_| Fault::broken("the current folder is gone, so its names can't be read"))?;
+    if Repo::root_of(&cwd).is_none() {
+        say("this folder is in no repository, so the names of one aren't looked for");
+    }
+    let names = Names::collect(&cwd, NAMES_LIMIT);
+    let found = check(&draft, &published, &names);
+    let mut out = String::new();
+    for f in &found {
+        out.push_str(&format!("line {}: {}: {}\n", f.line, f.rule.name(), f.what));
+    }
+    print(&out)?;
+    if !names.missing.is_empty() {
+        return Err(Fault::broken(format!(
+            "the check isn't complete: {} couldn't be read",
+            names.missing.join(", ")
+        )));
+    }
+    if found.is_empty() {
+        print("nothing found; this check can't see a detail in ordinary words\n")
+    } else {
+        Err(Fault::refused("the text breaks the rules above"))
+    }
+}
+
+/// Every command the program's help lists, with its full path.
+fn published_commands() -> BTreeSet<String> {
+    fn add(command: &clap::Command, above: &str, all: &mut BTreeSet<String>) {
+        for sub in command.get_subcommands().filter(|s| !s.is_hide_set()) {
+            let path = format!("{above}{}", sub.get_name());
+            add(sub, &format!("{path} "), all);
+            all.insert(path);
+        }
+    }
+    let mut all = BTreeSet::new();
+    add(&crate::Cli::command(), "", &mut all);
+    all
 }
