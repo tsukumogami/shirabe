@@ -19,12 +19,13 @@
 #
 # A matching check is one of three things:
 #
-#   its own      no other job can report the name.
-#   set aside    another job can, and `names` is known and doesn't hold the
-#                name. It decides nothing.
-#   unclear      another job can, and the job itself may too. It has to have
-#                passed, and it never shows by itself that the job ran, or
-#                that it failed.
+#   its own      no other job can report the name, and `names`, when it is
+#                known, holds it.
+#   set aside    another job can, and `names` is known and doesn't hold it. It
+#                decides nothing.
+#   unclear      any other: both can report it, or neither is known to. It
+#                has to have passed, and it never shows by itself that the
+#                job ran, or that it failed.
 #
 # Prints {"head": <sha>, "twins": [<the twin> + {state, why, ended}]}, `ended`
 # the conclusions of the completed runs of its workflow that were read, and
@@ -174,9 +175,10 @@ jq -c --arg head "$HEAD" --slurpfile runs "$TMP/runs.json" --slurpfile newest "$
         | [$all[] | select(.attempt == .current)
            | select(if $t.checks == null then .name == $t.job else (.name | test($t.checks)) end)
            | .name as $n
-           | (($t.others // null) == null or ($n | test($t.others) | not)) as $own
-           | select($own or ($t.names // null) == null or ($t.names | index([$n])) != null)
-           | . + {own: $own}] as $legs
+           | (($t.others // null) != null and ($n | test($t.others))) as $other
+           | (($t.names // null) == null or ($t.names | index([$n])) != null) as $mine
+           | select($mine or ($other | not))
+           | . + {own: ($mine and ($other | not))}] as $legs
         | ($t.legs // 1) as $want
         | ($t.checks != null and $t.many != false) as $many
         | [$legs[] | select(.status == "completed" and (ok | not))] as $bad

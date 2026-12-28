@@ -150,19 +150,32 @@
 #       that passed doesn't say the rest did.
 #       `checks` can match a check of another job too, one whose name starts
 #       the same, so three fields say how to tell them apart:
-#       `names` lists every name the job's own checks can have, its bare name
-#       included, when they can be written out; else it is null. A matrix can
-#       be written out when it has one to three axes, no `include` and no
-#       `exclude`, every value is a whole number or a string with no
-#       expression in it, no axis is empty or repeats a value, and no name is
-#       longer than 90 characters. The values of several axes are listed in
-#       any order. A job whose `name` holds an expression, and one that calls
-#       a reusable workflow, can't be written out.
+#       `names` lists every name the checks the twin stands for can have, or
+#       is null when they can't be written out. Those are the name of each
+#       leg, and the job's `name` as the workflow has it, which GitHub gives
+#       a job it skips. A twin that names one leg with its values has that
+#       name alone. A job can be written out when it calls no reusable
+#       workflow, every expression in its name is `${{ matrix.<axis> }}`, no
+#       name is longer than 90 characters, and its matrix, if it has one,
+#       has one to three axes and at most 256 legs, no `include` and no
+#       `exclude`, and only plain values: strings with no expression in them
+#       and whole numbers of at most nine digits, none twice in an axis. Past
+#       these limits the names GitHub would give aren't known well enough to
+#       tell two jobs apart. The values of several axes are listed in every
+#       order, so nothing rests on the order GitHub uses.
 #       `legs` is how many checks the job reports at least: the legs of a
-#       matrix that can be written out, else 1. A name that several jobs have
-#       stands for all of them, so their names are joined and their legs added.
+#       matrix that can be written out, or the entries of one that is a list
+#       under `include` alone, when they all have a key whose values are
+#       plain and differ from entry to entry; else 1. A name that several
+#       jobs have stands for all of them, so their names are joined and their
+#       legs added.
 #       `others` is a regular expression over the names the other jobs of the
-#       workflow can report, null when there are none.
+#       workflow can report, null when there are none: a job's written-out
+#       names, or, for one that can't be written out, any name that fits it.
+#       A twin written as a name with values, `Test (mac, 1)`, isn't read as
+#       a leg of `Test` when the legs of `Test` can be written out, none of
+#       them has that name and exactly one other job can report it: it's read
+#       as that job.
 #       Returns 2 when jq fails.
 #
 # Bash 3.2: no associative arrays, no mapfile. Each function runs in a
@@ -450,48 +463,89 @@ def check_re($docs; $doc; $m; $job; $deep):
                       else "(" + ([$in[] as $i | check_re($docs; $c; $i; $m.inner; $deep + 1)] | join("|")) + ")" end)
          end)
   end;
-# The values a matrix adds to the names of its legs, one list per leg, each
-# holding them in any order; null when they can not be written out.
-def orders: if length < 2 then [.] else [range(length) as $i | [.[$i]] + (del(.[$i]) | orders[])] end;
+# The legs of a matrix, each an object of its axes and their values as text;
+# null when they can not be written out.
 def plain_values:
   type == "array" and length > 0 and length == (map(tostring) | unique | length)
-  and all(.[]; (type == "number" and . == floor)
-               or (type == "string" and test("\\S") and (test("\\$\\{\\{") | not)));
+  and all(.[]; (type == "number" and . == floor and . < 1000000000 and . > -1000000000)
+               or (type == "string" and test("\\A\\S(.*\\S)?\\z") and (test("\\$\\{\\{") | not)));
 def leg_values:
   .strategy.matrix as $x
   | if ($x | type) != "object" or ($x | length) == 0 or ($x | length) > 3
-       or ($x | has("include") or has("exclude")) or ([$x[] | plain_values] | all | not) then null
-    else [$x[] | map(tostring)] | [combinations | orders | map(" (" + join(", ") + ")")] end;
+       or ($x | has("include") or has("exclude")) or ([$x[] | plain_values] | all | not)
+       or ([$x[] | length] | reduce .[] as $n (1; . * $n)) > 256 then null
+    else [[$x | to_entries[] | .key as $k | [.value[] | {($k): (if type == "number" then floor else . end | tostring)}]]
+          | combinations | add] end;
+# How many legs a matrix has when it is a list under `include` alone. GitHub
+# may merge an entry into a leg it does not contradict, so the entries are
+# counted only when a key they all have tells each from the others; else 1.
+def include_legs:
+  .strategy.matrix as $x
+  | if ($x | type) == "object" and ($x | keys) == ["include"] and ($x.include | type) == "array"
+       and ($x.include | length) > 0 and all($x.include[]; type == "object")
+       and any($x.include[0] | keys[]; . as $k | $x.include | map(.[$k]) | plain_values)
+    then $x.include | length else 1 end;
 # {names, legs} of the job a twin surely names: every name its checks can have,
-# or null, and how many checks it reports at least.
+# or null, and how many checks it reports at least. GitHub adds the values of
+# a leg to a name without an expression, and to no other.
+def orders: if length < 2 then [.] else [range(length) as $i | [.[$i]] + (del(.[$i]) | orders[])] end;
 def own_names($doc; $m):
   $doc.jobs[$m.id] as $j
   | (($j | name_of) // $m.id) as $n
   | {names: null, legs: 1} as $open
-  | if ($m.sure | not) or ($n | test("\\$\\{\\{")) or ($j.uses // null) != null then $open
-    elif $m.vals != null then {names: [$n + " " + $m.vals], legs: 1}
-    elif ($j | has_matrix | not) then {names: [$n], legs: 1}
+  | ($n | [splits("\\$\\{\\{\\s*matrix\\.[A-Za-z_][A-Za-z0-9_-]*\\s*\\}\\}")] | join("") | test("\\$\\{\\{")) as $other
+  | [$n | scan("\\$\\{\\{\\s*matrix\\.([A-Za-z_][A-Za-z0-9_-]*)\\s*\\}\\}") | .[0]] as $axes
+  | if ($m.sure | not) or $other or ($j.uses // null) != null then $open
+    elif $m.vals != null then if ($axes | length) == 0 then {names: [$n + " " + $m.vals], legs: 1} else $open end
+    elif ($j | has_matrix | not) then if ($axes | length) == 0 then {names: [$n], legs: 1} else $open end
     else ($j | leg_values) as $v
-      | if $v == null then $open else {names: ([$n] + [$v[][] | $n + .]), legs: ($v | length)} end end
+      | if $v == null then $open + {legs: ($j | include_legs)}
+        elif any($axes[]; . as $a | $v[0] | has($a) | not) then $open
+        else {legs: ($v | length),
+              names: ([$n] + [$v[] as $leg
+                | if ($axes | length) > 0 then
+                    $n | gsub("\\$\\{\\{\\s*matrix\\.(?<a>[A-Za-z_][A-Za-z0-9_-]*)\\s*\\}\\}"; $leg[.a])
+                  else [$leg[]] | orders[] | $n + " (" + join(", ") + ")" end])} end end
   | if .names != null and any(.names[]; length > 90) then $open else . end;
-# The names the other jobs of the workflow can report, as check_re gives them,
-# or null. When the twin is only a maybe, the jobs that could report its name
-# can not be told apart, so with several of them each is another job.
+# The names the other jobs of the workflow can report, as a regular expression,
+# or null: the names own_names writes out, else those check_re gives. A job
+# that calls a workflow is reported by its own name too, when it is skipped.
+# When the twin is only a maybe, the jobs that could report its name can not be
+# told apart, so with several of them each is another job.
 def others_re($docs; $doc; $found; $job):
-  def re($id): check_re($docs; $doc; {id: $id, vals: null, inner: null, sure: true}; $job; 0);
-  ([$found[] | select(.sure | not) | .id | select(re(.) as $r | $job | test("^(" + $r + ")$"))]) as $maybes
+  def re($d; $id): check_re($docs; $d; {id: $id, vals: null, inner: null, sure: true}; $job; 0);
+  def names_re($id):
+    own_names($doc; {id: $id, vals: null, inner: null, sure: true}).names as $n
+    | if $n != null then $n | map(lit) | join("|")
+      elif ($doc.jobs[$id].uses // null) != null then re($doc; $id) + "|" + re($doc | del(.jobs[$id].uses); $id)
+      else re($doc; $id) end;
+  ([$found[] | select(.sure | not) | .id | select(re($doc; .) as $r | $job | test("^(" + $r + ")$"))]) as $maybes
   | ($found | map(.id)) as $mine
   | [$doc | entries | .key
      | select(. as $id | ($mine | index([$id])) == null or (($maybes | length) > 1 and ($maybes | index([$id])) != null))
-     | re(.)]
+     | names_re(.)]
   | if length == 0 then null else "^(" + join("|") + ")$" end;
+# The jobs a twin stands for: those `named` gives, but a leg its job is known
+# not to have is the leg of the one other job that can report that name.
+def twin_jobs($docs; $doc; $job):
+  def fits: . as $id | {id: $id, vals: null, inner: null, sure: true} as $m
+    | own_names($doc; $m).names as $n
+    | if $n != null then ($n | index([$job])) != null
+      else check_re($docs; $doc; $m; $job; 0) as $r | $job | test("^(" + $r + ")$") end;
+  [$doc | named($job)[] as $m
+   | if $m.sure and $m.vals != null and $m.inner == null
+        and (own_names($doc; $m + {vals: null}).names as $n | $n != null and ($n | index([$job])) == null) then
+       [$doc | entries | select(.key != $m.id and (.key | fits))] as $o
+       | [$o[] | reads($job)] as $r
+       | if ($o | length) == 1 and ($r | length) == 1 then $r[0] else $m end
+     else $m end] | reduce .[] as $m ([]; if any(.[]; .id == $m.id) then . else . + [$m] end);
 ($wfs | map({key: (.workflow | bare), value: .doc}) | from_entries) as $docs
 | ([$model[0].jobs[] | select(.pr_started == true) | .workflow | bare] | unique) as $started
 | [$twins[]
    | . as $t
    | ($t.workflow | bare) as $wf
    | ($docs[$wf] // null) as $doc
-   | (if ($doc | type) == "object" then ($doc | named($t.job)) else [] end) as $found
+   | (if ($doc | type) == "object" then twin_jobs($docs; $doc; $t.job) else [] end) as $found
    | $t + (if ($found | length) == 0 then {present: false, starts: false, why: null, never: false, checks: null, many: null,
                   names: null, legs: null, others: null}
            else (if ($started | index([$wf])) == null then "no pull request starts its workflow"

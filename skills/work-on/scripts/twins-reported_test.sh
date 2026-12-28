@@ -21,11 +21,14 @@
 #     past it; a run that turns up in between starts the window over, and so
 #     does a new head;
 #   - a matrix job the row names bare: every leg has to pass;
-#   - a draft marked ready: the second run decides, for a matrix built from an
-#     expression too;
-#   - a written-out matrix with fewer checks than it has legs: 2;
+#   - a draft marked ready: the second run decides, here for a matrix built
+#     from the draft state;
+#   - a written-out matrix with fewer checks than it has legs, or one listed
+#     under `include` with fewer than it has entries: 2;
 #   - a job whose name other jobs' names start with: its own checks decide,
-#     whether the others were skipped under their unexpanded names or failed;
+#     whether the others were skipped under their unexpanded names or failed,
+#     and so do the others' own, for a row that names one of them or one of
+#     its legs;
 #   - a record from before placements, and one the old plan wrote that left a
 #     check to a job this change never starts, still end, the second here,
 #     even when a push or pull_request_target run passed that job;
@@ -167,6 +170,9 @@ jobs:
         shard: [1, 2, 3, 4]
     steps: [{run: "true"}]
 EOF
+# The same three jobs, all of them started by every pull request.
+ALL=.github/workflows/all.yml
+sed -e 's/^name: Tests$/name: All/' -e '/^    if: /d' $STARTS > $ALL
 cat > .github/workflows/far.yml <<'EOF'
 name: Far
 on:
@@ -196,12 +202,15 @@ on:
 jobs:
   pushed: {runs-on: ubuntu-latest, steps: [{run: "true"}]}
 EOF
-jq -n --arg ci "$CI" --arg far .github/workflows/far.yml --arg maybe "$MAYBE" --arg pushed "$PUSHED" --arg starts "$STARTS" '{schema: "shirabe-verification-map/v1",
+jq -n --arg ci "$CI" --arg far .github/workflows/far.yml --arg maybe "$MAYBE" --arg pushed "$PUSHED" --arg starts "$STARTS" --arg all "$ALL" '{schema: "shirabe-verification-map/v1",
     commands: {
         one: {run: ["true"], hosted: [{workflow: $ci, job: "one", runs: "one"}]},
         legs: {run: ["true"], hosted: [{workflow: $ci, job: "legs", runs: "legs"}]},
         drafts: {run: ["true"], hosted: [{workflow: $ci, job: "drafts", runs: "drafts"}]},
         vet: {run: ["true"], hosted: [{workflow: $starts, job: "test", runs: "vet"}]},
+        unit: {run: ["true"], hosted: [{workflow: $all, job: "macos-unit", runs: "unit"}]},
+        functional: {run: ["true"], hosted: [{workflow: $all, job: "macos-functional", runs: "functional"}]},
+        shard: {run: ["true"], hosted: [{workflow: $all, job: "Test (macOS functional, 2 of 4)", runs: "one shard"}]},
         far: {run: ["true"], hosted: [{workflow: $far, job: "far", runs: "far"}]},
         always: {run: ["true"], hosted: [{workflow: $far, job: "always", runs: "always"}]},
         maybe: {run: ["true"], hosted: [{workflow: $maybe, job: "maybe", runs: "maybe"}]},
@@ -209,6 +218,9 @@ jq -n --arg ci "$CI" --arg far .github/workflows/far.yml --arg maybe "$MAYBE" --
     entries: [{paths: ["legs/**"], commands: ["legs"]},
               {paths: ["drafts/**"], commands: ["drafts"]},
               {paths: ["vet/**"], commands: ["vet"]},
+              {paths: ["unit/**"], commands: ["unit"]},
+              {paths: ["functional/**"], commands: ["functional"]},
+              {paths: ["shard/**"], commands: ["shard"]},
               {paths: ["mixed/**"], commands: ["one", "far", "always"]},
               {paths: ["maybe/**"], commands: ["maybe"]},
               {paths: ["pushed/**"], commands: ["pushed"]}],
@@ -328,6 +340,37 @@ twin_gh_job 1 "Test (macOS unit, other packages)"; twin_gh_job 1 "Test (macOS fu
 judged "only the other jobs are listed, and passed: hold at first" 2
 age vet 700
 judged "only the other jobs are listed, past ten minutes: the check runs here" 1
+# all_run <conclusion of Test> <of the last unit leg> <of the last functional leg>
+all_run() {
+    twin_gh_reset; twin_gh_run 1 $ALL completed failure
+    twin_gh_job 1 "Test (ubuntu-latest)" completed "$1"
+    twin_gh_job 1 "Test (macOS unit, internal/cli 1 of 4)"; twin_gh_job 1 "Test (macOS unit, other packages)" completed "$2"
+    twin_gh_job 1 "Test (macOS functional, 1 of 4)"; twin_gh_job 1 "Test (macOS functional, 2 of 4)"
+    twin_gh_job 1 "Test (macOS functional, 3 of 4)"; twin_gh_job 1 "Test (macOS functional, 4 of 4)" completed "$3"
+}
+plan unit unit/a
+eq "the check is left to a job whose name starts with another's" 0 "$RC"
+all_run failure success failure
+is "its own checks passed and the two other jobs failed: open" unit 0
+all_run success failure success
+is "one of its own checks failed: hold" unit 2
+twin_gh_reset; twin_gh_run 1 $ALL; twin_gh_job 1 "Test (ubuntu-latest)"
+twin_gh_job 1 "Test (macOS unit, internal/cli 1 of 4)"
+is "one of its two checks is missing: hold" unit 2
+has "stderr says how many of its checks are listed" "1 of its 2 checks" "$ERR"
+plan functional functional/a
+eq "the check is left to the other of them" 0 "$RC"
+all_run failure failure success
+is "all four of its checks passed and the two other jobs failed: open" functional 0
+all_run success success failure
+is "one of its four checks failed: hold" functional 2
+plan shard shard/a
+eq "the check is left to one leg of a job whose name starts with another's" 0 "$RC"
+all_run failure failure failure
+is "that leg passed and others failed: open" shard 0
+twin_gh_reset; twin_gh_run 1 $ALL completed failure; twin_gh_job 1 "Test (ubuntu-latest)"
+twin_gh_job 1 "Test (macOS functional, 1 of 4)"; twin_gh_job 1 "Test (macOS functional, 2 of 4)" completed failure
+is "that leg failed: hold" shard 2
 
 echo "--- records written before this check"
 plan old src/b

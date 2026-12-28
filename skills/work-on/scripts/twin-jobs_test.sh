@@ -148,6 +148,14 @@ is "it was skipped under its bare name and the other job's passed: absent" test 
 fresh; twin_gh_run 1 $CI in_progress; twin_gh_job 1 "Test (ubuntu-latest)"; twin_gh_job 1 "Test (macOS unit)" completed skipped
 is "its own check passed and the run goes on: waiting" test "$TEST" waiting
 
+for c in success skipped failure; do
+    fresh; twin_gh_run 1 $CI; twin_gh_job 1 "Test (ubuntu-latest)"; twin_gh_job 1 "Test (windows)" completed $c
+    [ $c = success ] && want=passed || want=absent
+    is "its own check passed beside one neither job is known to report, $c: $want" test "$TEST" $want
+done
+fresh; twin_gh_run 1 $CI; twin_gh_job 1 "Test (windows)"
+is "only a check neither job is known to report is listed, and passed: absent" test "$TEST" absent
+
 more null 1 "$MAC"
 fresh; twin_gh_run 1 $CI; twin_gh_job 1 "Test (ubuntu-latest)"; twin_gh_job 1 "Test (macOS unit)"
 is "its names aren't known, and every check passed: passed" test "$TEST" passed
