@@ -60,6 +60,7 @@ jobs:
         build-and-test.yml: build-and-test-hosted
         ci-static.yml: static-checks
         check-skill-requires.yml: check-skill-requires
+        check-koto-release.yml: check-koto-release
         macos-floor.yml: macOS floor: check-skill
         macos-floor.yml: macOS floor: coordinate (1/4)
         macos-floor.yml: macOS floor: coordinate (2/4)

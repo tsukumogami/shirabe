@@ -308,7 +308,9 @@ below it. That file holds the one copy of the minimum, and every job that
 installs koto from `.tsuku.toml` runs it to assert koto is at least the minimum.
 `check-koto-entry-floor.yml` installs exactly the minimum release and runs every
 template compile, the decider check, and the skills' koto-backed suites on it,
-so the minimum stays tested. `scripts/koto-minimum-consistency_test.sh`
+so the minimum stays tested. `check-koto-release.yml` repeats the decider check
+on every push to `main`, and a release requires its result.
+`scripts/koto-minimum-consistency_test.sh`
 (run by the `static-checks` job of `ci-static.yml`) fails when a document or
 workflow states a different one.
 
