@@ -476,12 +476,11 @@ steps the brief doesn't hand it, which come back to you in a report.>
   one command per call, no other way (no run: omit `--run`;
   `red-first.sh` makes this check itself: start it directly).
 - Make and delete a scratch copy of a repository only with
-  `skills/work-on/scripts/scratch-copy.sh` of the shirabe plugin your
-  session loaded (the folder above `skills/` in the base directory a
-  shirabe skill shows when it loads; run it with no arguments for its
-  usage), use a tracked worktree for a test that needs `.claude` or
-  `.niwa`, which the copy leaves out, and put this line, with the
-  script's full path, into the prompt of a helper who is to make one.
+  `skills/work-on/scripts/scratch-copy.sh` in your shirabe plugin (above
+  `skills/` in the base directory a shirabe skill shows when it loads;
+  no arguments prints its usage), use a tracked worktree for a test that
+  needs `.claude` or `.niwa`, which it leaves out, and put this line,
+  with the full path, into the prompt of a helper who makes one.
 
 ## Reporting
 
