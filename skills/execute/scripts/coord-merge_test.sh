@@ -532,6 +532,12 @@ run_held_merge
     && [ "$(merges)" -eq 0 ] && [ "$(attempts)" = coordination:merge-refused ] \
     && pass "held=on, a failed check after the ready call: refused, and recorded" \
     || fail "held-ready-failed-check: rc=$RC out=[$OUT] merges=$(merges) attempts=[$(attempts)]"
+held_coord_case held-ready-read-refused
+GH_SHIM_FAIL='^pr view 10 .*mergeStateStatus' run_held_merge
+[ "$RC" -eq 0 ] && [ "$OUT" = merge-refused:error:execute:status-read ] && [ -n "$(ct_calls | grep '^pr ready 10 ')" ] \
+    && [ "$(merges)" -eq 0 ] && [ "$(attempts)" = coordination:merge-refused ] \
+    && pass "held=on, a read that is refused after the ready call: no merge call, and recorded" \
+    || fail "held-ready-read-refused: rc=$RC out=[$OUT] merges=$(merges) attempts=[$(attempts)]"
 held_coord_case held-ready-merge-fails
 GH_SHIM_FAIL='^pr merge 10 ' run_held_merge
 [ "$RC" -eq 0 ] && [ "$OUT" = merge-refused:not-merged:merge-call-failed ] \
