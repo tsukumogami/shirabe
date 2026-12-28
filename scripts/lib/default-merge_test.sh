@@ -428,6 +428,116 @@ merge_main
 compare other.txt
 answers "a directory where the file was" unknown kind "" unknown
 
+# The number of lines is what the two differences don't share, gained and lost
+# together. It is 0 for some files that changed: the answer says whether one did.
+
+# again <n>: t.txt with the branch's line and <n> repeated lines at its end.
+again() { grep -v '^again$' t.txt > n; yes again | head -n "$1" >> n; mv n t.txt; }
+
+beside gained
+on_work again 1
+J_AT=$(git -C "$R" rev-parse work)
+on_work again 3
+compare
+answers "a repeated line added once before and three times now counts two" changed difference 2 untouched
+on_work edit_line t.txt 10 "another line"
+compare; unset J_AT
+answers "lines gained and lines lost are added together" changed difference 4 untouched
+
+branch empty
+on_work touch empty.txt
+compare empty.txt
+answers "an empty file added since counts none" changed difference 0 untouched
+J=$(git -C "$R" rev-parse work)
+on_work git mv empty.txt moved.txt
+compare empty.txt
+answers "an empty file the branch renamed, by its old name, counts none" changed difference 0 untouched
+compare moved.txt
+answers "an empty file the branch renamed, by its new name, counts none" changed difference 0 untouched
+
+branch renamed
+on_work git mv t.txt moved.txt
+compare
+answers "a file the branch renamed, by its old name" changed difference 20 untouched
+compare moved.txt
+answers "a file the branch renamed, by its new name" changed difference 20 untouched
+
+# settled <command>...: merges main, which has to conflict, and commits what the
+# command makes of it.
+settled() {
+    (cd "$R" && ! git merge -q --no-ff --no-edit main && "$@" && git add -A && git commit -q --no-edit) \
+        >/dev/null 2>&1 || bad "no conflict to settle: $*"
+}
+
+# text <line 10> [<line 11>]: t.txt with these lines.
+text() { seq 1 20 > t.txt; edit_line t.txt 10 "$1"; edit_line t.txt 11 "${2:-11}"; }
+
+branch gone
+on_work git rm -q t.txt
+J=$(git -C "$R" rev-parse work)
+on_main chmod +x t.txt
+settled git rm -q t.txt
+compare
+answers "a file the branch deleted and main gave another mode counts none" changed conflict 0
+
+branch neighbours
+on_main edit_line t.txt 11 "main's line"
+settled text "the branch's line" "main's line"
+compare
+answers "a conflict settled with the branch's lines as before counts none" changed conflict 0
+
+# Each starts from main changing the branch's own line.
+branch clash
+on_main edit_line t.txt 10 "main's line"
+settled text "a third line"
+compare
+answers "a conflict settled with other text" changed conflict 4
+(cd "$R" && git reset -q --hard "$J")
+settled git checkout -q --theirs t.txt
+compare
+answers "a conflict settled with --theirs" changed conflict 2
+for side in ours theirs; do
+    (cd "$R" && git reset -q --hard "$J" && git merge -q --no-ff --no-edit -X "$side" main) >/dev/null 2>&1 \
+        || bad "merge -X $side does not merge"
+    compare
+    answers "a conflict merge -X $side settles" changed conflict 2
+done
+
+# A conflict is one the replay meets, from the judged commit to main as merged
+# now. Where that merges cleanly into the very file that is there, it is `same`.
+branch takenback
+on_main edit_line t.txt 10 "main's line"
+settled text "the branch's line"
+compare
+answers "a conflict main hasn't taken back" changed conflict 2
+on_main edit_line t.txt 10 10
+settled text "the branch's line"
+compare
+answers "a conflict main took back later" same "" "" untouched
+
+branch attribute
+on_work sh -c 'echo "t.txt merge=binary" > .gitattributes'
+J=$(git -C "$R" rev-parse work)
+on_main edit_line t.txt 1 "main's line"
+settled sh -c 'seq 1 20 > t.txt'
+compare
+answers "a conflict only an attribute makes, settled with other text" changed difference 4
+(cd "$R" && git reset -q --hard "$J")
+both() { text "the branch's line"; edit_line t.txt 1 "main's line"; }
+settled both
+compare
+answers "a conflict only an attribute makes" same "" ""
+
+branch bothbinary
+on_main sh -c 'printf "a\\000b" > b.bin'
+merge_main
+on_work sh -c 'printf "a\\000c" > b.bin'
+J=$(git -C "$R" rev-parse work)
+on_main sh -c 'printf "a\\000d" > b.bin'
+settled git checkout -q --ours b.bin
+compare b.bin
+answers "a binary file both changed" changed conflict unknown
+
 # Attributes and settings. Each case first shows that plain git is moved by it.
 plain() { (cd "$R" && env "$@" git diff-tree -p --unified=0 "$BASE" "$J" -- t.txt); }
 beside attributes
