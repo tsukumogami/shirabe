@@ -387,10 +387,15 @@ if [ "${REPORT%% *}" = progress ] && [ "$FIXED" = 0 ]; then
         # speaks: the word, or a label (Q1, Q:) behind marks, tags and up to five
         # short leads (`1.`, `[x]`, `| 1 |`). One anchored step at a time: a single
         # pattern for all of it takes minutes on a long line of dashes.
-        function speaks(i,    k, q, s) {
+        function speaks(i,    s) {
             if (text[i] ~ /question/) return 1
+            s = tolower(raw[i]); if (label(s)) return 1
+            gsub(/<\/?[a-z][^<>]*>/, " ", s); return label(s)
+        }
+        # The line is tried as it stands and without its tags, since a label may
+        # stand in angle brackets itself (`<Q1: ...>`).
+        function label(s,    k, q) {
             q = "^q([0-9]+([^a-z0-9]|$)|[^a-z0-9]*([.:)]|\357\274\232))"   # the last: a full-width colon
-            s = tolower(raw[i]); gsub(/<\/?[a-z][^<>]*>/, " ", s)
             sub(/^[^a-z0-9]+/, "", s)
             for (k = 0; k < 5 && s !~ q; k++)
                 if (!sub(/^([0-9]+|[a-z])[^a-z0-9]+/, "", s) && !sub(/^[a-z0-9]+[.)][^a-z0-9]*/, "", s)) break

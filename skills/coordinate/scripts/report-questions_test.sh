@@ -524,6 +524,7 @@ for text in 'I have two questions for you before I go on: pin v2 or v1' 'Questio
     '[Q1] pin v2 or v1' 'a) Q1: pin v2 or v1' '<b>Q1</b>: pin v2 or v1' 'No open questions:' \
     '**Q**: pin v2 or v1' '`Q`: pin v2 or v1' '<b>Q</b>: pin v2 or v1' '- [x] Q1: pin v2 or v1' '[1] Q1: pin v2 or v1' \
     '1\. Q1: pin v2 or v1' '| 1 | Q1: pin v2 or v1 |' '<a href="x">Q1</a>: pin v2 or v1' '<br/>Q1: pin v2 or v1' 'Q：pin v2 or v1' \
+    '<Q1: pin v2 or v1>' '<Q: pin v2 or v1>' '- <Q1: pin v2 or v1>' '<Q1>: pin v2 or v1' \
     'Pin v2？ I go on with v1.' \
     'Checkpoint 1: loader written. Questions: none.' 'Loader written, no open questions.' \
     'Questions: no. 1 is pin v2 or v1' 'Questions: no. 1: pin v2 or v1, no. 2: keep v1' 'Questions: 0) pin v2 or v1' \
