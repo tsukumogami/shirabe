@@ -19,13 +19,19 @@
 #    merge-base, CI_WAIT=all, or nothing relevant) is exit 3, and the gate
 #    waits on every check as it did before the filter existed. A failure of
 #    that read is exit 2, which the gate treats the same way.
-# 2. pr-checks.sh <pr> --relevant <set> --json name,workflow,bucket,link. The
+# 2. pr-checks.sh <pr> --relevant <set> --json name,workflow,state,bucket,link. The
 #    set is green when it lists at least one check and every one is in the
 #    bucket `pass` (RELEVANT_GREEN_JQ). A relevant check that is skipped is
 #    not passed: a twin like skill-gate (ubuntu-latest) `needs:` its slices,
 #    so a failed slice leaves it skipped. A relevant check not reported yet
 #    is pending. Not green is exit 1, each relevant check not passed named on
-#    stderr, and so is a check read that fails.
+#    stderr, and so is a check read that fails. When waiting can't settle a
+#    relevant check (its state is UNSETTLED, checks-newest.sh) and none failed
+#    or was cancelled, the script also prints one line on stdout, `ci-relevant:
+#    stuck`: there is nothing to fix or to wait for, so the gate stops the run.
+#    Nothing else is printed there when the set isn't green, and every name goes
+#    to stderr, so no check's name can look like that line. A gate that doesn't
+#    read the line waits.
 #    A workflow the change edits is in the set as one `*` line (every check
 #    of it). Its checks may also be skipped (RELEVANT_GREEN_JQ). Its runs at
 #    the head are read too (step 2b): a run not completed holds the set, and
@@ -101,7 +107,7 @@ if [ "$(cat "$TMP/set")" = off ]; then
 fi
 
 # ---- 2. the relevant checks ---------------------------------------------------
-"$HERE/pr-checks.sh" ${SEL:+"$SEL"} --relevant "$TMP/set" --json name,workflow,bucket,link >"$TMP/rel.json" \
+"$HERE/pr-checks.sh" ${SEL:+"$SEL"} --relevant "$TMP/set" --json name,workflow,state,bucket,link >"$TMP/rel.json" \
     || { note "the relevant checks could not be read"; exit 1; }
 jq -Rn '[inputs | select(test("\\S")) | split("\t") | {workflow: .[0], job: .[1], display: .[2]}]' "$TMP/set" >"$TMP/set.json" \
     || { note "the relevant set could not be read back"; exit 1; }
@@ -208,6 +214,7 @@ GREEN=$(jq -r --slurpfile set "$TMP/set.json" "$RELEVANT_GREEN_JQ" "$TMP/rel.jso
 if [ "$GREEN" != true ]; then
     jq -r '.[] | select(.bucket != "pass") | "\(.name) (\(.workflow)): \(.bucket)"' "$TMP/rel.json" \
         | sed "s/^/$PROG: relevant, not passed: /" >&2
+    jq -e 'any(.[]; .state == "UNSETTLED") and all(.[]; .bucket != "fail" and .bucket != "cancel")' "$TMP/rel.json" >/dev/null && echo "ci-relevant: stuck"
     exit 1
 fi
 

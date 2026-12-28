@@ -42,6 +42,9 @@ skills/work-on/scripts/ci-none-declared_test.sh
 # expressions, against a stubbed gh that refuses the check read, so every
 # case runs on the floor.
 skills/work-on/scripts/pr-checks_test.sh
+# Needs no engine: it runs the check readers against a stubbed gh whose runs
+# and times each case sets, so every case runs on the floor.
+skills/work-on/scripts/checks-newest_test.sh
 # Needs no engine and no yq: it runs the reader of a hosted twin's job at the
 # head against a stubbed gh, so every case runs on the floor.
 skills/work-on/scripts/twin-jobs_test.sh

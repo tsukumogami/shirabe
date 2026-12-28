@@ -5218,8 +5218,9 @@ states:
       # cancel outside those workflows, and a job stopped at its time limit or
       # cancelled for an unknown reason (cancel-reason.sh) all still fail.
       #
-      # The checks are read through pr-checks.sh, which is `gh pr checks`
-      # unchanged wherever the token can read checks. Where GitHub refuses the
+      # The checks are read through pr-checks.sh, which is `gh pr checks`,
+      # judged by the newest run of each workflow (checks-newest.sh), wherever
+      # the token can read checks. Where GitHub refuses the
       # check read (a fine-grained token on some repositories, #1132), it
       # builds the same list from the Actions jobs at the head and the
       # commit's statuses, and lists a required check neither answers with the
@@ -5232,7 +5233,7 @@ states:
       # says "hosted_ci": "none" with a reason, and the PR body records that
       # reason. It records ci_none_declared.txt in context. The default branch
       # is out of the PR's reach, so no PR can declare itself out of CI. The
-      # trailing `|| exit 1` keeps the gate at 0 or 1, the only codes the
+      # trailing `|| exit $R` keeps the gate at 0, 1 or 4, the only codes the
       # edges match, even when neither script can run.
       #   semantics: scripts/ci-gate-expression_test.sh,
       #              skills/work-on/scripts/ci-cancel-after-merge_test.sh,
@@ -5248,7 +5249,8 @@ states:
       # green the checks are. pr-checks.sh's fallback is several REST reads in
       # a row, one pass of them took about 28 s on a loaded host, and the
       # not-green path can make up to three (the filter's read, then each
-      # fallback script's own). 180 s covers three at about twice that. With
+      # fallback script's own). 180 s covers three with the newest runs read too,
+      # about 118 s. With
       # always_required in the map, ci-relevant.sh first fetches the default
       # branch, reads its workflows and reads the runs and jobs at the head,
       # usually a few seconds; GitHub errors tried again can take that past
@@ -5262,9 +5264,13 @@ states:
       # answers 0 when every relevant check passed, 1 when one hasn't (a
       # skipped twin among them: a twin that `needs:` its slices is skipped
       # when one fails), and 3 when the filter is off (no always_required at
-      # the merge-base, CI_WAIT=all, nothing relevant). Off, or any other
-      # answer, falls to the bucket filter over every check, as before the set
-      # existed. A failing check outside the set doesn't hold this gate:
+      # the merge-base, CI_WAIT=all, nothing relevant). With 1 it prints
+      # `ci-relevant: stuck` when waiting can't settle one (checks-newest.sh):
+      # that line and nothing else makes the gate 4, and any other output, or
+      # none, leaves it 1. The filter over every check answers the same case
+      # with `stuck`. Off, or
+      # any other answer, falls to the bucket filter over every check, as before
+      # the set existed. A failing check outside the set doesn't hold this gate:
       # ci-relevant.sh comments on it once per head and records it as
       # ci_outside_failures.txt. Not green either way goes on to the two
       # fallbacks. The gate's own --jq stays last, so the expression tests
@@ -5272,7 +5278,7 @@ states:
       #   test: skills/work-on/scripts/ci-relevant_test.sh
       ci_passing:
         type: command
-        command: "\"{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-relevant.sh\" --session \"{{SESSION_NAME}}\" --ci-wait \"{{CI_WAIT}}\" $(gh pr list --head $(git rev-parse --abbrev-ref HEAD) --json number --jq '.[0].number // empty'); case $? in 0) exit 0 ;; 1) ;; *) \"{{PLUGIN_ROOT}}/skills/work-on/scripts/pr-checks.sh\" $(gh pr list --head $(git rev-parse --abbrev-ref HEAD) --json number --jq '.[0].number // empty') --json bucket --jq 'length > 0 and ([.[] | select(.bucket != \"pass\" and .bucket != \"skipping\")] | length == 0)' | grep -q true && exit 0 ;; esac; \"{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-cancel-after-merge.sh\" \"{{SESSION_NAME}}\" || \"{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-none-declared.sh\" \"{{SESSION_NAME}}\" || exit 1"
+        command: "OUT=$(\"{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-relevant.sh\" --session \"{{SESSION_NAME}}\" --ci-wait \"{{CI_WAIT}}\" $(gh pr list --head $(git rev-parse --abbrev-ref HEAD) --json number --jq '.[0].number // empty')); R=$?; case $R in 0) exit 0 ;; 1) [ \"$OUT\" = \"ci-relevant: stuck\" ] && R=4 ;; *) R=1; case $(\"{{PLUGIN_ROOT}}/skills/work-on/scripts/pr-checks.sh\" $(gh pr list --head $(git rev-parse --abbrev-ref HEAD) --json number --jq '.[0].number // empty') --json bucket,state --jq 'if any(.[]; .state == \"UNSETTLED\") and all(.[]; .bucket != \"fail\" and .bucket != \"cancel\") then \"stuck\" else length > 0 and ([.[] | select(.bucket != \"pass\" and .bucket != \"skipping\")] | length == 0) end') in true) exit 0 ;; stuck) R=4 ;; esac ;; esac; \"{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-cancel-after-merge.sh\" \"{{SESSION_NAME}}\" || \"{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-none-declared.sh\" \"{{SESSION_NAME}}\" || exit $R"
         timeout: 180
       # A DIRTY pull request has merge conflicts, and GitHub creates no new
       # check-runs for one, so its CI gate says nothing about the change: it
@@ -5428,6 +5434,25 @@ states:
       - target: release_issue
         when:
           gates.ci_passing.exit_code: 1
+          gates.merge_state_clean.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
+        context_assignments:
+          failure_reason: "ci_monitor: the pull request is DIRTY — it has merge conflicts, and GitHub creates no check-runs for one, so its CI gate means nothing here. Resolve the conflicts and re-run."
+      # Waiting can't settle a check (ci_passing's 4), and nothing failed that
+      # a fix could change: the run stops. A DIRTY pull request keeps its own
+      # reason.
+      - target: release_issue
+        when:
+          gates.ci_passing.exit_code: 4
+          gates.merge_state_clean.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
+        context_assignments:
+          failure_reason: "ci_monitor: waiting can't settle a check: the wait for a run ran out, the newest run of its workflow ended without it, a workflow file's triggers can't be told, or GitHub refuses a read this needs. A line from pr-checks.sh with --json name,state names the check and the run, and says which."
+      - target: release_issue
+        when:
+          gates.ci_passing.exit_code: 4
           gates.merge_state_clean.exit_code: 1
           vars.UNIT_ENDED:
             is_set: false
@@ -8389,6 +8414,18 @@ check run the token can't see. That never passes the gate: if every other
 check is green, submit `ci_outcome: failing_unresolvable` naming the
 unreadable check, since a person who can see it, or a token that can read
 checks, is what settles it. Never strip or swap the token to read checks.
+
+A check counts only from the newest run of its workflow. When waiting can't
+settle one (the wait for its run ran out, that run ended without it, a
+workflow file's triggers can't be told, or GitHub refuses a read this needs),
+koto ends the run at `done_blocked` without asking you, and a line on stderr
+from `pr-checks.sh --json name,state` names the check and the run, or the read.
+When a read fails and may pass next time, a rate limit included, the state holds
+and the next tick reads again. When the list of relevant checks can't be read,
+every listed check is read instead.
+A job skipped before the pull request was marked ready counts as skipped when its
+condition on drafts is in another repository's workflow, or reaches it through a
+job output or an `env:`, since those aren't seen.
 
 While checks are still running the state holds on `ci_passing`; tick again once
 they finish. If the gate fails, fix what you can. Before you push, run again here

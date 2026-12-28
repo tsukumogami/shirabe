@@ -28,16 +28,23 @@
 # sign-off is published"); every form of the list below leaves it out, gh's
 # own included, so none reaches a gate or the agent reading it.
 #
+# With --json, the list is judged by the newest run of each workflow before
+# anything else sees it, whichever read it came from: checks-newest.sh has the
+# rules, and its lines on stderr name each check that doesn't stand. Two states
+# are its own, both in the bucket `unreadable`: UNSETTLED, which waiting can't
+# settle, and MISSING, a check its newest run failed or was cancelled without.
+# A judgement that can't be made is exit 1 with no list. The form without
+# --json is for a person to read, and is gh's own.
+#
 # 1. It runs `gh pr checks` with its arguments as given, but for two changes
-#    under --json: `name` is added to the fields when it isn't there, and
-#    --jq is kept back. Unless gh's stderr says the read was refused
-#    (`Resource not accessible`), gh's stderr and exit status are passed
-#    through unchanged, and so is its stdout less the sign-off rows: a line
-#    whose first tab-separated field starts `local-ci/` without --json, and
-#    with it an entry of that name, after which a `name` gh was asked for only
-#    here is dropped and the --jq is applied here. Where the token can read
-#    checks, nothing else differs from calling gh directly, whatever the
-#    arguments.
+#    under --json: every field below is asked for, and --jq is kept back.
+#    Unless gh's stderr says the read was refused (`Resource not accessible`),
+#    gh's stderr and exit status are passed through unchanged, and so is its
+#    stdout less the sign-off rows: a line whose first tab-separated field
+#    starts `local-ci/` without --json, and with it an entry of that name.
+#    With --json the list is then judged, the fields gh was asked for only here
+#    are dropped, and the --jq is applied here. Where the token can read checks,
+#    nothing else differs from calling gh directly, whatever the arguments.
 # 2. On a refusal it reads, with `gh api` on the pull request's own host:
 #      gh pr view [<selector>] [--repo R] --json url,headRefOid,headRefName,baseRefName
 #      repos/R/actions/runs?head_sha=H           every run at the head
@@ -123,10 +130,12 @@
 # the change edits): any check whose workflow is that line's display name.
 # Under --relevant, a check of the file that is not reported at all is listed
 # as pending (state EXPECTED, workflow its first display name), so a check
-# that hasn't started yet never reads as absent; for a `*` line with no check
-# of its workflow reported, that entry is named `*`. An empty file keeps nothing,
-# which no gate reads as green. Blank lines are ignored; a line without three
-# non-empty tab-separated fields is a usage error.
+# that hasn't started yet never reads as absent. When its workflow's newest run
+# says more (it never came, it can't be told whether it will, or it ended
+# without the check), the entry says so, and so does a line on stderr. For a
+# `*` line with no check of its workflow reported, that entry is named `*`. An
+# empty file keeps nothing, which no gate reads as green. Blank lines are
+# ignored; a line without three non-empty tab-separated fields is a usage error.
 #
 # With either flag the list is read in full before it is filtered: gh pr
 # checks is run with the selector, --repo, and --json carrying name and
@@ -190,6 +199,18 @@ trap 'rm -rf "$TMP"' EXIT
 
 no() { echo "$PROG: $*" >&2; exit 1; }
 
+HERE=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || exit 1
+ALL_FIELDS=$(printf '%s' "$FIELDS_OK" | tr -s ' ' ',' | sed 's/^,//; s/,$//')
+echo '[]' >"$TMP/workflows.json"
+
+# judge <list.json>: the list, judged by the newest run of each workflow, in
+# place. A failure is this script's failure: no list.
+judge() {
+    "$HERE/checks-newest.sh" ${SELECTOR:+"$SELECTOR"} ${REPO_ARG:+--repo "$REPO_ARG"} --workflows-out "$TMP/workflows.json" \
+        <"$1" >"$TMP/judged.json" || no "the checks could not be judged by the newest run of each workflow"
+    mv "$TMP/judged.json" "$1"
+}
+
 # The relevant filter's file, read before any check read: a bad file is a
 # usage error whatever GitHub would answer.
 if [ -n "$REL_MODE" ]; then
@@ -204,10 +225,6 @@ if [ -n "$REL_MODE" ]; then
         for f in $(printf '%s' "$FIELDS" | tr ',' ' '); do
             case "$FIELDS_OK" in *" $f "*) ;; *) usage "field [$f] can't be read with --$REL_MODE" ;; esac
         done
-        READ_FIELDS=$(jq -rn --arg f "name,workflow,$FIELDS" '$f | split(",") | map(select(. != "")) | unique | join(",")') \
-            || no "internal: the fields could not be read"
-    else
-        READ_FIELDS="name,bucket,workflow,link"
     fi
 fi
 
@@ -217,15 +234,18 @@ fi
 # a 403 for a rate limit included, passes through as gh's own.
 FALLBACK=1
 if [ -z "$REL_MODE" ]; then
-    # With --json, gh is asked for the names too and the --jq is kept back, so
-    # the local sign-off rows can be left out before the filter sees the list.
-    GH_ARGS=() NAME_ADDED=0 next=""
+    # With --json, gh is asked for every field and the --jq is kept back, so
+    # the local sign-off rows can be left out and the list judged before the
+    # filter sees it.
+    GH_ARGS=() ASKED="" next=""
     for a in ${ARGS[@]+"${ARGS[@]}"}; do
         case "$next" in
             jq) next=""; continue ;;
             json)
                 next=""
-                case ",$a," in *,name,*) ;; *) a="$a,name"; NAME_ADDED=1 ;; esac
+                ASKED=$a
+                a=$(jq -rn --arg f "$a,$ALL_FIELDS" '$f | split(",") | map(select(. != "")) | unique | join(",")') \
+                    || no "internal: the fields could not be read"
                 GH_ARGS+=("$a"); continue ;;
             value) next=""; GH_ARGS+=("$a"); continue ;;
         esac
@@ -243,9 +263,12 @@ if [ -z "$REL_MODE" ]; then
             # gh's lines, tab-separated, the check's name first.
             awk -F'\t' 'index($1, "local-ci/") != 1' "$TMP/out"
         elif jq -e 'type == "array"' "$TMP/out" >/dev/null 2>"$TMP/out.jqerr"; then
-            jq -c --argjson drop "$NAME_ADDED" '[ .[] | select((.name // "") | startswith("local-ci/") | not)
-                                                 | if $drop == 1 then del(.name) else . end ]' \
-                "$TMP/out" >"$TMP/kept.json" || no "internal: the local sign-off rows could not be left out"
+            jq -c '[ .[] | select((.name // "") | startswith("local-ci/") | not) ]' "$TMP/out" >"$TMP/kept.json" \
+                || no "internal: the local sign-off rows could not be left out"
+            judge "$TMP/kept.json"
+            jq -c --arg f "$ASKED" '($f | split(",")) as $w | [ .[] | with_entries(select(.key as $k | $w | index([$k]))) ]' \
+                "$TMP/kept.json" >"$TMP/asked.json" || no "internal: the fields could not be selected"
+            mv "$TMP/asked.json" "$TMP/kept.json"
             if [ "$HAVE_JQ" = 1 ]; then
                 jq -r "$JQF" "$TMP/kept.json" || exit 1
             else
@@ -261,7 +284,7 @@ if [ -z "$REL_MODE" ]; then
 else
     # The full list, filtered below: gh's own --jq would run before the
     # filter, so it is never passed.
-    gh pr checks ${SELECTOR:+"$SELECTOR"} ${REPO_ARG:+--repo "$REPO_ARG"} --json "$READ_FIELDS" \
+    gh pr checks ${SELECTOR:+"$SELECTOR"} ${REPO_ARG:+--repo "$REPO_ARG"} --json "$ALL_FIELDS" \
         </dev/null >"$TMP/out" 2>"$TMP/err"
     RC=$?
     if { [ "$RC" -eq 0 ] || [ "$RC" -eq 8 ]; } && jq -e 'type == "array"' "$TMP/out" >/dev/null 2>"$TMP/out.jqerr"; then
@@ -284,7 +307,6 @@ if [ "$HAVE_JSON" = 1 ]; then
     done
 fi
 
-HERE=$(CDPATH='' cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || exit 1
 # shellcheck source=pr-url.sh
 . "$HERE/pr-url.sh" || no "pr-url.sh not found at $HERE/pr-url.sh"
 
@@ -457,7 +479,7 @@ jq -nc --argjson app "$ACTIONS_APP" --slurpfile runs "$TMP/runs.json" --slurpfil
     | ([ $J[] | select(.id as $i | $sjobs | index($i) | not)
          | {name, workflow: (.run.name // ""), link: (.html_url // ""), state: state_of,
             description: "", event: (.run.event // ""), startedAt: (.started_at // ""),
-            completedAt: (.completed_at // ""), kind: "job"} ]
+            completedAt: (.completed_at // ""), attempt: (.run_attempt // 1), kind: "job"} ]
        + [ $R[] | select(.id as $i | $sruns | index($i) | not)
          | {name: (.name // ""), workflow: (.name // ""), link: (.html_url // ""), state: state_of,
             description: "the workflow run", event: (.event // ""), startedAt: (.run_started_at // .created_at // ""),
@@ -500,13 +522,20 @@ fi
 jq -c '[ .[] | select((.name // "") | startswith("local-ci/") | not) ]' "$TMP/list.json" >"$TMP/kept.json" \
     || no "internal: the local sign-off rows could not be left out"
 mv "$TMP/kept.json" "$TMP/list.json"
+if [ -n "$REL_MODE" ] || [ "$HAVE_JSON" = 1 ]; then judge "$TMP/list.json"; fi
 
 # ---- 3. the relevant filter -------------------------------------------------
 # Workflow and job together, never a bare name (see the header).
 if [ -n "$REL_MODE" ]; then
-    jq -c --arg mode "$REL_MODE" --slurpfile rel "$TMP/rel.json" '
+    jq -c --arg mode "$REL_MODE" --slurpfile rel "$TMP/rel.json" --slurpfile wf "$TMP/workflows.json" '
         $rel[0] as $R
-        | def hit($c): any($R[]; (.job == "*" or .job == $c.name) and .display == ($c.workflow // ""));
+        # What the newest run of its workflow says of a check nothing lists. An
+        # edited workflow (`*`) needs it only where no run is there to read, and
+        # is then named by its display name, so no reader takes it for a
+        # workflow that does not run here.
+        | def said($g): [ $wf[0][] | select((.path == $g.workflow or .path == "*") and ($g.job != "*" or .listed == false)) ]
+              | sort_by(.bucket != "pending")[0] // null;
+          def hit($c): any($R[]; (.job == "*" or .job == $c.name) and .display == ($c.workflow // ""));
           ([ .[] | select(hit(.)) ]) as $kept
         | if $mode == "outside" then [ .[] | select(hit(.) | not) ]
           else $kept
@@ -516,9 +545,13 @@ if [ -n "$REL_MODE" ]; then
                 | {name: $g.job, workflow: $names[0], link: "", state: "EXPECTED", bucket: "pending",
                    description: (if $g.job == "*" then "every check of \($g.workflow), which this change edits, and none reported yet"
                                  else "relevant to this change (\($g.workflow)), and not reported yet" end),
-                   event: "", startedAt: "", completedAt: ""} ]
+                   event: "", startedAt: "", completedAt: ""}
+                | said($g) as $s
+                | if $s == null then . else . + {state: $s.state, bucket: $s.bucket, startedAt: $s.startedAt, note: $s.note}
+                    | if .name == "*" then .name = $names[0] else . end end ]
           end' "$TMP/list.json" >"$TMP/filtered.json" \
         || no "internal: the relevant filter could not be applied"
+    jq -r --arg p "$PROG" '.[] | select(.note != null) | "\($p): \(.name) isn\u0027t listed: \(.note)"' "$TMP/filtered.json" >&2
     mv "$TMP/filtered.json" "$TMP/list.json"
 fi
 
