@@ -114,7 +114,7 @@ plans the re-verifier for them alone (a reason starting `items-due`) when nothin
 would run; when every path the fix diff touches is a due test, no fix-diff review is
 planned beside it. The `recheck` packet then carries a `## Test changes` section with
 each due test's hunks and the run's note on it, and the re-verifier's entry carries one
-`test_edits` item per due test, and none for any other:
+`test_edits` item per due test, and any other judgment it returned:
 
 ```json
 {"seat": "reverifier", "run": "<run id>", "findings": [], "answers": [],
@@ -122,8 +122,9 @@ each due test's hunks and the run's note on it, and the re-verifier's entry carr
 ```
 
 `--record` refuses the round (65, rule `review/test-edit-judgment`) when the re-verifier
-misses a due test or judges one its decision didn't list, so the test stays due, and
-records its `weakens` as a blocking finding raised by `fix-review`. A test whose hunks the
+misses a due test, so the test stays due, and records its `weakens` of any test, due or
+not, as a blocking finding raised by `fix-review`. A `corrects` of a test that isn't due is
+kept on the run's ledger entry and changes nothing that is due. A test whose hunks the
 packet cut (it says so, under "Cut") counts as judged only when the judging entry's
 `cited` names its path. Once any panel has recorded, `test-change.sh status`, the counting
 gates' command, holds an edited test while `panel-scope.sh --due-items` reports it due
@@ -154,7 +155,8 @@ The pair's judgments are kept in the panel's list like a test's, keyed by its tw
 so re-recording either observation makes the pair due again (`observation` in
 `--due-items` and in the re-verifier's `due_items`). The `recheck` packet then carries the
 same section and the re-verifier's entry carries `observations`; `--record` refuses a round
-in which the re-verifier misses a due pair or judges one it wasn't given. Once any panel has
+in which the re-verifier misses a due pair, and takes its judgment of one that isn't due as
+it does a test's: `not_shown` blocks. Once any panel has
 recorded, `test-change.sh status` and `red-first.sh check-green` (through
 `test-change.sh covered`) hold the pair while `--due-items` names it, and no acceptance line
 counts it.

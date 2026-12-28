@@ -46,7 +46,7 @@ findings: still return every finding you have.
 
 ## Which Seat Runs
 
-On entering `light_review`, koto runs `scripts/panel-scope.sh --plan light` and writes `light_scope.json`. The decisions mean what they mean in `phase-4a-scrutiny.md`: in a full round the seat is `full` and answers its own unclosed findings by id; any other round keeps it and plans at most one run, the re-verifier (seat `reverifier`, decision `recheck`), which answers each due finding by id and, when its decision carries `fix_review`, reviews the fix diff. It gets the `recheck` packet on the commissioning line above and the re-check prompt in `review-seat-commissioning.md` in place of the prompt above. When nothing runs and no blocking finding is unclosed, koto writes a carried `light_results.json` and moves on to `verification` without stopping here.
+On entering `light_review`, koto runs `scripts/panel-scope.sh --plan light` and writes `light_scope.json`. The decisions mean what they mean in `phase-4a-scrutiny.md`: in a full round the seat is `full` and answers its own unclosed findings by id; any other round keeps it and plans at most one run, the re-verifier (seat `reverifier`, decision `recheck`), which answers each due finding by id and, when its decision carries `fix_review`, reviews the fix diff; in any round it also returns each fault it notices as a new finding. It gets the `recheck` packet on the commissioning line above and the re-check prompt in `review-seat-commissioning.md` in place of the prompt above. When nothing runs and no blocking finding is unclosed, koto writes a carried `light_results.json` and moves on to `verification` without stopping here.
 
 ```bash
 koto context get <WF> light_scope.json

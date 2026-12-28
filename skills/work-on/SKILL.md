@@ -1057,7 +1057,8 @@ make a copy the script's full path and this rule.
   koto. `--open-count` and `--open-ids` give `panel-retry-budget.sh` the count
   and the ids of those findings. The phase files
   under `references/phases/phase-4*` say how to act on the scope;
-  `scripts/panel-scope_test.sh` is its harness.
+  `scripts/panel-scope_test.sh` and `scripts/panel-scope-findings_test.sh` are
+  its harnesses.
 - `scripts/panel-scope.sh --late-open|--late-plan|--late-record <session> [<file>] [--reader <id>]`
   — one judgment of a late test edit in the panels' place
   (`references/red-first.md`), from the sourced `scripts/panel-scope-late.sh`.
