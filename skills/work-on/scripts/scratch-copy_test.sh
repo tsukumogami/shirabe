@@ -309,6 +309,12 @@ run remove "$C"
 eq "the folder around the copy gone too: exit 0" 0 "$RC"
 has "the folder around the copy gone too: says so" "gone already; cleared the record" "$OUT"
 eq "the folder around the copy gone too: the record goes" "" "$(left)"
+copy
+BOX=${C%/copy}
+mv "$BOX" "$W/own" && mkdir "$BOX"
+refused "an empty folder somebody else put around the copy's place" "$C" "$BOX" "isn't the folder"
+rmdir "$BOX"
+run remove "$C"
 if [ "$(id -u)" = 0 ]; then
     echo "SKIP: a folder that can't be written to: root writes to every folder"
 else
