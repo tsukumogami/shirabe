@@ -756,5 +756,50 @@ eq "  ... the report item naming the grant" "close $I, for dispatcher ws+lead-co
     "$(items | jq -r '.[0].message')"
 cp "$ND/held.json" "$ND/answer.json"
 
+echo "== a session with no parent, and a gate's refusal =="
+# A bound answer with no parent: a step its grant doesn't hold goes to the
+# person who started the run, raised, never to a dispatcher.
+ALONE=$(jq -c 'del(.grant_check.parent)' <<<"$HELD_MERGE")
+fresh "$ALONE"
+: > "$SHIRABE_LOG"; checkp "$(jq -c '.grant_check | {grant_check: .}' <<<"$ALONE")" "reserved-step close acme/widgets#34"
+eq "no parent: a step the grant doesn't hold goes to the person, raised" \
+    "0 close acme/widgets#34, for the person who started this run 1" "$RC $(cell) $(raised)"
+case "$(cell)" in *dispatcher*) bad "  ... never a dispatcher" "$(cell)" ;; *) ok "  ... never a dispatcher" ;; esac
+unset FRESH_DETAIL
+: > "$SHIRABE_LOG"; checkp "$(jq -c '.grant_check | {grant_check: .}' <<<"$ALONE")" "reserved-step close acme/widgets#34"
+eq "  ... and the same from the baseline when the fresh read fails" \
+    "0 close acme/widgets#34, for the person who started this run" "$RC $(cell)"
+fresh "$ALONE"
+: > "$SHIRABE_LOG"; checkp "$(jq -c '.grant_check | {grant_check: .}' <<<"$ALONE")" "reserved-step merge acme/widgets#12"
+eq "  ... while a step its grant holds is still its own" "0 own-step" "$RC $(w | cut -d' ' -f1)"
+# A merge a workspace gate refused is in the next report, never a need.
+N=$((N + 1)); S="coordinate-roadmap-feat-n$N-20260926T080000Z"
+log_new "$S" "$(roadmap_vars feat)"
+printf '%s' "$BOUND" | as_base | koto context add "$S" coord/authority_read.json
+printf 'gate-online: merges need the owner' > "$T/gmsg"
+bash "$HERE/report-item.sh" add --session "$S" --kind gate-refusal --step merge --target acme/widgets#12 --message-file "$T/gmsg" --for "parent lead-coord" > /dev/null 2>&1
+log_to "$S" start surface
+log_evidence "$S" surface '{"surfaced":"blocker","need":"reserved-step merge acme/widgets#12"}'
+log_to "$S" surface surface_check
+: > "$SHIRABE_LOG"; OUT=$(bash "$HERE/need-check.sh" --session "$S" 2>"$T/err"); RC=$?
+eq "a merge a gate refused is not raised as a need" "0 refused 0" "$RC $(w | cut -d' ' -f1) $(raised)"
+grep -q "a workspace gate refused merge acme/widgets#12" <<<"$OUT$(cat "$T/err")" \
+    && ok "  ... saying the refusal goes in the report" || bad "  ... saying the refusal goes in the report" "$OUT $(cat "$T/err")"
+# However the target is written, in the need or in the item.
+for form in https://github.com/acme/widgets/pull/12 '#12'; do
+    log_to "$S" surface_check surface
+    log_evidence "$S" surface "$(jq -nc --arg n "reserved-step merge $form" '{surfaced: "blocker", need: $n}')"
+    log_to "$S" surface surface_check
+    OUT=$(bash "$HERE/need-check.sh" --session "$S" 2>"$T/err"); RC=$?
+    eq "  ... nor when the need writes it $form" "refused 0" "$(w | cut -d' ' -f1) $(raised)"
+done
+log_evidence "$S" surface '{"surfaced":"blocker","need":"reserved-step merge acme/widgets#13"}'
+log_to "$S" surface_check surface; log_to "$S" surface surface_check
+OUT=$(bash "$HERE/need-check.sh" --session "$S" 2>"$T/err"); RC=$?
+eq "  ... while another merge is checked as before (here, held by the grant: the session's own)" "own-step" "$(w | cut -d' ' -f1)"
+bash "$HERE/report-item.sh" add --session "$S" --kind gate-refusal --step merge --target https://github.com/acme/widgets/pull/13#issuecomment-9 --message-file "$T/gmsg" --for "parent lead-coord" > /dev/null 2>&1
+OUT=$(bash "$HERE/need-check.sh" --session "$S" 2>"$T/err"); RC=$?
+eq "  ... until its refusal is recorded too, here by a link to a comment" "refused 0" "$(w | cut -d' ' -f1) $(raised)"
+
 tokens_ok need-check
 done_tests need-check
