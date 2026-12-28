@@ -2,10 +2,11 @@
 # check-install-source_test.sh -- no shipped script, skill or guide gives a
 # koto or shirabe install command without its source (#1471). The command is
 # `tsuku install tsukumogami/<tool>`. Suites are left out: their fixtures may
-# hold the other form.
+# hold the other form. So are older designs and PRDs, which are records.
 #
 # Usage: bash scripts/check-install-source_test.sh
 set -uo pipefail
+. "$(dirname "$0")/lib/koto-test-guard.sh" || exit 1
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 FAIL=0

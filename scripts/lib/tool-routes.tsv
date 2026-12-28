@@ -38,7 +38,7 @@
 # The koto, shirabe and niwa commands name the distributed source, so they work
 # before that source is registered, and their records check the route with
 # tsuku-source, whose dry run resolves there too (#1450, #1471). They carry no
-# version: tsuku then takes the newest, as it does for @latest.
+# version, so tsuku installs the newest or updates to it.
 #
 koto	tsuku	any	tsuku tsuku-source tsukumogami/koto	tsuku install tsukumogami/koto && . ~/.tsuku/env	-
 shirabe	tsuku	any	tsuku tsuku-source tsukumogami/shirabe	tsuku install tsukumogami/shirabe && . ~/.tsuku/env	-

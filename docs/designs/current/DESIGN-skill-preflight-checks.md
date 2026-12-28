@@ -846,8 +846,10 @@ design does not build one.
 #### The four unsatisfied cases
 
 R13 requires four distinguishable unsatisfied outcomes and forbids collapsing
-either split. All four are rendered here, verbatim as a reader sees them, because
-a shape stated in prose and never shown is a shape an implementer invents.
+either split. All four are rendered here, as a reader sees them, because
+a shape stated in prose and never shown is a shape an implementer invents. The
+update commands below write `$HOME` where the report prints `~`, since this
+repository's public-content check refuses a tilde path in added text.
 
 *Resolves-but-incomplete, missing subcommand:*
 
@@ -1086,7 +1088,7 @@ lets the Security section call this file an emitted-command source with a bounde
 grammar.
 
 The koto, shirabe, niwa and `gh` records, with `gh` showing all four route kinds.
-The file writes `$HOME` as `~` in every command:
+The file itself writes `~` where these commands have `$HOME`:
 
 ```
 #schema	tool-routes/v1
@@ -1738,7 +1740,10 @@ report prints exactly one command with no choice for the reader, so there is no
 path by which report text becomes an arbitrary command line. The `gh`-on-Linux
 exclusion is the first entry and the reason the table exists: emitting a command
 known to produce a segfaulting binary is a real harm, and leaving that knowledge
-in a TOML comment is what R20 exists to end.
+in a TOML comment is what R20 exists to end. The koto, shirabe and niwa commands
+name their source, and running one on a host that never registered it registers
+it in tsuku's user configuration. tsuku asks first on a terminal; without one it
+registers the source without asking, unless `strict_registries` is on.
 
 **The check never refuses a skill.** R17 is a security property as much as a
 usability one. A check that could refuse would give anyone who can influence the
@@ -1786,9 +1791,9 @@ Decision Drivers section argues at length. That residual is accepted, named here
 so a future reader does not have to rediscover it.
 
 **Not applicable.** The check writes no files, holds no state across runs, opens
-no network connection of its own, and reads no credentials. The one lookup it
-causes is the `tsuku-source` probe's dry run, which tsuku makes when `info`
-refuses, inside the budget every probe gets. The check parses and compares one
+no network connection of its own, and reads no credentials. The tsuku commands its
+route probes run, `info` and the dry run, may each make a request, inside the
+budget every probe gets. The check parses and compares one
 version, koto's, against shirabe's koto minimum
 (`DECISION-preflight-koto-minimum-2026-09-27.md` supersedes the earlier "never"
 for koto only). That surface is one line of `koto version` output, read through
