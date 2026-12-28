@@ -1544,8 +1544,9 @@ states:
       - target: report_link
         when:
           gates.report_facts_verdict.exit_code: 63  # link
-      # A checkpoint report: its questions are read like any report's, and
-      # it is never classified (report_questions sends it back to wait).
+      # A checkpoint report: a question in it is read like any report's (one
+      # that asks nothing doesn't have koto's list of questions read), and it
+      # is never classified (report_questions sends it back to wait).
       - target: report_questions
         when:
           gates.report_facts_verdict.exit_code: 64  # progress
@@ -4852,8 +4853,8 @@ what it resumes to, and tick `leg` once if a leg was passed over while paused
 isn't offered by pick: tick `redispatch` with its unit, and submit `move:
 redispatch` again at `failure`.
 
-**Questions addressed here** (`wait_target`'s `unentered`): tick `leg` for a
-leg-bound worker's; `references/loop.md`, "Questions Addressed to This Run".
+**Questions addressed here** (`wait_target`'s `unentered`; `references/loop.md`):
+tick `leg`, then `progress` with the identity as `report` for the rest.
 
 **Waking.** While any holding is in flight, leg-bound or message-path, one
 background watcher waits for the run. On `armed=no` from the check above, run
@@ -4895,8 +4896,8 @@ again, a person saying so, or a worker's next message), message each live
 worker to continue from its last checkpoint and re-run whatever executed
 nothing.
 
-From `report_questions` with a checkpoint report whose questions
-were over the bound (`overflow`), message the worker to raise them as its
+From `report_questions`, when a `progress` asks something that
+got no entry (`overflow`, `unplaced`), have its worker raise it as the
 brief says.
 
 Arriving here from `surface` with a blocker means `surface_check`
@@ -5081,9 +5082,9 @@ differs from the holding's Branch. When the holding links no pull request yet
 and the report names one (the leg result's pull request, or the message's
 `pull_request`), it checks that one the same way and goes to `report_link` to
 have it written onto the holding. A progress report reads `progress` where a
-report would read `holding`: `report_questions` reads its questions as for any
-report, and then it goes back to `wait`, with or without a pull request, never
-to classification.
+report would read `holding`: `report_questions` reads the questions in it, and
+then it goes back to `wait`, with or without a pull request, never to
+classification.
 
 <!-- details -->
 
@@ -5127,7 +5128,15 @@ Reading the report's questions. koto runs `report-questions.sh` itself: every
 question the report asks, each entry it cites, and, from a coordinator you
 dispatched, an escalation or a withdrawal, stored as `coord/questions.json`.
 The questions koto lists as open at this session and raised by the reporting
-worker come first, each by its `identity`, whatever the report's text says.
+worker come first, each by its `identity`, whatever the report's text says. A
+`progress` message that asks nothing, from a worker with a request leg that is
+no coordinator itself, goes back to `wait` without that list being read, on a
+run that continues no other,
+once a `leg` tick has shown no question under `wait_target`'s `unentered`.
+When lines of a `progress` message seem to ask something and no question was
+taken from them, the verdict ends `unplaced:<n>`, their number, and they open
+no entry: when they do ask something, have the worker send it again on
+numbered lines under `Questions:`.
 
 When the answer's `__action__` condition is `running` (or `orphaned`), koto is
 still reading and nothing will wake you when it ends. Submit nothing, don't

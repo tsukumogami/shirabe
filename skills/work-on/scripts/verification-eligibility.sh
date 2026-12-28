@@ -96,9 +96,11 @@
 # ran, and the fresh suite asks the runner about the skipped one again.
 #
 # The fifth kind is a changed unit: `outcome: definition-changed`, a coverage
-# unit the local runner won't start because the commit changes its definition.
-# Nothing ran, so it counts neither for nor against a re-run either, and a
-# fresh suite at the same head would refuse it again: alone, it is ineligible.
+# unit the local runner won't start because the commit changes its definition,
+# or one that ran in the working tree and passed after an earlier attempt found
+# it changed. Neither shows whether the changed unit passes, so it counts
+# neither for nor against a re-run either, and a fresh suite at the same head
+# would refuse it again unless the runner passes it: alone, it is ineligible.
 # As an earlier attempt's record it is no pass, so a check skipped after it is
 # held.
 #
@@ -547,7 +549,7 @@ def nothing: {done: [], again: []};
                 {why: (if any($rec[]; kind == "failed" and .not_started != true and .outcome != "definition-changed")
                        then "it failed in \($a)"
                        elif any($rec[]; .outcome == "definition-changed")
-                       then "\($a) did not run it, since the commit changes its definition"
+                       then "\($a) did not count it, since the commit changes its definition or nothing shows that it doesn\u0027t"
                        else "it could not start in \($a)" end)}
             elif $k | index(["timed out"]) then {why: "it timed out in \($a)"}
             elif $k | index(["unknown"]) then {why: "\($a) gives it an outcome this script does not know"}
@@ -571,6 +573,10 @@ VE_RERUN="[]"
 # carry_text <file>: the file as one JSON string, or null when there is none.
 # One that can't be read is an empty string, which parses as nothing. It is
 # always one value: jq prints one of its own before it fails on such a file.
+# jq's own error, when it has one, goes to stderr ahead of this reader's reason.
+# That is meant: for a file that can't be opened it names the file and why,
+# which the reason doesn't. A file that opens and doesn't parse gets a parse
+# error without its name, or none.
 carry_text() {
     local text
     if [ -e "$1" ] || [ -L "$1" ]; then
