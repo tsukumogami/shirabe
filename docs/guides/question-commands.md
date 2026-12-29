@@ -1170,14 +1170,20 @@ Refusals:
   the question in the prompt, or doesn't show that they did. `check` says what
   happened: `denied` (closed or refused), `unanswered` (this question came back
   without an answer), `source` (the result doesn't show that the person
-  accepted the prompt), `unreadable` (the result or its replies aren't in a form
-  that can be read), `no-result` (the record has no result for it, or not
-  yet) or `no-decision` (the result doesn't say who answered, in a session whose
-  host shows its prompts). Nothing new is recorded or kept, and the question
+  accepted the prompt), `unreadable` (the call's question, the result or its
+  `answers` isn't in a form that can be read), `no-result` (the record has no
+  result for it, or not yet) or `no-decision` (the result doesn't say who
+  answered, in a session whose host shows its prompts). Nothing new is recorded or kept, and the question
   stays open, for a new prompt or a typed reply. A relay of a kept answer is
-  refused with the same field, and with one more check: `no-call` (the record
-  doesn't hold the prompt). When a prompt has several results, one that isn't an
-  answer decides;
+  refused with the same field, with one more check, `no-call` (the record
+  doesn't hold the prompt), and with `unreadable` for a reply that isn't text
+  too, which koto refuses for a new pick (`prompt_unverified`, `shape`). When a
+  prompt has several results, one that isn't an answer decides;
+- exit 1 with `field: older_pick` when an answer kept for the question earlier,
+  whose own record doesn't show it now, was kept after this pick was made, or
+  the record gives the pick no time. The kept one may be the person's newer
+  word, so nothing is recorded or kept, that one stays and is in `kept_before`,
+  and the question stays open;
 - exit 4 with koto's `prompt_unanswered`, which has no `check`, when koto finds
   no answer to the question in the prompt. Nothing is recorded or kept, and the
   question stays open;
@@ -1212,7 +1218,9 @@ Refusals:
   can't be read, the kept answer isn't used: `pending`, `render` and `answer`
   list the question as open, and name it and the reason in `kept_not_read`,
   which is a note and not something waiting on anyone. The record is read again
-  each time, so the answer counts again once its record shows it. The filter is this machine's: koto still holds the
+  each time, so the answer counts again once its record shows it. An answer
+  whose relay already gave the question back (below) isn't in `kept_not_read`
+  and doesn't count again. The filter is this machine's: koto still holds the
   question open until the root relays it, so a script reading `pending`
   elsewhere still sees it under `questions`. A relay that closed nothing ends
   this: the question can then be asked again

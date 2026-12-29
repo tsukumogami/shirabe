@@ -1551,6 +1551,15 @@ fn answer_pick(s: &Standin, identity: &str) -> assert_cmd::Command {
     answer_with(s, identity, "Postgres")
 }
 
+/// Give the pick in this session's record the time `at`.
+fn picked(s: &Standin, at: &str) {
+    edit_record(s, |rows| rows[2]["timestamp"] = json!(at));
+}
+
+fn now() -> String {
+    shirabe::dashboard::time::Timestamp::now().to_rfc3339()
+}
+
 fn answers(s: &Standin) -> usize {
     s.writes()
         .iter()
@@ -1956,7 +1965,9 @@ fn asked_again_and_answered(s: &Standin, identity: &str) {
         "show-answer.json",
         json!({"v": 1, "id": "000000000009", "session": "solo", "reading": "verified", "decision": {"text": "Postgres"}}).to_string(),
     );
-    answer_pick(s, identity).assert().success();
+    let mut c = answer_pick(s, identity);
+    picked(s, &now());
+    c.assert().success();
     assert!(!kept_file(s, identity).exists());
 }
 
@@ -3855,7 +3866,7 @@ const UNSAID: &str = "doesn't say who answered it";
 /// Every way the record can fail to show the owner's answer to the prompt a
 /// kept answer came from, the relay's `check` (none without a record), and
 /// words of the reason both give.
-const NOT_SHOWN: [(&str, &str, &str); 41] = [
+const NOT_SHOWN: [(&str, &str, &str); 48] = [
     ("no record", "", GONE),
     ("no access", "", GONE),
     ("no call", "no-call", NO_CALL),
@@ -3881,6 +3892,8 @@ const NOT_SHOWN: [(&str, &str, &str); 41] = [
     ("text for a decision", "source", NOBODY_NAMED),
     ("a source and no decision", "source", NOBODY_NAMED),
     ("unknown decision", "source", NOBODY_NAMED),
+    ("a hook and no decision", "source", NOBODY_NAMED),
+    ("a hook and an unknown decision", "source", NOBODY_NAMED),
     ("no decision", "no-decision", UNSAID),
     ("closed after a wait", "unanswered", UNANSWERED),
     ("marked", "unanswered", UNANSWERED),
@@ -3897,6 +3910,11 @@ const NOT_SHOWN: [(&str, &str, &str); 41] = [
     ("a list for the answers", "unreadable", UNREADABLE),
     ("a number for the reply", "unreadable", UNREADABLE),
     ("a list for the reply", "unreadable", UNREADABLE),
+    ("another question, left out", "unreadable", UNREADABLE),
+    ("another question, no answers", "unreadable", UNREADABLE),
+    ("another question, null answers", "unreadable", UNREADABLE),
+    ("another question, listed answers", "unreadable", UNREADABLE),
+    ("another question, null reply", "unreadable", UNREADABLE),
 ];
 
 /// Leave the record of [`kept_pick`] as `how` says: its second line is the
@@ -3938,6 +3956,10 @@ fn obscure(s: &Standin, how: &str) -> bool {
                 row["permissionDecision"] = json!({"source": "user_temporary"})
             }
             "unknown decision" => row["permissionDecision"]["decision"] = json!("allow"),
+            "a hook and no decision" => row["permissionDecision"] = json!({"source": "hook"}),
+            "a hook and an unknown decision" => {
+                row["permissionDecision"] = json!({"decision": "allow", "source": "hook"})
+            }
             "no decision" => row["permissionDecision"] = Value::Null,
             "no result object" => {
                 row.as_object_mut().unwrap().remove("toolUseResult");
@@ -3947,7 +3969,19 @@ fn obscure(s: &Standin, how: &str) -> bool {
             _ => {}
         }
         if let Some(result) = row.get_mut("toolUseResult").filter(|r| r.is_object()) {
+            if how.starts_with("another question") {
+                result["questions"][0]["question"] = json!("Another text?");
+            }
             match how {
+                "another question, left out" => result["answers"] = json!({}),
+                "another question, no answers" => {
+                    result.as_object_mut().unwrap().remove("answers");
+                }
+                "another question, null answers" => result["answers"] = Value::Null,
+                "another question, listed answers" => result["answers"] = json!(["Postgres"]),
+                "another question, null reply" => {
+                    result["answers"] = json!({"Another text?": null})
+                }
                 "closed after a wait" => result["afkTimeoutMs"] = json!(60000),
                 "marked" => result["annotations"] = json!({text: {"unanswered": "away"}}),
                 "marked under no question" => {
@@ -4002,11 +4036,13 @@ fn obscure(s: &Standin, how: &str) -> bool {
 fn stays_kept(how: &str, check: &str, why: &str) {
     let s = Standin::new();
     let identity = kept_pick(&s, Some("Postgres"));
+    // As it is with nothing obscured.
+    obscure(&s, "");
     let whole = std::fs::read(record_file(&s)).unwrap();
     if !obscure(&s, how) {
         return;
     }
-    if !["no record", "no access", "no decision"].contains(&how) {
+    if !["no record", "no access"].contains(&how) {
         assert!(std::fs::read(record_file(&s)).unwrap() != whole, "{how}");
     }
     let before = std::fs::read(kept_file(&s, &identity)).unwrap();
@@ -4168,7 +4204,9 @@ fn an_answer_kept_from_a_record_that_is_gone_stays_and_blocks_nothing() {
         "show-answer.json",
         json!({"v": 1, "id": "000000000009", "session": "solo", "reading": "verified", "decision": {"text": "Postgres"}}).to_string(),
     );
-    let out = answer_pick(&s, &identity).assert().success();
+    let mut c = answer_pick(&s, &identity);
+    picked(&s, &now());
+    let out = c.assert().success();
     let j = json(&out.get_output().stdout);
     assert!(j.get("kept_not_read").is_none(), "{j}");
     assert!(!kept_file(&s, &identity).exists());
@@ -4185,11 +4223,49 @@ fn a_newer_answer_koto_refuses_replaces_one_whose_record_is_gone() {
         k.insert("harness_session".into(), json!("harness-gone"));
         k.insert("reply".into(), json!("an older answer"));
     });
-    let e = error_of(&mut answer_pick(&s, &identity), 4);
+    let mut c = answer_pick(&s, &identity);
+    picked(&s, &now());
+    let e = error_of(&mut c, 4);
     assert_eq!(e["kept"]["reply"], json!("Postgres"), "{e}");
     assert!(e.get("kept_not_read").is_none(), "{e}");
     let k = json(&std::fs::read(kept_file(&s, &identity)).unwrap());
     assert_eq!(k["reply"], json!("Postgres"), "{k}");
+}
+
+/// The kept answer may be the owner's newer word even while its record is
+/// gone, so a pick made before it neither closes the question nor takes its
+/// place, whether koto would take the pick or not.
+#[test]
+fn an_older_pick_never_replaces_a_kept_answer_whose_record_is_gone() {
+    for koto_takes_it in [true, false] {
+        for at in [Some("2001-01-01T00:00:00.000Z"), None] {
+            let s = Standin::new();
+            let identity = refusing_question(&s);
+            answer_pick(&s, &identity).assert().code(4);
+            edit_kept(&s, &identity, |k| {
+                k.insert("harness_session".into(), json!("harness-gone"));
+                k.insert("reply".into(), json!("the newer answer"));
+            });
+            if koto_takes_it {
+                std::fs::remove_file(s.data.join("fail")).unwrap();
+            }
+            let before = std::fs::read(kept_file(&s, &identity)).unwrap();
+            let asked = answers(&s);
+            let mut c = answer_pick(&s, &identity);
+            if let Some(at) = at {
+                picked(&s, at);
+            }
+            let out = c.output().unwrap();
+            let e = json(&out.stdout)["error"].clone();
+            let after = std::fs::read(kept_file(&s, &identity)).unwrap();
+            assert!(after == before, "{at:?}: {e}");
+            assert_eq!(out.status.code(), Some(1), "{at:?}: {e}");
+            assert_eq!(e["field"], json!("older_pick"), "{at:?}: {e}");
+            assert_eq!(e["kept_before"]["reply"], json!("the newer answer"), "{e}");
+            assert_eq!(e["kept_not_read"][0]["identity"], json!(identity), "{e}");
+            assert_eq!(answers(&s), asked, "{:?}", s.writes());
+        }
+    }
 }
 
 /// The harness of a host that shows prompts writes who answered, so a kept

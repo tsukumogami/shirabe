@@ -109,13 +109,14 @@ results. The full list is in [question-commands.md](question-commands.md).
 | `card`, `unanswered` | The prompt came back without an answer to this question. | Nothing, if the person left it out. Otherwise check that the answer is under the question's exact text. |
 | `card`, `source` | The prompt was accepted by something other than the person, or the result doesn't show that they accepted it. | If the person did answer, send `user_temporary`. |
 | `card`, `no-result` | The record has no result for the prompt, after a crash for example. | Answer or deny every prompt you get. The agent can try again or ask again. |
-| `card`, `unreadable` | The question or its reply can't be read in the record of the prompt. | Send the result as an object, with `answers` as an object keyed by the question's text. |
+| `card`, `unreadable` | The question or its answers can't be read in the record of the prompt. | Send the result as an object, with `answers` as an object keyed by the question's text. |
 | `card`, `no-call` | The record doesn't hold the prompt that a kept answer came from. | Nothing. The question can be asked again. |
 | `card`, `no-decision` | The result doesn't say who answered, and the variable names this session. | Send `decisionClassification`. |
 | `code` `no_person_turn` | Nothing shows a person there, or for `--typed`, that they sent the latest message. | Check that the variable equals the session's id, that the message had `origin`, and that `CLAUDE_CONFIG_DIR` is unset. |
 | `field` `kept` | The person answered before and koto refused that answer. It's kept on this machine. | Don't ask them again. The session at the root of the question's tree closes it. |
+| `field` `older_pick` | An answer kept earlier may be newer than this one, and its record doesn't show it now. | Nothing. The question can be asked again. |
 | `code` `prompt_unanswered` | koto found no answer to this question in the prompt. | As for `unanswered`. |
-| `code` `prompt_unverified` | koto couldn't match the prompt with the question. `check` says where. | Check that `questions` went back unchanged. |
+| `code` `prompt_unverified` | koto couldn't match the prompt with the question. `check` says where. | Check that `questions` went back unchanged. At `shape`, check that each answer is text, not a list or a number. |
 | `code` `koto_minimum` | koto is missing or too old. The message names the version needed, and the installed one if there is one. | Upgrade koto, then run the command again. |
 
 After a `card` or `prompt_unanswered` refusal nothing new is recorded or kept,

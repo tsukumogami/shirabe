@@ -290,9 +290,10 @@ fn card_of(entry: &Value, call: &str, asked: &[Value], position: usize) -> Card 
     // counts only then, and one that isn't there is that whoever it names.
     let mut theirs = true;
     if let Some(d) = decision {
+        let accepted = d["decision"] == json!("accept");
         match d["source"].as_str() {
-            Some("hook" | "config") => return Card::Not(NoAnswer::Source),
-            source => theirs = d["decision"] == json!("accept") && source == Some("user_temporary"),
+            Some("hook" | "config") if accepted => return Card::Not(NoAnswer::Source),
+            source => theirs = accepted && source == Some("user_temporary"),
         }
     }
     let or_unattributed = |card| {
@@ -326,11 +327,16 @@ fn card_of(entry: &Value, call: &str, asked: &[Value], position: usize) -> Card 
     match answers.and_then(|a| a.get(text)) {
         None | Some(Value::Null) => {
             // A result that shows another question than the call put holds
-            // the reply under that one's text: there may be an answer, and
-            // `result_agrees` refuses it.
+            // the reply under that one's text: with one there, there may be an
+            // answer, and `result_agrees` refuses it.
             let shown = at.and_then(|i| result.pointer(&format!("/questions/{i}/question")));
             if present(shown) && shown.and_then(Value::as_str) != Some(text) {
-                return or_unattributed(Card::Answered);
+                let reply = shown.and_then(Value::as_str).and_then(|q| answers?.get(q));
+                return or_unattributed(if reply.is_some_and(Value::is_string) {
+                    Card::Answered
+                } else {
+                    Card::Unclear
+                });
             }
             Card::Not(match answers {
                 Some(_) => NoAnswer::Unanswered,

@@ -466,8 +466,9 @@ won't be asked of them again, and the session named in `root` closes it with
 the printed `relay_command`. Run that command now when this session is the
 root. A question whose answer is kept refuses a new answer (`field` is
 `kept`); never put it to the person again unless its relay failed as step 2
-says. One named in `kept_not_read` is open like any other, so present it like
-any other. When koto refused the
+says. One named in `kept_not_read` that is still open is presented like any
+other. With `field` `older_pick` (exit 1), an answer kept earlier may be newer
+than this pick: nothing was recorded, so put the question to them again. When koto refused the
 answer with `prompt_unanswered`, or with `prompt_unverified` and no `kept`, or
 `answer` exits 1 with `field` `card`, the question got no reply of its own: it
 stays open and nothing is kept. At `card` with `check` `no-result`, run the

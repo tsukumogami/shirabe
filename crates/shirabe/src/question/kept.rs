@@ -272,7 +272,7 @@ pub fn unread_entry(identity: &str, why: Option<NoAnswer>) -> Value {
     );
     json!({
         "identity": identity,
-        "why": format!("An earlier answer kept for this question isn't used: {why}. Its file stays as it is, and the question is open like any other."),
+        "why": format!("An earlier answer kept for this question isn't used: {why}. Its file stays as it is and holds nothing back."),
     })
 }
 

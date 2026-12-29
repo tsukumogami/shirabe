@@ -873,6 +873,25 @@ fn a_late_pick_never_replaces_an_answer() {
     }
 }
 
+/// A refusal over a close names what the owner chose, so it names nothing for
+/// a prompt they didn't answer.
+#[test]
+fn a_pick_a_program_accepted_is_never_named_as_the_owners_choice() {
+    for (source, chosen) in [
+        ("user_temporary", json!("Postgres")),
+        ("hook", Value::Null),
+        ("some_later_source", Value::Null),
+    ] {
+        let s = closed(&[], "answer", &owners("SQLite", MINUTE));
+        let mut rows = pick_rows("Postgres", &[]);
+        rows[2]["permissionDecision"] = json!({"decision": "accept", "source": source});
+        write_rows(&s, &rows);
+        let e = left_alone(&s, &answer(&s, "1", &[]));
+        assert_eq!(e["chosen"], chosen, "{source}: {e}");
+        assert_eq!(e["picked_at"].is_null(), chosen.is_null(), "{source}: {e}");
+    }
+}
+
 #[test]
 fn an_answer_given_through_an_app_is_named_by_its_text() {
     // As the koto release with koto#1286 prints it: no `meaning`, and the
