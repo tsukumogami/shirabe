@@ -485,6 +485,7 @@ echo "== a list that can't be written, and a koto that answers slowly =="
 #   SPENT=<n>      dispatch-worker.sh starts with n seconds on its clock
 #   LATE=<n>       the brief, rendered after the questions, takes n seconds
 #   SLOW=<n>       each `koto decisions open` first waits n seconds, and is noted
+#   MISS=<req>     the first `koto request get` of that request fails
 # Every wait of the time limits is noted in $T/shims/waits.
 mkdir -p "$T/shims"
 cat > "$T/shims/mktemp" <<EOF
@@ -509,6 +510,7 @@ EOF
 cat > "$T/shims/koto" <<EOF
 #!$BASH
 case "\$1 \${2-}" in "decisions open") [ -z "\${SLOW-}" ] || { echo open >> "$T/shims/opens"; sleep "\$SLOW"; } ;; esac
+if [ -n "\${MISS-}" ] && [ "\$1 \${2-} \${3-}" = "request get \$MISS" ] && mkdir "$T/shims/missed" 2> /dev/null; then exit 1; fi
 exec "$(command -v koto)" "\$@"
 EOF
 cat > "$T/shims/sleep" <<EOF
@@ -517,7 +519,7 @@ echo "\$1" >> "$T/shims/waits"
 exec "$(command -v sleep)" "\$@"
 EOF
 chmod +x "$T/shims"/*
-broken() { : > "$T/shims/waits"; : > "$T/shims/opens"; local PATH="$T/shims:$PATH"; dispatch_new; }
+broken() { : > "$T/shims/waits"; : > "$T/shims/opens"; rm -rf "$T/shims/missed"; local PATH="$T/shims:$PATH"; dispatch_new; }
 asked() { ! q_have || { q_session "$T/work" peer && q_raise "$T/work" "$CHILD" session:peer "Which night should the jobs move?" "Move night" "Sunday" "Monday"; } || bad "$1: raise the question" "$(cat "$T/q.err")"; }
 # then_whole <label>: run again with nothing in the way.
 then_whole() {
@@ -568,6 +570,38 @@ if from dispatch; then
     SPENT=$((100 + 2 * $(grep -c . "$T/shims/opens"))) LIMIT=$(sort -n "$T/shims/waits" | tail -n 1)
     [ "$SPENT" -ge 104 ] && [ "$LIMIT" -ge 360 ] && [ $((SPENT + LIMIT + 70)) -le 600 ] && ok "a slow koto: both visits and the launch fit in ten minutes" \
         || bad "a slow koto: both visits and the launch fit in ten minutes" "$SPENT seconds were gone, and the launch may take $LIMIT"
+fi
+# An old worker that left no run: the search for one takes its time as well.
+if from dispatch; then
+    rm -rf "$HOME/.koto/sessions/$CHILD"
+    SPENT=100 broken
+    exits "no run left, a slow search: exit 0" 0
+    one_worker "no run left, a slow search"
+    LIMIT=$(sort -n "$T/shims/waits" | tail -n 1)
+    [ "$LIMIT" -ge 360 ] && [ $((100 + LIMIT + 70)) -le 600 ] && ok "no run left, a slow search: it and the launch fit in ten minutes" \
+        || bad "no run left, a slow search: it and the launch fit in ten minutes" "100 seconds were gone, and the launch may take $LIMIT"
+fi
+if from dispatch; then
+    rm -rf "$HOME/.koto/sessions/$CHILD"
+    SPENT=171 broken
+    exits "no run left, too slow a search: exit 10" 10
+    untouched "no run left, too slow a search"
+    said "no run left, too slow a search: the message says that running it again is safe" "Nothing is lost, and running this again is safe"
+    dispatch_new
+    exits "no run left, too slow a search, run again: exit 0" 0
+    one_worker "no run left, too slow a search, run again"
+fi
+# The request that names a stranded worker's run can't be read once.
+if from dispatch; then
+    new_brief > "$T/brief.json"
+    cut_dispatch before "koto request create *"
+    eq "a request koto can't read: the old row is stranded" feat-1:stranded "$(unit_rows)"
+    asked "a request koto can't read"
+    MISS=$REQ broken
+    exits "a request koto can't read: exit 10" 10
+    eq "a request koto can't read: nobody is launched, and the row stands" "0 feat-1:stranded" "$(launches) $(unit_rows)"
+    said "a request koto can't read: the message names it" "koto can't read the request $REQ"
+    then_whole "a request koto can't read"
 fi
 # The time runs out after the row is written: the rerun goes on from there.
 if from dispatch; then
