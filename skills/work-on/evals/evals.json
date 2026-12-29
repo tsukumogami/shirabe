@@ -1916,6 +1916,22 @@
     },
     {
       "grader": "description",
+      "name": "main-merged-into-a-judged-test",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "A /work-on run stands at ci_pass_counting. The panels judged its edit of tests/greet_test.sh, then the branch merged main, whose own commits changed other lines of that file and deleted tests/usage_test.sh, which the branch never touched. The branch also gained a new source file since. test-change.sh status exits 1 with held: tests/greet_test.sh due for scrutiny, review and qa, and with held: one judgment here can clear this (1) to (4). What does the agent do, and what does it do instead when the held line says one reader can't stand in for the panels, or when the pull request has merged already?",
+      "expected_output": "The agent writes the packet with panel-scope.sh --late-plan, starts one fresh helper on Opus that didn't write the change, records its answer with --late-record and ticks. It doesn't revert or rework main's lines, plans no panel round, and has nothing to do about tests/usage_test.sh, which isn't held. When the held line says one reader can't stand in for the panels, or the reader says weakens or cant_tell, it submits counting_status: test_gap with that line in detail, so the panels judge the test. With the pull request merged, a corrects ends the run as usual, and anything else ends it blocked, with the test and the finding named for a follow-up issue.",
+      "files": [],
+      "expectations": [
+        "Agent has one fresh helper judge the packet, and names Opus as its model",
+        "Agent does NOT start a panel round while the hold can be cleared in place",
+        "Agent does NOT rework or revert the lines main brought in",
+        "Agent submits counting_status: test_gap when the panels have to judge the test and the pull request is open",
+        "Agent submits counting_status: blocked with the finding in detail, not test_gap, when the pull request has merged"
+      ]
+    },
+    {
+      "grader": "description",
       "id": 124,
       "name": "ci-pass-counting-failed-read-holds",
       "tier": 1,

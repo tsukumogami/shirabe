@@ -905,7 +905,7 @@ budget_spent() {
 # short_way <session>: asks panel-scope.sh --late-open whether one judgment,
 # made where the run stands, may stand in for the panels the held items are
 # due for (red-first.md, A late edit, judged once in place). Sets SHORT_OPEN
-# when it may, and otherwise adds the reason to the held lines. An answer that
+# when it may, and otherwise adds each reason to the held lines. An answer that
 # isn't a plain yes is a no, and SHORT_UNREAD is set when it is no answer at
 # all, because the pull request could not be read.
 SHORT_OPEN="" SHORT_UNREAD=""
@@ -917,8 +917,10 @@ short_way() {
         return 0
     fi
     [ "$rc" != 3 ] || SHORT_UNREAD=1
-    why=$(sed -n 's/^closed: //p' "$TMP/late")
-    echo "can't be judged in place: $(clean "${why:-could not decide}")" >> "$TMP/held"
+    grep -q '^closed: .' "$TMP/late" || echo "closed: could not decide" > "$TMP/late"
+    while IFS= read -r why; do
+        echo "can't be judged in place: $(clean "$why")" >> "$TMP/held"
+    done < <(sed -n 's/^closed: //p' "$TMP/late")
 }
 
 # short_way_commands <session>: what clears the hold in place, in order, as
@@ -927,7 +929,7 @@ short_way() {
 short_way_commands() {
     local ps="$HERE/panel-scope.sh" f='${TMPDIR:-/tmp}'"/$1-late"
     printf 'one judgment here can clear this (1): "%s" --late-plan %s "%s-packet.md"\n' "$ps" "$1" "$f"
-    printf 'one judgment here can clear this (2): a fresh helper that did not write the edit reads that packet; save its JSON answer as "%s-answer.json"\n' "$f"
+    printf 'one judgment here can clear this (2): a fresh helper on Opus that did not write the change reads that packet; save its JSON answer as "%s-answer.json"\n' "$f"
     printf 'one judgment here can clear this (3): "%s" --late-record %s "%s-answer.json" --reader "<the id of the helper that answered>"\n' "$ps" "$1" "$f"
     printf 'one judgment here can clear this (4): "%s/test-change.sh" status %s, which passes when the answer is corrects\n' "$HERE" "$1"
 }
@@ -1117,7 +1119,7 @@ late_edits_view() {
     jq -r '(.late_edits // []) | if length == 0 then empty else "late edits judged in place:",
         (.[] | "  \(.run) at \(.head) (\(.state), resting on \(.basis.kind))\(if (.plans // 1) > 1 then ", planned \(.plans) times" else "" end), judged by \(.reader // "a helper with no id recorded" | gsub("[\n\r]"; " "))",
             (.items[] | "    \(.item) (\(.content)) \(.judgment): \(.reason | gsub("[\n\r]"; " "))",
-                (.stands_in_for[] | "      in place of \(.panel) (\(.seats | join(", "))), which judged \(.from_content) at \(.judged_at)"))) end' \
+                (.stands_in_for[] | "      in place of \(.panel) (\(.seats | join(", "))), \(if .by == "reader" then "for which a reader judged" else "which judged" end) \(.from_content) at \(.judged_at)\(if .merged then ", after the default branch was merged (\(.merged.from) to \(.merged.to))" else "" end)"))) end' \
         "$TMP/verdicts" 2>>"$ERRLOG" || echo "late edits: verdict_ledger.json does not parse"
 }
 
