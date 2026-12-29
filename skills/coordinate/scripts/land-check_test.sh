@@ -1492,8 +1492,8 @@ eq "the repository's CLAUDE.md can't be read: exit 2" 2 $?
 
 seats "$(bt_round)"
 eq "a round recorded without checks, no rule: lands" "permit 12 $H" "$TOK"
-says "  ... with a notice on stderr" "NOBODY CHECKED WHO SAT ON THESE SEATS"
-case "$(sev .notice)" in "NOBODY CHECKED"*) ok "  ... and in the detail" ;; *) bad "  ... and in the detail" "$(sev '')" ;; esac
+says "  ... with a notice on stderr" "Nobody checked who sat on these seats: this round was recorded without seat evidence."
+case "$(sev .notice)" in "Nobody checked"*) ok "  ... and in the detail" ;; *) bad "  ... and in the detail" "$(sev '')" ;; esac
 seats "$(bt_round)" "$RULE_OPUS"
 eq "  ... with a rule its written model is compared" "unready 12 $H seat-model:architect" "$TOK"
 seats "$(bt_round | jq -c '.seats[].model = "opus"')" "$RULE_OPUS"

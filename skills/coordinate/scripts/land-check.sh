@@ -397,7 +397,7 @@ case "$RULE:$RECORDED" in
 esac
 SEATS=$(printf '%s' "$EV" | bash "$HERE/panel-evidence.sh" --seats - --rule "${USED/ /:}") || exit 2
 detail '.seat_evidence = ($s + {rule: $u, recorded_rule: $r} + (if $u == "none" then {} else {rule_source: $o} end)
-    + (if $s.recorded_with_checks then {} else {notice: "NOBODY CHECKED WHO SAT ON THESE SEATS: this round was recorded without seat evidence. Its ids and models are only what the worker wrote."} end))' \
+    + (if $s.recorded_with_checks then {} else {notice: "Nobody checked who sat on these seats: this round was recorded without seat evidence. Its ids and models are only what the worker wrote."} end))' \
     --argjson s "$SEATS" --arg u "$USED" --arg r "$RECORDED" --arg o "$SOURCE"
 printf '%s' "$DETAIL" | jq -r '.seat_evidence.notice // empty' >&2
 # Two rules that differ are said, whatever the seats: the round was reviewed
