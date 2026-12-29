@@ -409,7 +409,9 @@ attached to counts the same. A dispatched brief is not the person typing, and
 a subagent never opens a prompt. The question guard's rule decides it, and
 every form of `shirabe question render` and `shirabe question answer` apply
 the same rule and exit 9 (`no_person_turn`) where it would deny (`README.md`,
-The question guard).
+The question guard). A program that hosts the session can say that it shows
+prompts to a person, and then every turn but a subagent's counts. You can't
+tell that from the turn, so run `render` and go by its exit code.
 
 One question isn't put to the owner here, in a prompt or in chat: one whose
 `raised_by` is this session's current anchor (`anchor-<harness session id>`,
@@ -524,7 +526,9 @@ by question identity, and says so in the refusal's `kept`, naming the
 `root` of the question's tree and the `relay_command` that closes it.
 `pending` and `render --person owner` list it under `kept` and never prompt
 it, and a second `answer`, `render <identity>` or `render --need` for it
-is refused. The root closes it by quoting the
+is refused. When a command names the question under `kept_not_read` instead,
+the record behind the kept answer can't be read: the answer isn't used, and you
+put the question to the owner again. The root closes a kept one by quoting the
 kept reply:
 
 ```bash
@@ -544,7 +548,12 @@ question as it was asked: `same_text`, `other_question`, `other_wording` or
 `unsure_reply` (below).
 
 A question that got no reply in the prompt stays open: nothing is kept, and it
-is asked again. Two questions with the same wording are asked one at a time,
+is asked again. `answer` says so with exit 1 and `field` `card`, whose `check`
+names the case: `denied`, `unanswered`, `source` (a program accepted the
+prompt), `no-decision` (nothing says who did) or `no-result`. At `no-result` the
+result may not be written yet, so run the command once more first. Exit 4 with
+koto's `prompt_unanswered` means the same as `unanswered`. If the owner types
+their reply instead, record it with `--typed` (below). Two questions with the same wording are asked one at a time,
 since the question tool records one reply for both. `render` never puts them in
 one prompt; when a prompt held both, `answer` refuses each with `field`
 `same_text`, keeps nothing, and both stay open. A reply that
@@ -664,8 +673,10 @@ to koto on its standard input, never on its command line. The question has
 to be open and waiting on the owner. The command refuses with exit 9
 (`no_person_turn`), and writes nothing, in any turn the owner didn't type:
 the session's first prompt (a dispatch brief carries the same label as typed
-text), a wake-up, a background task's notice, another session's message, a
-hook's continuation or an unattended run. It also exits 9 when the record
+text), a wake-up, a background task's notice, another session's message or a
+hook's continuation. In an unattended run it takes only a message the session's
+host states a person sent, so run it there too when the owner replied, and go by
+its exit code. It also exits 9 when the record
 can't be read where koto reads it (with `CLAUDE_CONFIG_DIR` set, say). A
 reply shaped like a secret is refused and nothing is written. Exit 3 means
 the koto installed can't record a typed reply yet. Exit 4 with koto's

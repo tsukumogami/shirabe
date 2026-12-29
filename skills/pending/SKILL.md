@@ -300,7 +300,8 @@ naming it, so tell the person which session closes it and leave it there.
 Either close can fail and leave the question open: with `not_counted`, koto
 doesn't take words relayed from this session, and with `field` `same_text`,
 `other_question`, `other_wording` or `unsure_reply`, the reply isn't or may not
-be to this question as it was asked. Say so. The question is asked
+be to this question as it was asked. With `field` `card`, what was kept was no
+answer of theirs. Say so. The question is asked
 again below; the owner's own answer there counts.
 
 This step opens no prompt.
@@ -385,7 +386,8 @@ shirabe question render --person owner [--in <session>]
 
 It presents the questions waiting on the owner and those this session sent
 up, wherever they wait now. Exit 9 means no person is attending: nobody
-has typed in this session recently enough to be the one answering. Every
+has typed in this session recently enough to be the one answering, and no
+program hosting it says that it shows prompts to a person. Every
 form of `render` and `answer` gives it alike. The questions wait on the
 record. Say so and stop the pass here. A turn that a background notice, another
 session's message or a wake-up began still has a person attending when they
@@ -459,9 +461,12 @@ won't be asked of them again, and the session named in `root` closes it with
 the printed `relay_command`. Run that command now when this session is the
 root. A question whose answer is kept refuses a new answer (`field` is
 `kept`); never put it to the person again unless its relay failed as step 2
-says. When koto's prompt check refused the answer (`prompt_unverified`) and
-there is no `kept`, the question got no reply of its own: it stays open and
-nothing is kept. With `field` `same_text` (exit 1), the prompt held another question with
+says. One named in `kept_not_read` is open again, since the record behind its
+kept answer can't be read: present it like any other. When koto refused the
+answer with `prompt_unanswered`, or with `prompt_unverified` and no `kept`, or
+`answer` exits 1 with `field` `card`, the question got no reply of its own: it
+stays open and nothing is kept. At `card` with `check` `no-result`, run the
+command once more before you say so. With `field` `same_text` (exit 1), the prompt held another question with
 the same wording: neither reply is recorded, and the two are asked one at a
 time. Leave both for a later pass and say so. Exit 10
 (`not_recorded`) means a koto read was too slow and nothing was written: the

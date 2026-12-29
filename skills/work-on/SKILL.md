@@ -1450,8 +1450,9 @@ once, allowing the call the seconds its message names, and submit `raised` if
 it doesn't exit 0. A later turn records a pick only on the terms
 `references/question-procedure.md` (step 6) gives; otherwise the question is
 asked again. In any
-other turn, and in every unattended run, it opens no prompt and submits
-`raised`. `scripts/decide-first-gate.sh` is the gate; its header says what each
+other turn, and in an unattended run, it tries `shirabe question render` too,
+which knows whether the session's host shows prompts to a person. When that
+exits 9, it opens no prompt and submits `raised`. `scripts/decide-first-gate.sh` is the gate; its header says what each
 exit code means.
 
 A run that reaches none of these exits behaves as before. Entry's

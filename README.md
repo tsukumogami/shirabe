@@ -520,12 +520,22 @@ among them) leave the guard exactly as without the mark. The run mode can't
 carry the mark: Claude Code keeps its own `CLAUDE_CODE_SESSION_ATTENDED`
 for a background session whatever the launch settings say.
 `shirabe question render` reads the same variable outside an unattended
-session. In an unattended one it prints a prompt only in a turn a person
-typed after the opening turn, marked or not, because `shirabe question
+session. In an unattended one that no host shows prompts for (below), it prints
+a prompt only in a turn a person typed after the opening turn, marked or not, because `shirabe question
 answer` records a pick as the person's only from such a turn. It reads that
 turn from the record `answer` reads, so with `CLAUDE_CONFIG_DIR` set it prints
 none. The guard may still let a prompt open in a turn render doesn't print
 one for.
+
+A program that hosts a session over stream-json can make two statements the
+guard reads. With `SHIRABE_QUESTION_HOST` set to the session's id, it says that
+it shows the session's prompts to a person: every prompt but a subagent's is
+then allowed, whatever started the turn. An empty or malformed value, or another
+session's id, changes nothing. With an `origin` of kind `human` on a message, it
+says that a person sent it: the turn counts as one a person typed, and niwa's
+ledger never claims it. Without that statement the origin of a host's message
+can't be read. [docs/guides/hosted-sessions.md](docs/guides/hosted-sessions.md)
+says what a host sends and when.
 
 There are five cases the guard gets wrong on purpose, because the record
 can't tell them apart from the case next to them:
