@@ -1406,7 +1406,7 @@ eq "three seats seen, no rule: lands" "permit 12 $H" "$TOK"
 eq "  ... with nothing unchecked in the detail" "true none 0 0" "$(sev ' | "\(.recorded_with_checks) \(.rule) \(.faults | length) \(.unchecked | length)"')"
 seats "$(checked "$UNCHECKED")"
 eq "an unchecked seat, no rule: lands" "permit 12 $H" "$TOK"
-eq "  ... and the detail lists it with its reason" "maintainer elsewhere" "$(sev '.unchecked[] | "\(.seat) \(.why)"')"
+eq "  ... and the detail lists it with its reason" "maintainer ran elsewhere, by the worker's word" "$(sev '.unchecked[] | "\(.seat) \(.why)"')"
 eq "  ... whose free text is neither in the detail nor on stderr" 0 "$(unsaid machine-two)"
 seats "$(checked 'del(.seats[0].check)')"
 eq "an agent the round holds no evidence for: unready" "unready 12 $H seat-unproven:architect" "$TOK"
@@ -1428,7 +1428,7 @@ seats "$(checked "$OPUS | $LABEL")" "$RULE_OPUS"
 eq "with a rule, a seat with only its label: unready" "unready 12 $H seat-unproven:architect" "$TOK"
 seats "$(checked "$OPUS | $UNCHECKED")" "$RULE_OPUS"
 eq "with a rule, an unchecked seat: unready" "unready 12 $H seat-unchecked:maintainer" "$TOK"
-says "  ... with the reason" "nobody checked who sat on seat maintainer (elsewhere), and reviews here have to run on opus"
+says "  ... with the reason" "nobody checked who sat on seat maintainer (ran elsewhere, by the worker's word), and reviews here have to run on opus"
 says "  ... and the way on, once every other check has passed" "every other check of this pull request passed. If you look the seat up and it holds, and the pull request does what its brief asks, you can land the pull request by hand, at this head and with the message in coord/land.json"
 eq "  ... with the holds, the message and the freshness read" "true true fresh" \
     "$("$KOTO_BIN" context get "$S" coord/land.json | jq -r '"\(has("holds")) \(has("message")) \(.freshness)"')"
@@ -1503,12 +1503,14 @@ eq "  ... and one that meets it lands, unchecked" "permit 12 $H false 3" "$TOK $
 entry_seats() {
     bt_capture "$S" LAND "$(bash "$LC" --session "$S" --repo acme/widgets 2>/dev/null)"
     MOE=$(bash "$PS/merge-order-entry.sh" --session "$S" --repo acme/widgets 2>"$T/moe.err")
+    printf '%s\n' "$MOE" > "$T/moe.out"
     printf '%s\n' "$MOE" | grep '^- Seats nobody checked' || printf '%s' "$MOE" | grep -c '^- Review: 3 of 3'
 }
 seats "$(checked)"
 eq "the hand-over block says nothing more when every seat was checked" 1 "$(entry_seats)"
 seats "$(checked "$UNCHECKED")"
 eq "  ... and names the seats nobody checked" "- Seats nobody checked: 1 of 3 (maintainer)" "$(entry_seats)"
+eq "  ... without the free text of where a reviewer ran" 0 "$(cat "$T/moe.out" "$T/moe.err" | grep -c machine-two)"
 seats "$(bt_round)"
 eq "  ... and says when the round has no seat evidence" \
     "- Seats nobody checked: 3 of 3 (architect, maintainer, pragmatic); the round was recorded without seat evidence" "$(entry_seats)"

@@ -160,7 +160,7 @@ result --session task_w6
 LINE=$(printf '%s\n' "$OUT" | sed -n 's/^review_round=//p')
 eq "a checked round's block keeps the seat's agent, model and digest" "agent01 seen claude-sonnet-5-6 64" \
     "$(printf '%s' "$LINE" | jq -r '.seats[0] | "\(.agent) \(.check.result) \(.check.model) \(.check.sha256 | length)"')"
-eq "  ... says of the other that it ran elsewhere, and no more" '{"result":"unchecked","why":"elsewhere","checked_at":"t3"} false' \
+eq "  ... says of the other that it ran elsewhere, and no more" "{\"result\":\"unchecked\",\"why\":\"ran elsewhere, by the worker's word\",\"checked_at\":\"t3\"} false" \
     "$(printf '%s' "$LINE" | jq -r '.seats[1] | "\(.check | tojson) \(has("elsewhere"))"')"
 case "$OUT" in *machine-one*|*machine-two*|*session-one*) fail "  ... and names no machine and no agent session" "$OUT" ;; *) pass "  ... and names no machine and no agent session" ;; esac
 # The source accounts the session recorded (as misbehavior.sh answer records

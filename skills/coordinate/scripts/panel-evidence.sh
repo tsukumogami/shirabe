@@ -207,7 +207,7 @@ jq -Rsc '
          and (.names_head | type) == "boolean" and all(.first, .last, .checked_at; . == null or line(64))
     then {result, model, first, last, bytes, sha256, names_head, checked_at}
     elif .result == "unchecked" and (.why | line(320)) and (.checked_at | . == null or line(64))
-    then {result, why: (if .why | startswith("elsewhere:") then "elsewhere" else .why end), checked_at}
+    then {result, why: (if .why | startswith("elsewhere:") then "ran elsewhere, by the worker\u0027s word" else .why end), checked_at}
     else empty end;
   def who_ok($o):
     ([range(0; $o.seats | length) as $i | $o.seats[$i]
