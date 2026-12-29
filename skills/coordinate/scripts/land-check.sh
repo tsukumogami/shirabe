@@ -376,6 +376,12 @@ seat_rule() {
         echo "$PROG: $REPO's CLAUDE.md couldn't be read on $BASE" >&2
         return 1
     fi
+    # A link that leads to no file of the repository comes without content and
+    # names no model. A file that has a size and no content wasn't sent whole.
+    if jq -e '.type == "file" and (.size // 0) > 0 and (.content // "") == ""' "$MS.claude" >/dev/null; then
+        echo "$PROG: GitHub sent $REPO's CLAUDE.md on $BASE without its content" >&2
+        return 1
+    fi
     jq -r '.content // empty' "$MS.claude" > "$MS.claude.b64" && lib_b64d "$MS.claude.b64" "$MS.claude.md" \
         || { echo "$PROG: $REPO's CLAUDE.md on $BASE couldn't be decoded" >&2; return 1; }
     bash "$reader" --text "$MS.claude.md"

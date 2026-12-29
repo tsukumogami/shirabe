@@ -74,9 +74,9 @@
 # round, one on another model than written, and, with a rule for the model, one
 # on another model than the rule's, with only a label or not checked, are each
 # unready; without a rule an unchecked seat lands and the detail lists it. The
-# rule: the workspace's before the repository's, which is read on the base
-# branch and only when the workspace has none, before the one the round was
-# recorded under. A round recorded without checks lands with a notice.
+# rule: the workspace's as found here, then a workspace's the round was recorded
+# under, then the repository's on the base branch, then a repository's the round
+# was recorded under. A round recorded without checks lands with a notice.
 #
 # A long record (shirabe#3587): the call is looked for among the entries written
 # since a day before the pull request was opened, however many older ones there
@@ -1466,6 +1466,10 @@ eq "  ... named as the repository's, found at landing" "opus repository landing"
 seats "$(checked "$ONSONNET")" '# ws'
 echo '{"type": "symlink", "target": "../outside.md", "path": "CLAUDE.md"}' > "$GH_BOARD_DIR/contents-main-CLAUDE.md.out"
 eq "a repository's CLAUDE.md that links to no file of it: no rule, as at the record" "permit 12 $H none" "$(token) $(sev .rule)"
+# A file too large for this read comes without its content, but with its size.
+echo '{"type": "file", "encoding": "none", "size": 1200000, "content": "", "path": "CLAUDE.md"}' > "$GH_BOARD_DIR/contents-main-CLAUDE.md.out"
+bash "$LC" --session "$S" --repo acme/widgets > /dev/null 2> "$T/err"
+eq "a repository's CLAUDE.md that comes without its content can't be read: exit 2" 2 $?
 seats "$(checked "$OPUS")" '' "$RULE_SONNET"
 eq "no workspace rule found, but one in the round: it counts, not the repository's" "permit 12 $H" "$TOK"
 eq "  ... named as the workspace's, from the round" "opus workspace round" "$(sev ' | "\(.rule) \(.rule_source)"')"

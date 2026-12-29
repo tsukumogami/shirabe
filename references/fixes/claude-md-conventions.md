@@ -123,8 +123,9 @@ convention headers shirabe uses:
   seat runs on the model its commissioning line names, and a review
   round is recorded and landed on any model. With it, a recorded
   round needs every seat on that model, with the id of the reviewer
-  that ran. It belongs in the workspace's `CLAUDE.md`; a repository's
-  committed `CLAUDE.md` counts only when the workspace has no such
+  that ran. It belongs in the workspace's `CLAUDE.md`, the one at the
+  root of the niwa instance; one in a folder above it isn't read. A
+  repository's committed `CLAUDE.md` counts only when the workspace has no such
   line, and `CLAUDE.local.md` is never read for it. Any other value
   is an error, not a missing header. Read by
   `scripts/review-seat-model.sh`, not by the validator.

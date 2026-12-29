@@ -196,8 +196,8 @@ panels, and no second reader checks it. It isn't a panel seat and has no
 commissioning line, so the two directives name its model, and
 `LATE_READER_MODELS` in the same test is its allowed list.
 
-A workspace that wants its reviews judged by one model says so once, in its
-CLAUDE.md, instead of in every brief:
+A workspace that wants its reviews judged by one model says so once, in the
+CLAUDE.md at the root of the niwa instance, instead of in every brief:
 
 ```markdown
 ## Review Seat Model: opus

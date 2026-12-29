@@ -162,8 +162,9 @@ A seat also names who sat on it: `"agent"`, the id the agent tool returned when
 the reviewer was started. `run` alone is only a label. The script looks for
 that reviewer's log on the machine it runs on and stores what it found as the
 seat's `check`: `seen`, with the model its answers name, or `unchecked` with
-the reason. An id that no log on this machine names is refused, and so is a
-seat that ran on another model than it says. For a reviewer that ran on another
+the reason. When this session is on this machine, an id that no log here names
+is refused; when it isn't, or a log folder can't be read, the seat is stored as
+unchecked. A seat that ran on another model than it says is refused, too. For a reviewer that ran on another
 machine, or whose log is gone, add `"elsewhere": "<why>"`: the seat is stored
 as unchecked, with an `agent` or without one. A verdict posted as
 `comment-<id>` by someone who isn't an agent of this session needs it too, once
