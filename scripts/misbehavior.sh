@@ -206,19 +206,20 @@
 # judged none, and a close isn't asked about again. Judged none, the run
 # closes it with close --local --manager, or dismisses it with dismiss
 # --manager, and the record holds `closer: manager`, who, the class and the
-# reason, which a close on a person's answer never does. --line cites the
-# correction the finding records, so whoever reads the close later sees what
-# was corrected. A question to a person that is still open is
-# taken back first, with withdraw. It takes the --reason and --line the close
-# will take, and before it withdraws anything it checks all that would refuse
-# that close, and looks for an answer in koto, on this machine and in every
-# coordination run, which may still owe koto one. When it stops part way it
-# names what it already took back, and run again it goes on from there. close
-# and dismiss look again, at every question this run or one it continues
-# raised, open or not; the read's `owed` looks only at koto's history of each
-# and at whether koto still lists the sessions it went to, so it can say
-# closable for a finding they then refuse. Only an answer koto counts, given
-# by a person, is a person's answer. A question that was
+# reason, which a close on a person's answer never does. --line takes the
+# words of a correction the finding records and stores their digest, so
+# whoever reads the close later can tell which recorded correction it rests
+# on. Give it when the finding records one. A question to a person that is
+# still open is taken back first, with withdraw. It takes the --reason and
+# --line the close will take, and before it withdraws anything it checks all
+# that would refuse that close, and looks for an answer in koto, on this
+# machine and in every coordination run, which may still owe koto one. When it
+# stops part way it names what it already took back, and run again it goes on
+# from there. close and dismiss look again, at every question this run or one
+# it continues raised, open or not; the read's `owed` looks only at koto's
+# history of each and at whether koto still lists the sessions it went to, so
+# it can say closable for a finding they then refuse. Only an answer koto
+# counts, given by a person, is a person's answer. A question that was
 # withdrawn, reversed or closed as needing no answer has none; one closed any
 # other way, one holding an answer koto doesn't count, or one that went to a
 # session koto no longer lists, stops the close as `question-unclear`. These
@@ -1872,7 +1873,7 @@ commit_manager() {
 
 # manager_record <closed|dismissed>: leave in $T/new.json the record of this
 # run's own close or dismissal: who, the class judged and why, and with --line
-# the correction the finding records.
+# the digest of the correction it names, which the finding must record.
 manager_record() {
     local d=
     if [ -n "$LINE" ]; then

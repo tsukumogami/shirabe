@@ -6441,7 +6441,8 @@ On `closable`, run the first that applies:
   '<why>'`, which takes back any question about the finding still open, and
   once it exits 0, `close --local --manager --session {{SESSION_NAME}}
   --reason '<why>'` when the correction made here is enough, or `dismiss
-  --manager` with the same flags when there's nothing to correct. Give
+  --manager` with the same flags when there's nothing to correct. When the
+  finding records the correction, add `--line '<its words>'` to the close. Give
   `withdraw` the reason the close will carry, and its `--line` if it has one:
   it refuses what the close would, before it takes anything back.
 

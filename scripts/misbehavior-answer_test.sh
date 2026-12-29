@@ -5,7 +5,8 @@
 #
 #   which run     the question is stored under the raiser's session id, and a
 #                 reader may be given the run's name or its id; both find it,
-#                 and a session that didn't raise it finds nothing
+#                 and a session that neither raised it nor continues the run
+#                 that raised it finds nothing
 #   which choice  an answer counts for the choice its option stands for: the
 #                 labels `asked --option` recorded, else the two code words
 #                 themselves, else the stored question when each code word
