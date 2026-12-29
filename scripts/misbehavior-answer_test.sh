@@ -41,6 +41,7 @@ case "$1 $2" in
     "decisions history") [ "$3" = -- ] && shift; serve "history.$(printf '%s' "$3" | tr / .)" question_not_found ;;
     "decisions content") [ "$4" = -- ] && shift; serve "content.$(printf '%s' "$4" | tr / .)" decision_not_found ;;
     "decisions show") serve "show.$3.$4" decision_not_found ;;
+    "context list") echo '[]'; exit 0 ;;
 esac
 echo "stand-in koto: unexpected call: $*" >&2
 exit 2
