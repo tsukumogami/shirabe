@@ -257,7 +257,7 @@ impl Standin {
 
 /// The koto version the stand-in reports for a listing test: shirabe's koto
 /// minimum, which every combined read the listings make needs.
-pub const FLEET_KOTO: &str = "0.59.1";
+pub const FLEET_KOTO: &str = "0.65.0";
 
 /// One item of the combined read: `identity` raised by `raised_by` on
 /// `machine`, waiting on `waiting_on`, open, its raiser running.

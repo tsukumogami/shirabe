@@ -100,7 +100,7 @@ fn answer_typed(
 /// A koto that records a typed reply, the question served, and an answer
 /// that reads back as verified.
 fn typed_koto(s: &Standin) {
-    s.write("version", "0.59.1");
+    s.write("version", "0.65.0");
     s.write("typed-flag", "");
     s.serve("solo", "000000000001", &stored_of(&good()), "");
     s.write(
@@ -311,7 +311,7 @@ fn a_koto_that_cannot_record_a_typed_reply_is_refused_naming_it() {
         .as_str()
         .unwrap()
         .to_string();
-    assert!(msg.contains("0.51.0") && msg.contains("0.59.1"), "{msg}");
+    assert!(msg.contains("0.51.0") && msg.contains("0.65.0"), "{msg}");
     assert!(
         s.log().iter().all(|l| l.starts_with("version")),
         "{:?}",
@@ -321,7 +321,7 @@ fn a_koto_that_cannot_record_a_typed_reply_is_refused_naming_it() {
     // Any koto at the minimum or after, released or a pre-release, is asked: one whose
     // `decisions answer --help` doesn't list --typed is refused cleanly, with
     // nothing read past the version and the help, and nothing written.
-    for version in ["0.59.1", "0.60.0", "0.59.2-dev"] {
+    for version in ["0.65.0", "0.66.0", "0.65.1-dev"] {
         let s = Standin::new();
         typed_koto(&s);
         s.write("version", version);

@@ -244,9 +244,12 @@ either, and where such a change is announced.
   and the plugin's pre-action hook runs it on every guarded command, so
   install it before you use them (see [Local install](#local-install))
 - [koto](https://github.com/tsukumogami/koto): `/scope`, `/execute`,
-  `/deliver`, `/work-on`, and `/coordinate` require koto 0.59.1 or later.
+  `/deliver`, `/work-on`, and `/coordinate` require koto 0.65.0 or later.
   `.tsuku.toml` tracks the newest koto 0.x rather than pinning a release, so
-  `tsuku install` never downgrades a newer koto you already have. 0.59.1
+  `tsuku install` never downgrades a newer koto you already have. 0.65.0
+  records a reply you type in a session another program holds, when that
+  program states that a person sent it, and doesn't record a question card
+  that ended without an answer (`prompt_unanswered`). 0.59.1
   stops a batch an older koto started from running its children a second time
   when another host picks it up (cloud backend). 0.59.0
   sets the directory a session runs in (`koto session update

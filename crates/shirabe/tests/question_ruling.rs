@@ -56,7 +56,7 @@ impl Case {
             s: Standin::new(),
             at: now_ms() - MINUTE,
         };
-        c.s.write("version", "0.59.1");
+        c.s.write("version", "0.65.0");
         c.record(&[
             turn("brief", 1, c.at - 60 * MINUTE, "alpha: the brief names it"),
             turn("later", 2, c.at, text),

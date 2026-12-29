@@ -94,6 +94,12 @@
 # batch an older koto started when this host holds no copy of them
 # (tsukumogami/koto#1112): 0.59.0 skips them and starts each one a second time,
 # so an /execute batch taken up on another host would run its steps twice.
+# 0.65.0 is the release that records a typed reply in a session another program
+# holds, when that program states in the session's record that a person sent it,
+# and that refuses a question card that ended without an answer (skipped,
+# dismissed or closed after a wait) with the code `prompt_unanswered`
+# (tsukumogami/koto#1399): an older koto refuses every such reply, and can
+# record the text an unanswered card leaves as the person's answer.
 # Raise it in the pull request that adopts a feature from a
 # newer koto: change FLOOR, run scripts/koto-minimum-consistency_test.sh, and
 # update each restatement it names, adding to this paragraph what the new
@@ -132,7 +138,7 @@ if [ "${1-}" = "--print-floor" ]; then
     unset KOTO_FLOOR
 fi
 
-FLOOR="${KOTO_FLOOR:-0.59.1}"
+FLOOR="${KOTO_FLOOR:-0.65.0}"
 KOTO="${KOTO_BIN:-koto}"
 
 # semver_ge A B -- exit 0 when MAJOR.MINOR.PATCH A >= B, compared numerically
