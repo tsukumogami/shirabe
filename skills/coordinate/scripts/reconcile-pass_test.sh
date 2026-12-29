@@ -517,7 +517,7 @@ grep -q 'pending with 1 re-checks left: fo (findings)$' "$CASE/stderr"; check " 
 rm -f "$CASE/read.cost"
 pass
 case "$LINE" in "reconciled "*" sealed:7:"*) ok "  ... which seals the visit" ;; *) bad "  ... which seals the visit" "$LINE $(tail -3 "$CASE/stderr")" ;; esac
-eq "  ... with one read of the scope's findings" "misbehavior read --open --repo acme/widgets" "$(cat "$CASE/findings.log" 2>/dev/null)"
+eq "  ... with one read of the scope's findings" "misbehavior read --open --repo acme/widgets --closed-by $SESSION" "$(cat "$CASE/findings.log" 2>/dev/null)"
 new_case late-read
 # A record whose scope names no repository has no findings read, so a late
 # read leaves nothing to re-check.
@@ -558,6 +558,14 @@ eq "  ... the sealed report carries the read's lines, graded measured" \
     '{"repo":"acme/widgets","lines":["#5 open","#9 fix-named"],"grade":"measured","reason":""}' "$(ctx reconcile/report.json | jq -c .findings)"
 ctx reconcile/report.md | grep -qF -- '- [#5](https://github.com/acme/widgets/issues/5) open (measured).'
 check "  ... and the rendered report lists them" $? "$(ctx reconcile/report.md)"
+new_case findings-settled
+record "[]"
+printf '#5 open\n#6 closed-local by=manager class=none reason=Told the worker again.\n#8 dismissed by=manager class=none reason=The café file was right.\n' > "$CASE/findings.out"
+pass
+ctx reconcile/report.md | grep -qF -- '- [#6](https://github.com/acme/widgets/issues/6) closed-local by=manager class=none reason=Told the worker again. (measured).'
+check "a finding the session closed itself is in the report, with class and reason" $? "$(ctx reconcile/report.md)"
+ctx reconcile/report.md | grep -qF -- '- [#8](https://github.com/acme/widgets/issues/8) dismissed by=manager class=none reason=The café file was right. (measured).'
+check "  ... and so is one it dismissed" $? "$(ctx reconcile/report.md)"
 new_case findings-failed
 record "[]"
 echo 2 > "$CASE/findings.rc"; echo "misbehavior: gh: Server Error (HTTP 502)" > "$CASE/findings.err"

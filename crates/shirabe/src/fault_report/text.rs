@@ -105,7 +105,7 @@ fn too_long() -> Fault {
     Fault::usage(format!("the text is longer than {} KiB", MAX_BYTES / 1024))
 }
 
-fn canonical(s: &str) -> String {
+pub(super) fn canonical(s: &str) -> String {
     let s = s.replace("\r\n", "\n").replace('\r', "\n");
     let lines: Vec<&str> = s.split('\n').map(str::trim_end).collect();
     let end = lines
