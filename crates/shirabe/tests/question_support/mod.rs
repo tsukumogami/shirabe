@@ -57,6 +57,7 @@ impl Standin {
             .env_remove("NIWA_DISPATCH_MODE")
             .env_remove("CLAUDE_CONFIG_DIR")
             .env_remove("CLAUDE_CODE_SESSION_ID")
+            .env_remove("SHIRABE_QUESTION_HOST")
             .env_remove("KOTO_ANCHOR")
             .env_remove("NIWA_SESSION_STATE_DIR")
             .env_remove("SHIRABE_KOTO_READ_TIMEOUT")

@@ -989,12 +989,17 @@ fn a_printed_retry_records_it_with_neither_in_nor_call_though_every_call_is_slow
             }]},
         }]}})
     };
+    let text = shown["question"].as_str().unwrap();
+    let picked = json!({"type": "user", "promptId": "P1",
+        "toolUseResult": {"questions": [], "answers": { text: "Postgres" }},
+        "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_1",
+                                 "content": "answered"}]}});
     std::fs::write(
         dir.join(format!("{HID}.jsonl")),
         format!(
-            "{}\n{}\n",
-            call("toolu_1", &header),
-            call("toolu_2", "#another")
+            "{}\n{}\n{picked}\n",
+            call("toolu_2", "#another"),
+            call("toolu_1", &header)
         ),
     )
     .unwrap();

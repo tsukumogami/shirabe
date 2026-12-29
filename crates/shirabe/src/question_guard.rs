@@ -51,6 +51,14 @@
 //!   typed and a turn whose origin can't be read are decided as without the
 //!   mark, and `auto`, no value or any other value (`Interactive`, `1`) is
 //!   no mark.
+//! - A program that hosts a session passes its messages in, and the harness
+//!   labels each `promptSource: "sdk"`. Where the host says that a person sent
+//!   the message, the entry also carries `turnOrigin: "human"` and an `origin`
+//!   whose `kind` is `human`. Such an entry is host-stated, and it counts as a
+//!   typed one. Without the statement the turn's origin isn't established.
+//! - A host that shows question prompts itself sets `SHIRABE_QUESTION_HOST` to
+//!   the session's id. In the session it names, every prompt but a subagent's
+//!   is allowed, whatever started the turn (`names_session`).
 //! - A prompt niwa delivers into an existing session (a retask, a watch
 //!   continuation, a resume, or a wake by its session observer) carries the
 //!   same typed label as a person's later turn, so the record alone can't
@@ -67,7 +75,8 @@
 //!   relative or names a directory not under a niwa workspace, places no
 //!   typed later turn and starts no clock. No variable, and no file yet,
 //!   leave the decision to the record alone: niwa writes the file only on
-//!   its first delivery.
+//!   its first delivery. The ledger lists every resume and only infers what a
+//!   host states outright, so it never claims a host-stated turn.
 //!
 //! The run mode is `CLAUDE_CODE_SESSION_ATTENDED`, which the harness sets for
 //! every hook (1 attended, 0 unattended). It reports a background session as
@@ -149,6 +158,33 @@ impl DispatchMode {
     }
 }
 
+/// The variable a program that hosts a session sets to the session's id when
+/// it shows the session's question prompts to a person and hands back what
+/// they answered.
+pub const QUESTION_HOST_VAR: &str = "SHIRABE_QUESTION_HOST";
+
+/// Whether `id` has the shape of a harness session id: letters, digits, `_`
+/// and `-`, at most 128, which is what koto takes as an anchor's key.
+pub fn session_id_ok(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// The value of [`QUESTION_HOST_VAR`]; one that isn't UTF-8 is not set.
+pub fn question_host() -> Option<String> {
+    std::env::var(QUESTION_HOST_VAR).ok()
+}
+
+/// Whether `host`, the value of [`QUESTION_HOST_VAR`], names session `id`: a
+/// well-formed id, equal to it byte for byte. Anything else counts as not set,
+/// so a value inherited from another session changes nothing.
+pub fn names_session(host: Option<&str>, id: Option<&str>) -> bool {
+    id.is_some_and(|id| session_id_ok(id) && host == Some(id))
+}
+
 /// The session's run mode, from `CLAUDE_CODE_SESSION_ATTENDED`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RunMode {
@@ -186,6 +222,8 @@ pub struct Env {
     /// `NIWA_SESSION_STATE_DIR`, where niwa keeps the session's ledger of
     /// the prompts it put into the session (`ledger`).
     pub state_dir: Option<String>,
+    /// `SHIRABE_QUESTION_HOST`: the session whose prompts its host shows.
+    pub host: Option<String>,
 }
 
 impl Env {
@@ -208,6 +246,7 @@ impl Env {
             harness_dir: config.or(home),
             now_ms: wall_clock_ms(),
             state_dir: std::env::var(ledger::STATE_DIR_VAR).ok(),
+            host: question_host(),
         }
     }
 }
@@ -290,8 +329,9 @@ pub fn parse_timestamp(s: &str) -> Option<i64> {
 /// Where the turn the call is in came from, as far as the record shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {
-    /// Labelled as typed by a person. A dispatch brief, and a prompt given
-    /// on the command line to a background session, carry the same label.
+    /// Labelled as typed by a person, or stated by the session's host to be a
+    /// person's (`is_host_stated`). A dispatch brief, and a prompt given on the
+    /// command line to a background session, carry the typed label too.
     TypedLabel,
     /// Labelled as something no person typed: a background-task
     /// notification, a scheduled wake-up, a message from another session, a
@@ -299,8 +339,8 @@ pub enum Origin {
     NotTyped,
     /// Not established: no record, a record outside the harness's session
     /// records, no entry for the turn, an over-long line naming the turn, or
-    /// a label the spike's capture never showed for a person (`sdk` among
-    /// them).
+    /// a label the spike's capture never showed for a person (`sdk` without
+    /// its host's statement among them).
     Unknown,
 }
 
@@ -319,6 +359,10 @@ pub struct Turn {
     /// The same, counting only entries placed after the session's opening
     /// turn, so never a dispatch brief.
     pub last_typed_later: Typed,
+    /// The session's host states that a person sent the turn: it has a
+    /// host-stated entry (`is_host_stated`) and no labelled entry that isn't
+    /// one. False when the turn couldn't be read whole.
+    pub stated: bool,
 }
 
 /// When the record shows a person last typed.
@@ -340,6 +384,7 @@ impl Turn {
             opening: true,
             last_typed: Typed::Never,
             last_typed_later: Typed::Never,
+            stated: false,
         }
     }
 }
@@ -369,6 +414,9 @@ pub const NOT_TYPED_ORIGIN_KINDS: [&str; 2] = ["task-notification", "peer"];
 /// typed while a turn was running, and a suggested prompt the person
 /// accepted. A typed slash command carries none.
 pub const TYPED_PROMPT_SOURCES: [&str; 3] = ["typed", "queued", "suggestion_accepted"];
+/// The prompt source of a message a program hosting the session passed in. It
+/// counts as typed only with the host's statement ([`classify_entry`]).
+const HOST_PROMPT_SOURCE: &str = "sdk";
 
 /// The longest record line the guard buffers. A longer line that names the
 /// turn leaves its origin not established.
@@ -406,7 +454,9 @@ fn is_true(v: &Value, key: &str) -> bool {
 }
 
 /// One record entry's contribution, or `None` when it carries no origin
-/// fields (a tool result, a skill's expanded text, a queued notice).
+/// fields (a tool result, a skill's expanded text, a queued notice). This is
+/// the one rule here for a typed message: the guard, the question commands and
+/// the reading of a typed reply's text all go by it, and koto applies the same.
 pub fn classify_entry(e: &Value) -> Option<Origin> {
     if str_field(e, "rowSource") == Some("hook") || is_true(e, "hookText") {
         return Some(Origin::NotTyped);
@@ -426,14 +476,18 @@ pub fn classify_entry(e: &Value) -> Option<Origin> {
     {
         return Some(Origin::NotTyped);
     }
+    let hosted = source.and_then(Value::as_str) == Some(HOST_PROMPT_SOURCE);
     let source_typed = match source {
         None => true,
-        Some(s) => s
-            .as_str()
-            .is_some_and(|s| TYPED_PROMPT_SOURCES.contains(&s)),
+        Some(s) => {
+            hosted
+                || s.as_str()
+                    .is_some_and(|s| TYPED_PROMPT_SOURCES.contains(&s))
+        }
     };
     let kind_human = match origin {
-        None => true,
+        // A host says who sent its message only in the origin.
+        None => !hosted,
         Some(_) => kind == Some("human"),
     };
     if turn == Some("human") && kind_human && source_typed {
@@ -441,6 +495,14 @@ pub fn classify_entry(e: &Value) -> Option<Origin> {
     } else {
         Some(Origin::Unknown)
     }
+}
+
+/// Whether the session's host states that a person sent entry `e`: a message
+/// a program passed in that [`classify_entry`] takes as typed, which it does
+/// only with a `turnOrigin` and an `origin.kind` of `human`.
+fn is_host_stated(e: &Value) -> bool {
+    str_field(e, "promptSource") == Some(HOST_PROMPT_SOURCE)
+        && classify_entry(e) == Some(Origin::TypedLabel)
 }
 
 /// True when a record entry is a message a person typed while a turn was
@@ -562,6 +624,9 @@ struct TypedEntry {
     queued: bool,
     /// The entry starts the turn being decided.
     decided: bool,
+    /// The session's host states that a person sent it, so no ledger entry
+    /// claims it.
+    stated: bool,
 }
 
 /// What `turn_from_record` reads, with niwa's `ledger` applied
@@ -577,6 +642,7 @@ pub fn turn_from_record_with<R: BufRead>(reader: R, prompt_id: &str, ledger: &Le
     let mut later = false;
     let mut first = false;
     let mut copy = false;
+    let (mut labelled, mut stated) = (0, 0);
     let mut copies: Vec<String> = Vec::new();
     let mut entries: Vec<TypedEntry> = Vec::new();
     let needles: [&[u8]; 2] = [TYPED_NEEDLE, QUEUED_NEEDLE];
@@ -596,6 +662,7 @@ pub fn turn_from_record_with<R: BufRead>(reader: R, prompt_id: &str, ledger: &Le
                 placed: true,
                 queued: true,
                 decided: false,
+                stated: false,
             });
             return;
         }
@@ -628,6 +695,7 @@ pub fn turn_from_record_with<R: BufRead>(reader: R, prompt_id: &str, ledger: &Le
                 placed,
                 queued: false,
                 decided,
+                stated: is_host_stated(&e),
             });
         }
         let turn_pid = str_field(&e, "turnPromptId").or(pid);
@@ -640,6 +708,8 @@ pub fn turn_from_record_with<R: BufRead>(reader: R, prompt_id: &str, ledger: &Le
         let Some(origin) = classify_entry(&e) else {
             return;
         };
+        labelled += 1;
+        stated += usize::from(is_host_stated(&e));
         match origin {
             Origin::NotTyped => not_typed = true,
             Origin::Unknown => odd = true,
@@ -688,6 +758,7 @@ pub fn turn_from_record_with<R: BufRead>(reader: R, prompt_id: &str, ledger: &Le
         opening: first || copy || !later,
         last_typed,
         last_typed_later,
+        stated: complete && stated > 0 && stated == labelled,
     }
 }
 
@@ -703,11 +774,13 @@ fn apply_ledger(origin: Origin, entries: &[TypedEntry], ledger: &Ledger) -> (Ori
         Ledger::Entries(sends) => sends,
     };
     // The turns a program's prompt could be: typed later turns with a
-    // readable time, in time order. The opening turn is never claimed.
+    // readable time, in time order. The opening turn is never claimed, and
+    // neither is one the session's host states a person sent.
+    let could_be = |e: &TypedEntry| e.placed && !e.queued && !e.stated;
     let mut candidates: Vec<(i64, usize)> = entries
         .iter()
         .enumerate()
-        .filter(|(_, e)| e.placed && !e.queued)
+        .filter(|(_, e)| could_be(e))
         .filter_map(|(i, e)| match e.at {
             Typed::At(t) => Some((t, i)),
             _ => None,
@@ -731,7 +804,7 @@ fn apply_ledger(origin: Origin, entries: &[TypedEntry], ledger: &Ledger) -> (Ori
     // ledger's windows.
     let decided_unplaced = entries
         .iter()
-        .any(|e| e.decided && e.placed && !e.queued && !matches!(e.at, Typed::At(_)));
+        .any(|e| e.decided && could_be(e) && !matches!(e.at, Typed::At(_)));
     let origin = match origin {
         Origin::TypedLabel if decided_ambiguous || decided_unplaced => Origin::Unknown,
         Origin::TypedLabel if decided_claimed => Origin::NotTyped,
@@ -796,6 +869,10 @@ pub fn should_deny(input: &[u8], env: &Env) -> bool {
     }
     if str_field(&v, "agent_id").is_some_and(|a| !a.is_empty()) {
         return true;
+    }
+    // The host shows the prompt to a person, whatever started the turn.
+    if names_session(env.host.as_deref(), str_field(&v, "session_id")) {
+        return false;
     }
     let turn = read_turn(&v, env);
     !turn_allows_prompt(&turn, env.run_mode, env.dispatch_mode, env.now_ms)
@@ -931,6 +1008,136 @@ mod tests {
         assert_eq!(origin_of(&[], "p"), Origin::Unknown);
     }
 
+    /// A turn's entry with `labels`, as a session's second prompt.
+    fn labelled(labels: Value) -> Value {
+        let mut e = json!({"type":"user","promptId":"p","turnPromptId":"p",
+                           "turnPosition":{"promptIndex":2,"turnIndex":2}});
+        for (k, v) in labels.as_object().unwrap() {
+            e[k] = v.clone();
+        }
+        e
+    }
+
+    /// The labels on a message whose host states that a person sent it.
+    fn stated_labels() -> Value {
+        json!({"turnOrigin":"human","origin":{"kind":"human"},"promptSource":"sdk"})
+    }
+
+    fn stated(pid: &str, index: u64) -> Value {
+        let mut e = labelled(stated_labels());
+        e["promptId"] = json!(pid);
+        e["turnPromptId"] = json!(pid);
+        e["turnPosition"] = json!({"promptIndex":index,"turnIndex":index});
+        e
+    }
+
+    /// koto checks a typed reply against its own copy of this rule. These are
+    /// the rows of its tests, so the two can't come to differ unnoticed.
+    #[test]
+    fn kotos_typed_test_rows_get_kotos_verdict() {
+        let with = |key: &str, value: Value| {
+            let mut labels = stated_labels();
+            labels[key] = value;
+            labels
+        };
+        let without = |key: &str| {
+            let mut labels = stated_labels();
+            labels.as_object_mut().unwrap().remove(key);
+            labels
+        };
+        for labels in [
+            json!({"turnOrigin":"human","origin":{"kind":"human"},"promptSource":"typed"}),
+            stated_labels(),
+        ] {
+            assert_eq!(
+                classify_entry(&labelled(labels.clone())),
+                Some(Origin::TypedLabel),
+                "{labels}"
+            );
+        }
+        for labels in [
+            json!({"turnOrigin":"task_notification","origin":{"kind":"task-notification"},"promptSource":"system"}),
+            json!({"turnOrigin":"scheduled","origin":{"kind":"scheduled"}}),
+            json!({"turnOrigin":"peer","origin":{"kind":"peer"}}),
+            json!({"turnOrigin":"human","origin":{"kind":"human"},"promptSource":"system"}),
+            json!({"turnOrigin":"human","origin":{"kind":"coordinator"},"promptSource":"typed"}),
+            json!({"turnOrigin":"human","origin":{"kind":"human"},"promptSource":"typed","isMeta":true}),
+            json!({"turnOrigin":"human","origin":{"kind":"human"},"promptSource":"typed","rowSource":"hook"}),
+            without("origin"),
+            without("turnOrigin"),
+            with("origin", Value::Null),
+            with("origin", json!("human")),
+            with("origin", json!({})),
+            with("origin", json!({"kind":null})),
+            with("origin", json!({"kind":"peer"})),
+            with("turnOrigin", Value::Null),
+            with("turnOrigin", json!("peer")),
+            with("turnOrigin", json!("scheduled")),
+            with("turnOrigin", json!("task_notification")),
+            with("turnOrigin", json!("system")),
+            with("isMeta", json!(true)),
+            with("hookText", json!(true)),
+            with("rowSource", json!("hook")),
+        ] {
+            let e = labelled(labels.clone());
+            assert_ne!(classify_entry(&e), Some(Origin::TypedLabel), "{labels}");
+            let t = turn_of(&[typed("d", 1), e], "p");
+            assert_ne!(t.origin, Origin::TypedLabel, "{labels}");
+            assert!(!t.stated, "{labels}");
+        }
+    }
+
+    /// The statement stands in for the typed label and for nothing else.
+    #[test]
+    fn a_stated_turn_is_placed_as_a_typed_one_is() {
+        let t = turn_of(&[typed("d", 1), stated("p", 2)], "p");
+        assert_eq!(t.origin, Origin::TypedLabel);
+        assert!(t.stated && !t.opening);
+        assert!(turn_of(&[stated("p", 1)], "p").opening);
+        let mut copy = stated("c", 2);
+        copy["turnPromptId"] = json!("p");
+        assert!(turn_of(&[typed("d", 1), copy, stated("c", 3)], "c").opening);
+        let hook = labelled(json!({"rowSource":"hook"}));
+        let t = turn_of(&[typed("d", 1), stated("p", 2), hook], "p");
+        assert_eq!(t.origin, Origin::NotTyped);
+        assert!(!t.stated);
+    }
+
+    #[test]
+    fn a_turn_is_stated_only_when_every_labelled_entry_is() {
+        assert!(!turn_of(&[typed("d", 1), typed("p", 2)], "p").stated);
+        assert!(!turn_of(&[stated("p", 2), typed("p", 2)], "p").stated);
+        assert!(!Turn::unknown().stated);
+        // A tool result carries no label, so it takes nothing away.
+        let result = json!({"type":"user","promptId":"p","message":{"content":[]}});
+        assert!(turn_of(&[stated("p", 2), result], "p").stated);
+        // Nor can a turn that wasn't read whole be one.
+        let mut text = format!("{}\n", stated("turn-7f3a", 2));
+        text.push_str(&long_row("turn-7f3a"));
+        assert!(!turn_from_record(text.as_bytes(), "turn-7f3a").stated);
+    }
+
+    #[test]
+    fn a_host_names_only_the_session_its_value_equals() {
+        assert!(names_session(Some("s-1_A"), Some("s-1_A")));
+        let long = "a".repeat(129);
+        for (host, id) in [
+            (None, Some("s-1")),
+            (Some("s-1"), None),
+            (None, None),
+            (Some(""), Some("")),
+            (Some("s-2"), Some("s-1")),
+            (Some("S-1"), Some("s-1")),
+            (Some(" s-1"), Some("s-1")),
+            (Some("s-1\n"), Some("s-1")),
+            (Some("s/1"), Some("s/1")),
+            (Some(long.as_str()), Some(long.as_str())),
+        ] {
+            assert!(!names_session(host, id), "{host:?} {id:?}");
+        }
+        assert_eq!(QUESTION_HOST_VAR, "SHIRABE_QUESTION_HOST");
+    }
+
     #[test]
     fn entries_of_other_turns_are_ignored() {
         let other =
@@ -1047,6 +1254,7 @@ mod tests {
             harness_dir: None,
             now_ms: Some(NOW),
             state_dir: None,
+            host: None,
         }
     }
 
@@ -1705,6 +1913,35 @@ no person is known to have typed in this session in the last 30 minutes, or a su
         let t = turn_with(&rows, "w", &Ledger::Empty);
         assert_eq!(t.origin, Origin::TypedLabel);
         assert!(allows(&t, RunMode::Unattended));
+    }
+
+    /// niwa's ledger lists every resume, also one a person's message came
+    /// with, and the host's statement is about that very message.
+    #[test]
+    fn a_stated_turn_after_a_resume_is_the_persons_whatever_the_ledger_claims() {
+        let stated_at = |pid: &str, index: u64, ms: i64| {
+            let mut e = stated(pid, index);
+            e["timestamp"] = json!(stamp(ms));
+            e
+        };
+        let claim = sends(&[NOW - MIN - 1000]);
+        let rows = [typed("d", 1), stated_at("p", 2, NOW - MIN)];
+        let t = turn_with(&rows, "p", &claim);
+        assert_eq!(t.origin, Origin::TypedLabel);
+        assert!(t.stated);
+        assert_eq!(t.last_typed_later, Typed::At(NOW - MIN));
+        assert!(allows(&t, RunMode::Unattended));
+        // Beside a woken turn in one window, only the woken one is claimed.
+        let rows = [
+            typed("d", 1),
+            typed_at("w", 2, NOW - MIN - 500),
+            stated_at("p", 3, NOW - MIN),
+        ];
+        assert_eq!(turn_with(&rows, "w", &claim).origin, Origin::NotTyped);
+        assert_eq!(turn_with(&rows, "p", &claim).origin, Origin::TypedLabel);
+        // Nor does a missing time leave it open whose turn it is.
+        let rows = [typed("d", 1), stated("p", 2)];
+        assert_eq!(turn_with(&rows, "p", &claim).origin, Origin::TypedLabel);
     }
 
     #[test]

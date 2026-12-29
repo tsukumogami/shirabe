@@ -356,7 +356,8 @@ pub fn settle_on_intent(
 /// The latest turn of this harness session's record has to show the owner
 /// typed it (`session::no_owner_typed_turn`): with no record to read, with a
 /// latest turn no person typed, or in the session's opening turn, it exits 9
-/// before anything is read or written, in every run mode. Unlike `render`,
+/// before anything is read or written, in every run mode. A later turn whose
+/// host states a person sent it is one the owner typed. Unlike `render`,
 /// adopt has no prompt behind it for the question guard to check, so it
 /// can't leave an unread record to the guard.
 pub fn adopt(session_name: &str, dispatcher: &str) -> Result<Value, Failure> {

@@ -24,6 +24,11 @@
 //! question is then theirs to answer again, so the file stays with `ask_again`
 //! saying why, and [`blocking`] no longer finds it.
 //!
+//! An earlier version also kept the text of a prompt that was denied, left
+//! unanswered or answered by a program. So a kept answer counts only after its
+//! prompt is read again ([`source`]): one that wasn't answered is removed, and
+//! one whose record can't be read stays, blocks nothing and isn't relayed.
+//!
 //! One file per question, named by its identity, under
 //! `$XDG_STATE_HOME/shirabe/kept-answers/` (else
 //! `$HOME/.local/state/shirabe/kept-answers/`): per user, on this machine,
@@ -38,6 +43,9 @@ use std::path::PathBuf;
 
 use serde_json::{json, Value};
 
+use crate::question_guard;
+
+use super::answer::{self, Card, NoAnswer};
 use super::check_identity;
 
 /// The store directory, created on first write.
@@ -201,11 +209,68 @@ pub fn get(identity: &str) -> Option<Kept> {
     Kept::from_json(&v).filter(|k| k.identity == identity)
 }
 
+/// What the record of the session a kept answer came from says of its prompt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// The person's answer, as far as the record tells.
+    Answer,
+    /// No answer of the person's. The kept file is removed.
+    NotAnAnswer(NoAnswer),
+    /// The record is gone or can't be read, so nothing backs the answer. The
+    /// file stays: the record may be readable again.
+    NotRead,
+}
+
+/// Why a kept answer whose record can't be read counts for nothing, printed
+/// in [`NOT_READ`].
+const NOT_READ_WHY: &str = "the record of the prompt this kept answer came from is no longer on this machine or can't be read, so the answer isn't used: it stays kept, and the question can be put to the owner again";
+
+/// The output field that lists the kept answers whose record can't be read.
+pub const NOT_READ: &str = "kept_not_read";
+
+/// Read the prompt a kept answer came from, before the answer counts for
+/// anything. This is the one place that decides it: [`blocking`] and the relay
+/// both ask here. An earlier version kept the text of prompts nobody
+/// answered, so one the record shows wasn't answered is removed.
+pub fn source(k: &Kept) -> Source {
+    let card = answer::account_home()
+        .and_then(|home| answer::record_path(&home, &k.harness_session))
+        .and_then(|p| answer::card(&p, &k.call, k.position));
+    let hosted = || {
+        question_guard::names_session(
+            question_guard::question_host().as_deref(),
+            Some(&k.harness_session),
+        )
+    };
+    let why = match card {
+        None => return Source::NotRead,
+        Some(Card::Not(why)) => why,
+        Some(Card::NoDecision) if hosted() => NoAnswer::NoDecision,
+        Some(Card::Answered | Card::NoDecision) => return Source::Answer,
+    };
+    remove(&k.identity);
+    Source::NotAnAnswer(why)
+}
+
 /// The answer kept for `identity` when it keeps the question from being put
-/// to the owner again: one that holds a reply and that no relay has given back
-/// yet.
-pub fn blocking(identity: &str) -> Option<Kept> {
-    get(identity).filter(|k| k.ask_again.is_none() && k.reply().is_some())
+/// to the owner again: one that holds a reply, that no relay has given back
+/// yet, and that its record shows is the person's ([`source`]). One whose
+/// record can't be read blocks nothing and is added to `not_read`.
+pub fn blocking(identity: &str, not_read: &mut Vec<Value>) -> Option<Kept> {
+    let k = get(identity).filter(|k| k.ask_again.is_none() && k.reply().is_some())?;
+    match source(&k) {
+        Source::Answer => Some(k),
+        Source::NotAnAnswer(_) => None,
+        Source::NotRead => {
+            not_read.push(unread_entry(identity));
+            None
+        }
+    }
+}
+
+/// An entry of [`NOT_READ`].
+pub fn unread_entry(identity: &str) -> Value {
+    json!({"identity": identity, "why": NOT_READ_WHY})
 }
 
 /// The JSON in `path`, when it is a regular file of this user's that no one
