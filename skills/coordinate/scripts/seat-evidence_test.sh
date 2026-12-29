@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# seat-evidence_test.sh -- seat-evidence.sh finds the log of the reviewer an
+# agent id names and says what it shows: seen with the model that answered,
+# unchecked with the reason, or exit 1 when the id leads to no log.
+#
+# The logs are made up, in a config directory of the test's own. Every other
+# file beside the one named is a pipe nobody writes to, so a script that opened
+# one would hang, and the watchdog would fail the case.
+#
+# Usage: bash skills/coordinate/scripts/seat-evidence_test.sh
+set -uo pipefail
+. "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
+SE="$HERE/seat-evidence.sh"
+T=$(mktemp -d "${TMPDIR:-/tmp}/seat-evidence-test.XXXXXX") || exit 1
+ktg_on_exit 'rm -rf "$T"'
+PASS=0 FAIL=0
+ok()  { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
+bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n     %s\n' "$1" "${2-}"; }
+eq() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "want [$2], got [$3]"; fi; }
+
+export CLAUDE_CONFIG_DIR="$T/config" CLAUDE_CODE_SESSION_ID=session-one
+OWN="$T/config/projects/proj/session-one/subagents"
+OTHER="$T/config/projects/other/session-two/subagents"
+mkdir -p "$OWN" "$OTHER"
+H=1111111111111111111111111111111111111111
+
+# log <file> <agent> <model>...: a made-up log: the prompt, naming the head,
+# then one answer for each model.
+log() {
+    local f=$1 a=$2 m; shift 2
+    jq -nc --arg a "$a" --arg h "$H" '{type: "user", agentId: $a, timestamp: "t0", message: {content: "Review \($h). private words"}}' > "$f"
+    for m in "$@"; do
+        jq -nc --arg a "$a" --arg m "$m" '{type: "assistant", agentId: $a, timestamp: "t1", message: {model: $m, content: "private words"}}' >> "$f"
+    done
+}
+# look <agent> [head]: the exit code and what it printed, stopped after ten
+# seconds (142 then).
+look() {
+    local out rc
+    out=$(perl -e 'alarm 10; exec @ARGV' bash "$SE" --agent "$1" --head "${2:-$H}" 2> "$T/err"); rc=$?
+    printf '%s %s' "$rc" "$out"
+}
+# field <jq> <answer>: a field of what look printed.
+field() { printf '%s' "${2#* }" | jq -r "$1"; }
+
+mkfifo "$OWN/agent-beside.jsonl" "$OWN/agent-own01.meta.json" "$OTHER/agent-beside2.jsonl" "$OTHER/agent-far01.meta.json" \
+    "$T/config/projects/proj/session-one.jsonl"
+
+log "$OWN/agent-own01.jsonl" own01 claude-opus-5-6
+GOT=$(look own01)
+eq "a log under this session: seen, on its model, opening no other file" "0 seen claude-opus-5-6" "${GOT%% *} $(field '"\(.result) \(.model)"' "$GOT")"
+eq "  ... with the session, the times and the prompt's head" "session-one t1 t1 true" "$(field '"\(.session) \(.first) \(.last) \(.names_head)"' "$GOT")"
+eq "  ... with the log's size" "$(wc -c < "$OWN/agent-own01.jsonl" | tr -d ' ')" "$(field .bytes "$GOT")"
+if command -v sha256sum >/dev/null 2>&1; then SUM=$(sha256sum < "$OWN/agent-own01.jsonl"); else SUM=$(shasum -a 256 < "$OWN/agent-own01.jsonl"); fi
+eq "  ... and its digest" "${SUM%% *}" "$(field .sha256 "$GOT")"
+case "$GOT$(cat "$T/err")" in *"private words"*) bad "  ... and none of its lines" "$GOT" ;; *) ok "  ... and none of its lines" ;; esac
+GOT=$(look own01 2222222222222222222222222222222222222222)
+eq "a prompt that names another head: seen, names_head false" "seen false" "$(field '"\(.result) \(.names_head)"' "$GOT")"
+
+log "$OTHER/agent-far01.jsonl" far01 claude-sonnet-5-6
+GOT=$(look far01)
+eq "a log under another session of this machine: seen there" "0 seen session-two" "${GOT%% *} $(field '"\(.result) \(.session)"' "$GOT")"
+
+eq "an id that leads to no log: exit 1, nothing printed" "1 " "$(look nobody01)"
+eq "an id that is only the start of another's: exit 1" "1 " "$(look own0)"
+GOT=$(CLAUDE_CODE_SESSION_ID=session-gone look nobody01)
+eq "this session has no logs here: unchecked, with the reason" "0 unchecked this session has no agent logs on this machine" "${GOT%% *} $(field '"\(.result) \(.why)"' "$GOT")"
+GOT=$(unset CLAUDE_CODE_SESSION_ID; look nobody01)
+eq "no session id: unchecked" "0 unchecked" "${GOT%% *} $(field .result "$GOT")"
+GOT=$(unset CLAUDE_CODE_SESSION_ID; look far01)
+eq "  ... but a log that is here is seen" "0 seen" "${GOT%% *} $(field .result "$GOT")"
+
+# unchecked <label> <agent> <reason>
+unchecked() {
+    local got; got=$(look "$2")
+    eq "$1: unchecked" "0 unchecked $3" "${got%% *} $(field '"\(.result) \(.why)"' "$got")"
+}
+log "$OWN/agent-mute01.jsonl" mute01
+unchecked "no answer in the log" mute01 "its log holds no answer that names a model"
+log "$OWN/agent-fake01.jsonl" fake01 '<synthetic>'
+unchecked "only the tool's own error lines" fake01 "its log holds no answer that names a model"
+log "$OWN/agent-two01.jsonl" two01 claude-opus-5-6 claude-sonnet-5-6
+unchecked "two models" two01 "its log names more than one model"
+log "$OWN/agent-swap01.jsonl" else01 claude-opus-5-6
+unchecked "another agent's lines" swap01 "its log isn't in a form this version knows"
+jq -nc '{type: "assistant", message: {model: "claude-opus-5-6"}}' > "$OWN/agent-form01.jsonl"
+unchecked "lines that name no agent" form01 "its log isn't in a form this version knows"
+printf 'some other format\n' > "$OWN/agent-text01.jsonl"
+unchecked "a log that isn't JSON" text01 "its log holds no answer that names a model"
+: > "$OWN/agent-empty01.jsonl"
+unchecked "an empty log" empty01 "its log holds no answer that names a model"
+mkdir "$OWN/agent-dir01.jsonl"
+unchecked "a folder in the log's place" dir01 "its log can't be read"
+
+log "$OWN/agent-cut01.jsonl" cut01 claude-opus-5-6 '<synthetic>' 'claude-opus-5-6[1m]'
+printf '{"type":"assistant","agentId":"cut' >> "$OWN/agent-cut01.jsonl"
+GOT=$(look cut01)
+eq "a half-written last line and a size suffix: still seen" "0 seen claude-opus-5-6" "${GOT%% *} $(field '"\(.result) \(.model)"' "$GOT")"
+
+for a in '../own01' 'own01*' 'a b' ''; do eq "the id [$a]: exit 64" "64 " "$(look "$a")"; done
+eq "a head that isn't one: exit 64" "64 " "$(look own01 abc)"
+
+echo
+echo "seat-evidence: $PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]

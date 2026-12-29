@@ -29,9 +29,13 @@ git config user.name t && git config user.email t@example.com && git config comm
 git remote add origin git@github.com:acme/widgets.git
 git checkout -q -b feat/x && git commit -q --allow-empty -m one && G=$(git rev-parse HEAD) \
     && git commit -q --allow-empty -m two && H=$(git rev-parse HEAD) || exit 1
+git update-ref refs/remotes/origin/main "$G" || exit 1
 UNIT='{"repo":"acme/widgets","branch":"feat/x"}'
-# with_unit <file>: the round in it as it is stored from that checkout.
-with_unit() { jq -c --argjson u "$UNIT" '. + {unit: $u}' "$1"; }
+# with_unit <file>: the round in it as it is stored from that checkout, each
+# seat marked as not checked, since none names its agent.
+with_unit() {
+    jq -c --argjson u "$UNIT" '.seats |= map(. + {check: {result: "unchecked", why: "no agent id given"}}) | . + {seat_check: 1, unit: $u}' "$1"
+}
 PASS=0 FAIL=0
 ok()  { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
 bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n     %s\n' "$1" "${2-}"; }
@@ -44,12 +48,14 @@ round() {
         {seat: "adversarial", model: "opus", run: "agent-a3", verdict: $v}]}'
 }
 stored() { cat "$KOTO_STORE/context/issue_7/review_round.json" 2>/dev/null; }
+# timeless: the stored round on stdin without the times of its checks.
+timeless() { jq -c 'del(.seats[].check.checked_at)'; }
 
 round "$H" > "$T/r1"
 OUT=$(bash "$RR" record --session issue_7 "$T/r1" 2>&1); RC=$?
 eq "a well-formed round: exit 0" 0 "$RC"
 eq "  ... says what it recorded" "recorded 3 seats at $H" "$OUT"
-eq "  ... stored as review_round.json, compacted, with its unit" "$(with_unit "$T/r1")" "$(stored)"
+eq "  ... stored as review_round.json, compacted, with its unit" "$(with_unit "$T/r1")" "$(stored | timeless)"
 
 round "$G" > "$T/r2"
 bash "$RR" record --session issue_7 "$T/r2" >/dev/null 2>&1
@@ -110,7 +116,7 @@ eq "telemetry: the next round is round 2" "2 2" "$(review_calls issue_8 | tail -
 
 OUT=$(KOTO_FAIL_REVIEW=1 bash "$RR" record --session issue_8 "$T/r1" 2> "$T/err"); RC=$?
 eq "telemetry: a refused call: exit 0 and the same line" "0 recorded 3 seats at $H" "$RC $OUT"
-eq "telemetry:   ... the round still stored" "$(with_unit "$T/r1")" "$(cat "$KOTO_STORE/context/issue_8/review_round.json")"
+eq "telemetry:   ... the round still stored" "$(with_unit "$T/r1")" "$(timeless < "$KOTO_STORE/context/issue_8/review_round.json")"
 eq "telemetry:   ... one notice on stderr" "1 review-round:" "$(wc -l < "$T/err" | tr -d ' ') $(cut -d' ' -f1 "$T/err")"
 eq "telemetry:   ... and the round count unchanged" 2 "$(count issue_8)"
 
@@ -132,7 +138,79 @@ OUT=$(KOTO_FAIL_REVIEW=session_terminal bash "$RR" record --session issue_12 "$T
 eq "telemetry: a finished session koto takes no review event on: exit 0, the line alone" \
     "0 recorded 3 seats at $H" "$RC $OUT"
 eq "telemetry:   ... the round still stored and no round count" "$(with_unit "$T/r1") " \
-    "$(cat "$KOTO_STORE/context/issue_12/review_round.json") $(count issue_12)"
+    "$(timeless < "$KOTO_STORE/context/issue_12/review_round.json") $(count issue_12)"
+
+# Who sat on the seats. The checkout is in a workspace, $T, and the reviewers'
+# logs are made-up ones in a config directory of the test's own.
+mkdir -p "$T/.niwa" && printf '{}' > "$T/.niwa/instance.json"
+export CLAUDE_CONFIG_DIR="$T/config" CLAUDE_CODE_SESSION_ID=session-one
+LOGS="$T/config/projects/proj/session-one/subagents"
+mkdir -p "$LOGS"
+# reviewer <agent> <model>: the log of a reviewer that answered on that model.
+reviewer() {
+    jq -nc --arg a "$1" --arg m "$2" --arg h "$H" '{type: "user", agentId: $a, message: {content: "Review \($h)"}},
+        {type: "assistant", agentId: $a, timestamp: "t1", message: {model: $m}}' > "$LOGS/agent-$1.jsonl"
+}
+for n in 1 2 3; do reviewer "opus0$n" claude-opus-5-6; done
+reviewer sonnet01 claude-sonnet-5-6
+# seated [jq]: a round of three seats written down as opus, each naming its
+# reviewer, with the patch applied.
+seated() {
+    jq -nc --arg h "$H" '{reviewed_head: $h, seats: [["architect", 1], ["maintainer", 2], ["adversarial", 3]
+        | {seat: .[0], model: "opus", run: "label-\(.[1])", verdict: "pass", agent: "opus0\(.[1])"}]}' | jq -c "${1:-.}"
+}
+rule() { printf '%s\n' "$1" > "$T/CLAUDE.md"; }
+# rec <session> [jq]: record that round; RC, OUT and ERR hold what came back.
+rec() { OUT=$(seated "${2:-.}" | bash "$RR" record --session "$1" - 2> "$T/err"); RC=$?; ERR=$(cat "$T/err"); }
+kept_round() { cat "$KOTO_STORE/context/$1/review_round.json" 2>/dev/null; }
+# refused <label> <session> <jq> <words>...: exit 1, nothing stored, and stderr
+# holding each of the words.
+refused() {
+    local l=$1 sid=$2 w; rec "$2" "$3"; shift 3
+    eq "seats: $l: refused, nothing stored" "1 " "$RC $(kept_round "$sid")"
+    for w in "$@"; do case "$ERR" in *"$w"*) ok "seats:   ... saying [$w]" ;; *) bad "seats:   ... saying [$w]" "$ERR" ;; esac; done
+}
+
+rec seen_1
+eq "seats: three reviewers with logs: stored, nothing on stderr" "0 recorded 3 seats at $H" "$RC $OUT$ERR"
+eq "seats:   ... each seen, on the model its log names" "seen claude-opus-5-6 session-one true" \
+    "$(kept_round seen_1 | jq -r '[.seats[].check | "\(.result) \(.model) \(.session) \(.names_head)"] | unique | join("|")')"
+eq "seats:   ... and no rule on the round" "1 false" "$(kept_round seen_1 | jq -r '"\(.seat_check) \(has("seat_model"))"')"
+rec given_1 '.seats[0].check = {result: "seen", model: "claude-fable-5-2"} | .seat_check = 7 | .seat_model = "x"'
+eq "seats: a check and a rule the round came with are dropped" "0 claude-opus-5-6 1 false" \
+    "$RC $(kept_round given_1 | jq -r '"\(.seats[0].check.model) \(.seat_check) \(has("seat_model"))"')"
+
+refused "an agent with no log" lost_1 '.seats[1].agent = "nobody01"' "refused seat-unproven: seat maintainer names agent nobody01" elsewhere
+refused "two seats with one agent" twice_1 '.seats[1].agent = "opus01"' "malformed agent-repeated"
+refused "a seat whose reviewer ran on another model than it says" model_1 '.seats[2].agent = "sonnet01"' \
+    "refused seat-model: seat adversarial ran on claude-sonnet-5-6, but the round says opus"
+refused "  ... two such seats, both named" model_2 '.seats[0].agent = "nobody01" | .seats[2].agent = "sonnet01"' "seat architect" "seat adversarial"
+rec version_1 '.seats[0].model = "claude-opus-5-6" | .seats[1].model = "Opus 5.6"'
+eq "seats: a model written with its version is met by that version" 0 "$RC"
+refused "a model written with another version" version_2 '.seats[0].model = "Opus 5.5"' "ran on claude-opus-5-6, but the round says Opus 5.5"
+
+rec away_1 '.seats[1] += {agent: "nobody01", elsewhere: "ran on another machine"}'
+eq "seats: a reviewer that ran elsewhere: stored as unchecked, with the reason" "0 unchecked elsewhere: ran on another machine" \
+    "$RC $(kept_round away_1 | jq -r '.seats[1].check | "\(.result) \(.why)"')"
+rec away_2 '.seats[1].elsewhere = "ran on another machine"'
+eq "seats:   ... but a log that is here is read all the same" seen "$(kept_round away_2 | jq -r '.seats[1].check.result')"
+CLAUDE_CODE_SESSION_ID=session-gone rec away_3 '.seats[1].agent = "nobody01"'
+eq "seats: a session with no logs on this machine: stored as unchecked" "0 unchecked" "$RC $(kept_round away_3 | jq -r '.seats[1].check.result')"
+
+rule '## Review Seat Model: opus'
+rec rule_1
+eq "seats: with a rule that is met: stored with the rule" '0 {"model":"opus","from":"workspace"}' "$RC $(kept_round rule_1 | jq -c .seat_model)"
+refused "with a rule, a seat with only its label" rule_2 'del(.seats[0].agent)' \
+    "refused seat-unproven: seat architect names no reviewer: its run label-1 is only a label"
+refused "with a rule, a seat on another model" rule_3 '.seats[2] += {agent: "sonnet01", model: "sonnet"}' \
+    "refused seat-model: seat adversarial is written down as sonnet and ran on claude-sonnet-5-6, but reviews here have to run on opus" "workspace's CLAUDE.md"
+rec rule_4 '.seats[1] += {agent: "nobody01", elsewhere: "ran on another machine"}'
+eq "seats: with a rule, an unchecked seat is stored" "0 unchecked" "$RC $(kept_round rule_4 | jq -r '.seats[1].check.result')"
+case "$ERR" in *"won't land by itself"*"seat maintainer"*) ok "seats:   ... with a notice that it won't land by itself" ;; *) bad "seats:   ... with a notice that it won't land by itself" "$ERR" ;; esac
+rule '## Review Seat Model: opsu'
+rec rule_5
+eq "seats: a misspelt rule: exit 2, nothing stored" "2 " "$RC $(kept_round rule_5)"
+rm "$T/CLAUDE.md"
 
 # The unit: whose round it is, read from the checkout.
 unit() { cat "$KOTO_STORE/context/$1/review_round.json" | jq -c '.unit // "none"'; }

@@ -7,7 +7,10 @@
 # in its order; the optional level (each code level and jury ok and echoed, no
 # key without one, a non-string or unknown level malformed); the optional unit
 # (echoed, its issue optional, no key without one, any other form malformed)
-# and the jury table --jury reads; stdin and a file argument; a body with a Review panel table
+# and the jury table --jury reads; who sat on the seats (each malformed agent,
+# elsewhere, seat_check and seat_model, a check passed through without its
+# machine and session, and one in no known form dropped) and --seats' faults
+# with and without a rule; stdin and a file argument; a body with a Review panel table
 # read as a round (shape) and refused without --round (usage); an unreadable
 # file and usage.
 #
@@ -105,6 +108,68 @@ for U in null '"acme/widgets"' '[]' '{}' '{"repo":"acme/widgets"}' '{"branch":"f
     eq "a unit written $U: unit" "malformed unit 0" "$(rreason "$(of_unit "$U")")"
 done
 eq "the level's rule runs before the unit's" "malformed level 0" "$(rreason "$(of_unit null "$(leveled 2 "$R3")")")"
+
+echo "== who sat on the seats =="
+# sat <jq>: a round recorded with checks, its three reviewers seen on Sonnet,
+# with the patch applied.
+sat() {
+    printf '%s' "$R3" | jq -c '.seat_check = 1 | .seats |= [to_entries[] | .value + {agent: "agent0\(.key + 1)",
+        check: {result: "seen", model: "claude-sonnet-5-6", session: "session-one", host: "machine-one", first: "t1", last: "t2",
+                bytes: 9, sha256: ("a" * 64), names_head: true, checked_at: "t3"}}]' | jq -c "$1"
+}
+OUT=$(rparse "$(sat .)")
+eq "a round recorded with checks is ok, marked so" "ok 1" "$(field "$OUT" '"\(.status) \(.seat_check)"')"
+eq "  ... each seat with its agent and check" "agent02 seen claude-sonnet-5-6 true" "$(field "$OUT" '.seats[1] | "\(.agent) \(.check.result) \(.check.model) \(.check.names_head)"')"
+eq "  ... and neither the machine nor the session" false "$(field "$OUT" '[.. | strings | select(. == "machine-one" or . == "session-one")] | length > 0')"
+eq "a round without checks prints none of the new keys" "false false false" "$(field "$(rparse "$R3")" '"\(has("seat_check")) \(has("seat_model")) \(.seats[0] | has("agent") or has("check"))"')"
+for P in '.agent = ""' '.agent = 7' '.agent = null' '.agent = "a b c d"' '.agent = "abc"' '.agent = "../agent01"'; do
+    eq "a seat with $P: agent" "malformed agent 2" "$(rreason "$(sat ".seats[1] |= ($P)")")"
+done
+for P in '.elsewhere = ""' '.elsewhere = null' '.elsewhere = "a\nb"' '.elsewhere = ("a" * 301)'; do
+    eq "a seat with $P: elsewhere" "malformed elsewhere 1" "$(rreason "$(sat ".seats[0] |= ($P)")")"
+done
+eq "two seats with one agent: agent-repeated" "malformed agent-repeated 0" "$(rreason "$(sat '.seats[2].agent = "agent01"')")"
+for P in '.seat_check = 2' '.seat_check = null' '.seat_model = null' '.seat_model = {model: "opsu", from: "workspace"}' '.seat_model = {model: "opus", from: "brief"}'; do
+    eq "a round with $P: seat-check" "malformed seat-check 0" "$(rreason "$(sat "$P")")"
+done
+for P in '.check.model = 7' '.check.bytes = 0' '.check.sha256 = "abc"' '.check.names_head = "yes"' '.check.result = "ok"' '.check = "seen"' 'del(.agent)'; do
+    eq "a seen check with $P isn't printed" "ok false" "$(field "$(rparse "$(sat ".seats[0] |= ($P)")")" '"\(.status) \(.seats[0] | has("check"))"')"
+done
+eq "a check on a round without seat_check isn't printed" false "$(field "$(rparse "$(sat 'del(.seat_check)')")" '.seats[0] | has("check")')"
+
+# faults <jq> <rule>: --seats on that round, as `<seat>=<reason>` words, then
+# the unchecked seats.
+faults() { rparse "$(sat "$1")" | bash "$PE" --seats - --rule "$2" | jq -r '"\([.faults[] | "\(.seat)=\(.reason)"] | join(" ")) / \([.unchecked[].seat] | join(" "))"'; }
+why() { rparse "$(sat "$1")" | bash "$PE" --seats - --rule "$2" | jq -r '.faults[0].why'; }
+SM=sonnet:workspace OM=opus:repository
+GONE='{result: "unchecked", why: "this session has no agent logs on this machine"}'
+LABEL='.seats[0] |= (del(.agent) | .check = {result: "unchecked", why: "no agent id given"})'
+eq "no rule, every seat seen on the model it says: no fault" " / " "$(faults . none)"
+eq "a rule every seat meets: no fault" " / " "$(faults . "$SM")"
+eq "an agent with no evidence: unproven, rule or not" "architect=seat-unproven / architect|architect=seat-unproven / architect" \
+    "$(faults 'del(.seats[0].check)' none)|$(faults 'del(.seats[0].check)' "$SM")"
+eq "a seat seen on another model than it says: seat-model" "pragmatic=seat-model / " "$(faults '.seats[2].check.model = "claude-opus-5-6"' none)"
+eq "  ... named with both models" "seat pragmatic ran on claude-opus-5-6, but the round says sonnet" "$(why '.seats[2].check.model = "claude-opus-5-6"' none)"
+eq "a label only: no fault without a rule, unproven with one" " / architect|architect=seat-unproven / architect" "$(faults "$LABEL" none)|$(faults "$LABEL" "$SM")"
+eq "an unchecked seat: no fault without a rule, unchecked with one" " / maintainer|maintainer=seat-unchecked / maintainer" \
+    "$(faults ".seats[1].check = $GONE" none)|$(faults ".seats[1].check = $GONE" "$SM")"
+eq "another model than the rule's: every seat named" "architect=seat-model maintainer=seat-model pragmatic=seat-model / " "$(faults . "$OM")"
+eq "  ... with both models and the place of the rule" \
+    "seat architect is written down as sonnet and ran on claude-sonnet-5-6, but reviews here have to run on opus (## Review Seat Model in the repository's CLAUDE.md)" "$(why . "$OM")"
+eq "a round without checks: its written model is compared with a rule, nothing without one" \
+    " / architect maintainer pragmatic| / architect maintainer pragmatic|architect=seat-model maintainer=seat-model pragmatic=seat-model / architect maintainer pragmatic" \
+    "$(faults 'del(.seat_check)' none)|$(faults 'del(.seat_check)' "$SM")|$(faults 'del(.seat_check)' "$OM")"
+for M in sonnet Sonnet claude-sonnet-5-6 "Sonnet 5.6" "Claude Sonnet 5.6" claude-sonnet-5; do
+    eq "written as $M, seen on claude-sonnet-5-6: the same" " / " "$(faults ".seats[].model = \"$M\"" "$SM")"
+done
+for M in opus "Sonnet 4.5" claude-sonnet-5-5 sonn; do
+    eq "written as $M, seen on claude-sonnet-5-6: another" "architect=seat-model / " "$(faults ".seats[0].model = \"$M\"" none)"
+done
+rparse "$R3" > "$T/parsed.json"
+bash "$PE" --seats "$T/parsed.json" >/dev/null 2>&1; eq "--seats with no --rule: exit 64" 64 $?
+bash "$PE" --seats "$T/parsed.json" --rule opus >/dev/null 2>&1; eq "--seats with a rule that names no place: exit 64" 64 $?
+bash "$PE" --seats "$T/missing" --rule none >/dev/null 2>&1; eq "--seats on an unreadable file: exit 2" 2 $?
+printf '%s' "$R3" | bash "$PE" --seats - --rule none >/dev/null 2>&1; eq "--seats on a round --round hasn't read: exit 2" 2 $?
 
 echo "== the jury table =="
 eq "--jury jury:design: two seats, design documents" '2 ^docs/designs/design-[^/]*\.md$' "$(bash "$PE" --jury jury:design | jq -r '"\(.size) \(.documents)"')"

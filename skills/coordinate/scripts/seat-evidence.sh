@@ -10,12 +10,13 @@
 # a log is and how it reads.
 #
 # The log is <config dir>/projects/<project>/<session>/subagents/agent-<id>.jsonl,
-# the config dir being $CLAUDE_CONFIG_DIR, else ~/.claude. It is looked for
-# under the current session ($CLAUDE_CODE_SESSION_ID) first, then under this
-# machine's other sessions, since a worker that was restarted has a new
-# session. Only the file of exactly that name is opened. From it only these
-# are read: each line's type and agent id, the model and time of each answer,
-# and whether the prompt names the reviewed head. No line of it is printed.
+# the config dir being $CLAUDE_CONFIG_DIR, else .claude in the home directory.
+# It is looked for under the current session ($CLAUDE_CODE_SESSION_ID) first,
+# then under this machine's other sessions, since a worker that was restarted
+# has a new session. Only the file of exactly that name is opened. From it
+# only these are read: each line's type and agent id, the model and time of
+# each answer, and whether the prompt names the reviewed head. No line of it
+# is printed.
 #
 # That form isn't published and can change. Whatever this script doesn't
 # recognise is `unchecked` with the reason, never `seen`.
@@ -87,6 +88,8 @@ fi
 if command -v sha256sum >/dev/null 2>&1; then SHA=(sha256sum); else SHA=(shasum -a 256); fi
 BYTES=$(wc -c < "$LOG" | tr -d ' ') || exit 2
 [[ $BYTES =~ ^[0-9]+$ ]] || exit 2
+# macOS's head refuses a count of 0.
+[ "$BYTES" -gt 0 ] || unchecked "its log holds no answer that names a model"
 SUM=$(head -c "$BYTES" "$LOG" | "${SHA[@]}" | cut -d' ' -f1)
 [[ $SUM =~ ^[0-9a-f]{64}$ ]] || { echo "$PROG: the log couldn't be digested" >&2; exit 2; }
 

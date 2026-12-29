@@ -88,6 +88,8 @@ on:
       # test sits beside it.
       - 'scripts/lib/default-remote-ref.sh'
       - 'scripts/lib/default-remote-ref_test.sh'
+      - 'scripts/review-seat-model.sh'
+      - 'scripts/review-seat-model_test.sh'
       # The suites that walk work-on.md past fix_determination serve its gh
       # call from this stand-in.
       - 'scripts/lib/gh-issue-testlib.sh'
@@ -162,6 +164,8 @@ on:
       - 'scripts/lib/default-merge_test.sh'
       - 'scripts/lib/default-remote-ref.sh'
       - 'scripts/lib/default-remote-ref_test.sh'
+      - 'scripts/review-seat-model.sh'
+      - 'scripts/review-seat-model_test.sh'
       - 'scripts/lib/gh-issue-testlib.sh'
       - 'scripts/lib/dispatch-link.sh'
       - '.claude/shirabe-extensions/verification-map.json'

@@ -159,6 +159,7 @@ class	engine	scripts/emit-event.sh
 class	engine	scripts/unit-claim.sh
 class	engine	scripts/lib/squash-message.sh
 class	engine	scripts/pr-workflow-content.sh
+class	engine	scripts/review-seat-model.sh
 class	engine	skills/coordinate/scripts/archive-common.sh
 class	engine	skills/coordinate/scripts/board-lib.sh
 class	engine	skills/coordinate/scripts/board-verdict.sh
@@ -182,6 +183,8 @@ class	engine	skills/coordinate/scripts/reconcile-read.sh
 class	engine	skills/coordinate/scripts/reconcile-report.sh
 class	engine	skills/coordinate/scripts/reconcile-settle.sh
 class	engine	skills/coordinate/scripts/render-brief.sh
+class	engine	skills/coordinate/scripts/review-round.sh
+class	engine	skills/coordinate/scripts/seat-evidence.sh
 class	engine	skills/coordinate/scripts/state-common.sh
 class	engine	skills/coordinate/scripts/state-decision.sh
 class	engine	skills/coordinate/scripts/state-entry.sh
