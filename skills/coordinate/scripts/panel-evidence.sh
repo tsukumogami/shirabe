@@ -84,12 +84,13 @@
 # --round printed. --rule is the seats' model and where it was set
 # (`opus:workspace`), or `none`. It prints
 #
-#   {"checked": B, "faults": [{"seat":S,"reason":R,"why":W}],
+#   {"recorded_with_checks": B, "faults": [{"seat":S,"reason":R,"why":W}],
 #    "unchecked": [{"seat":S,"why":W}]}
 #
-# `checked` is whether the round was recorded with checks (`seat_check`).
-# `unchecked` lists the seats whose reviewer nobody looked up, or could. A
-# seat has at most one fault, the first of:
+# `recorded_with_checks` is whether record looked for the reviewers at all
+# (`seat_check`); it doesn't say that it found them. `unchecked` lists the
+# seats whose reviewer nobody looked for, or nobody could find or read. A seat
+# has at most one fault, the first of:
 #
 #   seat-unproven   it names an `agent` and the round holds no valid `check`
 #                   for it; or, with a rule, it has only its label
@@ -160,9 +161,9 @@ if [ "${1-}" = --seats ]; then
                  elif $m != null and $seen and ($c.model | family) != $m then
                      ["seat-model", "seat \(.seat) ran on \($c.model), but \($has)"]
                  elif $checked and $m != null and ($seen | not) then
-                     ["seat-unchecked", "nobody checked who sat on seat \(.seat) (\($c.why)), and \($has). Someone who looks the seat up and finds that it holds can land the pull request by hand; otherwise the seat has to be reviewed again"]
+                     ["seat-unchecked", "nobody checked who sat on seat \(.seat) (\($c.why)), and \($has). The land step won\u0027t land it: somebody has to look the seat up, or it has to be reviewed again"]
                  else null end)}]
-        | {checked: $checked,
+        | {recorded_with_checks: $checked,
            faults: [.[] | select(.fault != null) | {seat, reason: .fault[0], why: .fault[1]}],
            unchecked: [.[] | select(.why != null) | {seat, why}]}' "$IN" \
         || { echo "panel-evidence: the round's seats couldn't be judged" >&2; exit 2; }

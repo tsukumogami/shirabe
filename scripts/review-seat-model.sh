@@ -36,9 +36,10 @@
 # workspace's rule the round was recorded under goes before that one.
 #
 # The repository's CLAUDE.local.md is never read: the land step couldn't see
-# a worker's copy, so the two steps would disagree. When the workspace names no
-# model and that file carries the header, a line on stderr says that it has no
-# effect and where it belongs. A line on stderr also says when origin is there
+# a worker's copy, so the two steps would disagree. When that file carries the
+# header, a line on stderr says that it has no effect and where it belongs.
+# A CLAUDE.md that is a link to another file of the repository is followed one
+# step, as GitHub does for the land step. A line on stderr also says when origin is there
 # but its default branch, or a merge-base with it, isn't, so that the
 # repository's rule couldn't be read.
 #
@@ -93,19 +94,26 @@ case "${1-}" in -*) usage ;; esac
 DIR=${1:-$PWD}
 DIR=$(cd "$DIR" 2>/dev/null && pwd) || { echo "$PROG: ${1:-$PWD} is not a directory" >&2; exit 2; }
 
+TOP=$(git -C "$DIR" rev-parse --show-toplevel 2>/dev/null) || TOP=
+if [ -z "$ONLY" ] && [ -n "$TOP" ]; then
+    claude_md_header "$NAME" "$TOP/CLAUDE.local.md" >/dev/null 2>&1
+    [ $? -eq 1 ] || echo "$PROG: the \"## $NAME:\" line in this repository's CLAUDE.local.md has no effect; it belongs in the workspace's CLAUDE.md or in the repository's committed CLAUDE.md" >&2
+fi
+
 ROOT=$DIR
 while [ ! -f "$ROOT/.niwa/instance.json" ] && [ "$ROOT" != / ]; do ROOT=$(dirname "$ROOT"); done
 if [ -f "$ROOT/.niwa/instance.json" ]; then
     V=$(claude_md_header "$NAME" "$ROOT/CLAUDE.md")
     answer $? "$V" workspace
 fi
-[ -z "$ONLY" ] || { echo none; exit 0; }
+[ -z "$ONLY" ] && [ -n "$TOP" ] || { echo none; exit 0; }
 
-TOP=$(git -C "$DIR" rev-parse --show-toplevel 2>/dev/null) || { echo none; exit 0; }
-claude_md_header "$NAME" "$TOP/CLAUDE.local.md" >/dev/null 2>&1
-[ $? -eq 1 ] || echo "$PROG: the \"## $NAME:\" line in this repository's CLAUDE.local.md has no effect; it belongs in the workspace's CLAUDE.md or in the repository's committed CLAUDE.md" >&2
 if REF=$(default_remote_ref "$DIR") && AT=$(git -C "$DIR" merge-base HEAD "$REF" 2>/dev/null); then
-    V=$(cd "$TOP" && claude_md_header_at "$AT" "$NAME")
+    FILE=CLAUDE.md
+    case "$(git -C "$TOP" ls-tree "$AT" CLAUDE.md)" in
+        120000\ *) FILE=$(git -C "$TOP" show "$AT:CLAUDE.md"); FILE=${FILE#./} ;;
+    esac
+    V=$(cd "$TOP" && claude_md_header_at "$AT" "$NAME" "$FILE")
     answer $? "$V" repository
 elif git -C "$DIR" remote get-url origin >/dev/null 2>&1; then
     echo "$PROG: this checkout shares no commit with origin's default branch that it knows of, so the repository's rule wasn't read; the land step reads it from GitHub" >&2

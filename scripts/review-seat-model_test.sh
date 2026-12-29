@@ -65,7 +65,18 @@ base '# widgets'
 printf '## Review Seat Model: opus\n' > "$R/CLAUDE.local.md"
 eq "CLAUDE.local.md isn't read" "0 none" "$(rule "$R")"
 has "  ... and stderr says so" "$(cat "$T/err")" "CLAUDE.local.md has no effect"
+workspace '## Review Seat Model: sonnet'
+eq "  ... nor when the workspace names a model" "0 sonnet workspace" "$(rule "$R")"
+has "  ... which stderr says, too" "$(cat "$T/err")" "CLAUDE.local.md has no effect"
+eq "  ... while --workspace reads neither" "0 sonnet workspace " "$(rule --workspace "$R") $(cat "$T/err")"
+workspace '# ws'
 rm "$R/CLAUDE.local.md"
+
+printf '## Review Seat Model: opus\n' > "$R/AGENTS.md"
+rm "$R/CLAUDE.md" && ln -s ./AGENTS.md "$R/CLAUDE.md"
+git -C "$R" add AGENTS.md CLAUDE.md && git -C "$R" commit -q -m link && git -C "$R" update-ref refs/remotes/origin/main HEAD
+eq "a CLAUDE.md that is a link to another file: that file's header" "0 opus repository" "$(rule "$R")"
+rm "$R/AGENTS.md" "$R/CLAUDE.md" && git -C "$R" rm -q --cached AGENTS.md
 
 for v in opsu 'opus 5' ''; do
     workspace "## Review Seat Model: $v"

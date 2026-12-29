@@ -205,6 +205,9 @@ eq "seats:   ... and one that is here and can't be used keeps its reason" "0 its
 CLAUDE_CODE_SESSION_ID=session-gone rec away_3 '.seats[1].agent = "nobody01"'
 eq "seats: a session with no logs on this machine: stored as unchecked" "0 unchecked" "$RC $(kept_round away_3 | jq -r '.seats[1].check.result')"
 
+CLAUDE_CODE_SESSION_ID=session-gone rec away_5 '.seats[1] += {agent: "nobody01", elsewhere: "ran on another machine"}'
+eq "seats:   ... and with elsewhere, its reason is the one stored" "0 elsewhere: ran on another machine" "$RC $(kept_round away_5 | jq -r '.seats[1].check.why')"
+
 rule '## Review Seat Model: opus'
 rec rule_1
 eq "seats: with a rule that is met: stored with the rule" '0 {"model":"opus","from":"workspace"}' "$RC $(kept_round rule_1 | jq -c .seat_model)"
@@ -218,8 +221,8 @@ case "$ERR" in *"won't land by itself"*"seat maintainer"*) ok "seats:   ... with
 CLAUDE_CODE_SESSION_ID=session-gone rec rule_6 '.seats[1].agent = "nobody01"'
 eq "seats: with a rule, a session with no logs on this machine: stored as unchecked" "0 unchecked" "$RC $(kept_round rule_6 | jq -r '.seats[1].check.result')"
 case "$ERR" in *"won't land by itself"*"seat maintainer"*) ok "seats:   ... with the same notice" ;; *) bad "seats:   ... with the same notice" "$ERR" ;; esac
-rec rule_7 '.seats[1] |= (del(.agent) | .elsewhere = "a person reviewed it")'
-eq "seats: with a rule, a seat with elsewhere and no agent: stored as unchecked" "0 elsewhere: a person reviewed it" "$RC $(kept_round rule_7 | jq -r '.seats[1].check.why')"
+rec rule_7 '.seats[1] |= (del(.agent) | .elsewhere = "reviewed in another workspace")'
+eq "seats: with a rule, a seat with elsewhere and no agent: stored as unchecked" "0 elsewhere: reviewed in another workspace" "$RC $(kept_round rule_7 | jq -r '.seats[1].check.why')"
 rule '## Review Seat Model: opsu'
 rec rule_5
 eq "seats: a misspelt rule: exit 2, nothing stored" "2 " "$RC $(kept_round rule_5)"
@@ -227,6 +230,8 @@ rm "$T/CLAUDE.md"
 # The repository's own rule, committed on the default branch.
 git checkout -q -b feat/rule && printf '## Review Seat Model: opus\n' > CLAUDE.md && git add CLAUDE.md && git commit -q -m rule \
     && git update-ref refs/remotes/origin/main HEAD || exit 1
+refused "with a rule, a person's verdict" rule_10 '.seats[1] |= (del(.agent) | .model = "human" | .elsewhere = "a person reviewed it")' \
+    "refused seat-model: seat maintainer is written down as human"
 rec rule_8
 eq "seats: with a rule from the repository: stored with it" '0 {"model":"opus","from":"repository"}' "$RC $(kept_round rule_8 | jq -c .seat_model)"
 refused "with a rule from the repository, a seat with only its label" rule_9 'del(.seats[0].agent)' "repository's CLAUDE.md"

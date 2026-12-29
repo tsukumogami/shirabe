@@ -1403,7 +1403,7 @@ RULE_OPUS='## Review Seat Model: opus' RULE_SONNET='## Review Seat Model: sonnet
 
 seats "$(checked)"
 eq "three seats seen, no rule: lands" "permit 12 $H" "$TOK"
-eq "  ... with nothing unchecked in the detail" "true none 0 0" "$(sev ' | "\(.checked) \(.rule) \(.faults | length) \(.unchecked | length)"')"
+eq "  ... with nothing unchecked in the detail" "true none 0 0" "$(sev ' | "\(.recorded_with_checks) \(.rule) \(.faults | length) \(.unchecked | length)"')"
 seats "$(checked "$UNCHECKED")"
 eq "an unchecked seat, no rule: lands" "permit 12 $H" "$TOK"
 eq "  ... and the detail lists it with its reason" "maintainer elsewhere" "$(sev '.unchecked[] | "\(.seat) \(.why)"')"
@@ -1429,7 +1429,23 @@ eq "with a rule, a seat with only its label: unready" "unready 12 $H seat-unprov
 seats "$(checked "$OPUS | $UNCHECKED")" "$RULE_OPUS"
 eq "with a rule, an unchecked seat: unready" "unready 12 $H seat-unchecked:maintainer" "$TOK"
 says "  ... with the reason" "nobody checked who sat on seat maintainer (elsewhere), and reviews here have to run on opus"
-says "  ... and the way on" "can land the pull request by hand"
+says "  ... and the way on, once every other check has passed" "every other check of this pull request passed. If you look the seat up and it holds, you can land the pull request by hand"
+eq "  ... with the holds, the message and the freshness read" "true true fresh" \
+    "$("$KOTO_BIN" context get "$S" coord/land.json | jq -r '"\(has("holds")) \(has("message")) \(.freshness)"')"
+# by_hand: whether stderr offers to land by hand.
+by_hand() { grep -c 'land the pull request by hand' "$T/err"; }
+bt_record_body '[]' "[$(hold v028 acme/widgets#12 'tag acme/gadgets v0.28.0')]"
+eq "  ... a hold that isn't met comes first" "held 12 $H 0" "$(token) $(by_hand)"
+bt_record_body '[]'
+printf '%s\n' "readable merge:deny close:permit teardown:permit release:permit" > "$BT_STATE/posture"
+eq "  ... under a denied merge: unready, and not to be landed by hand" "unready 12 $H 0" "$(token) $(by_hand)"
+says "  ... but by whoever merges" "hand it to whoever merges here"
+printf '%s\n' "readable merge:confirm close:permit teardown:permit release:permit" > "$BT_STATE/posture"
+eq "  ... under a merge that waits for a yes: the same" "unready 12 $H 0" "$(token) $(by_hand)"
+says "  ... and it says to ask for it" "ask for that yes"
+seats "$(checked "$OPUS | $UNCHECKED | $ONSONNET")" "$RULE_OPUS"
+eq "  ... and a later seat's other fault comes first" "unready 12 $H seat-model:pragmatic" "$TOK"
+seats "$(checked "$OPUS | $UNCHECKED")" "$RULE_OPUS"
 eq "  ... whose free text is neither in the detail nor on stderr" 0 "$(unsaid machine-two)"
 
 seats "$(checked "$ONSONNET")" '# ws' "$RULE_OPUS"
@@ -1462,7 +1478,7 @@ case "$(sev .notice)" in "NOBODY CHECKED"*) ok "  ... and in the detail" ;; *) b
 seats "$(bt_round)" "$RULE_OPUS"
 eq "  ... with a rule its written model is compared" "unready 12 $H seat-model:architect" "$TOK"
 seats "$(bt_round | jq -c '.seats[].model = "opus"')" "$RULE_OPUS"
-eq "  ... and one that meets it lands, unchecked" "permit 12 $H false 3" "$TOK $(sev ' | "\(.checked) \(.unchecked | length)"')"
+eq "  ... and one that meets it lands, unchecked" "permit 12 $H false 3" "$TOK $(sev ' | "\(.recorded_with_checks) \(.unchecked | length)"')"
 # entry_seats: the line about unchecked seats in the hand-over block of the
 # round just landed.
 entry_seats() {

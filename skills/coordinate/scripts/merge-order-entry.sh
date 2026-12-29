@@ -155,7 +155,7 @@ printf '%s' "$DETAIL" | jq -r --arg pr "$PR" --arg repo "$REPO" --arg why "$WHY"
          else "carried in the worker'"'"'s report from its run session \(.evidence.session)" end),
     (.seat_evidence // {} | (.unchecked // []) as $u | if ($u | length) == 0 then empty
      else "- Seats nobody checked: \($u | length) of \($d.evidence.count) (\([$u[].seat] | join(", ")))"
-          + (if .checked == false then "; the round was recorded without seat evidence" else "" end) end),
+          + (if .recorded_with_checks == false then "; the round was recorded without seat evidence" else "" end) end),
     "- Holds: " + (if ((.holds // []) | length) == 0 then "none"
                    else [.holds[] | "\(.hold) until \(.until) (\(.state))"] | join(", ") end),
     (if ((.pauses.pauses // []) | length) == 0 then empty

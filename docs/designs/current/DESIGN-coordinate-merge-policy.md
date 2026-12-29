@@ -528,8 +528,8 @@ What the roadmap's Feature 8 asks for that this declines:
   identifier an auditor can match, a review comment included (`comment-<id>`),
   since a worker can't always publish an agent's internal id, and a comment is
   public and checkable. Since then a seat can also name its reviewer's agent id,
-  which stays in the worker's session and the land step's detail, and where a
-  model is set for review seats it has to
+  which goes into the worker's session, its report and the land step's detail,
+  never into the pull request, and where a model is set for review seats it has to
   (`skills/coordinate/references/verification-checklist.md`, The Review Round).
 - **Refusing a panel claimed in prose.** "Independent panels" in a sentence
   isn't something a script can decide. The table is the only claim the land

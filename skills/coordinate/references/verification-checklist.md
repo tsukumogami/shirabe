@@ -162,12 +162,13 @@ A seat also names who sat on it: `"agent"`, the id the agent tool returned when
 the reviewer was started. `run` alone is only a label. The script looks for
 that reviewer's log on the machine it runs on and stores what it found as the
 seat's `check`: `seen`, with the model its answers name, or `unchecked` with
-the reason. An id that no log of this session names is refused, and so is a
+the reason. An id that no log on this machine names is refused, and so is a
 seat that ran on another model than it says. For a reviewer that ran on another
 machine, or whose log is gone, add `"elsewhere": "<why>"`: the seat is stored
 as unchecked, with an `agent` or without one. A verdict posted as
 `comment-<id>` by someone who isn't an agent of this session needs it too, once
-a model is set as below.
+a model is set as below. A person's verdict can't fill a seat then, since it ran
+on no model: leave it out of the round.
 
 `seen` says that this reviewer ran, and on which model. It doesn't say what the
 reviewer read. The check's `names_head` says whether its prompt named the
@@ -179,13 +180,17 @@ A workspace can say which model review seats have to run on, with
 CLAUDE.md counts when the workspace has no such line. Recording and landing
 then both refuse a seat with only a label and a seat on another model, and the
 land step answers `unready` with `seat-unchecked:<seat>` to an unchecked one.
-Look that seat up yourself, and if it holds, land the pull request by hand;
-otherwise have it reviewed again. When you land from a place where the
+It gives that answer last, so an unchecked seat never hides a hold, a stale head
+or another refusal. Look that seat up yourself. If it holds, do what the land
+step's message says: land the pull request by hand when the posture permits the
+merge, otherwise ask whoever the merge waits for. If it doesn't hold, have the
+seat reviewed again. When you land from a place where the
 workspace's CLAUDE.md isn't found, the workspace's rule stored in the round
 counts before the repository's, and `rule_source` in `seat_evidence` says
 `round`. Without the line, an unchecked seat lands. Either way
 `coord/land.json`'s `seat_evidence` lists the seats nobody checked, and its `notice` says when a
-round was recorded without seat evidence at all. The block for whoever merges
+round was recorded without seat evidence at all. Of such a round only the
+written models are compared with the line. The block for whoever merges
 names those seats too.
 
 Run it in the worker's checkout, on the branch the pull request is from: the

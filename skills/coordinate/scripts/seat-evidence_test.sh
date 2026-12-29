@@ -79,6 +79,8 @@ if [ "$(id -u)" != 0 ]; then
     chmod 700 "$SHUT" && rmdir "$SHUT"
     eq "a folder with logs that can't be read: unchecked, not missing" "0 unchecked some folders with agent logs couldn't be read here" \
         "${GOT%% *} $(field '"\(.result) \(.why)"' "$GOT")"
+else
+    echo "not run as root: a folder with logs that can't be read"
 fi
 GOT=$(CLAUDE_CODE_SESSION_ID=session-gone look nobody01)
 eq "neither this session's transcript nor its logs are here: unchecked, with the reason" "0 unchecked this session has no agent logs on this machine" "${GOT%% *} $(field '"\(.result) \(.why)"' "$GOT")"

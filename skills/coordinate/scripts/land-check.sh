@@ -57,9 +57,11 @@
 #    no evidence in the round, or with a rule a seat has only a label
 #    (`seat-unproven:<seat>`); when the model a reviewer ran on isn't the one
 #    written down, or isn't the rule's (`seat-model:<seat>`); and, with a rule
-#    only, when a seat's reviewer wasn't checked (`seat-unchecked:<seat>`),
-#    which a person who has checked the seat can land by hand. Without a rule
-#    an unchecked seat lands. The detail's `seat_evidence` lists every such
+#    only, when a seat's reviewer wasn't checked (`seat-unchecked:<seat>`).
+#    That last one is answered only after step 8, when nothing else stands in
+#    the way: whoever looks the seat up may then land the pull request by hand,
+#    so stderr says that the other checks passed and what the posture is.
+#    Without a rule an unchecked seat lands. The detail's `seat_evidence` lists every such
 #    seat with its words, the unchecked ones, the rule used, whether it was
 #    found here or comes from the round (`rule_source`: `landing` or `round`),
 #    and the one the round was recorded under. A round recorded without checks
@@ -389,21 +391,22 @@ case "$RULE:$RECORDED" in
 esac
 SEATS=$(printf '%s' "$EV" | bash "$HERE/panel-evidence.sh" --seats - --rule "${USED/ /:}") || exit 2
 detail '.seat_evidence = ($s + {rule: $u, recorded_rule: $r} + (if $u == "none" then {} else {rule_source: $o} end)
-    + (if $s.checked then {} else {notice: "NOBODY CHECKED WHO SAT ON THESE SEATS: this round was recorded without seat evidence. Its ids and models are only what the worker wrote."} end))' \
+    + (if $s.recorded_with_checks then {} else {notice: "NOBODY CHECKED WHO SAT ON THESE SEATS: this round was recorded without seat evidence. Its ids and models are only what the worker wrote."} end))' \
     --argjson s "$SEATS" --arg u "$USED" --arg r "$RECORDED" --arg o "$SOURCE"
 printf '%s' "$DETAIL" | jq -r '.seat_evidence.notice // empty' >&2
 # Two rules that differ are said, whatever the seats: the round was reviewed
 # under one, and another is found here.
-if [ "$RULE" != "$RECORDED" ] && [ "$(printf '%s' "$SEATS" | jq -r .checked)" = true ]; then
+if [ "$RULE" != "$RECORDED" ] && [ "$(printf '%s' "$SEATS" | jq -r .recorded_with_checks)" = true ]; then
     DIFFER=$(jq -nr --arg l "$RULE" --arg r "$RECORDED" --arg o "$SOURCE" 'def say: if . == "none" then "no model" else split(" ") | "\(.[0]), set in the \(.[1])\u0027s CLAUDE.md" end;
         "the rule for the review seats\u0027 model isn\u0027t the one the round was recorded under: then \($r | say); now \($l | say)" + (if $o == "round" then ". The recorded one is used" else ". The one now is used" end)')
     echo "$PROG: $DIFFER" >&2
     detail '.seat_evidence.rules_differ = $d' --arg d "$DIFFER"
 fi
-if [ "$(printf '%s' "$SEATS" | jq '.faults | length')" -gt 0 ]; then
-    printf '%s' "$SEATS" | jq -r --arg p "$PROG" '.faults[] | "\($p): \(.why)"' >&2
-    unready "$(printf '%s' "$SEATS" | jq -r '.faults[0] | "\(.reason):\(.seat)"')"
-fi
+printf '%s' "$SEATS" | jq -r --arg p "$PROG" '.faults[] | "\($p): \(.why)"' >&2
+FAULT=$(printf '%s' "$SEATS" | jq -r '[.faults[] | select(.reason != "seat-unchecked")][0] // empty | "\(.reason):\(.seat)"') || exit 2
+[ -z "$FAULT" ] || unready "$FAULT"
+# An unchecked seat waits until everything else is read (after step 8).
+UNCHECKED=$(printf '%s' "$SEATS" | jq -r '.faults[0] // empty | "\(.reason):\(.seat)"') || exit 2
 [ -z "$JURY" ] || jury_documents "$(printf '%s' "$JURY" | jq -r .documents)"
 
 REVIEWED=$(printf '%s' "$EV" | jq -r .reviewed_head)
@@ -517,6 +520,17 @@ case "$P" in
                     | {why, source}' "$MS.posture" 2>/dev/null)
         [ -z "$PM" ] || detail '.posture = $p' --argjson p "$PM" ;;
 esac
+
+# Step 4a's unchecked seat. Nothing else stands in the way here: what does has
+# been answered above.
+if [ -n "$UNCHECKED" ]; then
+    case "$P" in
+        permit) echo "$PROG: every other check of this pull request passed. If you look the seat up and it holds, you can land the pull request by hand" >&2 ;;
+        confirm) echo "$PROG: every other check of this pull request passed, but its merge waits for a person's yes. If you look the seat up and it holds, ask for that yes" >&2 ;;
+        *) echo "$PROG: every other check of this pull request passed, but the merge isn't yours to make. If you look the seat up and it holds, hand it to whoever merges here" >&2 ;;
+    esac
+    unready "$UNCHECKED"
+fi
 
 # milestone_evidence: step 9. Prints the milestone detail as JSON, nothing
 # when there is none to add; returns 1 with the reason on stdout when the
