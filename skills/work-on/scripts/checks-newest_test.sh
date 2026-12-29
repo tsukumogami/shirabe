@@ -1055,8 +1055,8 @@ LIMIT=200
 expect_list "a result from another pull request's run, and the wait runs out: not passed" "$STUCK"
 LIMIT=""
 
-fixture; workflow gate.yml "$LISTENS"; run_ 100 gate.yml -200 completed success; relevant gate.yml gate
-nameless '.name = "ga\nte"'
+fixture; quiet; workflow gate.yml "$LISTENS"; run_ 100 gate.yml -200 completed success; relevant gate.yml gate
+nameless 'if .id == 100 then .name = "ga\nte" else . end'
 expect_wait "a relevant check of a workflow whose name has a line break: /work-on waits" 1
 expect_says "a workflow name with a line break is printed on one line" "pr-checks: gate isn't listed: ga te: starts when a pull request is marked ready"
 
