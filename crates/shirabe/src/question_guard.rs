@@ -455,8 +455,11 @@ fn is_true(v: &Value, key: &str) -> bool {
 
 /// One record entry's contribution, or `None` when it carries no origin
 /// fields (a tool result, a skill's expanded text, a queued notice). This is
-/// the one rule here for a typed message: the guard, the question commands and
-/// the reading of a typed reply's text all go by it, and koto applies the same.
+/// the rule for a typed message: the guard, the question commands and the
+/// reading of a typed reply's text all go by it, and koto applies the same.
+/// What was said after a pick has a second rule, `row` in `question/late.rs`.
+/// Here one label that names a program is enough, which only denies. There it
+/// would pass over words that may be the owner's, so every label has to agree.
 pub fn classify_entry(e: &Value) -> Option<Origin> {
     if str_field(e, "rowSource") == Some("hook") || is_true(e, "hookText") {
         return Some(Origin::NotTyped);

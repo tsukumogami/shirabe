@@ -496,7 +496,8 @@ fi
 entries() { koto decisions list "$1" --format v1 2>/dev/null | cksum; }
 
 # refused_ok <what> <check> <question> <manager before> [open: 1|0] -> PASS/FAIL
-# on $T/r.out, $T/r.err and $RC: exit 4, the check named, nothing added to
+# on $T/r.out, $T/r.err and $RC: koto's exit 4 (shirabe's own exit 1 for the
+# source check), the check named, nothing added to
 # manager, the question still open (listed under kept when koto refused the
 # pick, which answer keeps rather than asking again; never kept on the call,
 # record or call-position-reused checks, which aren't about the pick), and no
@@ -504,18 +505,21 @@ entries() { koto decisions list "$1" --format v1 2>/dev/null | cksum; }
 # (each one carries ZQX-MARKER) in anything printed. The call id is the
 # pointer's own part, which the command is given, so it may be named.
 refused_ok() {
-    local what=$1 check=$2 q=$3 before=$4 open=${5:-1}
-    if [ "$RC" -eq 4 ] && [ "$(jq -r '.error.code' "$T/r.out")" = prompt_unverified ] \
+    local what=$1 check=$2 q=$3 before=$4 open=${5:-1} want="4 prompt_unverified null" by=koto
+    # shirabe itself refuses a prompt something other than the person accepted,
+    # before it calls koto and before it keeps anything.
+    if [ "$check" = source ]; then want="1 refused card" by=shirabe; fi
+    if [ "$RC $(jq -r '.error | "\(.code) \(.field)"' "$T/r.out")" = "$want" ] \
         && [ "$(jq -r '.error.check' "$T/r.out")" = "$check" ] \
         && [ "$(entries manager)" = "$before" ] \
-        && { case $check in call | record | call-position-reused) jq -e '.error.kept == null' "$T/r.out" >/dev/null ;; *) true ;; esac; } \
+        && { case $check in source | call | record | call-position-reused) jq -e '.error.kept == null' "$T/r.out" >/dev/null ;; *) true ;; esac; } \
         && ! grep -q 'ZQX-MARKER' "$T/r.out" "$T/r.err" \
         && { [ "$open" = 0 ] || "$SHIRABE" question pending --in solo \
             | jq -e --arg q "$q" --argjson kept "$(jq '.error.kept != null' "$T/r.out")" \
                 'if $kept then ([.kept[] | select(.identity == $q)] | length == 1)
                    and ([.questions[] | select(.identity == $q)] | length == 0)
                  else [.questions[] | select(.identity == $q)] | length == 1 end' >/dev/null; }; then
-        pass "$what is refused with koto's '$check' check and nothing is recorded"
+        pass "$what is refused with $by's '$check' check and nothing is recorded"
     else
         fail "$what: exit $RC, check $(jq -r '.error.check' "$T/r.out" 2>/dev/null), manager $(entries manager) (was $before): $(cat "$T/r.out" "$T/r.err")"
     fi
@@ -546,7 +550,7 @@ refused text call "case textfind" "a prompt whose question text differs, found b
 refused label call "case labelfind" "a prompt with an option label changed, found by its words"
 refused text question-text "case text" "a prompt whose question text differs" "" --call "$CALL" --position 1
 refused label options "case label" "a prompt with an option label changed" "" --call "$CALL" --position 1
-refused reply result "case reply" "a reply not from the user"
+refused reply source "case reply" "a reply not from the user"
 refused none call "case call" "a pointer to no such call" "" --call toolu_ZQXMARKERnosuchcall00001 --position 1
 refused time time "case time" "a call made before the question was raised"
 refused session session "case session" "a record naming another harness session" "$(harness_id)" --call "$CALL" --position 1

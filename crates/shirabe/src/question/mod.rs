@@ -3858,8 +3858,8 @@ fn set_note(element: &mut Map<String, Value>, note: Value) {
 }
 
 /// Run `cmd` and add to its output or its refusal the kept answers it passed
-/// over because their record can't be read ([`kept::blocking`]). With none,
-/// what it prints is unchanged.
+/// over because their record can't be read or doesn't show whether the owner
+/// answered ([`kept::blocking`]). With none, what it prints is unchanged.
 fn naming_unread_kept(
     cmd: impl FnOnce(&mut Vec<Value>) -> Result<Value, Failure>,
 ) -> Result<Value, Failure> {
@@ -6519,8 +6519,11 @@ fn answer_relayed(a: &AnswerArgs, kept_not_read: &mut Vec<Value>) -> Result<Valu
             "there is nothing to relay, and nothing was written",
         )
     };
-    match k.reply().map(|_| kept::source(&k)) {
-        Some(kept::Source::NotAnAnswer(_)) if !h.open() => return Err(nothing_to_relay()),
+    let source = k.reply().map(|_| kept::source(&k));
+    match source {
+        Some(kept::Source::NotAnAnswer(_) | kept::Source::NotRead(_)) if !h.open() => {
+            return Err(nothing_to_relay())
+        }
         Some(kept::Source::NotAnAnswer(why)) => {
             let mut f = Failure::refused(
                 "card",
@@ -6530,8 +6533,19 @@ fn answer_relayed(a: &AnswerArgs, kept_not_read: &mut Vec<Value>) -> Result<Valu
             f.check = Some(why.check().to_string());
             return Err(f);
         }
-        // With no record to compare with, `not_its_own` refuses it.
-        Some(kept::Source::NotRead) => kept_not_read.push(kept::unread_entry(&a.identity)),
+        Some(kept::Source::NotRead(lacks)) => {
+            kept_not_read.push(kept::unread_entry(&a.identity, lacks));
+            if let Some(why) = lacks {
+                let mut f = Failure::refused(
+                    "card",
+                    format!("whether the owner gave the answer kept for {} can't be told: {}. It isn't relayed and stays kept, nothing was written, and the question is still open: put it to the owner again with /shirabe:pending.", a.identity, why.words()),
+                )
+                .with("identity", json!(a.identity));
+                f.check = Some(why.check().to_string());
+                return Err(f);
+            }
+            // With no record to compare with, `not_its_own` refuses it.
+        }
         Some(kept::Source::Answer) | None => {}
     }
     let doubt = match k.reply().map(|_| not_its_own(&k, &h)).transpose() {
@@ -6550,7 +6564,11 @@ fn answer_relayed(a: &AnswerArgs, kept_not_read: &mut Vec<Value>) -> Result<Valu
             return Err(nothing_to_relay());
         }
         if let Some((why, mut f)) = doubt {
-            f.message.push_str(put_back(&k, why));
+            // One whose record can't be read blocks nothing without the mark,
+            // and counts again once the record can be read.
+            if source == Some(kept::Source::Answer) {
+                f.message.push_str(put_back(&k, why));
+            }
             return Err(f);
         }
         return Err(Failure::refused(

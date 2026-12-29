@@ -994,12 +994,14 @@ fn a_printed_retry_records_it_with_neither_in_nor_call_though_every_call_is_slow
         "toolUseResult": {"questions": [], "answers": { text: "Postgres" }},
         "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_1",
                                  "content": "answered"}]}});
+    // Another question with the same words is put after the pick, so only the
+    // header, shaped as koto makes them, says that the latest call isn't it.
     std::fs::write(
         dir.join(format!("{HID}.jsonl")),
         format!(
-            "{}\n{}\n{picked}\n",
-            call("toolu_2", "#another"),
-            call("toolu_1", &header)
+            "{}\n{picked}\n{}\n",
+            call("toolu_1", &header),
+            call("toolu_2", "#0123456789a")
         ),
     )
     .unwrap();

@@ -370,6 +370,27 @@ fn an_unattended_sessions_opening_message_is_refused_though_stated() {
     c.refused(&c.run(&args, &[]), "opening-turn");
 }
 
+/// The refusal never says that nothing states who sent a message whose host
+/// did, nor speaks of a turn it couldn't read.
+#[test]
+fn an_unattended_refusal_gives_the_true_reason() {
+    let args = ["--in", "manager", "--unit", "alpha"];
+    let c = Case::new("");
+    let ruled = |check: &str| c.refused(&c.run(&args, &[UNATTENDED]), check);
+    c.record(&[stated(turn("brief", 1, c.at, "alpha is over"))]);
+    let msg = ruled("unattended");
+    assert!(!msg.contains("nothing states"), "{msg}");
+    assert!(msg.contains("the one that opened it"), "{msg}");
+    // An opening message its host says nothing of keeps the old words.
+    c.record(&[turn("brief", 1, c.at, "alpha is over")]);
+    let msg = ruled("unattended");
+    assert!(msg.contains("nothing states"), "{msg}");
+
+    let env = [UNATTENDED, ("CLAUDE_CODE_SESSION_ID", "no-such-session")];
+    let msg = c.refused(&c.run(&args, &env), "record");
+    assert!(msg.contains("record can't be read"), "{msg}");
+}
+
 #[test]
 fn an_unattended_scheduled_wake_up_is_refused() {
     let c = Case::new("");

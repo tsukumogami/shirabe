@@ -689,6 +689,9 @@ pub enum NoTypedTurn {
     /// The session reads as unattended and its host doesn't state that a
     /// person sent the latest turn, whatever else it is.
     Unattended,
+    /// The session reads as unattended, and its host states that a person sent
+    /// the latest turn, which is the session's opening one.
+    UnattendedOpening,
     NoRecord,
     /// The turn holds a message another session sent.
     Peer,
@@ -709,6 +712,9 @@ impl NoTypedTurn {
             NoTypedTurn::Unattended => {
                 "this session runs unattended, and nothing states that the owner sent its latest turn"
             }
+            NoTypedTurn::UnattendedOpening => {
+                "this session runs unattended, and its latest turn is the one that opened it, or can't be told from it, which never counts as typed by the owner, whoever its host says sent it"
+            }
             NoTypedTurn::NoRecord => "this session's record can't be read where koto reads it (one record for this harness session under the account's home, with CLAUDE_CONFIG_DIR unset)",
             NoTypedTurn::Peer
             | NoTypedTurn::WakeUp
@@ -724,23 +730,26 @@ impl NoTypedTurn {
 /// [`TypedTurn`] for this session's latest turn, or why there is none.
 pub fn owner_typed_turn() -> Result<TypedTurn, NoTypedTurn> {
     let unattended = run_mode() == RunMode::Unattended;
-    let no = |why| {
-        if unattended {
-            NoTypedTurn::Unattended
-        } else {
-            why
-        }
-    };
-    let path = typed_record().ok_or(no(NoTypedTurn::NoRecord))?;
+    let path = typed_record().ok_or(NoTypedTurn::NoRecord)?;
     let open = || {
         File::open(&path)
             .ok()
             .map(|f| BufReader::with_capacity(1 << 16, f))
     };
-    let turn = open().and_then(latest_turn).ok_or(no(NoTypedTurn::Other))?;
+    let record = open().ok_or(NoTypedTurn::NoRecord)?;
+    let turn = latest_turn(record).ok_or(if unattended {
+        NoTypedTurn::Unattended
+    } else {
+        NoTypedTurn::Other
+    })?;
     let read = turn_in(&path, &turn);
     if unattended && !(owner_typed(&read) && read.stated) {
-        return Err(NoTypedTurn::Unattended);
+        let typed = read.origin == question_guard::Origin::TypedLabel;
+        return Err(if typed && read.stated {
+            NoTypedTurn::UnattendedOpening
+        } else {
+            NoTypedTurn::Unattended
+        });
     }
     if !owner_typed(&read) {
         return Err(open().map_or(NoTypedTurn::Other, |r| not_owner_typed(r, &turn, &read)));

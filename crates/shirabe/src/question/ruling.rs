@@ -121,7 +121,7 @@ fn not_typed(why: NoTypedTurn, unit: &str) -> Failure {
             "the latest turn is the session's opening turn, which a dispatch brief can't be told from",
         ),
         NoTypedTurn::Other => ("not-typed", why.why()),
-        NoTypedTurn::Unattended => ("unattended", why.why()),
+        NoTypedTurn::Unattended | NoTypedTurn::UnattendedOpening => ("unattended", why.why()),
         NoTypedTurn::NoRecord | NoTypedTurn::NoText => ("record", why.why()),
     };
     no_ruling(

@@ -6,6 +6,7 @@
 mod guard_records;
 mod question_support;
 
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use question_support::{good, header, item, json, stored_of, Broken, Standin};
@@ -2293,16 +2294,12 @@ fn a_reply_kept_from_another_questions_prompt_is_not_relayed() {
             )
             .unwrap();
         }
-        let e = error_of(&mut relay(&s, &identity), 1);
-        assert_eq!(e["field"], json!("other_question"), "{check}: {e}");
+        let row = format!("{check}, record={record}");
+        let e = given_back(&s, &identity, "other_question", &row);
         assert!(
             e["message"].as_str().unwrap().contains("didn't carry"),
-            "{check}: {e}"
+            "{row}: {e}"
         );
-        let k = json(&std::fs::read(&path).unwrap());
-        assert_eq!(k["ask_again"], json!("other_question"), "{check}: {k}");
-        assert_eq!(settles(&s), 0, "{check}: {:?}", s.writes());
-        asked_again_and_answered(&s, &identity);
     }
 }
 
@@ -2381,14 +2378,25 @@ fn edit_kept(s: &Standin, identity: &str, edit: impl FnOnce(&mut serde_json::Map
 /// The relay is refused with `field`, writes nothing, and the question is the
 /// owner's again.
 fn given_back(s: &Standin, identity: &str, field: &str, row: &str) -> Value {
+    let before = std::fs::read(kept_file(s, identity)).unwrap();
     let out = relay(s, identity).output().unwrap();
     assert!(!out.status.success(), "{RELAYS}: {row}");
     assert_eq!(out.status.code(), Some(1), "{row}");
     let e = json(&out.stdout)["error"].clone();
     assert_eq!(e["field"], json!(field), "{row}: {e}");
     assert!(!e.to_string().contains("Postgres"), "{row}: {e}");
-    let k = json(&std::fs::read(kept_file(s, identity)).unwrap());
-    assert_eq!(k["ask_again"], json!(field), "{row}: {k}");
+    let after = std::fs::read(kept_file(s, identity)).unwrap();
+    if record_file(s).exists() {
+        let k = json(&after);
+        assert_eq!(k["ask_again"], json!(field), "{row}: {k}");
+    } else {
+        // With no record the answer blocks nothing, so no mark is needed.
+        assert!(after == before, "{row}: {}", json(&after));
+        // The prompt the owner answers next is another call.
+        edit_kept(s, identity, |k| {
+            k.insert("call".into(), json!("toolu_0"));
+        });
+    }
     assert_eq!(settles(s), 0, "{row}: {:?}", s.writes());
     asked_again_and_answered(s, identity);
     e
@@ -2742,8 +2750,8 @@ fn a_pick_is_not_kept_when_the_prompts_result_shows_another_question() {
 }
 
 /// An earlier version kept such replies, and none of them is relayed. Neither
-/// is one whose result holds no question at that place. One whose result is
-/// gone from the record or is a refusal was never the owner's, and goes.
+/// is one whose result holds no question at that place. One whose result is a
+/// refusal was never the owner's, and goes.
 #[test]
 fn a_reply_kept_from_a_prompt_whose_result_shows_another_question_is_not_relayed() {
     for how in RESULTS {
@@ -2758,13 +2766,10 @@ fn a_reply_kept_from_a_prompt_whose_result_shows_another_question_is_not_relayed
             "{how}: {msg}"
         );
     }
-    for how in ["gone", "no question", "refused"] {
+    for how in ["no question", "refused"] {
         let s = Standin::new();
         let identity = kept_pick(&s, Some("Postgres"));
         edit_record(&s, |rows| match how {
-            "gone" => {
-                rows.pop();
-            }
             "no question" => rows[2]["toolUseResult"]["questions"] = json!([]),
             _ => rows[2]["toolUseResult"] = json!("User rejected tool use"),
         });
@@ -3816,7 +3821,9 @@ fn listed(s: &Standin, identity: &str) -> [Value; 3] {
 /// An earlier version kept the text of prompts nobody answered.
 #[test]
 fn an_answer_kept_from_a_prompt_nobody_answered_is_removed() {
-    for (how, check) in NO_ANSWER {
+    // With no result yet, nothing shows that nobody answered.
+    let shown = |(how, _): &(&str, &str)| *how != "no result";
+    for (how, check) in NO_ANSWER.into_iter().filter(shown) {
         let kept = |s: &Standin| {
             let identity = kept_pick(s, Some("Postgres"));
             edit_record(s, |rows| {
@@ -3845,6 +3852,111 @@ fn an_answer_kept_from_a_prompt_nobody_answered_is_removed() {
         assert!(!kept_file(&s, &identity).exists(), "{how}");
         asked_again_and_answered(&s, &identity);
     }
+}
+
+/// Ways the record can leave open whether the owner answered the prompt a kept
+/// answer came from, and words of the reason `kept_not_read` gives.
+const NOT_SHOWN: [(&str, &str); 7] = [
+    ("no record", "can't be read"),
+    ("no access", "can't be read"),
+    ("no call", "doesn't show the prompt itself"),
+    ("cut in the call", "doesn't show the prompt itself"),
+    ("no result", "doesn't show the prompt's result"),
+    ("cut in the result", "doesn't show the prompt's result"),
+    ("no decision", "doesn't say who answered"),
+];
+
+/// Leave the record of [`kept_pick`] as `how` says: its second line is the
+/// prompt's call, and its third and last the result. False when this user reads
+/// a file whatever its mode.
+fn obscure(s: &Standin, how: &str) -> bool {
+    let path = record_file(s);
+    let text = std::fs::read_to_string(&path).unwrap();
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    assert_eq!(lines.len(), 3, "{text}");
+    assert!(lines[1].contains("tool_use") && lines[2].contains("tool_result"));
+    let cut_in = |i: usize| lines[..i].concat() + &lines[i][..lines[i].len() / 2];
+    let left = match how {
+        "no record" => {
+            std::fs::remove_file(&path).unwrap();
+            return true;
+        }
+        "no access" => {
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+            return std::fs::File::open(&path).is_err();
+        }
+        "no call" => lines[0].to_string(),
+        "cut in the call" => cut_in(1),
+        "no result" => lines[..2].concat(),
+        "cut in the result" => cut_in(2),
+        "no decision" => text.clone(),
+        _ => unreachable!("{how}"),
+    };
+    std::fs::write(&path, left).unwrap();
+    true
+}
+
+/// [`NOT_SHOWN`]'s case `how`: the file may be the only copy of what the owner
+/// said, so no command changes it, and none takes it for their answer.
+fn stays_kept(how: &str, why: &str) {
+    let s = Standin::new();
+    let identity = kept_pick(&s, Some("Postgres"));
+    if !obscure(&s, how) {
+        return;
+    }
+    let before = std::fs::read(kept_file(&s, &identity)).unwrap();
+    let run = |args: &[&str], code: i32| {
+        let mut c = s.cmd(args);
+        c.env("CLAUDE_CODE_SESSION_ID", HID);
+        if how == "no decision" {
+            c.env(QUESTION_HOST, HID);
+        }
+        let out = c.output().unwrap();
+        let mut j = json(&out.stdout);
+        let after = std::fs::read(kept_file(&s, &identity)).ok();
+        assert!(after.as_ref() == Some(&before), "{args:?}: file: {j}");
+        assert_eq!(out.status.code(), Some(code), "{args:?}: {j}");
+        if code != 0 {
+            j = j["error"].clone();
+        }
+        let named = j["kept_not_read"].as_array().cloned().unwrap_or_default();
+        assert_eq!(named.len(), 1, "{args:?}: {j}");
+        assert_eq!(named[0]["identity"], json!(identity), "{args:?}: {j}");
+        let said = named[0]["why"].as_str().unwrap();
+        assert!(said.contains(why), "{args:?}: {said}");
+        j
+    };
+    // The question is open and can be put to the owner, before a relay is
+    // refused and after.
+    for relay_first in [false, true] {
+        if relay_first {
+            let e = run(&["answer", &identity, "--relayed", "--in", "solo"], 1);
+            let msg = e["message"].as_str().unwrap();
+            assert!(msg.contains("still open"), "{msg}");
+            assert!(!msg.contains("removed"), "{msg}");
+        }
+        let j = run(&["pending", "--in", "solo"], 0);
+        assert_eq!(j["kept"], json!([]), "{j}");
+        assert_eq!(j["questions"][0]["identity"], json!(identity), "{j}");
+        for args in [
+            &["render", "--person", "owner", "--in", "solo"][..],
+            &["render", &identity],
+        ] {
+            let j = run(args, 0);
+            assert_eq!(j["prompts"].as_array().unwrap().len(), 1, "{j}");
+        }
+    }
+    assert_eq!(settles(&s), 0, "{:?}", s.writes());
+}
+
+#[test]
+fn a_kept_answer_stays_when_its_record_does_not_show_whether_the_owner_answered() {
+    let failed: Vec<&str> = NOT_SHOWN
+        .into_iter()
+        .filter(|(how, why)| std::panic::catch_unwind(|| stays_kept(how, why)).is_err())
+        .map(|(how, _)| how)
+        .collect();
+    assert!(failed.is_empty(), "{failed:?}");
 }
 
 /// Nothing backs such an answer, and its record may come back.
@@ -3880,10 +3992,7 @@ fn an_answer_kept_from_a_record_that_is_gone_stays_and_blocks_nothing() {
     assert_eq!(settles(&s), 0, "{:?}", s.writes());
     assert!(kept_file(&s, &identity).exists());
 
-    // Without a relay first, the owner's new answer is taken too.
-    edit_kept(&s, &identity, |k| {
-        k.insert("ask_again".into(), Value::Null);
-    });
+    // The owner's new answer is taken.
     s.write(
         "show-answer.json",
         json!({"v": 1, "id": "000000000009", "session": "solo", "reading": "verified", "decision": {"text": "Postgres"}}).to_string(),
@@ -3893,7 +4002,8 @@ fn an_answer_kept_from_a_record_that_is_gone_stays_and_blocks_nothing() {
 }
 
 /// The harness of a host that shows prompts writes who answered, so a kept
-/// answer from its own session without that isn't one.
+/// answer from its own session without that isn't relayed. It stays kept: not
+/// saying who answered isn't saying that nobody did.
 #[test]
 fn an_answer_kept_with_no_permission_decision_counts_unless_its_host_shows_the_prompts() {
     for (host, counts) in [("harness-two", true), (HID, false)] {
@@ -3909,7 +4019,7 @@ fn an_answer_kept_with_no_permission_decision_counts_unless_its_host_shows_the_p
             assert_eq!(e["check"], json!("no-decision"), "{e}");
             assert_eq!(settles(&s), 0, "{:?}", s.writes());
         }
-        assert!(!kept_file(&s, &identity).exists(), "{host}");
+        assert_eq!(kept_file(&s, &identity).exists(), !counts, "{host}");
     }
 }
 
