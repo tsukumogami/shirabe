@@ -226,7 +226,10 @@ on a koto init peer --template "$TPL" --dispatched-by manager >/dev/null
 on a koto init solo --template "$TPL" >/dev/null
 
 CONTENT="$T/content.json"
-jq -n '{context:"c",problem:"p",question:"Which store?",options:[{label:"A",reason:"a"},{label:"B",reason:"b"}],ground:"g",waiting:["i-1"],label:"store"}' >"$CONTENT"
+jq -n '{context:"The build cache is lost on every runner restart, so each run fills it again.",
+    problem:"Two stores fit, and they differ in what an operator has to run.",question:"Which store?",
+    options:[{label:"A",reason:"One file, with no server to run.",next:"I move the cache to a file today."},
+        {label:"B",reason:"Shared, but a server to keep up.",next:"I set up the server and move the cache to it."}],ground:"g",waiting:["i-1"],label:"store"}' >"$CONTENT"
 
 # raise <host> <session> [args...]: an undecided attempt, then the raise.
 raise() {
@@ -641,7 +644,11 @@ fi # 13b's answer
 
 # 13c. a need carried while it waited on the owner is still rendered for the
 # owner at the dispatcher it was carried to.
-jq -n '{context:"c",problem:"p",question:"Run the migration?",need:"reserved-step",needed:"Run the production migration.",ground:"g",waiting:[],label:"migrate"}' >"$T/need.json"
+jq -n '{context:"The new release needs a column the production database does not have yet.",
+    problem:"Changing production is reserved for the owner, so the release waits on it.",question:"Run the migration?",
+    need:"reserved-step",needed:"Run the production migration.",
+    options:[{label:"I ran it",reason:"The release can go out once the column is there.",next:"I check the column and release."},
+        {label:"Not now",reason:"The release is worth less than a quiet database.",next:"The release waits, and I go on with other work."}],ground:"g",waiting:[],label:"migrate"}' >"$T/need.json"
 QN=$(on a "$SH" question raise --in anchor-carry-wk --content "$T/need.json" --to person:owner | jq -r .identity)
 on a koto decisions carry --in anchor-carry-mid --to session:anchor-carry-mid --reason retired --by=session -- anchor-carry-wk "${QN#*/}" >/dev/null
 out=$(on a "$SH" question render --need "$QN" --in anchor-carry-mid 2>&1); rc=$?
