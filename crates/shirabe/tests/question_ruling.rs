@@ -352,10 +352,14 @@ fn a_message_the_host_states_the_owner_sent_is_recorded_as_theirs() {
 #[test]
 fn an_unattended_message_without_the_hosts_statement_is_refused() {
     let c = Case::new("");
-    let mut v = stated(turn("later", 2, c.at, "alpha is over"));
-    v.as_object_mut().unwrap().remove("origin");
-    v["turnOrigin"] = json!("sdk");
-    c.refused(&c.rule_unattended(v), "unattended");
+    // The host says who sent its message in the origin alone: without one, a
+    // turn's label of a person's isn't enough.
+    for by in ["sdk", "human"] {
+        let mut v = stated(turn("later", 2, c.at, "alpha is over"));
+        v.as_object_mut().unwrap().remove("origin");
+        v["turnOrigin"] = json!(by);
+        c.refused(&c.rule_unattended(v), "unattended");
+    }
     // Nor does the label of a message typed at a terminal state it there.
     let v = turn("later", 2, c.at, "alpha is over");
     c.refused(&c.rule_unattended(v), "unattended");
