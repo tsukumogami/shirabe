@@ -233,6 +233,32 @@ else
     fail "numbered: first [$FIRST], second [$SECOND]"
 fi
 
+# checks-newest.sh's two reads of the pull request: answered from the pr-view
+# fixture, without counting as a pr-view call. A listing of runs isn't served.
+READY_READ='
+    query { timelineItems(itemTypes: [READY_FOR_REVIEW_EVENT], last: 1) }'
+new_log
+shim merge-mergeable gh pr view 42 --repo "$R" --json url,headRefOid --jq '[.url, .headRefOid] | @tsv'
+[ "$OUT" = "$URL"$'\t'"$HEAD_SHA" ] && pass "a pull request's URL and head are read in one call" || fail "url and head: [$OUT]"
+shim merge-mergeable gh pr view "$URL" --json url,headRefOid --jq '[.url, .headRefOid] | @tsv'
+[ "$OUT" = "$URL"$'\t'"$HEAD_SHA" ] && pass "... by its URL too" || fail "url and head by URL: [$OUT]"
+shim merge-mergeable gh api graphql --include -f owner=eval-org -f name=eval-repo -F pr=42 -f query="$READY_READ" --hostname github.com
+if grep -q '^Date: .* GMT' <<<"$OUT" \
+    && [ "$(tail -n 1 <<<"$OUT" | jq -c '.data.repository.pullRequest | [.state, .isDraft, .timelineItems.nodes]')" = '["OPEN",false,[]]' ]; then
+    pass "the ready read answers after a Date header"
+else
+    fail "ready read: [$OUT]"
+fi
+shim merge-mergeable gh pr view 43 --repo "$R" --json url,headRefOid
+[ "$RC" -ne 0 ] && [ -z "$OUT" ] && pass "another pull request's URL and head are refused" || fail "url and head of #43 answered [$OUT]"
+shim merge-mergeable gh api graphql --include -f owner=eval-org -f name=other -F pr=42 -f query="$READY_READ" --hostname github.com
+[ "$RC" -ne 0 ] && [ -z "$OUT" ] && pass "the ready read of another repository's pull request is refused" || fail "ready read of eval-org/other answered [$OUT]"
+[ ! -f "$LOG.d/pr-view.count" ] && pass "neither read counts as a pr-view call" || fail "pr-view counted $(cat "$LOG.d/pr-view.count")"
+shim merge-mergeable gh api graphql -f query="$READY_READ" -f owner=eval-org -f name=eval-repo -F pr=42
+[ "$RC" -ne 0 ] && pass "a graphql call other than that read fails" || fail "graphql without --include answered [$OUT]"
+shim merge-mergeable gh api --method GET "repos/$R/actions/runs?head_sha=$HEAD_SHA&per_page=100" --paginate
+[ "$RC" -ne 0 ] && pass "a listing of runs fails" || fail "the runs listing answered [$OUT]"
+
 # --- the repository model (gh/db.json) ------------------------------------------
 #
 # The coordinated scenarios' shim state: a PR created, found by its branch,
@@ -267,6 +293,14 @@ if [ "$NEWURL" = "https://github.com/eval-org/eval-repo/pull/11" ] \
 else
     fail "model: create [$NEWURL] view [$OUT]"
 fi
+mshim gh api graphql --include -f owner="${R%%/*}" -f name="${R#*/}" -F pr=11 -f query="$READY_READ" --hostname github.com
+if grep -q '^Date: .* GMT' <<<"$OUT" && [ "$(tail -n 1 <<<"$OUT" | jq -c '.data.repository.pullRequest | [.state, .isDraft]')" = '["OPEN",true]' ]; then
+    pass "model: the ready read answers for the pull request asked, after a Date header"
+else
+    fail "model: ready read [$OUT]"
+fi
+mshim gh api graphql --include -f owner="${R%%/*}" -f name="${R#*/}" -F pr=999 -f query="$READY_READ" --hostname github.com
+[ "$RC" -ne 0 ] && [ -z "$OUT" ] && pass "model: the ready read of a pull request the model lacks fails" || fail "model: ready read of #999 [$OUT]"
 mshim gh pr ready 11 --repo "$R"
 mshim gh pr view 11 --repo "$R" --json isDraft --jq .isDraft
 [ "$OUT" = false ] && pass "model: pr ready clears isDraft" || fail "model: ready [$OUT]"

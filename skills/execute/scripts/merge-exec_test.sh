@@ -124,11 +124,32 @@ cat > "$BIN/gh" <<'STUB'
 #!/usr/bin/env bash
 fix="${GH_FIX:?GH_FIX is not set}"
 printf '%s\n' "$*" >> "$fix/calls.log"
+args="$*"
+# The fixtures hold one pull request, o/r#7: a call that names no pull request,
+# another one, another repository or another head is refused, never answered.
+refuse() { echo "gh stub: refused, $1: $args" >&2; exit 1; }
+is_pr() {
+    case "$1 $args " in
+        "https://github.com/o/r/pull/7 "*) ;;
+        "7 "*" --repo "[oO]/[rR]" "*) ;;
+        *) refuse "not pull request 7 of o/r" ;;
+    esac
+}
+is_facts() {
+    case " $args " in *" -f owner="[oO]" "*) ;; *) refuse "not owner o" ;; esac
+    case " $args " in *" -f name="[rR]" "*) ;; *) refuse "not repository r" ;; esac
+    case " $args " in *" -F pr=7 "*) ;; *) refuse "not pull request 7" ;; esac
+}
+is_head() { [ -n "$1" ] && [ "$1" = "$(jq -r .headRefOid "$fix/view.out" 2>/dev/null)" ] || refuse "not the pull request's head"; }
 key=unknown
+case "$1 ${2:-}" in
+    "pr view"|"pr checks"|"pr merge") is_pr "${3:-}" ;;
+esac
 case "$1 ${2:-}" in
     "pr view")
         case " $* " in
             *" --json state "*) key=confirm ;;
+            *" --json url,headRefOid --jq "*) key=pr ;;
             *) key=view ;;
         esac
         ;;
@@ -142,13 +163,24 @@ case "$1 ${2:-}" in
         done ;;
     "api "*)
         case "$2" in
-            repos/*/*/rules/branches/*) key=rules ;;
-            repos/*/*/pulls/*/files) key=files ;;
-            repos/*/*/commits/*) key=commit ;;
-            repos/*/*/branches/*) key=branch ;;
-            repos/*/*) key=repo ;;
+            graphql) case "$*" in *" --include "*READY_FOR_REVIEW_EVENT*) is_facts; key=facts ;; esac ;;
+            repos/[oO]/[rR]/rules/branches/main) key=rules ;;
+            repos/[oO]/[rR]/pulls/7/files) key=files ;;
+            repos/[oO]/[rR]/commits/*) is_head "${2##*/}"; key=commit ;;
+            repos/[oO]/[rR]/branches/main) key=branch ;;
+            repos/[oO]/[rR]) key=repo ;;
         esac
         ;;
+esac
+# checks-newest.sh's two reads of the pull request, from the view: its URL and
+# head, and that it was never a draft. No check here links to a run, so it
+# reads no runs, and a call that asks for them is an unknown one.
+case "$key" in
+    pr) jq -r '["https://github.com/o/r/pull/7", .headRefOid] | @tsv' "$fix/view.out"; exit ;;
+    facts)
+        printf 'HTTP/2.0 200 OK\r\nDate: %s\r\n\r\n' "$(jq -nr 'now | strftime("%a, %d %b %Y %H:%M:%S GMT")')"
+        jq '{data: {repository: {pullRequest: {state, isDraft, mergeable: "MERGEABLE", updatedAt: "2020-01-01T00:00:00Z", timelineItems: {nodes: []}}}}}' "$fix/view.out"
+        exit ;;
 esac
 n=0
 [ -f "$fix/$key.count" ] && n=$(cat "$fix/$key.count")

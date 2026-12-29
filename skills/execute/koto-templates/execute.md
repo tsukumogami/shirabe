@@ -61,7 +61,10 @@ initial_state: write_set_record
 # SHIRABE_HELD_PR is the held pull request setting (scripts/held-setting.sh):
 # the owned-PR gates run held/held-own.sh, which reads it, and without the
 # name here every gate would read the setting as off.
-pass_env: [SHIRABE_BIN, SHIRABE_HELD_PR]
+# SHIRABE_CHECKS_WAIT_LIMIT ends the wait for a check or a run that isn't listed
+# (skills/work-on/scripts/checks-newest.sh), in owned_ci_passing and in the merge
+# verdict; without the name here both would always wait the default.
+pass_env: [SHIRABE_BIN, SHIRABE_HELD_PR, SHIRABE_CHECKS_WAIT_LIMIT]
 
 variables:
   PLAN_DOC:
@@ -1308,7 +1311,7 @@ states:
       #
       # Zero checks is not green (#1018): the filter asks for at least one
       # check first. gh answers an empty rollup with a `no checks reported`
-      # error and no JSON, which fails the grep the same way; `length > 0`
+      # error and no JSON, which isn't green either; `length > 0`
       # holds the line if a gh release starts printing `[]` instead. The agent
       # submits `pending`, and merge_readiness bounds the wait (pending:checks
       # within the grace window, then awaiting:no-checks).
@@ -1324,10 +1327,11 @@ states:
       # validate-template-mermaid.sh check 4 holds one gate name to one
       # command, and the commands now differ.
       #
-      # An empty lookup fails the gate before gh runs: `xargs -r` runs nothing
-      # on empty input, and the grep / awk at the end fail on no output.
+      # An empty lookup fails the gate before gh runs: ci-gate.sh reads no
+      # checks without a URL, and in the other gates `xargs -r` runs nothing
+      # on empty input and the awk at the end fails on no output.
       # `gh pr checks ""` would instead fall back to the checked-out branch's
-      # PR, whoever opened it. (A shell variable can't carry the URL here:
+      # PR, whoever opened it. (A shell variable can't carry the URL in a gate:
       # koto hands the command to sh -c unresolved, and
       # scripts/check-template-interpolation.sh refuses $NAME in a gate.)
       # held-own.sh only reads the record: a failed read is exit 2, which fails
@@ -1343,14 +1347,16 @@ states:
       # UNKNOWN, which owned_merge_state_clean passes.
       #
       # The checks are read through work-on's pr-checks.sh, which is
-      # `gh pr checks` unchanged wherever the token can read checks, and
+      # `gh pr checks`, judged by the newest run of each workflow
+      # (checks-newest.sh), wherever the token can read checks, and
       # reads the Actions jobs and the commit's statuses where GitHub refuses
       # the check read (#1132), listing a required check neither answers as
       # `unreadable`, which the filter counts as not green.
       #
-      # owned_ci_passing keeps the filter above and falls back, only when it
-      # says not green, to work-on's ci-cancel-after-merge.sh, the one copy of
-      # the rule work-on.md's ci_passing uses: since #950, closing a PR cancels
+      # owned_ci_passing runs work-on's ci-gate.sh, which holds the filter
+      # above and falls back, only when it says not green, to
+      # ci-cancel-after-merge.sh, the one copy of the rule work-on.md's
+      # ci_passing uses: since #950, closing a PR cancels
       # its unfinished macOS floor runs, and a MERGED PR whose only non-green
       # checks are those cancels passes (none stopped at its time limit or
       # cancelled for an unknown reason), with them recorded in context as
@@ -1368,9 +1374,10 @@ states:
       # ci_none_declared.txt in context. --owned again hands it this lookup.
       # merge_readiness still never merges a PR with no checks
       # (awaiting:no-checks), so a declared repository's PR waits for a
-      # person. The trailing `|| exit 1` holds the gate to 0 or 1 even if
-      # neither script can run.
-      #   semantics: skills/execute/scripts/owned-ci-cancel_test.sh,
+      # person. ci-gate.sh exits 0, 1 or 4 only, also when a script it calls
+      # can't run, and the `test -x` makes a missing ci-gate.sh a 1.
+      #   semantics: skills/work-on/scripts/ci-gate_test.sh,
+      #              skills/execute/scripts/owned-ci-cancel_test.sh,
       #              skills/work-on/scripts/ci-none-declared_test.sh
       #
       # Like work-on.md's ci_passing, the gate carries its own time limit
@@ -1378,8 +1385,13 @@ states:
       # fallback, one pass of which took about 28 s on a loaded host, plus
       # held-own.sh's lookups and the fallback scripts' own reads don't fit,
       # and a command koto kills reads exit -1, which no edge matches. 180 s
-      # covers three fallback reads at about twice that.
+      # covers three fallback reads with the newest runs read too, about 118 s on
+      # a pull request that was never a draft; one marked ready reads its workflow
+      # files as well.
       #   test: skills/work-on/scripts/ci-passing-timeout_test.sh
+      #
+      # owned_ci_passing is 4 when waiting can't settle a check
+      # (checks-newest.sh) and nothing failed, as ci_passing is.
       #
       # owned_merge_state_clean exits 1 only when GitHub reports DIRTY, since
       # koto routes that answer to escalate_dirty_merge_state with no evidence.
@@ -1387,7 +1399,7 @@ states:
       # matches no edge, so the run holds and the next tick reads again.
       owned_ci_passing:
         type: command
-        command: "{{PLUGIN_ROOT}}/skills/execute/scripts/held/held-own.sh --repo \"$(koto context get execute-{{PLAN_SLUG}} repos)\" --head \"$(koto context get execute-{{PLAN_SLUG}} settled_branch)\" --state open-else-merged --session execute-{{PLAN_SLUG}} | xargs -r -I{} \"{{PLUGIN_ROOT}}/skills/work-on/scripts/pr-checks.sh\" {} --json bucket --jq 'length > 0 and ([.[] | select(.bucket != \"pass\" and .bucket != \"skipping\")] | length == 0)' | grep -q true || \"{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-cancel-after-merge.sh\" execute-{{PLAN_SLUG}} --owned --repo \"$(koto context get execute-{{PLAN_SLUG}} repos)\" --head \"$(koto context get execute-{{PLAN_SLUG}} settled_branch)\" --state open-else-merged --session execute-{{PLAN_SLUG}} || \"{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-none-declared.sh\" execute-{{PLAN_SLUG}} --owned --repo \"$(koto context get execute-{{PLAN_SLUG}} repos)\" --head \"$(koto context get execute-{{PLAN_SLUG}} settled_branch)\" --state open-else-merged --session execute-{{PLAN_SLUG}} || exit 1"
+        command: "test -x \"{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-gate.sh\" || exit 1; \"{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-gate.sh\" \"execute-{{PLAN_SLUG}}\" --owned --repo \"$(koto context get \"execute-{{PLAN_SLUG}}\" repos)\" --head \"$(koto context get \"execute-{{PLAN_SLUG}}\" settled_branch)\" --state open-else-merged --session \"execute-{{PLAN_SLUG}}\""
         timeout: 180
       owned_merge_state_clean:
         type: command
@@ -1584,6 +1596,19 @@ states:
           outcome: error
           step: "execute:ci"
           failure_reason: "ci_monitor: unresolvable CI failures: ${evidence.rationale}"
+      # Waiting can't settle a check, and nothing failed that a fix could change.
+      - target: done_blocked
+        when:
+          gates.monitor_owned_pr.exit_code: 0
+          gates.owned_ci_passing.exit_code: 4
+          gates.owned_merge_state_clean.exit_code: 0
+          gates.owned_pr_merged.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
+        context_assignments:
+          outcome: error
+          step: "execute:ci"
+          failure_reason: "ci_monitor: waiting can't settle a check: the wait for a run ran out, the newest run of its workflow ended without it, a workflow file's triggers can't be told, or GitHub refuses a read this needs. A line from pr-checks.sh with --json name,state names the check and the run, and says which."
       - target: done_blocked
         when:
           gates.monitor_owned_pr.exit_code: 3
@@ -3085,6 +3110,7 @@ Five gates read the PR this run owns on its settled branch, resolved through `he
 - A PR that has already merged (someone else merged it while the run watched CI) goes on to `merge_readiness`, whatever its checks or merge state say, and the run ends at `merged`.
 - Green CI on a clean, open PR goes on to `merge_readiness` once `ci_fix_tests_judged` passes.
 - A `DIRTY` open PR goes to `escalate_dirty_merge_state` → `done_blocked`, whatever the CI gate says: GitHub creates no new check-runs on a `DIRTY` PR, so `owned_ci_passing` says nothing about it, and only the merge state decides.
+- A check that waiting can't settle ends the run at `execute:ci`: the wait for its workflow's newest run ran out, that run ended without it, a workflow file's triggers can't be told, or GitHub refuses a read this needs. A line on stderr from `pr-checks.sh "$PR" --json name,state` names the check and the run.
 - No single owned PR ends the run at `execute:pr-adopt`, and a failed lookup read at `execute:status-read`.
 
 You see this state only while `owned_ci_passing` or `ci_fix_tests_judged` fails on a clean, open PR: a test the panels haven't judged, a check that failed, one still running, or no check reported at all. Zero checks is not green: just after a push, before GitHub creates the check suites, `gh pr checks` answers `no checks reported`, which is pending. Submit `ci_outcome: pending`, and `merge_readiness` bounds the wait (`pending:checks` for its grace window, then `awaiting:no-checks`). The one exception is a repository that has no hosted CI and says so on its default branch, in `.claude/shirabe-extensions/hosted-ci.json` with `"hosted_ci": "none"` and a one-line `"reason"`: then `owned_ci_passing` passes a PR with no checks once the PR body records the exception (a line saying the repository declares no hosted CI, and the line `Reason: <reason>` with the reason verbatim), and koto records `ci_none_declared.txt`. The gate's stderr says what the body is missing. `merge_readiness` still never merges a PR with no checks, so that PR ends ready for a person to merge. Never add or edit that file to get past the gate; it is read from the default branch, which the run's PR can't change. To read the PR yourself, resolve it the same way:

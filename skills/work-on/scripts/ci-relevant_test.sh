@@ -40,8 +40,11 @@
 #            while its run is open, the head has none, or the head's newest
 #            run is under ten minutes old, needs nothing once its newest run
 #            succeeded, and is dropped when it has no run ten minutes after
-#            the newest; and /execute's merge
-#            readiness still reads every check.
+#            the newest; a relevant check the newest run of its workflow
+#            ended in success without is `ci-relevant: stuck` with exit 1 from
+#            ci-relevant.sh and exit 4 from the gate, and exit 1 from both, with
+#            nothing printed, when another check failed or was cancelled; and
+#            /execute's merge readiness still reads every check.
 #   koto     the SHIPPED ci_monitor block under real koto, its other gates
 #            stubbed to pass: a docs change with a coordinate-only check
 #            pending reaches ci_pass_counting in one tick and records
@@ -122,7 +125,11 @@ mkdir -p "$KOTO_STUB_STORE"
 # appended to $FIX/comments, one record per comment; $FIX/comment.fail makes
 # it fail), api repos/acme/widgets/actions/runs?head_sha=... ($FIX/runs.json,
 # --jq applied; a 502 without it), api repos/<r>/contents/... (404: no
-# hosted-CI declaration). A job's annotations are $FIX/notes-<job id>.json
+# hosted-CI declaration). checks-newest.sh's reads: when the pull request was
+# marked ready (never), the runs at the head by --method GET
+# ($FIX/newest-runs.json, a list) and a run's jobs ($FIX/newest-jobs-<run
+# id>.json, a list; a 404 without it). A call for another pull request,
+# repository, head or host is refused. A job's annotations are $FIX/notes-<job id>.json
 # (.fail: an error to answer instead; .502: how many reads answer 502 first;
 # none of them: a 404), a run's jobs $FIX/jobs-<run id>.json. Every
 # call is logged to $FIX/gh.log. The fixture's path is written in, since koto
@@ -132,7 +139,12 @@ mkdir -p "$FIX"
 {
     printf '#!/usr/bin/env bash\nFIX="%s"\n' "$FIX"
     cat <<'EOF'
-echo "$*" >> "$FIX/gh.log"
+args="$*"
+nl='
+'
+echo "${args//$nl/ }" >> "$FIX/gh.log"
+refuse() { echo "gh stub: refused, $1: $args" >&2; exit 1; }
+need() { case " $args " in *" $1 "*) ;; *) refuse "it lacks [$1]" ;; esac; }
 jqf="" prev="" body=""
 for a in "$@"; do
     [ "$prev" = "--jq" ] && jqf="$a"
@@ -141,6 +153,10 @@ for a in "$@"; do
 done
 out() { if [ -n "$jqf" ]; then jq -r "$jqf"; else cat; fi; }
 case "$1 ${2:-}" in
+    "pr view"|"pr checks"|"pr comment")
+        case "${3:-}" in 7|-*|"") ;; *) refuse "not pull request 7" ;; esac ;;
+esac
+case "$1 ${2:-}" in
     "pr list") echo '[{"number": 7}]' | out ;;
     "pr checks") out < "$FIX/checks.json" ;;
     "pr view")
@@ -148,7 +164,31 @@ case "$1 ${2:-}" in
     "pr comment")
         if [ -f "$FIX/comment.fail" ]; then echo "gh: HTTP 502" >&2; exit 1; fi
         { cat "$body"; echo "----"; } >> "$FIX/comments" ;;
+    "api graphql")
+        need --include
+        case "$args" in *READY_FOR_REVIEW_EVENT*) ;; *) refuse "not the ready read" ;; esac
+        need "-f owner=acme"
+        need "-f name=widgets"
+        need "-F pr=7"
+        need "--hostname github.com"
+        printf 'HTTP/2.0 200 OK\r\nDate: %s\r\n\r\n' "$(jq -nr 'now | strftime("%a, %d %b %Y %H:%M:%S GMT")')"
+        echo '{"data": {"repository": {"pullRequest": {"state": "OPEN", "isDraft": false, "mergeable": "MERGEABLE", "updatedAt": "2020-01-01T00:00:00Z", "timelineItems": {"nodes": []}}}}}' ;;
+    "api --method")
+        [ "${3:-}" = GET ] || refuse "not a read"
+        need --paginate
+        need "--hostname github.com"
+        case "${4:-}" in
+            "repos/acme/widgets/actions/runs?head_sha=$(cat "$FIX/head")&per_page=100")
+                jq --arg h "$(cat "$FIX/head")" 'map(.head_sha = $h) | {total_count: length, workflow_runs: .}' "$FIX/newest-runs.json" ;;
+            repos/acme/widgets/actions/runs/*/jobs\?*)
+                id=${4#*/actions/runs/}
+                id=${id%%/*}
+                [ -f "$FIX/newest-jobs-$id.json" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+                jq '{total_count: length, jobs: .}' "$FIX/newest-jobs-$id.json" ;;
+            *) refuse "not this head's runs or their jobs" ;;
+        esac ;;
     "api repos/acme/widgets/actions/runs?head_sha="*)
+        case "$2" in *"?head_sha=$(cat "$FIX/head")&"*) ;; *) refuse "not the pull request's head" ;; esac
         if [ -f "$FIX/runs.json" ]; then out < "$FIX/runs.json"; else echo "gh: HTTP 502" >&2; exit 1; fi ;;
     "api repos/acme/widgets/check-runs/"*/annotations*)
         id=${2#*/check-runs/}
@@ -375,9 +415,9 @@ RAW=$(koto_gate_command "$WORK_ON" ci_passing)
 GATE=$(koto_unquote_scalar "$RAW")
 [ -n "$GATE" ] || { fail "could not read ci_passing from $WORK_ON"; GATE="exit 9"; }
 case "$GATE" in
-    *'ci-relevant.sh" --session "{{SESSION_NAME}}" --ci-wait "{{CI_WAIT}}" $(gh pr list --head $(git rev-parse --abbrev-ref HEAD) --json number --jq '"'"'.[0].number // empty'"'"'); case $? in 0) exit 0 ;; 1) ;; *)'*)
-        pass "ci_passing reads the relevant set first, and falls to every check on anything but 0 and 1" ;;
-    *) fail "ci_passing's relevant read: $GATE" ;;
+    *'"{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-gate.sh" "{{SESSION_NAME}}" --ci-wait "{{CI_WAIT}}"')
+        pass "ci_passing runs ci-gate.sh, which reads the relevant set first" ;;
+    *) fail "ci_passing does not run ci-gate.sh: $GATE" ;;
 esac
 
 # run_gate <session> [CI_WAIT]: the gate in the current repository. Sets GOT, ERR.
@@ -392,9 +432,27 @@ run_gate() {
 }
 # checks <json objects...>: the list gh reports.
 checks() { jq -sc '.' <<<"$*" > "$FIX/checks.json"; : > "$FIX/gh.log"; }
-ck() { jq -nc --arg n "$1" --arg w "$2" --arg b "$3" --arg l "${4:-https://github.com/acme/widgets/actions/runs/1/job/$RANDOM}" \
+# A check's link names no Actions run unless the case gives one that does.
+ck() { jq -nc --arg n "$1" --arg w "$2" --arg b "$3" --arg l "${4:-https://ci.example.com/job/$RANDOM}" \
     '{name: $n, workflow: $w, bucket: $b, link: $l}'; }
 comments() { [ -f "$FIX/comments" ] || { echo 0; return; }; grep -c '^----$' "$FIX/comments"; }
+# newest_run <id> <workflow id> <file> <seconds ago> <conclusion> [name]: one
+# ended run at the head. newest_runs: the rows on stdin become the runs GitHub
+# lists, with one run for each workflow whose checks below carry no run link.
+newest_run() {
+    jq -n --argjson id "$1" --argjson w "$2" --arg p ".github/workflows/$3" --argjson ago "$4" --arg c "$5" --arg n "${6:-.github/workflows/$3}" '
+        (now - $ago | floor | todateiso8601) as $at
+        | {id: $id, name: $n, workflow_id: $w, event: "pull_request", status: "completed", conclusion: $c, run_attempt: 1,
+           created_at: $at, run_started_at: $at, updated_at: $at, path: $p, pull_requests: [],
+           html_url: "https://github.com/acme/widgets/actions/runs/\($id)"}'
+}
+newest_runs() {
+    { newest_run 21 130 lint.yml 600 success Lint; newest_run 22 122 gate.yml 600 success "Check skill gate"; newest_run 23 123 scan.yml 600 success; } > "$FIX/own-runs"
+    jq -s --slurpfile own "$FIX/own-runs" '. as $r | . + [$own[] | select(.workflow_id as $w | all($r[]; .workflow_id != $w))]' > "$FIX/newest-runs.json"
+}
+# The two runs the cases below link checks to, each its workflow's only one.
+linked_runs() { { newest_run 9 109 evil.yml 600 failure; newest_run 20 120 slow.yml 600 cancelled; } | newest_runs; }
+linked_runs
 echo "$H1" > "$FIX/head"
 
 cd "$WORKDIR/r-a" || exit 2
@@ -608,6 +666,63 @@ checks "$C_LINT_PASS" "$C_SCAN_PASS" "$C_GATE_PASS" "$(ck "skill-gate-suites (ub
 run_gate g9 all
 eq "gate: CI_WAIT=all reads skipped as green, as before" 0 "$GOT"
 
+# A check waiting can't settle: lint passed in run 30, and the newer run 31 of
+# its workflow ended in success without it. The wait stops, unless another check
+# failed or was cancelled, which is still 1.
+RUNS_URL=https://github.com/acme/widgets/actions/runs
+C_LINT_OLD=$(ck lint Lint pass "$RUNS_URL/30/job/300")
+job() { jq -nc --arg n "$1" '[{id: 310, name: $n, status: "completed", conclusion: "success", run_attempt: 1}]'; }
+# rerun <conclusion>: runs 30 and 31, and 31 as its jobs end without lint.
+rerun() {
+    { newest_run 30 130 lint.yml 600 success; newest_run 31 130 lint.yml 300 "$1"; } | newest_runs
+    job format > "$FIX/newest-jobs-31.json"
+}
+# script_exit <session> [CI_WAIT]: ci-relevant.sh itself. Sets GOT, its exit
+# code and what it printed, and ERR.
+script_exit() {
+    local said
+    said=$(env PATH="$STUB_PATH" "$SCRIPT_DIR/ci-relevant.sh" --session "$1" --ci-wait "${2:-}" 7 2>"$WORKDIR/gate.err")
+    GOT="$?${said:+ $said}"
+    ERR=$(cat "$WORKDIR/gate.err")
+}
+# both <want> <label>: the gate's exit code, and the script's answer for it.
+both() {
+    local want="$1"
+    [ "$want" = 4 ] && want="1 ci-relevant: stuck"
+    script_exit gu
+    eq "script: $2" "$want" "$GOT"
+    run_gate gu
+    eq "gate: $2" "$1" "$GOT"
+}
+rerun success
+checks "$C_LINT_OLD" "$C_SCAN_PASS" "$C_GATE_PASS"
+both 4 "a relevant check the newest run ended in success without stops the wait"
+case "$ERR" in *"relevant, not passed: lint (Lint): unreadable"*) pass "gate: stderr names the check waiting can't settle" ;; *) fail "gate: stderr: $ERR" ;; esac
+checks "$C_LINT_OLD" "$(ck scan .github/workflows/scan.yml fail)" "$C_GATE_PASS"
+both 1 "a relevant check waiting can't settle beside a failed one is exit 1"
+checks "$C_LINT_OLD" "$(ck scan .github/workflows/scan.yml cancel)" "$C_GATE_PASS"
+both 1 "a relevant check waiting can't settle beside a cancelled one is exit 1"
+checks "$C_LINT_OLD" "$C_SCAN_PASS" "$C_GATE_PASS"
+run_gate gu all
+eq "gate: CI_WAIT=all with a check waiting can't settle is exit 4" 4 "$GOT"
+checks "$C_LINT_OLD" "$C_SCAN_PASS" "$C_GATE_PASS" "$(ck other-check "Other" fail)"
+run_gate gu all
+eq "gate: CI_WAIT=all with such a check beside a failed one is exit 1" 1 "$GOT"
+checks "$C_LINT_OLD" "$C_SCAN_PASS" "$C_GATE_PASS" "$(ck other-check "Other" cancel)"
+run_gate gu all
+eq "gate: CI_WAIT=all with such a check beside a cancelled one is exit 1" 1 "$GOT"
+rerun failure
+checks "$C_LINT_OLD" "$C_SCAN_PASS" "$C_GATE_PASS"
+both 1 "a relevant check the newest run failed without is exit 1"
+job lint > "$FIX/newest-jobs-31.json"
+both 0 "the newest run's own pass of the check is green"
+rerun success
+job lint > "$FIX/newest-jobs-31.json"
+checks "$(ck lint Lint pass "$RUNS_URL/31/job/310")" "$C_SCAN_PASS" "$C_GATE_PASS" "$(ck other-check "Other" pass "$RUNS_URL/30/job/301")"
+both 0 "a check outside the set that waiting can't settle doesn't hold"
+rm -f "$FIX/newest-jobs-31.json"
+linked_runs
+
 # A change that edits a workflow (#2244): verification runs locally for the ci
 # class, so no twin is selected, and the edited workflow's own check is the
 # one that runs the edit. The gate waits on it.
@@ -760,9 +875,9 @@ if grep -q -- '--relevant\|--outside\|ci-relevant' "$MV"; then fail "merge readi
 else pass "merge readiness (merge-verdict.sh) reads every check, never the relevant set"; fi
 OWNED=$(koto_unquote_scalar "$(koto_gate_command "$REPO_ROOT/skills/execute/koto-templates/execute.md" owned_ci_passing)")
 case "$OWNED" in
-    *ci-relevant*|*--relevant*|*--outside*) fail "/execute's owned_ci_passing reads the relevant set" ;;
-    "") fail "could not read owned_ci_passing" ;;
-    *) pass "/execute's owned_ci_passing still waits on every check" ;;
+    *ci-relevant*|*--relevant*|*--outside*|*--ci-wait*) fail "/execute's owned_ci_passing reads the relevant set" ;;
+    *'/ci-gate.sh" "execute-{{PLAN_SLUG}}" --owned '*) pass "/execute's owned_ci_passing still waits on every check" ;;
+    *) fail "owned_ci_passing does not run ci-gate.sh --owned: $OWNED" ;;
 esac
 
 # ---------------------------------------------------------------------------
