@@ -158,6 +158,24 @@ verdict was posted as), every Verdict `pass`, and one reviewed head for all of
 them: the head itself, or one that only merge-ins of the base branch have moved
 past since. The script stores it as the session's `review_round.json`.
 
+A seat also names who sat on it: `"agent"`, the id the agent tool returned when
+the reviewer was started. `run` alone is only a label. The script looks for
+that reviewer's log on the machine it runs on and stores what it found as the
+seat's `check`: `seen`, with the model its answers name, or `unchecked` with
+the reason. It refuses an id that leads to no reviewer, and a seat that ran on
+another model than it says. For a reviewer that ran on another machine, or
+whose log is gone, add `"elsewhere": "<why>"`: the seat is stored as unchecked.
+
+A workspace can say which model review seats have to run on, with
+`## Review Seat Model: opus` in its CLAUDE.md; a repository's committed
+CLAUDE.md counts when the workspace has no such line. Recording and landing
+then both refuse a seat with only a label and a seat on another model, and the
+land step answers `unready` with `seat-unchecked:<seat>` to an unchecked one.
+Look that seat up yourself, and if it holds, land the pull request by hand.
+Without the line, an unchecked seat lands. Either way `coord/land.json`'s
+`seat_evidence` lists the seats nobody checked, and its `notice` says when a
+round was recorded without seat evidence at all.
+
 Run it in the worker's checkout, on the branch the pull request is from: the
 script adds the unit the round is of, which the land step matches with the pull
 request it judges.

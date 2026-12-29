@@ -47,7 +47,16 @@ those lines have in common, so it is said once.
    decision other than `recheck`, or no base to fall back to); its message
    names which. Don't spawn the run without a packet; read the scope again.
 2. Pass the model on every spawn (`model: "sonnet"` or `model: "haiku"`). A
-   spawn with no model inherits the parent's.
+   spawn with no model inherits the parent's. A workspace or repository can
+   name the model itself, so before a round's first spawn run
+   `"${CLAUDE_PLUGIN_ROOT}/scripts/review-seat-model.sh"` in the checkout.
+   When it prints a model (`opus workspace`), every seat of the round whose
+   line says `sonnet` runs on that model instead, the re-verifier included,
+   and the budgets stay. At `none` the lines hold as written. At exit 2 the
+   header is there and can't be used: fix the header, or report it, before you
+   spawn a seat. Keep the id the agent tool returns for each seat, since a
+   recorded round names it as the seat's `agent`
+   (`skills/coordinate/scripts/review-round.sh`).
 3. Open each prompt with the seat preamble below, after any fixed preamble the
    spawn site already has, with the packet path, the head and the seat's
    budget filled in. `<head>` is the full commit the packet's `head:` line
@@ -186,6 +195,22 @@ late edit, judged once in place). Its single answer stands in for up to three
 panels, and no second reader checks it. It isn't a panel seat and has no
 commissioning line, so the two directives name its model, and
 `LATE_READER_MODELS` in the same test is its allowed list.
+
+A workspace that wants its reviews judged by one model says so once, in its
+CLAUDE.md, instead of in every brief:
+
+```markdown
+## Review Seat Model: opus
+```
+
+The value is `fable`, `opus`, `sonnet` or `haiku`. A repository's committed
+CLAUDE.md can carry the same line; it counts only when the workspace has none,
+so a repository can neither lower nor raise what the workspace asks for.
+`scripts/review-seat-model.sh` is the one reader and its header has the order.
+The line takes the place of `sonnet` only. The checklist seats on `haiku` keep
+it, and so does the late edit's reader its `opus`: neither sits in a recorded
+round. In a round recorded with `review-round.sh`, every seat has to be on the
+named model, and both the record step and the land step refuse one that isn't.
 
 ## Why a packet
 

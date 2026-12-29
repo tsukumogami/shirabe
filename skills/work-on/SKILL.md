@@ -520,7 +520,10 @@ not from the body. When the brief asks for the round, record it once the seats a
 head you report ready have passed:
 `${CLAUDE_PLUGIN_ROOT}/skills/coordinate/scripts/review-round.sh record --session <WF> <round.json>`,
 the round a JSON object with `reviewed_head` and one `seats` entry per seat (`seat`,
-`model`, `run`, `verdict`). It refuses a round the land step would call malformed.
+`model`, `run`, `verdict`, and `agent`, the id the agent tool returned for that
+reviewer). It refuses a round the land step would call malformed, an `agent` that leads
+to no reviewer, and a seat on another model than it says or than the workspace asks for
+(`${CLAUDE_PLUGIN_ROOT}/references/review-seat-commissioning.md`, step 2).
 
 ## Plan Input (Router)
 
