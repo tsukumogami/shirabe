@@ -182,17 +182,20 @@ CLAUDE.md counts when the workspace has no such line. Recording and landing
 then both refuse a seat with only a label and a seat on another model, and the
 land step answers `unready` with `seat-unchecked:<seat>` to an unchecked one.
 It gives that answer last, so an unchecked seat never hides a hold, a stale head
-or another refusal. Look that seat up yourself. If it holds, do what the land
-step's message says: land the pull request by hand when the posture permits the
-merge, otherwise ask whoever the merge waits for. If it doesn't hold, have the
-seat reviewed again. When you land from a place where the
+or another refusal. Look that seat up yourself. If it doesn't hold, have it
+reviewed again. If it holds, judge goal fit, which the land step hasn't reached.
+Then, when the posture permits the merge, land the pull request by hand at the
+verified head, with the `message` in `coord/land.json`. Otherwise ask whoever
+the merge waits for: `merge-order-entry.sh` prints no block for an `unready`
+answer, so write that request yourself from `coord/land.json`, and name the seat
+and who looked it up. When you land from a place where the
 workspace's CLAUDE.md isn't found, the workspace's rule stored in the round
 counts before the repository's, and `rule_source` in `seat_evidence` says
 `round`. Without the line, an unchecked seat lands. Either way
 `coord/land.json`'s `seat_evidence` lists the seats nobody checked, and its `notice` says when a
 round was recorded without seat evidence at all. Of such a round only the
-written models are compared with the line. The block for whoever merges
-names those seats too.
+written models are compared with the line. Where the
+land step does hand the merge over, its block names the seats nobody checked.
 
 Run it in the worker's checkout, on the branch the pull request is from: the
 script adds the unit the round is of, which the land step matches with the pull

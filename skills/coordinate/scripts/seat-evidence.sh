@@ -34,9 +34,9 @@
 #
 # The digest covers the first N bytes, so it still holds when the log grows.
 # names_head false isn't a refusal: a document jury's prompt names no head.
+# It shows a reader the id of a run that may have been about something else.
 # Only the first prompt is read, so a reviewer that was sent on to a new head
 # by a later message shows false, too.
-# It shows a reader the id of a run that may have been about something else.
 #
 # A log whose answers name two models is `unchecked`: the review wasn't done by
 # one model alone, so no single name is true of it. `<synthetic>` is what the

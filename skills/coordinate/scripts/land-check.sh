@@ -525,8 +525,8 @@ esac
 # been answered above.
 if [ -n "$UNCHECKED" ]; then
     case "$P" in
-        permit) echo "$PROG: every other check of this pull request passed. If you look the seat up and it holds, you can land the pull request by hand" >&2 ;;
-        confirm) echo "$PROG: every other check of this pull request passed, but its merge waits for a person's yes. If you look the seat up and it holds, ask for that yes" >&2 ;;
+        permit) echo "$PROG: every other check of this pull request passed. If you look the seat up and it holds, and the pull request does what its brief asks, you can land the pull request by hand, at this head and with the message in coord/land.json" >&2 ;;
+        confirm) echo "$PROG: every other check of this pull request passed, but its merge needs a yes. If you look the seat up and it holds, ask whoever the merge waits for" >&2 ;;
         *) echo "$PROG: every other check of this pull request passed, but the merge isn't yours to make. If you look the seat up and it holds, hand it to whoever merges here" >&2 ;;
     esac
     unready "$UNCHECKED"

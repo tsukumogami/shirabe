@@ -38,8 +38,9 @@
 # The repository's CLAUDE.local.md is never read: the land step couldn't see
 # a worker's copy, so the two steps would disagree. When that file carries the
 # header, a line on stderr says that it has no effect and where it belongs.
-# A CLAUDE.md that is a link to another file of the repository is followed one
-# step, as GitHub does for the land step. One that leads to no file of the
+# A CLAUDE.md that is a link to another file of the repository is followed,
+# since the land step gets that file's content from GitHub, too. A link to a
+# second link isn't followed further. One that leads to no file of the
 # repository names no model, in both steps. A line on stderr also says when
 # origin is there but its default branch, or a merge-base with it, isn't, so
 # that the repository's rule couldn't be read.
@@ -112,7 +113,9 @@ fi
 if REF=$(default_remote_ref "$DIR") && AT=$(git -C "$DIR" merge-base HEAD "$REF" 2>/dev/null); then
     FILE=CLAUDE.md
     case "$(git -C "$TOP" ls-tree "$AT" CLAUDE.md)" in
-        120000\ *) FILE=$(git -C "$TOP" show "$AT:CLAUDE.md"); FILE=${FILE#./} ;;
+        # With ./ in front git resolves a ".." in the path, but it would read
+        # an absolute path as one inside the repository.
+        120000\ *) FILE=$(git -C "$TOP" show "$AT:CLAUDE.md"); case "$FILE" in /*) ;; *) FILE=./$FILE ;; esac ;;
     esac
     V=$(cd "$TOP" && claude_md_header_at "$AT" "$NAME" "$FILE")
     answer $? "$V" repository

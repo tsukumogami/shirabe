@@ -1429,20 +1429,30 @@ eq "with a rule, a seat with only its label: unready" "unready 12 $H seat-unprov
 seats "$(checked "$OPUS | $UNCHECKED")" "$RULE_OPUS"
 eq "with a rule, an unchecked seat: unready" "unready 12 $H seat-unchecked:maintainer" "$TOK"
 says "  ... with the reason" "nobody checked who sat on seat maintainer (elsewhere), and reviews here have to run on opus"
-says "  ... and the way on, once every other check has passed" "every other check of this pull request passed. If you look the seat up and it holds, you can land the pull request by hand"
+says "  ... and the way on, once every other check has passed" "every other check of this pull request passed. If you look the seat up and it holds, and the pull request does what its brief asks, you can land the pull request by hand, at this head and with the message in coord/land.json"
 eq "  ... with the holds, the message and the freshness read" "true true fresh" \
     "$("$KOTO_BIN" context get "$S" coord/land.json | jq -r '"\(has("holds")) \(has("message")) \(.freshness)"')"
 # by_hand: whether stderr offers to land by hand.
 by_hand() { grep -c 'land the pull request by hand' "$T/err"; }
 bt_record_body '[]' "[$(hold v028 acme/widgets#12 'tag acme/gadgets v0.28.0')]"
 eq "  ... a hold that isn't met comes first" "held 12 $H 0" "$(token) $(by_hand)"
+role_record director
+eq "  ... a director's missing call comes first" "uncalled 12 $H 0" "$(token) $(by_hand)"
 bt_record_body '[]'
+echo '{"schema":"shirabe-pr-body/v1","outcome":"violations","findings":[{"line":1,"message":"bad title"}]}' > "$BT_STATE/shirabe.out"
+eq "  ... a body that fails its checks comes first" "body-checks 0" "$(token >/dev/null; reason) $(by_hand)"
+rm -f "$BT_STATE/shirabe.out"
+seats "$(checked "$OPUS | $UNCHECKED | .reviewed_head = \"2222222222222222222222222222222222222222\"")" "$RULE_OPUS"
+jq -nc '{parents: [{sha: "2222222222222222222222222222222222222222"}]}' > "$GH_BOARD_DIR/commit-$H.out"
+eq "  ... a stale head comes first" "stale:not-a-merge 0" "$(token >/dev/null; reason) $(by_hand)"
+rm -f "$GH_BOARD_DIR/commit-$H.out"
+seats "$(checked "$OPUS | $UNCHECKED")" "$RULE_OPUS"
 printf '%s\n' "readable merge:deny close:permit teardown:permit release:permit" > "$BT_STATE/posture"
 eq "  ... under a denied merge: unready, and not to be landed by hand" "unready 12 $H 0" "$(token) $(by_hand)"
 says "  ... but by whoever merges" "hand it to whoever merges here"
 printf '%s\n' "readable merge:confirm close:permit teardown:permit release:permit" > "$BT_STATE/posture"
 eq "  ... under a merge that waits for a yes: the same" "unready 12 $H 0" "$(token) $(by_hand)"
-says "  ... and it says to ask for it" "ask for that yes"
+says "  ... and it says whom to ask" "ask whoever the merge waits for"
 seats "$(checked "$OPUS | $UNCHECKED | $ONSONNET")" "$RULE_OPUS"
 eq "  ... and a later seat's other fault comes first" "unready 12 $H seat-model:pragmatic" "$TOK"
 seats "$(checked "$OPUS | $UNCHECKED")" "$RULE_OPUS"

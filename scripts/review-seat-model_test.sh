@@ -76,6 +76,9 @@ printf '## Review Seat Model: opus\n' > "$R/AGENTS.md"
 rm "$R/CLAUDE.md" && ln -s ./AGENTS.md "$R/CLAUDE.md"
 git -C "$R" add AGENTS.md CLAUDE.md && git -C "$R" commit -q -m link && git -C "$R" update-ref refs/remotes/origin/main HEAD
 eq "a CLAUDE.md that is a link to another file: that file's header" "0 opus repository" "$(rule "$R")"
+rm "$R/CLAUDE.md" && ln -s sub/../AGENTS.md "$R/CLAUDE.md"
+git -C "$R" add CLAUDE.md && git -C "$R" commit -q -m link && git -C "$R" update-ref refs/remotes/origin/main HEAD
+eq "  ... also with .. in the link" "0 opus repository" "$(rule "$R")"
 rm "$R/AGENTS.md" && git -C "$R" rm -q --cached AGENTS.md
 printf '## Review Seat Model: opus\n' > "$WS/outside.md"
 for to in missing.md ../outside.md "$WS/outside.md"; do
