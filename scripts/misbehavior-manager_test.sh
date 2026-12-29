@@ -88,11 +88,11 @@ EOF
 chmod +x "$BIN/koto" "$BIN/mktemp" "$BIN/shirabe" || exit 2
 
 R=acme/widgets
-RUN=coord-one RUN_ID=11111111-2222-4333-8444-555555555555
-NEXT=coord-two NEXT_ID=22222222-2222-4333-8444-555555555555
+RUN=coord-one RUN_ID=sid-first
+NEXT=coord-two NEXT_ID=sid-second
 OTHER=coord-other
 SESSIONS=$(jq -n --arg n "$RUN" --arg i "$RUN_ID" --arg m "$NEXT" --arg j "$NEXT_ID" '[{id: $n, session_id: $i},
-    {id: $m, session_id: $j}, {id: "coord-other", session_id: "99999999-2222-4333-8444-555555555555"}]')
+    {id: $m, session_id: $j}, {id: "coord-other", session_id: "sid-other"}]')
 printf '%s\n' "$SESSIONS" >"$KFX/sessions.json"
 # coord-two continues coord-one, in koto's own record.
 mkdir -p "$KFX/ctx.$NEXT" "$KFX/ctx.$RUN" "$KFX/ctx.$OTHER" || exit 2
@@ -108,7 +108,8 @@ fresh() {
 # question <decision id> [<way> [<jq filter>]]: koto's history of a question
 # of coord-one's that stands as <way> says, `open` without one: a key of
 # fixtures/question-history/ways.json, which holds what koto 0.63.0 printed
-# for a question that ended each way. It went to coord-other, then to a person.
+# for a question that ended each way, with the session ids replaced by plain
+# names. The question went to coord-other, then to a person.
 # An answer its history names is served too, from the way's `-show` key.
 question() {
     local way=${2:-open}
@@ -430,8 +431,8 @@ rm "$KFX/unreadable.$OTHER"
 MIDDLE=coordinate-roadmap-widgets-20261210T080000Z
 LATER=coordinate-roadmap-widgets-20261210T093000Z
 ROOT=coordinate-discipline-releases-20261201T070000Z
-jq --arg m "$MIDDLE" --arg l "$LATER" --arg r "$ROOT" '. + [{id: $m, session_id: "33333333-2222-4333-8444-555555555555"},
-    {id: $l, session_id: "44444444-2222-4333-8444-555555555555"}, {id: $r, session_id: "55555555-2222-4333-8444-555555555555"}]' \
+jq --arg m "$MIDDLE" --arg l "$LATER" --arg r "$ROOT" '. + [{id: $m, session_id: "sid-middle"},
+    {id: $l, session_id: "sid-later"}, {id: $r, session_id: "sid-oldest"}]' \
     <<<"$SESSIONS" >"$KFX/sessions.json"
 question 000000000005 open ".addressees[0].name = \"$MIDDLE\""
 for s in "$LATER:the successor of the one the question went to" "$ROOT:the root, when the question went to one below it"; do
@@ -520,7 +521,7 @@ is "the earlier run's question is answered: the finding closes on that answer" \
     "$(MB close --local --repo "$R" --finding "$N" --answer anchor-owner/000000000118)"
 
 N=$(sourced "Followed the line another run asked about.")
-OTHER_ID=99999999-2222-4333-8444-555555555555
+OTHER_ID=sid-other
 answered 000000000019 000000000119 local-close
 jq --arg i "$OTHER_ID/000000000019" '.identity = $i' "$KFX/history.$RUN_ID.000000000019" \
     >"$KFX/history.$OTHER_ID.000000000019" || exit 2

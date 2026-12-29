@@ -51,10 +51,10 @@ chmod +x "$BIN/koto" || exit 2
 
 R=acme/widgets
 RUN=coord-one
-RUN_ID=11111111-2222-4333-8444-555555555555
+RUN_ID=sid-first
 sessions() { printf '%s\n' "$1" >"$KFX/sessions.json"; }
 SESSIONS=$(jq -n --arg n "$RUN" --arg i "$RUN_ID" '[{id: $n, session_id: $i},
-    {id: "coord-other", session_id: "99999999-2222-4333-8444-555555555555"}]')
+    {id: "coord-other", session_id: "sid-other"}]')
 sessions "$SESSIONS"
 
 # question <decision id>: an open question of the run's, as koto prints it.
