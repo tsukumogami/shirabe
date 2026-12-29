@@ -410,7 +410,7 @@ a subagent never opens a prompt. The question guard's rule decides it, and
 every form of `shirabe question render` and `shirabe question answer` apply
 the same rule and exit 9 (`no_person_turn`) where it would deny (`README.md`,
 The question guard). A program that hosts the session can say that it shows
-prompts to a person, and then every turn but a subagent's counts. You can't
+prompts to a person (`docs/guides/hosted-sessions.md`), and then every turn but a subagent's counts. You can't
 tell that from the turn, so run `render` and go by its exit code.
 
 One question isn't put to the owner here, in a prompt or in chat: one whose
@@ -527,8 +527,8 @@ by question identity, and says so in the refusal's `kept`, naming the
 `pending` and `render --person owner` list it under `kept` and never prompt
 it, and a second `answer`, `render <identity>` or `render --need` for it
 is refused. When a command names the question under `kept_not_read` instead,
-the record behind the kept answer can't be read: the answer isn't used, and you
-put the question to the owner again. The root closes a kept one by quoting the
+the record behind the kept answer can't be read or doesn't show what became of
+the prompt: the answer isn't used, and you put the question to the owner again. The root closes a kept one by quoting the
 kept reply:
 
 ```bash

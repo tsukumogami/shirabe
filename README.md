@@ -521,7 +521,8 @@ carry the mark: Claude Code keeps its own `CLAUDE_CODE_SESSION_ATTENDED`
 for a background session whatever the launch settings say.
 `shirabe question render` reads the same variable outside an unattended
 session. In an unattended one that no host shows prompts for (below), it prints
-a prompt only in a turn a person typed after the opening turn, marked or not, because `shirabe question
+a prompt only in a turn that a person's typing opened, or one that started soon
+after it. The opening turn counts only when the session carries the mark, because `shirabe question
 answer` records a pick as the person's only from such a turn. It reads that
 turn from the record `answer` reads, so with `CLAUDE_CONFIG_DIR` set it prints
 none. The guard may still let a prompt open in a turn render doesn't print

@@ -1168,7 +1168,8 @@ Refusals:
   asked one at a time;
 - exit 1 with `field: card` when the record shows that the person didn't answer
   the question in the prompt. `check` says what happened: `denied` (closed or
-  refused), `unanswered` (this question came back without an answer), `source`
+  refused), `no-call` (the record doesn't hold the prompt a kept answer came
+  from), `unanswered` (this question came back without an answer), `source`
   (something other than the person accepted the prompt), `no-result` (the
   record has no result for it, or not yet) or `no-decision` (the result doesn't
   say who answered, in a session whose host shows its prompts). Nothing is
@@ -1202,8 +1203,9 @@ Refusals:
   `pending` and `render --person owner` list it under `kept`, with both null
   when koto didn't give the root in the listing's time, and never
   prompt it, and `answer`, `render <identity>` and `render --need` refuse it
-  (`field` `kept`). When the record of the prompt it came from is gone or can't
-  be read, the kept answer isn't used: the file stays, `pending`, `render` and
+  (`field` `kept`). When its record shows that nobody answered the prompt, the
+  kept file is removed, and only then. When the record is gone, can't be read or
+  doesn't show what became of the prompt, the kept answer isn't used: the file stays, `pending`, `render` and
   `answer` name the question and the reason in `kept_not_read`, and it can be
   asked again. The filter is this machine's: koto still holds the
   question open until the root relays it, so a script reading `pending`

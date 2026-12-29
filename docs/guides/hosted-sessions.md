@@ -84,8 +84,9 @@ question.
 | Nobody has the conversation open, or you refuse for a reason of your own | Deny, with `config` and a message | Nothing |
 
 The labels go in `decisionClassification`. Send it every time. When it's missing
-from an allow, Claude Code fills in `user_temporary`, so an answer your program
-gave by itself would be recorded as the person's.
+from an allow, Claude Code is expected to fill in `user_temporary` (not measured,
+see below), and an answer your program gave by itself would then be recorded as
+the person's.
 
 An allow for a card with one question looks like this:
 
@@ -108,12 +109,13 @@ results. The full list is in [question-commands.md](question-commands.md).
 | `card`, `unanswered` | The prompt came back without an answer to this question. | Nothing, if the person left it out. Otherwise check that the answer is under the question's exact text. |
 | `card`, `source` | The prompt was accepted by something other than the person. | If the person did answer, send `user_temporary`. |
 | `card`, `no-result` | The record has no result for the prompt, after a crash for example. | Answer or deny every prompt you get. The agent can try again or ask again. |
+| `card`, `no-call` | The record doesn't hold the prompt that a kept answer came from. | Nothing. The question can be asked again. |
 | `card`, `no-decision` | The result doesn't say who answered, and the variable names this session. | Send `decisionClassification`. |
 | `code` `no_person_turn` | Nothing shows a person there, or for `--typed`, that they sent the latest message. | Check that the variable equals the session's id, that the message had `origin`, and that `CLAUDE_CONFIG_DIR` is unset. |
 | `field` `kept` | The person answered before and koto refused that answer. It's kept on this machine. | Don't ask them again. The session at the root of the question's tree closes it. |
 | `code` `prompt_unanswered` | koto found no answer to this question in the prompt. | As for `unanswered`. |
 | `code` `prompt_unverified` | koto couldn't match the prompt with the question. `check` says where. | Check that `questions` went back unchanged. |
-| `code` `koto_minimum` | koto is missing or too old. The message names both versions. | Upgrade koto, then run the command again. |
+| `code` `koto_minimum` | koto is missing or too old. The message names the version needed, and the installed one if there is one. | Upgrade koto, then run the command again. |
 
 After a `card` or `prompt_unanswered` refusal nothing is recorded or kept, and
 the person can still be asked again or type their reply.
@@ -124,10 +126,23 @@ shirabe and koto believe what you state. Put `origin` on a program's message, or
 `user_temporary` on an answer nobody gave, and it can be recorded as the
 person's. Let only the code that takes a message from your window set `origin`.
 
+If your program sends a message of its own, without `origin`, right after a pick,
+a pick that wasn't recorded yet can become doubtful, and the question is asked
+again (read in shirabe's code, not measured in a real session).
+
 ## Not measured
 
-What this guide says about Claude Code's records was measured with Claude Code
-2.1.358 by a check script that held a session over stream-json, not by a real
-host program. These weren't measured at all: shirabe's question guard in such a
-session (its hooks were off), a message sent while a turn runs, a text typed on a
-card, and more than one question on a card.
+These facts were measured with Claude Code 2.1.358, by a check script that held a
+session over stream-json, not by a real host program: how the record labels a
+message sent with and without `origin`, an answer the script sent with
+`user_temporary`, and a refusal it sent without a label.
+
+These weren't measured:
+
+- an answer sent without a label. That Claude Code then writes `user_temporary`
+  is an assumption, so send the label
+- shirabe's question guard in such a session (the script had hooks turned off)
+- a message sent while a turn runs
+- a text typed on a card
+- more than one question on a card
+- choosing the id with `--session-id`, and the new id after `/clear` or a fork
