@@ -185,6 +185,10 @@ refused "an agent with no log" lost_1 '.seats[1].agent = "nobody01"' "refused se
 CLAUDE_CODE_SESSION_ID=session-bare refused "an agent with no log, in a session with no agent logs yet" lost_2 '.seats[1].agent = "nobody01"' \
     "refused seat-unproven: seat maintainer names agent nobody01" elsewhere
 refused "two seats with one agent" twice_1 '.seats[1].agent = "opus01"' "malformed agent-repeated"
+refused "one agent on two seats, once with a trailing line break" twice_2 '.seats[1].agent = "opus01\n"' "malformed agent row 2"
+refused "one agent on two seats, once with a leading line break" twice_3 '.seats[1].agent = "\nopus01"' "malformed agent row 2"
+refused "one agent on two seats, once with a trailing space" twice_4 '.seats[1].agent = "opus01 "' "malformed agent row 2"
+refused "one agent on two seats, once with a trailing carriage return" twice_5 '.seats[1].agent = "opus01\r"' "malformed agent row 2"
 refused "a seat whose reviewer ran on another model than it says" model_1 '.seats[2].agent = "sonnet01"' \
     "refused seat-model: seat adversarial ran on claude-sonnet-5-6, but the round says opus"
 refused "  ... two such seats, both named" model_2 '.seats[0].agent = "nobody01" | .seats[2].agent = "sonnet01"' "seat architect" "seat adversarial"

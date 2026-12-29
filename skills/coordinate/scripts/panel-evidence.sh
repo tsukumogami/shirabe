@@ -195,7 +195,9 @@ jq -Rsc '
     and .branch != "" and (.branch | explode | any(. < 32 or . == 127) | not)
     and (if has("issue") then (.issue | type) == "string" and (.issue | test("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$")) else true end);
   def line($n): type == "string" and length >= 1 and length <= $n and (explode | any(. < 32 or . == 127) | not);
-  def agent_ok: type == "string" and test("^[A-Za-z0-9][A-Za-z0-9_-]{3,127}$");
+  # line() first: a pattern that ends in $ also matches before a line break at
+  # the end, and an id written once with it and once without would count as two.
+  def agent_ok: line(128) and test("^[A-Za-z0-9][A-Za-z0-9_-]{3,127}$");
   # A check as seat-evidence.sh writes it, less the machine and the session.
   # Why a reviewer ran elsewhere stays in the stored round: it is free text
   # that can name a machine, and what is printed here goes on into the land

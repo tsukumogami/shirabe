@@ -1414,6 +1414,10 @@ seats "$(checked '.seats[0].check = {result: "seen", model: "claude-opus-5-6"}')
 eq "a check that isn't in the form record writes counts as none" "unready 12 $H seat-unproven:architect" "$TOK"
 seats "$(checked '.seats[1].agent = "agent01"')"
 eq "two seats with one agent: unready" "unready 12 $H malformed:agent-repeated" "$TOK"
+for P in 'trailing line break|"agent01\n"' 'leading line break|"\nagent01"' 'trailing space|"agent01 "' 'trailing carriage return|"agent01\r"'; do
+    seats "$(checked ".seats[1].agent = ${P#*|}")"
+    eq "one agent on two seats, once with a ${P%%|*}: unready" "unready 12 $H malformed:agent" "$TOK"
+done
 seats "$(checked '.seats[2].check.model = "claude-sonnet-5-6"')"
 eq "a seat on another model than written: unready" "unready 12 $H seat-model:pragmatic" "$TOK"
 says "  ... naming both models" "seat pragmatic ran on claude-sonnet-5-6, but the round says opus"

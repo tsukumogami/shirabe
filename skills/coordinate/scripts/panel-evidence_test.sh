@@ -124,7 +124,8 @@ eq "  ... and neither the machine nor the session" false "$(field "$OUT" '[.. | 
 eq "a seat that ran elsewhere: said, without its free text" "ran elsewhere, by the worker's word 0" \
     "$(rparse "$(sat '.seats[1] |= (.elsewhere = "ran on machine-two" | .check = {result: "unchecked", why: "elsewhere: ran on machine-two"})')" | jq -r '"\(.seats[1].check.why) \([.. | strings | select(test("machine-two"))] | length)"')"
 eq "a round without checks prints none of the new keys" "false false false" "$(field "$(rparse "$R3")" '"\(has("seat_check")) \(has("seat_model")) \(.seats[0] | has("agent") or has("check"))"')"
-for P in '.agent = ""' '.agent = 7' '.agent = null' '.agent = "a b c d"' '.agent = "abc"' '.agent = "../agent01"'; do
+for P in '.agent = ""' '.agent = 7' '.agent = null' '.agent = "a b c d"' '.agent = "abc"' '.agent = "../agent01"' \
+    '.agent = "agent01\n"' '.agent = "\nagent01"' '.agent = "agent01 "' '.agent = "agent01\r"'; do
     eq "a seat with $P: agent" "malformed agent 2" "$(rreason "$(sat ".seats[1] |= ($P)")")"
 done
 for P in '.elsewhere = ""' '.elsewhere = null' '.elsewhere = "a\nb"' '.elsewhere = ("a" * 301)'; do
