@@ -12,8 +12,8 @@
 use serde_json::{json, Value};
 
 use super::content::{
-    display, full_description, standing_phrase, Body, Content, Opt, MAX_DESCRIPTION, PARAGRAPH,
-    STANDING_PHRASE,
+    display, full_description, standing_phrase, Body, Content, Opt, MAX_DESCRIPTION, NEXT_LEAD,
+    PARAGRAPH, STANDING_PHRASE,
 };
 use super::untrusted;
 
@@ -35,7 +35,9 @@ pub struct Item {
 /// the option sets, or that it sets none, on a question whose options carry
 /// rule texts, `ruled`), the recommendation phrase on the first, then the
 /// reason, shortened at a fixed length with a fixed marker when it does not
-/// fit. A marked option never reaches here too long: `raise` refused it.
+/// fit. What happens next is on a line of its own after the reason. A marked
+/// option, or one that says what happens next, never reaches here too long:
+/// `raise` refused it.
 pub fn description(o: &Opt, first: bool, marked: bool, ruled: bool) -> String {
     let full = full_description(o, first, marked, ruled);
     if full.len() <= MAX_DESCRIPTION {
@@ -86,7 +88,8 @@ pub enum Source {
 /// The prompt's `questions` stay the stored bytes, since koto checks the
 /// owner's answer against them; `raise` refused anything they couldn't
 /// carry, and the stored form is checked again when it is read.
-pub const UNTRUSTED_PROMPT: [&str; 4] = [
+pub const UNTRUSTED_PROMPT: [&str; 5] = [
+    "message",
     "text",
     "questions[].question",
     "questions[].options[].label",
@@ -134,8 +137,90 @@ fn option_line(o: &Opt, first: bool, marked: bool, ruled: bool, source: Source) 
     });
     line.push_str(&shown(&o.label, source));
     line.push_str(" -- ");
-    line.push_str(&shown(&display(&o.reason), source));
+    // Each part on its own, so a long reason doesn't cut away what happens
+    // next.
+    let (reason, next) = o.parts();
+    line.push_str(&shown(&display(reason), source));
+    if let Some(next) = next {
+        line.push(' ');
+        line.push_str(NEXT_LEAD);
+        line.push_str(&shown(&display(next), source));
+    }
     line
+}
+
+/// [`shown`], but never cut: a part of the message the person reads before
+/// they answer.
+fn shown_whole(s: &str, source: Source) -> String {
+    match source {
+        Source::Stored => s.to_string(),
+        Source::Untrusted => untrusted::whole(s),
+    }
+}
+
+/// The line that names what a stored question doesn't say: a question raised
+/// before options carried what happens next, or between sessions without it.
+/// `None` when every option says it, and for a need with no options, whose
+/// own line says what it lacks.
+fn missing_line(c: &Content, source: Source) -> Option<String> {
+    let labels = c.without_next();
+    if labels.is_empty() {
+        return None;
+    }
+    let named: Vec<String> = labels
+        .iter()
+        .map(|l| format!("\"{}\"", shown_whole(l, source)))
+        .collect();
+    Some(format!(
+        "Not recorded: what happens next, for {}.",
+        named.join(", ")
+    ))
+}
+
+/// What the person reads before the prompt: everything recorded with the
+/// question that the question tool has no field for. It says what waits on
+/// the answer and why no session settles it, what a need asks for, the
+/// command, and each part the question lacks. The context, the problem, the
+/// question and the options are in the prompt itself and aren't said twice.
+fn message(item: &Item, source: Source) -> String {
+    let c = &item.content;
+    let mut parts = vec![format!(
+        "Question {}: {}",
+        item.header,
+        shown_whole(&display(&c.label), source)
+    )];
+    if let Body::Need { kind, needed, .. } = &c.body {
+        parts.push(format!(
+            "Needed ({kind}): {}",
+            shown_whole(&display(needed), source)
+        ));
+    }
+    parts.push(if c.waiting.is_empty() {
+        "Waiting on it: nothing is named.".to_string()
+    } else {
+        let w: Vec<String> = c
+            .waiting
+            .iter()
+            .map(|w| shown_whole(&display(w), source))
+            .collect();
+        format!("Waiting on it: {}", w.join(", "))
+    });
+    parts.push(format!(
+        "Not settled by the session because: {}",
+        shown_whole(&display(&c.ground), source)
+    ));
+    if let Some(cmd) = &c.command {
+        parts.push("Command:".to_string());
+        parts.push(code_block(cmd));
+    }
+    if matches!(c.body, Body::Need { .. }) {
+        parts.push(NEED_FREE_TEXT.to_string());
+    }
+    parts.extend(missing_line(c, source));
+    if !c.unknown_keys.is_empty() {
+        parts.push(unknown_line(&c.unknown_keys));
+    }
+    parts.join(PARAGRAPH)
 }
 
 /// A command alone in a fenced code block, so a reply that holds it shows it
@@ -276,6 +361,7 @@ pub fn text(item: &Item, source: Source) -> String {
             .collect();
         parts.push(format!("Waiting on it: {}", w.join(", ")));
     }
+    parts.extend(missing_line(c, source));
     if !c.unknown_keys.is_empty() {
         parts.push(unknown_line(&c.unknown_keys));
     }
@@ -335,6 +421,7 @@ pub fn need_prompt(item: &Item) -> Option<Value> {
     let mut prompt = json!({
         "questions": [question],
         "identities": [item.identity],
+        "message": message(item, Source::Stored),
         "text": text(item, Source::Stored),
     });
     set_beside(&mut prompt, &[item]);
@@ -365,10 +452,12 @@ pub fn render(items: &[Item], held: &[String], source: Source) -> Value {
                 Body::Need { .. } => unreachable!("needs are never batched"),
             })
             .collect();
+        let messages: Vec<String> = batch.iter().map(|i| message(i, source)).collect();
         let texts: Vec<String> = batch.iter().map(|i| text(i, source)).collect();
         let mut prompt = json!({
             "questions": questions,
             "identities": batch.iter().map(|i| i.identity.clone()).collect::<Vec<_>>(),
+            "message": messages.join("\n\n\n"),
             "text": texts.join("\n\n\n"),
         });
         if source == Source::Untrusted {
@@ -442,6 +531,129 @@ mod tests {
             header: "host step".into(),
             content: Content::from_stored(LEGACY_NEED.as_bytes()).unwrap(),
         }
+    }
+
+    /// A question stored as shirabe stores it, its first option's reason with
+    /// what happens next when `next` is given.
+    fn item(next: Option<&str>, more: &str) -> Item {
+        let next = next.map_or(String::new(), |n| format!(" \\nWhat happens next: {n}"));
+        let stored = format!(
+            r#"{{"context":"The cache.","problem":"Two fit.","ask":"Which one?","question":"The cache.\n\nTwo fit.\n\nWhich one?","options":[{{"label":"SQLite","reason":"One file, no server.{next}"}},{{"label":"Postgres","reason":"The API runs on it.{next}"}}],"ground":"It adds a service.","waiting":["issue-12"],"label":"cache store"{more}}}"#
+        );
+        Item {
+            identity: "sid-raiser/000000000005".into(),
+            session: "raiser".into(),
+            header: "cache store".into(),
+            content: Content::from_stored(stored.as_bytes()).unwrap(),
+        }
+    }
+
+    fn message_of(item: Item, source: Source) -> String {
+        let out = render(&[item], &[], source);
+        out["prompts"][0]["message"].as_str().unwrap().to_string()
+    }
+
+    #[test]
+    fn the_one_line_break_before_what_happens_next_reaches_the_prompt() {
+        for source in [Source::Stored, Source::Untrusted] {
+            let out = render(&[item(Some("I set it up."), "")], &[], source);
+            assert_eq!(
+                out["prompts"][0]["questions"][0]["options"][1]["description"],
+                json!("The API runs on it. \nWhat happens next: I set it up.")
+            );
+        }
+    }
+
+    #[test]
+    fn every_other_control_character_is_removed_from_a_description() {
+        let o = |reason: &str| Opt {
+            label: "a".into(),
+            reason: reason.into(),
+            rule: None,
+            standing: false,
+        };
+        assert_eq!(
+            description(
+                &o("One\nfile\u{1b}[0m. \nWhat happens next: I\r set\tit\nup."),
+                false,
+                false,
+                false
+            ),
+            "Onefile[0m. \nWhat happens next: I setitup."
+        );
+    }
+
+    #[test]
+    fn the_message_says_what_waits_why_and_the_command() {
+        let with = item(Some("I set it up."), r#","command":"gh pr merge 12""#);
+        assert_eq!(
+            message_of(with, Source::Stored),
+            "Question cache store: cache store\n\nWaiting on it: issue-12\n\nNot settled by the session because: It adds a service.\n\nCommand:\n\n```\ngh pr merge 12\n```"
+        );
+    }
+
+    #[test]
+    fn a_question_with_no_next_names_each_option_that_lacks_it_and_fills_nothing_in() {
+        let line = "Not recorded: what happens next, for \"SQLite\", \"Postgres\".";
+        for source in [Source::Stored, Source::Untrusted] {
+            let out = render(&[item(None, "")], &[], source);
+            let prompt = &out["prompts"][0];
+            for field in ["message", "text"] {
+                assert!(prompt[field].as_str().unwrap().contains(line), "{prompt}");
+            }
+            assert_eq!(
+                prompt["questions"][0]["options"][1]["description"],
+                json!("The API runs on it.")
+            );
+            assert!(!message_of(item(Some("I set it up."), ""), source).contains("Not recorded"));
+        }
+    }
+
+    #[test]
+    fn another_sessions_message_is_escaped_named_and_not_cut() {
+        let mut long = item(Some("I set it up."), "");
+        long.content.ground = format!("<b>{}\u{202e}end", "x".repeat(untrusted::MAX_CHARS));
+        let out = render(&[long], &[], Source::Untrusted);
+        let prompt = &out["prompts"][0];
+        let m = prompt["message"].as_str().unwrap();
+        assert!(m.contains("\\<b\\>xxx"), "{m}");
+        assert!(m.contains("x\\u{202e}end"), "{m}");
+        assert!(!m.contains(untrusted::TRUNCATED), "{m}");
+        assert_eq!(prompt["untrusted"][0], json!("message"));
+    }
+
+    #[test]
+    fn a_long_reason_does_not_cut_what_happens_next_from_the_text() {
+        let mut long = item(None, "");
+        if let Body::Options(opts) = &mut long.content.body {
+            opts[0].reason = format!(
+                "{} \nWhat happens next: I set it up.",
+                "x".repeat(untrusted::MAX_CHARS + 1)
+            );
+        }
+        let out = render(&[long], &[], Source::Untrusted);
+        let t = out["prompts"][0]["text"].as_str().unwrap();
+        assert!(
+            t.contains("[truncated] What happens next: I set it up."),
+            "{t}"
+        );
+    }
+
+    #[test]
+    fn a_need_put_to_the_person_has_its_message_too() {
+        let stored = LEGACY_NEED.replace(
+            r#","ground""#,
+            r#","options":[{"label":"Done","reason":"I ran it."},{"label":"No","reason":"Skip it."}],"ground""#,
+        );
+        let item = Item {
+            content: Content::from_stored(stored.as_bytes()).unwrap(),
+            ..legacy()
+        };
+        let out = need_prompt(&item).unwrap();
+        let m = out["prompts"][0]["message"].as_str().unwrap();
+        assert!(m.contains("Needed (reserved-step): A sudo install on the host."));
+        assert!(m.contains("for \"Done\", \"No\"."), "{m}");
+        assert!(m.contains(NEED_FREE_TEXT), "{m}");
     }
 
     #[test]

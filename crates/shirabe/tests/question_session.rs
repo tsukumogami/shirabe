@@ -826,12 +826,20 @@ fn owner_need(s: &Standin) -> String {
     owner_need_with(s, None)
 }
 
-/// An owner-addressed need, stored with `options` when given (else with the
-/// default ones `raise` fills in).
+/// An owner-addressed need, stored with `options` when given.
 fn owner_need_with(s: &Standin, options: Option<Value>) -> String {
+    owner_need_stored(s, options, |stored| stored)
+}
+
+/// The same, its stored content passed through `edit`, for one an older
+/// shirabe stored.
+fn owner_need_stored(
+    s: &Standin,
+    options: Option<Value>,
+    edit: impl FnOnce(String) -> String,
+) -> String {
     let mut v = good();
     let o = v.as_object_mut().unwrap();
-    o.remove("options");
     if let Some(opts) = options {
         o.insert("options".into(), opts);
     }
@@ -840,7 +848,8 @@ fn owner_need_with(s: &Standin, options: Option<Value>) -> String {
         "needed".into(),
         json!("A deploy token for the staging account."),
     );
-    let identity = s.serve("solo", "000000000004", &stored_of(&v), "");
+    let stored = edit(String::from_utf8(stored_of(&v)).unwrap());
+    let identity = s.serve("solo", "000000000004", stored.as_bytes(), "");
     s.write(
         "open-person.json",
         json!({"v": 1, "questions": [{"identity": identity, "session": "solo", "id": "000000000004", "need": "credential", "time": "2026-11-27T09:00:00Z", "recipient": {"kind": "person", "handle": "owner"}, "addressee": {"kind": "person", "handle": "owner"}}]}).to_string(),
@@ -886,9 +895,16 @@ fn the_need_prompt_offers_the_raisers_options_with_what_happens_next() {
 }
 
 #[test]
-fn the_need_prompt_has_the_stored_question_and_the_default_options() {
+fn a_need_stored_with_the_options_once_filled_in_is_shown_and_what_it_lacks_is_named() {
     let s = Standin::new();
-    let identity = owner_need(&s);
+    let identity = owner_need_stored(&s, None, |stored| {
+        // A need raised with no options was once stored with these.
+        let (head, rest) = stored.split_once(r#","options":["#).unwrap();
+        let (_, tail) = rest.split_once(r#"],"ground""#).unwrap();
+        format!(
+            r#"{head},"options":[{{"label":"Done","reason":"I did it, or supplied it, outside this prompt; the work that waits on it goes on."}},{{"label":"Can't do it","reason":"It will not be done; the work that waits on it stops or goes on without it."}},{{"label":"Do it another way","reason":"Say how in a free-text answer; the work that waits on it follows that instead."}}],"ground"{tail}"#
+        )
+    });
     let run = || {
         s.cmd(&["render", "--need", &identity])
             .assert()
@@ -908,6 +924,13 @@ fn the_need_prompt_has_the_stored_question_and_the_default_options() {
         .map(|o| o["label"].as_str().unwrap())
         .collect();
     assert_eq!(labels, ["Done", "Can't do it", "Do it another way"]);
+    let message = j["prompts"][0]["message"].as_str().unwrap();
+    assert!(
+        message.contains(
+            "Not recorded: what happens next, for \"Done\", \"Can't do it\", \"Do it another way\"."
+        ),
+        "{message}"
+    );
     assert!(q["question"]
         .as_str()
         .unwrap()
@@ -1146,7 +1169,6 @@ fn an_answer_refused_in_the_session_that_asked_says_where_the_owner_can_answer()
 fn a_refused_answer_to_a_need_names_the_command_that_prompts_a_need() {
     let mut need = good();
     let o = need.as_object_mut().unwrap();
-    o.remove("options");
     o.insert("need".into(), json!("credential"));
     o.insert("needed".into(), json!("A deploy token for staging."));
     let (identity, e, _) =
@@ -1169,7 +1191,6 @@ fn a_refused_answer_to_a_need_names_the_command_that_prompts_a_need() {
 fn a_refused_answer_to_a_need_with_incomplete_content_still_says_where_to_answer() {
     let mut need = good();
     let o = need.as_object_mut().unwrap();
-    o.remove("options");
     o.insert("need".into(), json!("credential"));
     o.insert("needed".into(), json!("A deploy token for staging."));
     for how in [Broken::FoundHere, Broken::Refused] {
@@ -1203,7 +1224,6 @@ fn a_refused_answer_to_a_need_with_incomplete_content_still_says_where_to_answer
 fn a_refused_answer_to_a_need_reads_its_content_again_after_not_found() {
     let mut need = good();
     let o = need.as_object_mut().unwrap();
-    o.remove("options");
     o.insert("need".into(), json!("credential"));
     o.insert("needed".into(), json!("A deploy token for staging."));
     for (times, render) in [(Some(1), "render --need"), (None, "render")] {

@@ -16,7 +16,8 @@ fn render(s: &Standin, args: &[&str]) -> Value {
 
 fn tricky() -> Value {
     let mut v = good();
-    v["context"] = json!("The café build runs \"nightly\" — and <b>markup</b> stays text. ");
+    v["context"] =
+        json!("The café build runs \"nightly\" — and <b>markup</b> in its log stays text. ");
     v["question"] = json!("Which store should the cache use? ");
     v["options"][0]["label"] = json!("SQLite \"embedded\" ");
     v["options"][1]["label"] = json!("Postgres — shared");
@@ -427,7 +428,6 @@ fn a_need_renders_as_a_request_with_no_options() {
     let s = Standin::new();
     let mut v = good();
     let o = v.as_object_mut().unwrap();
-    o.remove("options");
     o.insert("need".into(), json!("reserved-step"));
     o.insert("needed".into(), json!("Run the production migration."));
     let identity = s.serve("solo", "000000000003", &stored_of(&v), "");
@@ -850,7 +850,6 @@ fn a_command_is_shown_beside_the_prompt_and_in_the_listing_as_stored() {
 fn a_need_shows_its_command_too() {
     let mut v = good();
     let o = v.as_object_mut().unwrap();
-    o.remove("options");
     o.insert("need".into(), json!("reserved-step"));
     o.insert("needed".into(), json!("Run the production migration."));
     o.insert("command".into(), json!("make migrate"));
@@ -904,7 +903,6 @@ fn by_identity_and_as_a_need(v: &Value) -> [Value; 2] {
     let question = render(&s, &[&identity]);
     let mut need = v.clone();
     let o = need.as_object_mut().unwrap();
-    o.remove("options");
     o.insert("need".into(), json!("reserved-step"));
     o.insert("needed".into(), json!("Run the production migration."));
     let s = Standin::new();
@@ -935,6 +933,9 @@ fn a_fence_or_a_tag_at_the_start_of_the_asks_text_is_shown_as_typed() {
         ("- <!-- is the first word.", "- \\<!-- is the first word."),
         ("> 12. ~~~ is first.", "> 12. \\~\\~\\~ is first."),
     ] {
+        let (written, shown) = [written, shown]
+            .map(|x| format!("{x} The build reads it on every run."))
+            .into();
         for part in ["context", "problem", "question"] {
             let mut v = good();
             v[part] = json!(written);
@@ -963,6 +964,7 @@ fn an_ordinary_sentence_in_the_asks_text_reads_as_written() {
         "<https://example.com/a_b> is the page to read.",
         "- 12. Don't move `docs/my_notes.md` when a <b.",
     ] {
+        let sentence = format!("{sentence} The build reads it on every run.");
         for part in ["context", "problem", "question"] {
             let mut v = good();
             v[part] = json!(sentence);
