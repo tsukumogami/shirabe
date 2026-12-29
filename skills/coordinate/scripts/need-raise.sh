@@ -83,6 +83,19 @@ option() { printf '%s\n%s\n%s' "$1" "$2" "$3"; }
 fits() {
     if [ "$(printf '%s' "$2" | wc -c)" -le "$1" ]; then printf '%s' "$2"; else printf '%s' "$3"; fi
 }
+# label: the need word for word, which `shirabe question recheck` reads what to
+# check from. Over the 128 bytes `raise` takes there: its start, then the first
+# 8 hex of its key's checksum, so two needs don't share a label. koto lets an
+# answer settle another question with the same label. The short form has too
+# many words to read as a need, so the re-check checks nothing for it.
+label() {
+    local s="$NK $NARG" sum=${KEY##*-}
+    if [ -n "$(fits 128 "$NEED" "")" ]; then printf '%s' "$NEED"; return; fi
+    if [ -n "$(fits 128 "$s" "")" ]; then printf '%s' "$s"; return; fi
+    s=${s:0:115}
+    while [ -z "$(fits 128 "$s... ${sum:0:8}" "")" ]; do s=${s%?}; done
+    printf '%s... %s' "$s" "${sum:0:8}"
+}
 O3=$(option "Do it another way" "Neither way above fits, and you know a better one." \
     "You say how in your own words, and the coordinator follows that instead.")
 case "$NK" in
@@ -167,7 +180,7 @@ fi
 T=$(mktemp -d "${TMPDIR:-/tmp}/need-raise.XXXXXX") || { echo "$PROG: cannot make a temporary directory" >&2; exit 2; }
 trap 'rm -rf "$T"' EXIT
 jq -n --arg context "$CONTEXT" --arg problem "$PROBLEM" --arg question "$QUESTION" \
-    --arg kind "$NEED_KIND" --arg needed "$CELL" --arg label "$(fits 128 "$NEED" "$NK${NSTEP:+ $NSTEP}, its full name in the question")" --arg waiting "$WAITING" \
+    --arg kind "$NEED_KIND" --arg needed "$CELL" --arg label "$(label)" --arg waiting "$WAITING" \
     --arg ground "$GROUND" --arg o1 "$O1" --arg o2 "$O2" --arg o3 "$O3" '
     def opt: split("\n") | {label: .[0], reason: .[1], next: .[2]};
     {context: $context, problem: $problem, question: $question,

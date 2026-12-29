@@ -128,6 +128,31 @@ eq "  ... where the options say it without the name" '["Go on past that step","S
 jq -e --arg r "$LONG_RUN" --arg s "$LONG_STATE" '.prompts[0].questions[0].question | contains($r) and contains($s)' "$T/kind.json" > /dev/null \
     && ok "  ... and the question still gives it in full" || bad "  ... and the question still gives it in full" "$(cat "$T/kind.json")"
 
+# --- the question's label ---------------------------------------------------
+# The label is the need word for word, which is where the re-check reads what
+# to check. Over the 128 bytes a label may have it is shortened, and two needs
+# still never share one: koto lets an answer settle another question with the
+# same label.
+label_of() { "$SHIRABE" question pending --in kinds 2>> "$T/stderr.log" | jq -r --arg id "$1" '.needs[] | select(.identity == $id) | .label'; }
+lraise() { bash "$NR" --session kinds --need "$1" 2>> "$T/stderr.log"; }
+P104=/srv/$(printf '%0104d' 7)
+N128="reserved-step host $P104"
+N129A="${N128}a" N129B="${N128}b"
+eq "the need at the limit is 128 bytes, the longer ones 129" "128 129 129" "${#N128} ${#N129A} ${#N129B}"
+L1=$(lraise "$N128") LA=$(lraise "$N129A") LB=$(lraise "$N129B")
+eq "a need of 128 bytes is its own label, letter for letter" "$N128" "$(label_of "${L1#raised }")"
+LABA=$(label_of "${LA#raised }") LABB=$(label_of "${LB#raised }")
+[ "$LABA" != "$N129A" ] && [ "${#LABA}" -le 128 ] && [ "${LABA:0:30}" = "${N129A:0:30}" ] \
+    && ok "one byte more is shortened, and keeps the kind, the step and the start of the name" \
+    || bad "one byte more is shortened, and keeps the kind, the step and the start of the name" "$LABA"
+[ -n "$LABB" ] && [ "$LABA" != "$LABB" ] \
+    && ok "two long needs that differ in their last character have labels of their own" \
+    || bad "two long needs that differ in their last character have labels of their own" "$LABA / $LABB"
+eq "a long need raised again, spaced differently, reuses its one question" "reused ${LA#raised }" "$(lraise "reserved-step   host  ${N129A#reserved-step host }")"
+"$SHIRABE" question recheck --in kinds > "$T/recheck.json" 2>> "$T/stderr.log"
+eq "the re-check takes a shortened label for no other need: it checks nothing" "unchecked" \
+    "$(jq -r --arg id "${LA#raised }" '.needs[] | select(.identity == $id) | .result' "$T/recheck.json")"
+
 # --- the hold on an unconfirmed origin -------------------------------------
 # origin-hold.sh only writes the content, and the coordinator raises it: what
 # it writes has to be content `raise` takes.
