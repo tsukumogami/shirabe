@@ -33,7 +33,8 @@
 #                      misbehavior.sh read --owed (state-common.sh
 #                      lib_findings_owed, one bounded read of the host's
 #                      issues) lists it at ask-owed, ask-expired,
-#                      person-owed, closable, stopgap-live or ask-pending;
+#                      judge-owed, person-owed, closable, stopgap-live or
+#                      ask-pending;
 #                      the reason is `finding-owed #<n> <step>` for the first,
 #                      and the blocker {finding, step}. A finding at
 #                      fix-pending or settled, or one listed as skipped (its
@@ -162,7 +163,7 @@ fi
 # A finding this run opened that owes a step, or whose ask is still within its
 # 24 hours: close-out waits for the step (a misbehavior tick naming it).
 lib_findings_owed "${RS_SESSION:-$SESSION}" "$T" || lib_die2 "cannot read the run's misbehavior findings: $(cat "$T/owed.err")"
-OWED=$(grep -E '^#[1-9][0-9]* (ask-owed|ask-expired|person-owed|closable|stopgap-live|ask-pending)$' "$T/owed.txt" | head -1)
+OWED=$(grep -E '^#[1-9][0-9]* (ask-owed|ask-expired|judge-owed|person-owed|closable|stopgap-live|ask-pending)$' "$T/owed.txt" | head -1)
 if [ -n "$OWED" ]; then
     FN=${OWED%% *} STEP=${OWED#* }
     FN=${FN#\#}
