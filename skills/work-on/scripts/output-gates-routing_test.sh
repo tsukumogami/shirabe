@@ -1111,6 +1111,19 @@ expect "green CI on a DIRTY pull request" done_blocked
 # ci_passing (#1018): it still stops on the merge state instead of holding.
 drive ci_monitor "" "" ci_passing=1 merge_state_clean=1
 expect "red CI on a DIRTY pull request" done_blocked
+# ci_passing 4: waiting can't settle a check, so no evidence is asked for.
+# stop_reason <label> <text>: the last run's failure_reason has it.
+stop_reason() {
+    local reason
+    reason=$(cd "$REPO" && koto context get "og-$N" failure_reason 2>/dev/null)
+    case "$reason" in *"$2"*) pass "$1: the reason says so" ;; *) fail "$1: failure_reason [$reason]" ;; esac
+}
+drive ci_monitor "" "" ci_passing=4 merge_state_clean=0
+expect "a check that waiting can't settle" done_blocked
+stop_reason "a check that waiting can't settle" "waiting can't settle a check"
+drive ci_monitor "" "" ci_passing=4 merge_state_clean=1
+expect "a check that waiting can't settle on a DIRTY pull request" done_blocked
+stop_reason "a check that waiting can't settle on a DIRTY pull request" "the pull request is DIRTY"
 drive ci_monitor "" "" ci_passing=1 merge_state_clean=0
 holds "red CI, no evidence" ci_monitor ci_passing
 drive ci_monitor "" '{"ci_outcome":"failing_fixed","rationale":"pushed a fix"}' ci_passing=1 merge_state_clean=0

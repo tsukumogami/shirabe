@@ -176,7 +176,8 @@ if "$HERE/pr-checks.sh" "$SELECTOR" --json bucket </dev/null >"$TMP/checks" 2>"$
         ''|*[!0-9]*) no "could not read the pull request's checks: gh printed no JSON list" ;;
     esac
 else
-    grep -q 'no checks reported' "$TMP/err" || no "could not read the pull request's checks: $(head -n 1 "$TMP/err")"
+    # Only gh's own line, at the start: an error text can hold other lines.
+    grep -q '^no checks reported' "$TMP/err" || no "could not read the pull request's checks: $(head -n 1 "$TMP/err")"
     COUNT=0
 fi
 [ "$COUNT" = 0 ] || no

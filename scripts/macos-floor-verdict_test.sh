@@ -1038,12 +1038,14 @@ LEGS_LIST="$SCRIPT_DIR/ci/static-checks.list"
 floor_block=$(job_block "$FLOOR_YML" floor)
 folded_block=$(job_block "$FLOOR_YML" folded)
 slice_block=$(job_block "$FLOOR_YML" coordinate)
+work_on_block=$(job_block "$FLOOR_YML" work-on)
 if grep -qx "    timeout-minutes: 90" <<<"$floor_block" \
     && grep -qx "    timeout-minutes: 90" <<<"$folded_block" \
-    && grep -qx "    timeout-minutes: 90" <<<"$slice_block"; then
-    pass "macos-floor.yml's floor, folded and coordinate jobs declare timeout-minutes: 90 at job level, the rule's 90 minutes"
+    && grep -qx "    timeout-minutes: 90" <<<"$slice_block" \
+    && grep -qx "    timeout-minutes: 90" <<<"$work_on_block"; then
+    pass "macos-floor.yml's floor, folded, coordinate and work-on jobs declare timeout-minutes: 90 at job level, the rule's 90 minutes"
 else
-    fail "macos-floor.yml's floor, folded or coordinate job has no job-level timeout-minutes: 90"
+    fail "macos-floor.yml's floor, folded, coordinate or work-on job has no job-level timeout-minutes: 90"
 fi
 
 # The names the rule reads: the folded job's, the suites job's notices and
@@ -1052,6 +1054,7 @@ if grep -qxF "    name: 'macOS floor (folded)'" <<<"$folded_block" \
     && grep -qF 'echo "::notice title=macOS floor: folded::$folded"' "$FLOOR_YML" \
     && grep -qF 'echo "::notice title=macOS floor: sliced::$sliced"' "$FLOOR_YML" \
     && grep -qxF "    name: 'macOS floor: coordinate (\${{ matrix.slice }}/4)'" <<<"$slice_block" \
+    && grep -qxF "    name: 'macOS floor: work-on (\${{ matrix.slice }}/5)'" <<<"$work_on_block" \
     && grep -qF '::error title=bash 3.2 floor: failed suites::' "$SCRIPT_DIR/check-bash-floor.sh"; then
     pass "the folded and sliced jobs' names, the suites job's notices and the failed-suite annotation are the ones the rule reads"
 else
@@ -1059,11 +1062,12 @@ else
 fi
 
 report_block=$(job_block "$FLOOR_YML" report)
-if grep -qxF "    needs: [suites, floor, coordinate, folded]" <<<"$report_block" \
-    && grep -qF "needs.coordinate.result != 'success'" <<<"$report_block"; then
-    pass "the report job waits for the coordinate slices and runs when one didn't pass"
+if grep -qxF "    needs: [suites, floor, coordinate, work-on, folded]" <<<"$report_block" \
+    && grep -qF "needs.coordinate.result != 'success'" <<<"$report_block" \
+    && grep -qF "needs.work-on.result != 'success'" <<<"$report_block"; then
+    pass "the report job waits for the coordinate and work-on slices and runs when one didn't pass"
 else
-    fail "macos-floor.yml's report job doesn't wait for the coordinate slices, or doesn't run on them"
+    fail "macos-floor.yml's report job doesn't wait for the coordinate and work-on slices, or doesn't run on them"
 fi
 report_perms=$(awk '
     /^    permissions:/ { on = 1; next }

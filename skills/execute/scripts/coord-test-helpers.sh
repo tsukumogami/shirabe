@@ -170,6 +170,8 @@ exit 1
 STUB
 chmod +x "$CT_BIN/shirabe"
 export PATH="$CT_BIN:$PATH"
+# No case may reach GitHub: stop here unless gh is the wrapper written above.
+[ "$(command -v gh)" = "$CT_BIN/gh" ] || { echo "coord-test-helpers: the gh stand-in is not in place" >&2; exit 1; }
 unset SHIRABE_BIN
 export EVAL_SCENARIO=coord-test
 export MERGE_CONFIRM_WAIT_SECS=0

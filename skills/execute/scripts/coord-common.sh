@@ -175,12 +175,12 @@ coord_gh_read() {
 # {name, bucket}, read through work-on's pr-checks.sh: the check read itself
 # wherever the token can read checks, the Actions jobs and the commit's
 # statuses where GitHub refuses it (#752). Read as merge-verdict.sh reads it:
-# a JSON array of objects on stdout is the list whatever the exit, and `no
-# checks reported` on stderr is the empty list. Any other failure is retried
-# once after 1 s, as coord_gh_read retries, then returns 1: fewer attempts than
-# merge-verdict.sh makes, since a draft node whose read fails is only
-# evaluated, and the evaluate action reads the checks again. stderr passes
-# through, as coord_gh_read's.
+# a JSON array of objects on stdout is the list whatever the exit, and a
+# stderr line starting `no checks reported` is the empty list. Any other
+# failure is retried once after 1 s, as coord_gh_read retries, then returns 1:
+# fewer attempts than merge-verdict.sh makes, since a draft node whose read
+# fails is only evaluated, and the evaluate action reads the checks again.
+# stderr passes through, as coord_gh_read's.
 coord_pr_checks() {
     local __out="$1" attempt out rc err
     err=$(mktemp "${TMPDIR:-/tmp}/coord-checks.XXXXXX") || return 1
@@ -193,7 +193,7 @@ coord_pr_checks() {
             rm -f "$err"
             return 0
         fi
-        if [ "$rc" -ne 0 ] && grep -q 'no checks reported' "$err"; then
+        if [ "$rc" -ne 0 ] && grep -q '^no checks reported' "$err"; then
             printf -v "$__out" '%s' '[]'
             rm -f "$err"
             return 0

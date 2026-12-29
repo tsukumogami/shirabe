@@ -194,6 +194,11 @@ if [ "$rc" = 1 ] && grep -qF "closed: could not decide: the pull request's check
 else
     bad "a checks read that fails plans no judgment" "exit $rc: $(cat "$W/out" "$W/err")"
 fi
+echo "GraphQL: a line that holds the words no checks reported" > "$GH_ANSWERS/checks.err"
+asks "a failed read whose error text holds the words inside a line isn't no checks" 3 "the pull request's checks could not be read"
+echo "no checks reported on the 'x' branch" > "$GH_ANSWERS/checks.err"
+asks "gh's own line still reads as no checks, and verification passed here" 0
+rm "$GH_ANSWERS/checks.err"
 
 # -------------------------------------------------------------- bounds --------
 
