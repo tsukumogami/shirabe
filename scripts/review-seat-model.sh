@@ -10,9 +10,9 @@
 #   ## Review Seat Model: opus
 #
 # The value is fable, opus, sonnet or haiku, in any case. It names a model
-# family: `opus` is met by every Opus version. Without the header nothing is
-# required, and review rounds are recorded and landed as they were before it
-# existed.
+# family: `opus` is met by every Opus version. Without the header no model is
+# required. A seat that names its reviewer's agent id is still checked against
+# that reviewer's log.
 #
 # Prints one line: `<model> workspace`, `<model> repository`, or `none`.
 # The panel instructions (references/review-seat-commissioning.md),

@@ -529,7 +529,8 @@ What the roadmap's Feature 8 asks for that this declines:
   since a worker can't always publish an agent's internal id, and a comment is
   public and checkable. Since then a seat can also name its reviewer's agent id,
   which goes into the worker's session, its report and the land step's detail,
-  never into the pull request, and where a model is set for review seats it has to
+  never into the pull request, and where a model is set for review seats it has to,
+  or say in `elsewhere` why the reviewer can't be looked up
   (`skills/coordinate/references/verification-checklist.md`, The Review Round).
 - **Refusing a panel claimed in prose.** "Independent panels" in a sentence
   isn't something a script can decide. The table is the only claim the land

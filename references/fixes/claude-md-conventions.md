@@ -120,10 +120,11 @@ convention headers shirabe uses:
   validator.
 - **`## Review Seat Model: fable|opus|sonnet|haiku`** -- the model the
   judging seats of a review panel run on. Without the header each
-  seat runs on the model its commissioning line names, and a review
-  round is recorded and landed on any model. With it, a recorded
-  round needs every seat on that model, with the id of the reviewer
-  that ran. It belongs in the workspace's `CLAUDE.md`, the one at the
+  seat runs on the model its commissioning line names, and no model
+  is required of a review round. With it, a recorded round needs
+  every seat on that model, with the id of the reviewer that ran, or
+  the reason in `elsewhere` why that reviewer can't be looked up here.
+  It belongs in the workspace's `CLAUDE.md`, the one at the
   root of the niwa instance; one in a folder above it isn't read. A
   repository's committed `CLAUDE.md` counts only when the workspace has no such
   line, and `CLAUDE.local.md` is never read for it. Any other value
