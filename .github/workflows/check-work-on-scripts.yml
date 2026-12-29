@@ -57,10 +57,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # The suites under skills/work-on, on macOS alone, in two slices: each
+  # The suites under skills/work-on, on macOS alone, in five slices: each
   # slice runs its share of the `work-on` list, balanced by the list's cost
-  # lines (scripts/lib/suite-slice.sh), and the two together run every suite
-  # once. fail-fast stays off so one failing slice doesn't cancel the other;
+  # lines (scripts/lib/suite-slice.sh), and the five together run every suite
+  # once. fail-fast stays off so one failing slice doesn't cancel the others;
   # scripts/check-suite-slices.sh holds that shape.
   #
   # On Linux /work-on's suites run in the skill gate (the skill-gate-suites
@@ -83,11 +83,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        slice: [1, 2]
+        slice: [1, 2, 3, 4, 5]
     runs-on: macos-latest
     timeout-minutes: 60
     env:
-      SUITE_SLICE: ${{ matrix.slice }}/2
+      SUITE_SLICE: ${{ matrix.slice }}/5
     steps:
       - uses: actions/checkout@v4
 

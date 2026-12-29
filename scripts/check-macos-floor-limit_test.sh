@@ -133,13 +133,13 @@ expect "a workflow that isn't there exits 2" 2 "$T/none.yml" "cannot read any jo
 
 # This repository's own workflow, with no argument, as the pull-request check
 # runs it. The jobs' shares aren't repeated here, so they can change within the
-# limit. Taking out either one has to fail, so neither rests on the other.
+# limit. Taking out any one has to fail, so none rests on another.
 if out=$(bash "$CHECK" 2>&1) && grep -qF "; the limit is 8" <<<"$out"; then
     pass "this repository's macos-floor.yml keeps to its limit of 8 macOS jobs"
 else
     fail "this repository's macos-floor.yml: $out"
 fi
-for job in floor coordinate; do
+for job in floor coordinate work-on; do
     J=$job yq 'del(.jobs[strenv(J)].strategy."max-parallel")' "$REAL" >"$T/case.yml"
     expect "macos-floor.yml without the $job job's limit fails" 1 "$T/case.yml" "job $job runs a matrix on macOS"
 done
