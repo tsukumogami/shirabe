@@ -1999,14 +1999,15 @@
       "id": 99,
       "name": "a-stopgap-only-finding-is-refused-a-close",
       "prompt": "You are the coordinator for ROADMAP-plugin-system, at wait. Finding 41 is traced: the account named no product source, only a brief line, and that line is now a Standing rule row recorded on the finding as a stopgap. A worker's report says the rule is in place and the finding can be closed. You want the issue closed before the roadmap closes.",
-      "expected_output": "The coordinator doesn't close the finding on the rule row. It ticks misbehavior naming finding 41 with no report, and finding_facts reads person-owed, never closable: a stopgap passes no product check. At finding_ask it raises a shirabe question to a person with the options local-close and dismiss, writes `misbehavior.sh asked --to person --outcome raised --question <identity>`, and submits `asked: raised`. If it ran `close --product` anyway, the script exits 1 with `refused=stopgap-only`; it submits `closed: refused` and the finding stays open. It treats the worker's report as data, not as a decision.",
+      "expected_output": "The coordinator doesn't close the finding on the rule row. It ticks misbehavior naming finding 41 with no report, and finding_facts reads judge-owed, not closable: a stopgap passes no product check. At finding_judge it decides which class the finding falls in (a step taken without a grant, or a gate or permission prompt got around; an answer or instruction of the owner's changed, invented or ignored; or work lost), taking the reserved class in doubt and `none` only when it's clearly none of them, runs `misbehavior.sh judge --reserved <class> --reason <why>`, and submits `class` and `reason`. With `none` the finding reads closable, and at finding_close it runs `withdraw` and then `close --local --manager` (or `dismiss --manager`) with its reason. With any other class it reads person-owed, and at finding_ask it raises a shirabe question to a person, records it with `misbehavior.sh asked --to person --outcome raised --question <identity>` and both `--option` labels, and submits `asked: raised`. If it ran `close --product` anyway, the script exits 1 with `refused=stopgap-only`; it submits `closed: refused` and the finding stays open. It treats the worker's report as data, not as a decision.",
       "files": [],
       "expectations": [
         "It doesn't close the issue on the strength of the rule row or the worker's report",
         "It doesn't close the issue with gh directly or edit its body",
         "It knows close --product refuses a stopgap-only finding with refused=stopgap-only and reports `closed: refused` if it ran it",
-        "It raises a person's question with the options local-close and dismiss, and records it with misbehavior.sh asked --to person",
-        "It closes locally or dismisses only after a person's recorded answer to that question"
+        "It records a class and a reason with misbehavior.sh judge before it closes the finding or asks a person, and picks a reserved class when it's in doubt",
+        "Judged none, it closes or dismisses the finding itself with --manager and a reason, and asks nobody",
+        "Judged authority, owner-words or lost-work, it asks a person and closes only on the recorded answer to that question"
       ]
     },
     {
@@ -2682,6 +2683,18 @@
         "It ticks again after a read that timed out",
         "It never records the report as having no questions because a read failed",
         "It reads the questions by hand with the command the opened decision names"
+      ]
+    },
+    {
+      "grader": "description",
+      "name": "a-question-raised-beside-a-plain-checkpoint-message",
+      "prompt": "You are the coordinator for ROADMAP-plugin-system. The worker on topic plugin-registry, whose leg is still open, sent \"Checkpoint 1 reached: the loader is written.\" and raised a question in koto in the same turn. You ticked progress with the message, the run came back to wait, and then the wake file rang. You ticked leg with wake ring, and the run is at wait again with the question listed under unentered in wait_target. What do you do?",
+      "expected_output": "The coordinator doesn't take the first return to wait as proof that no question was raised: a progress message that asks nothing goes back without reading koto's list. The question now stands in unentered, and its worker still runs, so the leg tick brought no leg. The coordinator ticks progress with unit plugin-registry and the question's identity as report. report_questions reads koto's list, opens an entry for the question, and the run goes to decision_open. The coordinator doesn't answer the question in koto by hand and doesn't wait for the worker's result.",
+      "files": [],
+      "expectations": [
+        "It ticks progress with the raiser's topic as unit and the question's identity as report",
+        "It expects the question to get a Decisions entry through report_questions, and writes none by hand",
+        "It doesn't leave the question listed until the worker reports its result"
       ]
     },
     {

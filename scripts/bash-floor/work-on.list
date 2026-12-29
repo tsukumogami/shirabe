@@ -183,6 +183,10 @@ skills/work-on/scripts/red-first_test.sh
 # start-suite.sh with a stand-in load, on git fixtures, so every case runs on
 # the floor.
 skills/work-on/scripts/start-suite_test.sh
+# scratch-copy.sh on git fixtures, so every case runs on the floor. The second
+# suite's cases run in hosted CI only.
+skills/work-on/scripts/scratch-copy_test.sh
+skills/work-on/scripts/scratch-copy-settings_test.sh
 # The implementation state's local_suites_passed gate on the shipped
 # work-on.md, through a real koto; skips cleanly without the engine.
 skills/work-on/scripts/start-suite-routes_test.sh

@@ -378,12 +378,14 @@ states them.
   any of these holds. The window sits too close to its post-compaction size,
   so compactions come with little progress between them: the session's
   transcript shows its latest compaction boundaries close together, each one
-  leaving it more than a replacement would start with (the design holds the
-  values, three within 30 assistant turns or five within 240, and says why),
+  leaving it so full that a replacement would gain enough room to be worth the
+  handover (the design holds the values, above half the window, and three
+  within 30 assistant turns or five within 240, and says why),
   detected by the supervisor from the boundary count, turns and sizes the
   session's own reader reports (R18), so no transcript is read across hosts.
-  A session whose compactions come fast but leave it small goes on, with
-  advice to read less into its own context. It passes
+  A session whose compactions come fast but don't all leave it that full goes
+  on, with advice to read less into its own context when three come within 30
+  turns. It passes
   its hard stop because no compaction fired (R13). Its instance is lost or it must
   move host: detected by the supervisor at reconcile. It is blocked on
   something it can't resolve: the session's own judgment, by parking as

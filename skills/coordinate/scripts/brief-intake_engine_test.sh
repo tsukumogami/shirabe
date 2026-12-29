@@ -9,7 +9,7 @@
 # written" means every record/ key but the entries byte-identical and no
 # entry key added. Prints one line per criterion:
 #   R47. the first intake of each testdata/brief-golden brief, each on a
-#        fresh record, writes 19, 22 and 22 inferred brief rows, the lines
+#        fresh record, writes 21, 24 and 24 inferred brief rows, the lines
 #        testdata/standing-rules/brief-kept.json lists, each the rule row's
 #        shape, and the Run briefs row, none a heading or a sentence of an
 #        excluded section, and clears brief-unread;
@@ -119,6 +119,9 @@ esac
 koto_legacy_env_enable
 # session_seed and koto_store_ready.
 . "$HERE/testdata/engine-session.sh"
+. "$HERE/testdata/engine-tick.sh"
+. "$HERE/testdata/engine-why.sh"
+why_on_fail bad
 # `gh` is testdata/gh.
 export COORD_TESTDATA="$HERE/testdata"
 cat > "$T/bin/gh" <<'EOF'
@@ -147,7 +150,7 @@ crit() { if [ -z "$WHY" ]; then ok "$1"; else bad "$1" "${WHY#; }"; fi; WHY=; }
 stop() { bad "$1" "${2-}"; done_tests brief-intake-engine; exit 1; }
 
 # ---- helpers ---------------------------------------------------------------
-at() { (cd "$WD" && koto next "$1" "${@:2}" --no-cleanup 2>"$T/tick.err") | jq -r '.state // empty'; }
+at() { (cd "$WD" && pass_next "$1" "${@:2}" --no-cleanup 2>"$T/tick.err") | jq -r '.state // empty'; }
 ctx() { (cd "$WD" && koto context get "$1" "$2" 2>/dev/null); }
 put() { (cd "$WD" && koto context add "$1" "$2" --from-file "$3"); }
 # snap: the record's key list, and every key but an entry as hex bytes.
@@ -269,7 +272,7 @@ for f in min leg base; do
     done < <(standing | jq -r '.[].what')
     need "$f: brief-unread is cleared" "" "$(gaps)"
 done
-crit "R47. the first intake of each golden brief writes 19, 22 and 22 inferred brief rows and clears brief-unread, with no briefs-read row or entry"
+crit "R47. the first intake of each golden brief writes 21, 24 and 24 inferred brief rows and clears brief-unread, with no briefs-read row or entry"
 
 # ---- idempotent on one digest -----------------------------------------------
 fresh
@@ -316,11 +319,11 @@ brief_put lane "$GOLD/min.txt"
 try --intake lane --by coord
 need "the intake at 115 rule rows: exit" 1 "$RC"
 need "  ... 5 rows written" 5 "$(standing | jq '[.[] | select(.source | startswith("inferred brief"))] | length')"
-grep -qF "took 5 of the brief's lines; 14 of its lines can't be taken under the caps: the record holds 120 rule rows" "$T/err" \
+grep -qF "took 5 of the brief's lines; 16 of its lines can't be taken under the caps: the record holds 120 rule rows" "$T/err" \
     || needf "stderr: $(cat "$T/err")"
 case "$(cat "$T/err")" in *"; end one first") ;; *) needf "stderr doesn't end end one first: $(cat "$T/err")" ;; esac
-need "  ... and the gap's fix names 14, counted from its briefs-read row" "brief-unread lane: $(capfix lane 14)" "$(gaps)"
-need "  ... which is lane at the 6th line" "[\"lane $DIG 5/19\"]" "$(read_rows)"
+need "  ... and the gap's fix names 16, counted from its briefs-read row" "brief-unread lane: $(capfix lane 16)" "$(gaps)"
+need "  ... which is lane at the 6th line" "[\"lane $DIG 5/21\"]" "$(read_rows)"
 crit "a brief at the 120-rule cap stops at it and names the rest"
 
 # ---- the match is against every row ------------------------------------------
@@ -956,7 +959,7 @@ need "  ... the two ended, no row taken" "60|0" \
 need "  ... no briefs-read row" "[]" "$(read_rows)"
 entry_tail 2 > "$T/entries.txt"
 need "  ... its entries the two ends" "end|end" "$(cut -d'|' -f1 "$T/entries.txt" | tr '\n' '|' | sed 's/|$//')"
-need "  ... the gap counts from candidate 0" 19 "$(gap_n)"
+need "  ... the gap counts from candidate 0" 21 "$(gap_n)"
 w --end s1 --by coord > /dev/null 2> "$T/end.err" || needf "--end s1 failed: $(cat "$T/end.err")"
 try --intake lane --by coord
 need "  ... the next run takes candidate 0" "$(jq -c '.min[0]' "$SD/brief-kept.json")" "$(standing | jq -c '.[-1].what')"
@@ -1039,18 +1042,18 @@ crit "after a restart carry, the successor holds the briefs-read row and the 60 
 # The rotation carry: state-open.sh --carry, from one rotation of a
 # discipline to the next.
 DSLUG=coordinate-discipline-brk
-dat() { (cd "$WD" && koto next "$1" "${@:2}" --no-cleanup 2>"$T/tick.err") | jq -r '.state // empty'; }
+dat() { (cd "$WD" && pass_next "$1" "${@:2}" --no-cleanup 2>"$T/tick.err") | jq -r '.state // empty'; }
 dw() { local s=$1; shift; (cd "$WD" && bash "$PS/state-stored-set.sh" --session "$s" "$@"); }
 dday() { jq -rn --argjson n "$1" 'now + ($n * 86400) | strftime("%Y-%m-%d")'; }
 R1=$DSLUG-20261101T090000Z
 R2=$DSLUG-20261101T100000Z
 dvars; (cd "$WD" && bash "$PR/scripts/koto-open.sh" "$R1" "$TPL" "$T/dvars.json") > /dev/null 2> "$T/dopen.err" || needf "the first rotation opens: $(cat "$T/dopen.err")"
 ST=$(dat "$R1")
-[ "$ST" = record_open ] || needf "the first rotation's find: [$ST] $(cat "$T/tick.err")"
+[ "$ST" = record_open ] || needf "the first rotation's find: [$ST]"$'\n'"$(tick_why "$R1")"
 (cd "$WD" && bash "$PS/state-open.sh" --session "$R1" --role manager --start "$(dday 0)" --end "$(dday 6)") > /dev/null 2> "$T/dopen.err" \
     || needf "the first rotation's record opens: $(cat "$T/dopen.err")"
 ST=$(dat "$R1" --with-data '{"opened":"opened"}')
-[ "$ST" = reconcile ] || needf "the first rotation reaches reconcile: [$ST] $(cat "$T/tick.err")"
+[ "$ST" = reconcile ] || needf "the first rotation reaches reconcile: [$ST]"$'\n'"$(tick_why "$R1")"
 dw "$R1" --host briefs:lane "$HOME/briefs/lane.md" > /dev/null 2> "$T/w.err" || needf "--host on the first rotation: $(cat "$T/w.err")"
 dw "$R1" --intake lane --by coord > /dev/null 2> "$T/err"
 need "the first rotation's intake: exit" 1 "$?"
@@ -1061,11 +1064,11 @@ dvars; (cd "$WD" && bash "$PR/scripts/koto-open.sh" "$R2" "$TPL" "$T/dvars.json"
 # The opener cancels every other live run of the scope as it opens the next one.
 (cd "$WD" && koto cancel "$R1") > /dev/null 2> "$T/cancel.err" || needf "the first rotation is cancelled: $(cat "$T/cancel.err")"
 ST=$(dat "$R2")
-[ "$ST" = predecessor_carry ] || needf "the next rotation's find: [$ST] $(cat "$T/tick.err")"
+[ "$ST" = predecessor_carry ] || needf "the next rotation's find: [$ST]"$'\n'"$(tick_why "$R2")"
 (cd "$WD" && bash "$PS/state-open.sh" --session "$R2" --carry --role manager) > /dev/null 2> "$T/dopen.err" \
     || needf "state-open.sh --carry: $(cat "$T/dopen.err")"
 ST=$(dat "$R2" --with-data '{"carry":"carried"}')
-[ "$ST" = reconcile ] || needf "the next rotation reaches reconcile: [$ST] $(cat "$T/tick.err")"
+[ "$ST" = reconcile ] || needf "the next rotation reaches reconcile: [$ST]"$'\n'"$(tick_why "$R2")"
 need "the rotation carry: its briefs-read row" "[\"lane $C61_D 60/61\"]" "$(ctx "$R2" record/run | jq -c '[.[] | select(.key == "briefs-read") | .value]')"
 need "  ... and the 60 rows it went past" "$(ctx "$R1" record/standing | jq -c .)" "$(ctx "$R2" record/standing | jq -c .)"
 dw "$R2" --host briefs:lane "$HOME/briefs/lane.md" > /dev/null 2> "$T/w.err" || needf "--host on the next rotation: $(cat "$T/w.err")"

@@ -30,7 +30,7 @@ name: Lifecycle Check
 # A self-hosted runner needs what the job builds and runs with: a Linux host
 # with GNU coreutils (the build step uses `install -D`), cargo (the toolchain
 # action installs it), and, for the coordination merge-last gate on a ready
-# coordination PR only, `gh`, bash 4 or later and grep.
+# coordination PR only, `gh`, bash, awk and grep.
 #
 # The caller must grant `pull-requests: read` (as above): a reusable workflow
 # cannot request a permission the caller lacks, and the coordination merge-last
@@ -39,6 +39,18 @@ name: Lifecycle Check
 # `contents: read` — the gate detects the non-coordination case from the event
 # payload and skips before touching the API (see that step's comment). This
 # mirrors how validate-pr-body.yml documents the caller-permissions contract.
+#
+# The job's own token reads pull requests in the caller's repository and in
+# public ones. A private repository whose coordination PRs list pull requests in
+# other private repositories can pass the optional `coordination-read-token`
+# secret: a token that can read pull requests in every listed repository and in
+# the caller's own. Give it read access to those repositories and nothing else.
+# It is used by the coordination merge-last gate alone, and only when the calling
+# repository is private. Other callers pass no secret and change nothing:
+#
+#   uses: tsukumogami/shirabe/.github/workflows/lifecycle.yml@<ref>
+#   secrets:
+#     coordination-read-token: ${{ secrets.<your secret> }}
 #
 # The reusable workflow runs the chain-aware passing-state check
 # (`shirabe validate --lifecycle .`) against the caller repo's working
@@ -63,6 +75,14 @@ name: Lifecycle Check
 
 on:
   workflow_call:
+    secrets:
+      coordination-read-token:
+        description: >-
+          A token that can read pull requests in every repository a
+          coordination PR lists and in the caller's own. Used only by the
+          coordination merge-last gate, and only when the calling repository is
+          private. Without it, the gate uses the job's own token.
+        required: false
     inputs:
       runs-on:
         description: >-
@@ -229,15 +249,12 @@ jobs:
         # makes a blocked gate an error here (under draft posture the same mode
         # would emit a notice and exit 0).
         #
-        # Coordination-PR detection: the coordination PR body (authored by the
-        # workflow skill from the template in references/coordination-strategy.md)
-        # carries a fixed declaration line — a blockquote starting "This is a
-        # **coordination PR**". The effort may span several repositories or run
-        # inside this one; only the fixed prefix is matched, so the wording after
-        # it does not matter. We grep the
-        # PR body for that marker rather than relying on a label, so the signal
-        # travels with the durable skill-authored body. A PR without the marker
-        # is not a coordination PR and the gate is skipped (a no-op for ordinary
+        # Coordination-PR detection: scripts/coordination-gate-refs.sh
+        # --is-coordination knows the body /scope opens the pull request with,
+        # the plain one /execute posts, and the older one with the declaration
+        # line `> This is a **coordination PR**`. Its header says what it looks
+        # for. We read the body rather than a label, so the signal travels with
+        # the pull request. Any other PR skips the gate (a no-op for ordinary
         # lifecycle PRs).
         #
         # Detection reads the body from the EVENT PAYLOAD (the PR_BODY env var),
@@ -260,12 +277,26 @@ jobs:
           # path; the token is consumed by the subprocess only, never held by
           # the validator process (gh.rs model).
           GH_TOKEN: ${{ github.token }}
+          # Used in place of the job's own token only when the calling
+          # repository is private and the secret isn't empty; the script's first
+          # lines choose.
+          COORDINATION_READ_TOKEN: ${{ secrets.coordination-read-token }}
+          # A private repository's coordination PR may list pull requests in
+          # private repositories; a public one's may not.
+          HOME_VISIBILITY: ${{ github.event.repository.private && 'private' || 'public' }}
           # Coordination detection reads the PR body from the event payload
           # through this env var (never interpolated inline — injection surface).
           # The skip path for an ordinary PR consults only this and makes no API
           # call, so it needs no `pull-requests` scope.
           PR_BODY: ${{ github.event.pull_request.body }}
         run: |
+          # The token `gh` uses below. The second variable is unset at once, so
+          # no command gets it under that name.
+          if [ "$HOME_VISIBILITY" = private ] && [ -n "$COORDINATION_READ_TOKEN" ]; then
+            export GH_TOKEN="$COORDINATION_READ_TOKEN"
+          fi
+          unset COORDINATION_READ_TOKEN
+
           # Only ready PRs run the gate (strict-mode pinned, mirrors the check
           # above). A draft PR is not mergeable, so the gate is moot there.
           if [ "${{ github.event.pull_request.draft }}" != "false" ]; then
@@ -273,14 +304,19 @@ jobs:
             exit 0
           fi
 
-          # Detect a coordination PR by the fixed declaration line in the
-          # event-payload body. No `gh` here: an ordinary PR must skip without
-          # any API call (see this step's comment). `printf | grep` inside the
-          # `if !` condition is exempt from `set -e`, so a non-match (grep exit
-          # 1) drives the skip branch instead of aborting the step.
-          if ! printf '%s' "$PR_BODY" | grep -qF 'This is a **coordination PR**'; then
-            echo "Not a coordination PR (no declaration marker); skipping merge-last gate."
+          # Detect a coordination PR from the event-payload body. No `gh` here: an
+          # ordinary PR must skip without any API call (see this step's comment).
+          # Exit 1 means it isn't one; anything else but 0 fails the step.
+          IS_COORDINATION=0
+          printf '%s\n' "$PR_BODY" \
+            | bash .shirabe-src/scripts/coordination-gate-refs.sh --is-coordination \
+            || IS_COORDINATION=$?
+          if [ "$IS_COORDINATION" -eq 1 ]; then
+            echo "Not a coordination PR; skipping merge-last gate."
             exit 0
+          elif [ "$IS_COORDINATION" -ne 0 ]; then
+            echo "::error::Could not tell whether this is a coordination PR; merge-last gate blocks."
+            exit 1
           fi
 
           echo "Coordination PR detected and ready; running the merge-last gate."
@@ -293,30 +329,31 @@ jobs:
           PR_NUMBER="${{ github.event.pull_request.number }}"
           BODY="$(gh pr view "$PR_NUMBER" --json body --jq '.body')"
 
-          # The coordination PR body's PR-index lines carry the durable list of
-          # `owner/repo:path#number` refs. Extract them as the index ONLY —
-          # `validate --merge-gate` recomputes each ref's merged status LIVE via
-          # `gh` (F4); the `| merged`/`| open` cell in the body is NOT consulted.
-          # A public index line shape is: `- <node> | <owner/repo>:<path>#<n> | ...`
+          # The body only says WHICH pull requests to wait for.
+          # `validate --merge-gate` recomputes each one's merged status LIVE via
+          # `gh` (F4); the state written in the body is NOT consulted.
           #
-          # scripts/coordination-gate-refs.sh pulls the `owner/repo:path#number`
-          # token from each index line and drops the one entry that names this
-          # coordination PR itself (same repository, same number). In a
-          # single-repo effort the index can list the coordination PR, and
-          # gating on it would make the PR wait for its own merge and never
-          # pass. Other PRs in this repository, and the same number in another
-          # repository, are kept. The script lives in the shirabe checkout so
-          # it matches the called workflow's ref.
-          mapfile -t PR_REFS < <(
+          # scripts/coordination-gate-refs.sh prints one `owner/repo:path#number`
+          # per listed pull request, from any of these bodies, and drops the one
+          # entry that names this coordination PR itself (same repository, same
+          # number): gating on it would make the PR wait for its own merge. Other
+          # PRs in this repository, and the same number in another repository,
+          # are kept. It fails on a list it can't read in full, and so does this
+          # step. The script lives in the shirabe checkout so it matches the
+          # called workflow's ref.
+          if ! PR_REFS="$(
             printf '%s\n' "$BODY" \
               | bash .shirabe-src/scripts/coordination-gate-refs.sh \
                   "${{ github.repository }}" "$PR_NUMBER"
-          )
+          )"; then
+            echo "::error::The coordination PR's list of pull requests can't be read; merge-last gate blocks."
+            exit 1
+          fi
 
           GATE_ARGS=()
-          for ref in "${PR_REFS[@]}"; do
+          while IFS= read -r ref; do
             [ -n "$ref" ] && GATE_ARGS+=(--pr "$ref")
-          done
+          done <<<"$PR_REFS"
 
           # No indexed PRs found in the body means the index is empty (an index
           # holding only the self-reference counts as empty too); a coordination
@@ -330,7 +367,8 @@ jobs:
           # A non-zero exit blocks the ready check (the merge-last backstop).
           # `--mode=ready`: this step only runs on ready PRs, so a blocked gate
           # must fail (under draft posture the same mode is a notice, exit 0).
-          shirabe validate --merge-gate --mode=ready "${GATE_ARGS[@]}"
+          shirabe validate --merge-gate --mode=ready \
+            --visibility="$HOME_VISIBILITY" "${GATE_ARGS[@]}"
 
   setup-script-copy:
     # Compares the calling repository's copy of shirabe's pre-commit setup

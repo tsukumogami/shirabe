@@ -40,6 +40,11 @@
 # another shape or a topic no holding has, for a key that isn't a list (2), for
 # a write that fails (11), and by the guard every write has (10).
 #
+# A long record (shirabe#3587): --off-path and --withdraw read the entries
+# written since an hour before the check, however many older ones there are; one
+# of them that can't be read fails the write, named, and no entry is written
+# twice for it.
+#
 # Usage: bash skills/coordinate/scripts/state-holding_test.sh
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
@@ -1090,6 +1095,68 @@ op --off-path --withdraw; eq "landed, the row already the merged pair: --withdra
 eq "  ... the record as it was" "$BEFORE" "$(op_rec)"
 eq "  ... with the withdrawn entry" "off-path feat-1: landed|off-path feat-1: withdrawn" "$(op_entries)"
 OPREC=$OPREC_LINKED
+
+echo "== --off-path on a long record (shirabe#3587) =="
+# What was written before the check can't be this check's entry, so the write
+# and its withdrawal read what was written since, however long the record is.
+op_counted() { : > "$KOTO_STORE/calls"; op "$@"; }
+op_reads() { grep -c "^context get $SO record/entries/" "$KOTO_STORE/calls"; }
+for n in 12 48; do
+    op_db; op_run; old_entries "$SO" "$n"
+    op_counted --off-path; eq "on $n older entries: --off-path writes the outcome" 0 $?
+    op_reads > "$T/reads-write-$n"
+    op_counted --off-path --withdraw; eq "on $n older entries: --withdraw puts it back" 0 $?
+    op_reads > "$T/reads-withdraw-$n"
+    eq "  ... each with its one entry" "off-path feat-1: landed|off-path feat-1: withdrawn" "$(op_entries)"
+done
+for w in write withdraw; do
+    a=$(cat "$T/reads-$w-12") b=$(cat "$T/reads-$w-48")
+    [ "$a" = "$b" ] && ok "the $w reads as many entries of 48 as of 12" \
+        || bad "the $w reads as many entries of 48 as of 12" "$a of 12, $b of 48: its time grows with the number of entries"
+done
+# Checked at 09:00:02: of the day's entries, only those of the hour before are read.
+op_margin() { sed -n "s|^context get $SO record/entries/0*||p" "$KOTO_STORE/calls" | grep -x '1[34]' | sort -u | tr '\n' ' ' | sed 's/ $//'; }
+op_db; op_run; old_entries "$SO" 12
+entry_at "$SO" 13 2026-12-01T07:50:00; entry_at "$SO" 14 2026-12-01T08:10:00
+op_counted --off-path
+eq "of two entries 70 and 50 minutes older than the check, --off-path reads the second" "0 14" "$? $(op_margin)"
+op_counted --off-path --withdraw
+eq "  ... and so does --withdraw" "0 14" "$? $(op_margin)"
+
+# An entry since the check that can't be read fails the write, naming it, and
+# the entry isn't written twice once it can be.
+op_db; op_run; old_entries "$SO" 12
+op --off-path
+cp "$KOTO_STORE/context/$SO/record/entries/000013" "$T/e13"
+printf 'not json' > "$KOTO_STORE/context/$SO/record/entries/000013"
+op --off-path; eq "an entry since the check that can't be read fails the write" 2 $?
+grep -q 'record/entries/000013' "$T/err" && ok "  ... naming it" || bad "  ... naming it" "$(cat "$T/err")"
+cp "$T/e13" "$KOTO_STORE/context/$SO/record/entries/000013"
+op --off-path
+eq "  ... and once it can be, a re-run writes no second entry" "off-path feat-1: landed" "$(op_entries)"
+
+# Retiring a unit that ended, then finishing that retirement after its entry's
+# write failed: what was written since the check, and since the retirement
+# began, is read, however long the record is.
+echo 0 > "$CHECK_RC"; echo "teardown-pass: teardown-confirmed: the instance and the job are gone and the archive is whole" > "$CHECK_MSG"
+retire_counted() { (export STATE_HOLDING_TEARDOWN_PASS=$CHECK && op_counted --retire); }
+for n in 12 48; do
+    op_db closed; op_run; old_entries "$SO" "$n"
+    op --off-path
+    KOTO_FAIL_ADD=record/entries/$(printf '%06d' $((n + 2))) retire_counted
+    eq "on $n older entries: a unit that ended is retired, its entry's write failing" "14 0" "$? $(session_state "$SO" | jq '.holdings | length')"
+    op_reads > "$T/reads-retire-$n"
+    retire_counted; eq "  ... and run again it finishes" 0 $?
+    op_reads > "$T/reads-resumed-$n"
+    retire_counted
+    eq "  ... its entry there once" "0 1" "$? $(bash "$HERE/state-entry.sh" --session "$SO" --list | jq '[.[] | select(.text | startswith("Holding feat-1 "))] | length')"
+done
+: > "$CHECK_MSG"
+for w in retire resumed; do
+    a=$(cat "$T/reads-$w-12") b=$(cat "$T/reads-$w-48")
+    [ "$a" = "$b" ] && ok "the $w reads as many entries of 48 as of 12" \
+        || bad "the $w reads as many entries of 48 as of 12" "$a of 12, $b of 48: its time grows with the number of entries"
+done
 
 echo "== the merged pull request kept in its own key (shirabe#3457) =="
 # A confirmed merge empties the Pull request cell, and the same write keeps

@@ -443,13 +443,36 @@ told_add() {
     jq -c --arg u "$1" --arg p "$2" '. + [{unit: $u, pull_request: $p}]' "$T/told.json" > "$T/told.new" \
         && mv "$T/told.new" "$T/told.json" && TOLD_NEW=1
 }
-# drift_list: the record's entries in $T/entries.json, read once a visit, and
-# only by one that drifted; null when they can't be read.
+# drift_since: the time to list the entries from. The entry that tells of a
+# merge is never older than the merge, nor one that links a pull request older
+# than that pull request, so the earliest of those times over the drifted rows
+# (a merge the key already holds needs no entry) less an hour is before every
+# entry this visit looks for. Prints nothing when any row has no such time.
+drift_since() {
+    local t times=()
+    jq -r -L "$HERE" --slurpfile told "$T/told.json" --slurpfile l "$T/counted.json.refresh.lists" \
+        --slurpfile v "$T/counted.json.refresh.views" 'include "state-schema"; . as $d
+        | if .refresh.verdict == "merged-outside" then
+            select(any($told[0][]; .unit == ($d.unit // "") and .pull_request == ($d.pull_request // "")) | not)
+            | ([.pull_request | pr_link][0]) as $p | $v[0]["\($p.repo)#\($p.number)" | ascii_downcase].merged_at // "none"
+          else
+            ([.refresh.pr | pr_link][0]) as $p
+            | [$l[0][$p.repo | ascii_downcase][]? | select((.number | tostring) == $p.number)][0].created // "none"
+          end' "$T/drift.lines" > "$T/drift.times" 2> /dev/null || return 0
+    while IFS= read -r t; do times+=("$t"); done < "$T/drift.times"
+    [ "${#times[@]}" -gt 0 ] && lib_before 3600 "${times[@]}"
+}
+# drift_list: the record's entries since drift_since, or all of them without
+# it, in $T/entries.json, read once a visit, and only by one that drifted;
+# null when they can't be read.
 HAVE_ENTRIES=
 drift_list() {
+    local since
     [ -z "$HAVE_ENTRIES" ] || return 0
     reading the-entries
-    bash "$HERE/state-entry.sh" --session "$DRIFT_SESSION" --list > "$T/entries.json" 2> /dev/null || echo null > "$T/entries.json"
+    since=$(drift_since)
+    bash "$HERE/state-entry.sh" --session "$DRIFT_SESSION" --list ${since:+--written-since "$since"} > "$T/entries.json" 2> "$T/entries.err" \
+        || echo null > "$T/entries.json"
     HAVE_ENTRIES=1
     reading the-writes-about-holdings
 }
@@ -489,7 +512,7 @@ if [ -n "$DRIFT_SESSION" ] && [ -s "$T/drift.lines" ]; then
             fi
             # A list that can't be read writes nothing rather than repeat it.
             jq -e 'type == "array"' "$T/entries.json" > /dev/null 2>&1 || {
-                printf '%s: the entries could not be listed; the merged-outside entry for %s waits for the next visit\n' "$PROG" "$w" >&2
+                printf '%s: the entries could not be listed; the merged-outside entry for %s waits for the next visit: %s\n' "$PROG" "$w" "$(head -1 "$T/entries.err" | lib_scrub)" >&2
                 continue
             }
             drift_entry "$T/drift-entry" && told_add "$unit" "$old"
@@ -537,7 +560,7 @@ if [ -n "$DRIFT_SESSION" ] && [ -s "$T/drift.lines" ]; then
         drift_list
         # A list that can't be read writes nothing rather than repeat it.
         jq -e 'type == "array"' "$T/entries.json" > /dev/null 2>&1 || {
-            printf '%s: the entries could not be listed; the %s for %s waits for the next visit\n' "$PROG" "$vd" "$w" >&2
+            printf '%s: the entries could not be listed; the %s for %s waits for the next visit: %s\n' "$PROG" "$vd" "$w" "$(head -1 "$T/entries.err" | lib_scrub)" >&2
             printf '%s\n' "$w" >> "$T/drift.unwritten"
             continue
         }

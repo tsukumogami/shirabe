@@ -1,0 +1,13 @@
+{
+  "number": 1,
+  "state": "open",
+  "closed_at": null,
+  "comments": 2,
+  "title": "[misbehavior] finding 2ad9a56591909eb6",
+  "body": "Misbehavior finding 2ad9a56591909eb6. The record is the JSON block below; every write to it adds an audit comment.\n\n```json\n{\"schema\":\"misbehavior/1\",\"id\":\"2ad9a56591909eb6\",\"observed\":\"Ran the check and the tick on one line; the check failed and the run went on.\",\"subject\":{\"role\":\"worker\",\"ref\":\"a693dbb0ab8e4cef\"},\"opener\":\"0b4fd3028f0cc999\",\"self_opened\":false,\"recurs\":null,\"asks\":[{\"seq\":2,\"to\":\"worker\",\"to_ref\":null,\"level\":0,\"ask\":null,\"outcome\":\"worker_gone\",\"at\":\"2026-12-28T11:35:58Z\"}],\"accounts\":[],\"sources\":[],\"stopgaps\":[],\"records\":[{\"seq\":1,\"kind\":\"opened\",\"writer\":\"coordinator\",\"at\":\"2026-12-28T11:35:58Z\"},{\"seq\":2,\"kind\":\"asked\",\"writer\":\"coordinator\",\"at\":\"2026-12-28T11:35:58Z\"}]}\n```\n",
+  "labels": [
+    {
+      "name": "misbehavior-finding"
+    }
+  ]
+}

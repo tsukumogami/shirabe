@@ -22,10 +22,12 @@
 # no case can reach a real store or bucket: the session-backend variables,
 # pointed at dummy paths and a dummy bucket, are gone before koto is first
 # called; a suite without the guard hands them straight to koto; one that
-# can't be cleared (readonly), a session directory outside the guard's own, a
-# failing `koto session dir`, a missing guard file and a directory that can't
-# be made each stop the suite before its cases, the first of them before any
-# koto call; no koto on PATH and a failing mktemp don't; the guard's directory
+# can't be cleared (readonly), a GIT_ALLOW_PROTOCOL or GIT_EXEC_PATH that
+# can't be set (readonly), a git that doesn't name the directory of its
+# programs, a session directory outside the guard's own, a failing
+# `koto session dir`, a missing guard file and a directory that can't be made
+# each stop the suite before its cases, the first of them before any koto
+# call; no koto on PATH and a failing mktemp don't; the guard's directory
 # is gone after a suite that sets no trap; a suite that hands its cleanup to
 # ktg_on_exit leaves TMPDIR empty, runs its cleanup and keeps its exit status,
 # a second call replaces the first command, a call with two arguments stops
@@ -37,7 +39,10 @@
 # the caller's home; and a stand-in cargo, which looks for its toolchain and
 # crates where rustup and cargo do and fetches nothing, finds the caller's; a
 # suite that sets its own EXIT trap leaves the guard's directory behind, which
-# is why the check refuses one; and deliver-open_test.sh, the suite that
+# is why the check refuses one; a script that sets GIT_ALLOW_PROTOCOL itself
+# (/coordinate's github-refs.sh, a push as teardown-act.sh makes it) reaches no
+# host either, with the guard's HOME, one the suite sets, or no git config, and
+# git's error names the guard; and deliver-open_test.sh, the suite that
 # pushed sessions to a real bucket, stops before its first case when koto
 # resolves its store anywhere else.
 #
@@ -264,6 +269,22 @@ for v in KOTO_SESSIONS_BASE KOTO_SESSION_BACKEND; do
     case "$OUT" in *"$v could not be unset"*) ok "$v that can't be unset: named" ;; *) bad "$v that can't be unset: named" "$OUT" ;; esac
 done
 
+# With the whole PATH behind the stub koto: the guard sets GIT_EXEC_PATH only
+# where there is a git.
+for v in GIT_ALLOW_PROTOCOL GIT_EXEC_PATH; do
+    put "$G/scripts/ro_test.sh" "set -uo pipefail<NL>readonly $v<NL>. \"\$(dirname \"\$0\")/lib/koto-test-guard.sh\" || exit 1<NL>$REPORT"
+    run honest "$BIN:$PATH" "$T/tmp" "$G/scripts/ro_test.sh"
+    stopped "$v that can't be set: the suite stops, and it is named" "FAIL: koto-test-guard: $v could not be set"
+done
+
+# A git that is there but can't say where its programs are: the guard has
+# nothing to replace, and says so.
+mkdir "$T/nogit"
+printf '#!/bin/sh\nexit 1\n' > "$T/nogit/git"
+chmod +x "$T/nogit/git"
+run honest "$BIN:$T/nogit:$SYS" "$T/tmp" "$G/scripts/s_test.sh"
+stopped "a git that names no directory of programs: the suite stops, and it is named" "FAIL: koto-test-guard: git --exec-path named no directory"
+
 run outside "$BIN:$SYS" "$T/tmp" "$G/scripts/s_test.sh"
 stopped "a session directory outside the guard's: the suite stops"
 case "$OUT" in *"not under"*"$T/dummy-store/koto-test-guard-probe"*) ok "a session directory outside the guard's: named" ;; *) bad "a session directory outside the guard's: named" "$OUT" ;; esac
@@ -409,6 +430,49 @@ PUSHED=$(
 )
 [ "$PUSHED" = $'local-pushed\n1\n1\n1' ] && ok "a suite's git pushes to a local path and to no host" \
     || bad "a suite's git pushes to a local path and to no host" "$PUSHED"
+
+echo "== a script that allows https itself =="
+# The real github-refs.sh and a push as teardown-act.sh makes it, each of which
+# sets GIT_ALLOW_PROTOCOL itself. git here is the real one behind a stand-in
+# that swaps github.com for a name that never resolves, so a guard that lets
+# the request through still reaches nobody.
+REAL_GIT=$(command -v git)
+mkdir -p "$T/swap"
+cat > "$T/swap/git" <<EOF
+#!/usr/bin/env bash
+a=()
+for w in "\$@"; do a+=("\${w//github.com/github.invalid}"); done
+exec "$REAL_GIT" "\${a[@]}"
+EOF
+printf '#!/bin/sh\nexit 1\n' > "$T/swap/gh"
+chmod +x "$T/swap/git" "$T/swap/gh"
+# netted <label> <want text> <commands...>: the commands, run in a shell that
+# sourced the guard, exit 128 saying the text.
+netted() {
+    local label=$1 want=$2 out rc
+    out=$(env NO_PROXY='*' no_proxy=github.com PATH="$T/swap:$PATH" REPO="$REPO" "$BASH_BIN" -c \
+        '. "$REPO/scripts/lib/koto-test-guard.sh" || exit 1; '"$3" 2>&1)
+    rc=$?
+    case "$rc:$out" in 128:*"$want"*) ok "$label" ;; *) bad "$label" "rc=$rc out=[$out]" ;; esac
+}
+BLOCKED="koto-test-guard.sh: blocked git's request to github.invalid:"
+REFS='bash "$REPO/skills/coordinate/scripts/github-refs.sh" acme/widgets'
+netted "github-refs.sh's read is blocked, and the error names the guard" "$BLOCKED" "$REFS"
+netted "  ... with a HOME the suite sets afterwards" "$BLOCKED" 'export HOME="$KOTO_TEST_GUARD_DIR/own"; mkdir "$HOME"; '"$REFS"
+netted "  ... and with no git config read at all" "$BLOCKED" 'export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1; '"$REFS"
+netted "a push that allows https itself is blocked, and its credential isn't shown" "$BLOCKED" \
+    'cd "$KOTO_TEST_GUARD_DIR" && git init -q r && cd r && git -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m s
+     U=https://x:hidden@github.com/acme/widgets.git
+     out=$(GIT_ALLOW_PROTOCOL=https git -c "url.$U.insteadOf=$U" -c "url.$U.pushInsteadOf=$U" push "$U" HEAD:refs/heads/x 2>&1); rc=$?
+     case "${out%%error:*}" in *hidden*) echo "credential shown"; exit 1 ;; esac; echo "$out"; exit $rc'
+# A command koto runs in a session's recorded environment keeps HOME alone, so
+# there HOME's own git config has to do it. git config reads, and sends nothing.
+PROXY=$(env NO_PROXY='*' no_proxy=github.com "$BASH_BIN" -c '. "$1" || exit 1
+    env -i PATH="$PATH" HOME="$HOME" git config --get-urlmatch http.proxy https://github.com/acme/widgets.git
+    echo "${NO_PROXY-unset} ${no_proxy-unset}"' _ "$GUARD" 2>&1)
+[ "$PROXY" = "http://koto-test-guard-blocks-github.com.localhost:1${NL}localhost,127.0.0.1 localhost,127.0.0.1" ] \
+    && ok "with HOME alone, github.com goes to a closed port whose name says why, and no caller's NO_PROXY skips it" \
+    || bad "with HOME alone, github.com goes to a closed port whose name says why, and no caller's NO_PROXY skips it" "$PROXY"
 
 echo "== deliver-open_test.sh =="
 run outside "$BIN:$SYS" "$T/tmp" "$REPO/skills/deliver/scripts/deliver-open_test.sh"

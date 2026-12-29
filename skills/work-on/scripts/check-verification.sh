@@ -57,9 +57,9 @@
 #       hosted-of-record route is closed
 #       the commit changes a coverage unit's   verification/definition-changed
 #       definition (outcome
-#       definition-changed: nothing ran it
-#       here), and the hosted-of-record route
-#       is closed
+#       definition-changed: no run of it
+#       here counts), and the hosted-of-record
+#       route is closed
 #   3   no map, or a map that selects nothing, verification/no-map
 #       and no test entry point to run in its
 #       place (run-verification.sh runs the
@@ -127,12 +127,12 @@
 #
 # A definition-changed record (a coverage unit the local runner won't start,
 # since it takes a unit's definition from the default branch and the commit
-# changes this one) is neither a pass nor a failure. It takes the
-# hosted-of-record route under conditions of its own (verification-route.sh,
-# "A changed unit"), and only when every other check passed. With the route
-# closed it exits 1, so that the run goes back to implementation: a change to
-# the commit can put it right, and so can a re-run when the route is closed only
-# because another check timed out.
+# changes this one, or one whose pass in the working tree doesn't count for that
+# reason) is neither a pass nor a failure. It takes the hosted-of-record route
+# under conditions of its own (verification-route.sh, "A changed unit"), and only
+# when every other check passed. With the route closed it exits 1, so that the
+# run goes back to implementation: a change to the commit can put it right, and
+# so can a re-run when the route is closed only because another check timed out.
 #
 # Two things leave the script unsure: an outcome it doesn't know, and a
 # skipped check whose earlier attempts can't be read. Neither is ever a pass.
@@ -371,11 +371,18 @@ cv_changed_names() {
 # this attempt. As in cv_held_message, a ledger that can't be read here only
 # offers no re-run.
 cv_changed_message() {
-    local elig="" lead ways
-    lead="check-verification: the commit changes the definition of $(cv_changed_names), so the local runner did not run it:"
+    local elig="" lead ways here again
+    lead="check-verification: the commit changes the definition of $(cv_changed_names), or nothing shows that it doesn't, so no run of it here counts:"
     lead="$lead that is no pass and no failure, and the lines above say why its hosted job can't settle it either."
     ways="a change to the commit that answers those lines, landing the definition's change on the default branch first,"
     ways="$ways or implementation_status: blocked with the reason in rationale."
+    # A unit an earlier attempt found changed, which passed only in the working
+    # tree: a change to the commit isn't enough there, and the runner may still
+    # pass it at this head.
+    here=$(jq -r "$VE_CLEAN_JQ"' [.commands[] | select(.outcome == "definition-changed" and .local_ci.fallback != null)
+        | .check // .id | clean] | join(", ")' "$RESULT") || here=""
+    again="A re-run at this head would refuse it again."
+    [ -z "$here" ] || again="A re-run at this head would refuse it again, unless the local runner passes it."
     if cv_ledger_read; then
         elig=$(verification_eligibility "$RESULT" "$LEDGER_FILE")
     fi
@@ -390,8 +397,13 @@ cv_changed_message() {
                 "$(verification_attempts_at "$LEDGER_FILE" "$HEAD_SHA" "$MB") attempts are already archived at this" \
                 "head and merge-base. The ways out are $ways" >&2
             ;;
-        *) echo "$lead A re-run at this head would refuse it again. The ways out are $ways" >&2 ;;
+        *) echo "$lead $again The ways out are $ways" >&2 ;;
     esac
+    [ -z "$here" ] || echo "check-verification: $here ran and passed here, but the local runner did not pass it:" \
+        "it counts once the local runner does, with this attempt's result moved aside if the head is the same," \
+        "or once the merge-base is another. A commit that takes the change back isn't enough without one of the two." \
+        "An earlier record that can't be read also holds it, until that record is moved aside with" \
+        "each result that recorded a unit definition-changed because of it." >&2
 }
 
 # cv_held_closed_message: exit 4's line when the closed route leaves a held
@@ -409,8 +421,9 @@ cv_hold_message() {
     lead="check-verification: a check timed out, none failed, and the hosted-of-record route is open, so the run holds here."
     three="verification_status: hosted_of_record with the reason in detail (public text: it reaches the pull"
     if [ "$CV_CHANGED" -eq 1 ]; then
-        lead="check-verification: the commit changes the definition of $(cv_changed_names), so the local runner did not"
-        lead="$lead run it. Every other check passed and the hosted-of-record route is open, so the run holds here."
+        lead="check-verification: the commit changes the definition of $(cv_changed_names), so"
+        lead="$lead nothing ran on this machine for it, in either version, and that is no pass: a failure would show"
+        lead="$lead only in the hosted job. Every other check passed and the hosted-of-record route is open, so the run holds here."
         three="$three request body) to settle it on the hosted job that runs it at this head, alone; fix to go back to"
     elif [ "$CV_HELD" = "[]" ]; then
         three="$three request body) to settle the timed-out checks on their hosted jobs, which what was cut off or"
@@ -615,7 +628,7 @@ LINES=$(jq -r '
            elif .outcome == "passed" or .outcome == "carried" then empty
            elif .outcome == "skipped-no-signoff" then empty
            elif .outcome == "definition-changed"
-           then "D\tdefinition-changed\tcommand \(.id) [\(argv)] was not run here, so it has not passed: \(.local_ci.reason // "the commit changes its definition")\(logpart)"
+           then "D\tdefinition-changed\tcommand \(.id) [\(argv)] \(if .local_ci.fallback then "passed only a run in the working tree" else "was not run here" end), so it has not passed: \(.local_ci.reason // "the commit changes its definition")\(logpart)"
            elif (has("outcome") | not) then
                (if .timed_out then "T\ttimed-out\t\(stopped)"
                 elif .exit_status != 0 then "1\tcommand-failed\tcommand \(.id) [\(argv)] exited \(.exit_status)\(logpart)"

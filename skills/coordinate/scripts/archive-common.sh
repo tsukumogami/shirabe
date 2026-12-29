@@ -32,10 +32,12 @@
 #   ac_koto_find <s> <sessions dir> <root>...
 #       Every koto session directory whose state log's header carries an
 #       execution_dir at or under one of the roots, one per line in
-#       <s>/koto.dirs. Never fails, and skips a session it can't read.
+#       <s>/koto.dirs. Returns 1 when that list can't be written; skips a
+#       session it can't read.
 #   ac_koto_unread <s> <sessions dir>
 #       Prints one phrase naming the sessions of the store that can't be read
-#       whole, which ac_koto_find skips; nothing when there are none.
+#       whole, which ac_koto_find skips, or a list of its own it can't write;
+#       nothing when there are none.
 #   ac_koto_copy <arch> <s>
 #       Each directory ac_koto_find listed, into koto/<name>/; AC_NK the count.
 #   ac_manifest <arch> <s>
@@ -208,7 +210,7 @@ ac_projects() {
 ac_koto_find() {
     local s=$1 kdir=$2 d f ed r hit
     shift 2
-    : >"$s/koto.dirs"
+    : >"$s/koto.dirs" || return 1
     for d in "$kdir"/*/; do
         [ -d "$d" ] || continue
         for f in "$d"koto-*.state.jsonl; do
@@ -219,7 +221,7 @@ ac_koto_find() {
                 case "$ed/" in "$r"/*) hit=1 ;; esac
             done
             if [ "$hit" = 1 ]; then
-                printf '%s\n' "${d%/}" >>"$s/koto.dirs"
+                printf '%s\n' "${d%/}" >>"$s/koto.dirs" || return 1
                 break
             fi
         done
@@ -228,8 +230,10 @@ ac_koto_find() {
 }
 
 # ac_koto_unread <workdir> <store>: one phrase naming the sessions of koto's
-# store that can't be read whole; nothing when there are none. That is a
-# directory (the session's, or one down to koto's own files) or a log that can't be read, a
+# store that can't
+# be read whole, or a list of its own it can't write; nothing when there are
+# none. A session that can't be read is one with a directory (the
+# session's, or one down to koto's own files) or a log that can't be read, a
 # log that doesn't start with a header, or a decision file that can't be read
 # or isn't one JSON object. koto keeps those files in decisions/, in a folder
 # per raiser under aimed/ (the records about another decision, a pass-up
@@ -242,7 +246,9 @@ ac_koto_find() {
 # teardown-questions.sh asks koto itself about the sessions involved.
 ac_koto_unread() {
     local T=$1 KOTO_SESSIONS=$2 d f l
-    : >"$T/decisions"
+    for l in decisions decisions.read; do
+        : >"$T/$l" || { echo "can't write its list $l"; return; }
+    done
     {
         for d in "$KOTO_SESSIONS"/*/; do
             [ -d "$d" ] || continue
@@ -263,13 +269,14 @@ ac_koto_unread() {
                 [ ! -e "$f" ] || printf '%s\t%s\n' "${d%/}" "$l"
             done
             for f in "${d}ctx/koto"/decisions/* "${d}ctx/koto"/aimed/*/* "${d}ctx/koto"/copies/*/*; do
-                [ ! -f "$f" ] || printf '%s\n' "$f" >>"$T/decisions"
+                # One that can't be noted isn't read below, so its session
+                # counts as one that can't be read.
+                [ ! -f "$f" ] || printf '%s\n' "$f" >>"$T/decisions" || { printf '%s\t\n' "${d%/}"; break; }
             done
         done
         # The decision files jq reads as one object, all in one go. What is
         # left of the list is read once more, each file alone: one cut off
         # without a newline runs into the first line of the next.
-        : >"$T/decisions.read"
         [ ! -s "$T/decisions" ] || tr '\n' '\0' <"$T/decisions" | xargs -0 jq -Rrn '
             reduce inputs as $l ({}; .[input_filename] += $l + "\n") | to_entries[]
             | select((.value | try fromjson catch null | type) == "object") | .key' >"$T/decisions.read" 2>"$T/jq.err"

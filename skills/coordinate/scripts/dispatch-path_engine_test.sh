@@ -108,6 +108,8 @@ FAIL=0
 pass() { PASS=$((PASS + 1)); printf 'ok   %s\n' "$1"; }
 fail() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n     %s\n' "$1" "${2-}"; }
 eq()   { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1" "want [$2], got [$3]"; fi; }
+. "$HERE/testdata/engine-why.sh"
+why_on_fail fail
 
 # --- the plugin tree: the shipped scripts, and stand-ins ---------------------------------
 
@@ -319,7 +321,7 @@ start() {
         fail "session $SESS starts" "$(cat "$T/init.err")"
 }
 # Ticks on while report_questions reads in the background (testdata/coordinate-engine-lib.sh's tick).
-tick() { (KTG_SETTLE_TRIES=1200; ktg_settle_background; cd "$W" && koto next "$SESS" --no-cleanup "$@" >"$T/next.json" 2>&1); }
+tick() { (KTG_SETTLE_TRIES=1200; ktg_settle_background; cd "$W" && why_next "$SESS" --no-cleanup "$@" >/dev/null); }
 at() { (cd "$W" && koto status "$SESS" 2>/dev/null) | jq -r '.current_state // .state // "gone"'; }
 ctx() { koto context get "$SESS" "$1" 2>/dev/null; }
 put() { printf '%s' "$2" >"$T/v"; koto context add "$SESS" "$1" --from-file "$T/v" >/dev/null; }
