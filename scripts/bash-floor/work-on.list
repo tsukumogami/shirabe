@@ -246,6 +246,8 @@ skills/work-on/scripts/after-a-stop_test.sh
 # late-test-edit-forms, fix-round and setup-plan-backed-baseline; theirs come
 # from run 52263923052. Suites whose cases skip without koto take about a second
 # here, however long they take on Linux, so take a new suite's cost from macOS.
+# checks-newest isn't in either run: its cost was measured outside CI, on
+# macOS. Replace it once a hosted macOS run has timed the suite.
 cost: skills/work-on/scripts/run-verification_test.sh 1196
 cost: skills/work-on/scripts/late-test-edit-git-fails_test.sh 939
 cost: skills/work-on/scripts/verification-changed_test.sh 681
@@ -261,6 +263,7 @@ cost: skills/work-on/scripts/start-suite_test.sh 136
 cost: skills/work-on/scripts/late-test-edit_test.sh 134
 cost: skills/work-on/scripts/panel-scope-findings_test.sh 110
 cost: skills/work-on/scripts/step-detail-check_test.sh 109
+cost: skills/work-on/scripts/checks-newest_test.sh 107
 cost: skills/work-on/scripts/late-test-edit-head_test.sh 103
 cost: skills/work-on/scripts/late-test-edit-doubts_test.sh 80
 cost: skills/work-on/scripts/probe_test.sh 79
