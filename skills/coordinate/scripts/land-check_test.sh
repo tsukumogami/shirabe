@@ -1379,7 +1379,7 @@ checked() {
         check: {result: "seen", model: "claude-opus-5-6", first: "t1", last: "t2", bytes: 9, sha256: ("a" * 64), names_head: true, checked_at: "t3"}}]' | jq -c "${1:-.}"
 }
 OPUS='.seat_model = {model: "opus", from: "workspace"}'
-UNCHECKED='.seats[1].check = {result: "unchecked", why: "elsewhere: ran on another machine"}'
+UNCHECKED='.seats[1] |= (.elsewhere = "ran on machine-two" | .check = {result: "unchecked", why: "elsewhere: ran on machine-two"})'
 LABEL='.seats[0] |= (del(.agent) | .check = {result: "unchecked", why: "no agent id given"})'
 ONSONNET='.seats[2] |= (.model = "sonnet" | .check.model = "claude-sonnet-5-6")'
 # seats <round> [workspace CLAUDE.md] [repository CLAUDE.md]: the token of a
@@ -1398,6 +1398,8 @@ seats() {
 }
 sev() { "$KOTO_BIN" context get "$S" coord/land.json | jq -r ".seat_evidence$1"; }
 says() { case "$(cat "$T/err")" in *"$2"*) ok "$1" ;; *) bad "$1" "$(cat "$T/err")" ;; esac; }
+# unsaid <text>: how many lines of the whole land detail and of stderr hold it.
+unsaid() { { "$KOTO_BIN" context get "$S" coord/land.json; cat "$T/err"; } | grep -cF -- "$1"; }
 RULE_OPUS='## Review Seat Model: opus' RULE_SONNET='## Review Seat Model: sonnet'
 
 seats "$(checked)"
@@ -1405,7 +1407,8 @@ eq "three seats seen, no rule: lands" "permit 12 $H" "$TOK"
 eq "  ... with nothing unchecked in the detail" "true none 0 0" "$(sev ' | "\(.checked) \(.rule) \(.faults | length) \(.unchecked | length)"')"
 seats "$(checked "$UNCHECKED")"
 eq "an unchecked seat, no rule: lands" "permit 12 $H" "$TOK"
-eq "  ... and the detail lists it with its reason" "maintainer elsewhere: ran on another machine" "$(sev '.unchecked[] | "\(.seat) \(.why)"')"
+eq "  ... and the detail lists it with its reason" "maintainer elsewhere" "$(sev '.unchecked[] | "\(.seat) \(.why)"')"
+eq "  ... whose free text is neither in the detail nor on stderr" 0 "$(unsaid machine-two)"
 seats "$(checked 'del(.seats[0].check)')"
 eq "an agent the round holds no evidence for: unready" "unready 12 $H seat-unproven:architect" "$TOK"
 seats "$(checked '.seats[0].check = {result: "seen", model: "claude-opus-5-6"}')"
@@ -1426,7 +1429,8 @@ seats "$(checked "$OPUS | $LABEL")" "$RULE_OPUS"
 eq "with a rule, a seat with only its label: unready" "unready 12 $H seat-unproven:architect" "$TOK"
 seats "$(checked "$OPUS | $UNCHECKED")" "$RULE_OPUS"
 eq "with a rule, an unchecked seat: unready" "unready 12 $H seat-unchecked:maintainer" "$TOK"
-says "  ... with the reason" "elsewhere: ran on another machine"
+says "  ... with the reason" "nobody checked who sat on seat maintainer (elsewhere), and reviews here have to run on opus"
+eq "  ... whose free text is neither in the detail nor on stderr" 0 "$(unsaid machine-two)"
 
 seats "$(checked "$ONSONNET")" '# ws' "$RULE_OPUS"
 eq "the repository's rule, on the base branch, counts when the workspace has none" "unready 12 $H seat-model:pragmatic" "$TOK"

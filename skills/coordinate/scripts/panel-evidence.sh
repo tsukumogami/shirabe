@@ -194,6 +194,9 @@ jq -Rsc '
   def line($n): type == "string" and length >= 1 and length <= $n and (explode | any(. < 32 or . == 127) | not);
   def agent_ok: type == "string" and test("^[A-Za-z0-9][A-Za-z0-9_-]{3,127}$");
   # A check as seat-evidence.sh writes it, less the machine and the session.
+  # Why a reviewer ran elsewhere stays in the stored round: it is free text
+  # that can name a machine, and what is printed here goes on into the land
+  # detail, which a public entry can be written from.
   def check_ok:
     if type != "object" then empty
     elif .result == "seen" and (.model | line(128)) and (.model | test(" ") | not)
@@ -201,7 +204,7 @@ jq -Rsc '
          and (.names_head | type) == "boolean" and all(.first, .last, .checked_at; . == null or line(64))
     then {result, model, first, last, bytes, sha256, names_head, checked_at}
     elif .result == "unchecked" and (.why | line(320)) and (.checked_at | . == null or line(64))
-    then {result, why, checked_at}
+    then {result, why: (if .why | startswith("elsewhere:") then "elsewhere" else .why end), checked_at}
     else empty end;
   def who_ok($o):
     ([range(0; $o.seats | length) as $i | $o.seats[$i]

@@ -121,6 +121,8 @@ OUT=$(rparse "$(sat .)")
 eq "a round recorded with checks is ok, marked so" "ok 1" "$(field "$OUT" '"\(.status) \(.seat_check)"')"
 eq "  ... each seat with its agent and check" "agent02 seen claude-sonnet-5-6 true" "$(field "$OUT" '.seats[1] | "\(.agent) \(.check.result) \(.check.model) \(.check.names_head)"')"
 eq "  ... and neither the machine nor the session" false "$(field "$OUT" '[.. | strings | select(. == "machine-one" or . == "session-one")] | length > 0')"
+eq "a seat that ran elsewhere: said, without its free text" 'elsewhere 0' \
+    "$(rparse "$(sat '.seats[1] |= (.elsewhere = "ran on machine-two" | .check = {result: "unchecked", why: "elsewhere: ran on machine-two"})')" | jq -r '"\(.seats[1].check.why) \([.. | strings | select(test("machine-two"))] | length)"')"
 eq "a round without checks prints none of the new keys" "false false false" "$(field "$(rparse "$R3")" '"\(has("seat_check")) \(has("seat_model")) \(.seats[0] | has("agent") or has("check"))"')"
 for P in '.agent = ""' '.agent = 7' '.agent = null' '.agent = "a b c d"' '.agent = "abc"' '.agent = "../agent01"'; do
     eq "a seat with $P: agent" "malformed agent 2" "$(rreason "$(sat ".seats[1] |= ($P)")")"
