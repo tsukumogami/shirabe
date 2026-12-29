@@ -88,6 +88,8 @@ stateDiagram-v2
     finding_ask --> finding_facts : asked: raised
     finding_ask --> finding_facts : asked: refused
     finding_ask --> finding_facts : asked: worker_gone
+    finding_close --> finding_facts : closed: person_answered
+    finding_close --> wait : closed: answer_unrecorded
     finding_close --> finding_facts : closed: written
     finding_close --> finding_facts : closed: refused
     finding_close --> wait : closed: end_refused
@@ -103,8 +105,13 @@ stateDiagram-v2
     finding_facts --> wait : gates.finding_facts_verdict.exit_code: 228
     finding_facts --> finding_trace : gates.finding_facts_verdict.exit_code: 229
     finding_facts --> finding_ask : gates.finding_facts_verdict.exit_code: 230
+    finding_facts --> finding_judge : gates.finding_facts_verdict.exit_code: 231
     finding_facts --> wait : gates.finding_facts_verdict.exit_code: 62
     finding_facts --> wait : gates.finding_facts_verdict.exit_code: 172
+    finding_judge --> finding_facts : class: none
+    finding_judge --> finding_facts : class: authority
+    finding_judge --> finding_facts : class: owner-words
+    finding_judge --> finding_facts : class: lost-work
     finding_open --> finding_facts : evidence.finding: present, opened: filed
     finding_open --> record : opened: queued
     finding_open --> wait : opened: refused

@@ -9,20 +9,23 @@
 //! rule, 2 usage, 3 busy, 5 a fault in reporting itself.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use clap::Subcommand;
+use clap::{CommandFactory, Subcommand};
 use serde_json::Value;
 
 use shirabe::dashboard::time::Timestamp;
 use shirabe::fault_report::access::{
-    allowed, delegate_here, had_a_part, hidden, may_be_the_delegate, own_terminal, Actor, Caller,
+    allowed, delegate_here, had_a_part, hidden, own_terminal, Actor, Caller,
 };
 use shirabe::fault_report::asks::{self, Runs, Starters};
+use shirabe::fault_report::check::{check, Draft, Published};
+use shirabe::fault_report::names::{root_of, Names};
+use shirabe::fault_report::places::Places;
 use shirabe::fault_report::record::{
     id_ok, missing, root_from, Certainty, Held, Origin, Place, Private, Record, Store,
 };
@@ -30,7 +33,7 @@ use shirabe::fault_report::settings::{self, session_name_ok, Delegate, Named, Pe
 use shirabe::fault_report::sums::{self, Sums};
 use shirabe::fault_report::text::{Text, MAX_BYTES};
 use shirabe::fault_report::{hidden_character, Fault};
-use shirabe::harness_record::harness_id;
+use shirabe::harness_record::{account_home, harness_id};
 
 use crate::question::{koto, run_mode, session, RunMode};
 
@@ -38,7 +41,7 @@ use crate::question::{koto, run_mode, session, RunMode};
 /// arguments and the exit codes. Raised when one is added, so that a script
 /// never talks to a program that is too old for it. A script also accepts a
 /// higher number: what an older one uses is never changed or taken away.
-const CONTRACT: u32 = 1;
+const CONTRACT: u32 = 2;
 
 const HELP: &str = "\
 shirabe fault-report: note a fault in shirabe, and look after what was noted.
@@ -55,6 +58,8 @@ A text is read from standard input. Nothing is sent anywhere.
   delete <id>          delete an entry
   not-private <id>     put an unsure private finding among the ordinary ones,
                        in a terminal of your own
+  check <file>         look for private details in a text before you file it;
+                       prints the rule and the place, never the words
   contract             print the number the calling script checks
   help                 print this
 
@@ -117,6 +122,8 @@ enum Verb {
     #[command(override_help = HELP)]
     NotPrivate { id: String },
     #[command(override_help = HELP)]
+    Check { file: PathBuf },
+    #[command(override_help = HELP)]
     Contract,
     #[command(override_help = HELP)]
     Help,
@@ -168,6 +175,7 @@ pub fn run(args: Args) -> ExitCode {
         Verb::Edit { id, acting } => edit(&id, &acting),
         Verb::Delete { id, acting } => delete(&id, &acting),
         Verb::NotPrivate { id } => not_private(plugin, &id),
+        Verb::Check { file } => check_file(plugin, &file),
     };
     match done {
         Ok(()) => ExitCode::SUCCESS,
@@ -410,6 +418,39 @@ fn run_name(run: &str) -> Result<(), Fault> {
     }
 }
 
+/// How long `note` looks for the names of its place, all of them together.
+const NOTE_NAMES_LIMIT: Duration = Duration::from_secs(1);
+
+/// The same, but a test of a debug build can ask for more, so that what it
+/// expects doesn't depend on how fast the machine is.
+fn note_names_limit() -> Duration {
+    #[cfg(debug_assertions)]
+    if let Some(seconds) = std::env::var("SHIRABE_FAULT_REPORT_TEST_NAMES_SECONDS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+    {
+        return Duration::from_secs(seconds);
+    }
+    NOTE_NAMES_LIMIT
+}
+
+/// The most that is kept of them, as JSON, so that a record stays well below
+/// its largest size.
+const NOTE_NAMES_BYTES: usize = 1024 * 1024;
+
+/// The names of this place for a later check, and the sources that are
+/// missing. When there are too many to keep, all of them are.
+fn names_here() -> (Vec<String>, Vec<String>) {
+    let cwd = std::env::current_dir().ok();
+    let listed = Names::collect(cwd.as_deref(), note_names_limit());
+    let names: Vec<String> = listed.found.into_keys().collect();
+    let missing = listed.missing.iter().map(|s| s.to_string()).collect();
+    match serde_json::to_vec(&names) {
+        Ok(json) if json.len() <= NOTE_NAMES_BYTES => (names, missing),
+        _ => (Vec::new(), vec!["all, since there are too many".into()]),
+    }
+}
+
 fn note(
     plugin: Option<&Path>,
     private: bool,
@@ -484,16 +525,17 @@ fn note(
         started_by = asks::starter(&run, &runs);
         asks = asks::asking(&run, plugin, &runs);
     }
-    let path = |p: &Path| p.to_string_lossy().into_owned();
+    let (names, names_missing) = names_here();
     let origin = Origin {
         run,
         started_by,
         asks,
         session: harness_id(),
         always: value == settings::Value::Always,
-        repo: repo_path.as_deref().map(path),
-        names: None,
-        plugin: plugin.map(path),
+        repo: repo_path.as_deref().map(recorded),
+        names: Some(names),
+        names_missing: Some(names_missing),
+        plugin: plugin.map(recorded),
         // The program's own version can be another one than the plugin's.
         shirabe: plugin.and_then(sums::version),
         koto: runs.version(),
@@ -525,17 +567,30 @@ fn note(
     })
 }
 
+/// Above the lines that weren't noted in the folder `lines` runs in.
+const ELSEWHERE: &str = "left by another run, or by this one in another repository or checkout; \
+                         leave another run's lines here alone:\n";
+
+/// A folder as a record holds it.
+fn recorded(folder: &Path) -> String {
+    folder.to_string_lossy().into_owned()
+}
+
 fn lines(run: &str) -> Result<(), Fault> {
     run_name(run)?;
-    let hide = may_be_the_delegate(&Here)?;
     let deciding = delegate_here(&Here)?;
+    let here = std::env::current_dir()
+        .ok()
+        .and_then(|dir| Repo::root_of(&dir))
+        .map(|root| recorded(&root));
     let mut out = String::new();
+    let mut elsewhere = String::new();
     let mut first_seen = Vec::new();
     if let Some(held) = held()? {
         for entry in held.list()? {
             let Ok(record) = &entry.record else { continue };
             let of_run = record.origin.asks == run || record.origin.run == run;
-            if !record.line || !of_run || hidden(record, hide, &Here) {
+            if !record.line || !of_run || hidden(record, &Here) {
                 continue;
             }
             // The person or their delegate sees somebody else's text. A line
@@ -555,12 +610,29 @@ fn lines(run: &str) -> Result<(), Fault> {
             // Edited, it can have several lines. They're indented, so none
             // looks like another entry.
             let text = shown(record.text.to_message().trim_end()).replace('\n', "\n    ");
-            out.push_str(&format!("{}{mark}  {text}\n", entry.id));
+            // A new run can have the name of a finished one, in another
+            // repository too, so the folder decides whose a line may be.
+            let folder = record.origin.repo.as_deref();
+            let list = if folder.is_some() && folder == here.as_deref() {
+                &mut out
+            } else {
+                &mut elsewhere
+            };
+            list.push_str(&format!(
+                "{}{mark}  {}  {}\n    {text}\n",
+                entry.id,
+                date(record.written),
+                folder.map_or_else(|| "no folder recorded".into(), field),
+            ));
         }
     }
-    if hide {
+    if !elsewhere.is_empty() {
+        out.push_str(ELSEWHERE);
+        out.push_str(&elsewhere);
+    }
+    if !own_terminal(&Here) {
         // Said whether there are any or not.
-        say("private lines of other sessions, if there are any, aren't shown here");
+        say("private lines of other sessions, if there are any, aren't shown here; the person sees them with list in a terminal");
     }
     print(&out)?;
     start_days(&first_seen)
@@ -592,13 +664,12 @@ fn start_days(ids: &[String]) -> Result<(), Fault> {
 }
 
 fn drop_line(id: &str) -> Result<(), Fault> {
-    let hide = may_be_the_delegate(&Here)?;
     let held = held()?;
     let Some(held) = held else {
         return Err(no_line(id));
     };
     match held.get(id) {
-        Ok(Some((_, record))) if record.line && !hidden(&record, hide, &Here) => held.remove(id),
+        Ok(Some((_, record))) if record.line && !hidden(&record, &Here) => held.remove(id),
         Err(Fault::Usage(m)) => Err(Fault::Usage(m)),
         _ => Err(no_line(id)),
     }
@@ -762,4 +833,91 @@ fn not_private(plugin: Option<&Path>, id: &str) -> Result<(), Fault> {
         )));
     }
     held()?.ok_or_else(missing)?.not_private(id)
+}
+
+// ---------------------------------------------------------------------------
+// The mechanical check
+
+/// How long it may take to find the folders the session worked in. Its record
+/// can be large.
+const FOLDERS_LIMIT: Duration = Duration::from_secs(60);
+
+/// How long the names of this machine may take. Nobody's step waits for this
+/// command, so a large repository gets its time.
+const NAMES_LIMIT: Duration = Duration::from_secs(20);
+
+/// How long the search for copied lines may take. It reads every work tree the
+/// session worked in and the session's record.
+const COPIES_LIMIT: Duration = Duration::from_secs(120);
+
+/// Check the text in `file` and print the rule and the place of each finding.
+/// A source that can't be read is a failure, never a pass.
+fn check_file(plugin: Option<&Path>, file: &Path) -> Result<(), Fault> {
+    let plugin =
+        plugin.ok_or_else(|| Fault::usage("say with --plugin which folder shirabe is in"))?;
+    let unread = || Fault::usage("the file can't be read");
+    // To open a pipe can wait for ever.
+    if !file.metadata().is_ok_and(|m| m.is_file()) {
+        return Err(unread());
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(file)
+        .and_then(|f| f.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes))
+        .map_err(|_| unread())?;
+    let draft = Draft::parse(&bytes)?;
+    let published = Published::read(plugin, published_commands())?;
+    let cwd = std::env::current_dir()
+        .map_err(|_| Fault::broken("the current folder is gone, so its names can't be read"))?;
+    let places = Places {
+        file: Some(file.to_path_buf()),
+        ..Places::of_session(&cwd, account_home(), harness_id(), FOLDERS_LIMIT)
+    };
+    if places.reached.is_empty() && places.folders.iter().all(|f| root_of(f).is_none()) {
+        say("this session worked in no repository, so the names and files of one aren't looked at");
+    }
+    if places.gone > 0 {
+        say(&format!(
+            "folders that this session's calls name and that are gone: {}; \
+             the names of a repository there aren't looked at",
+            places.gone
+        ));
+    }
+    let names = Names::of_places(&places, NAMES_LIMIT);
+    let checked = check(&draft, &published, &names, &places, COPIES_LIMIT);
+    let mut out = String::new();
+    for f in &checked.found {
+        let word = f.word.map_or(String::new(), |n| format!(", word {n}"));
+        out.push_str(&format!(
+            "line {}{word}: {}: {}\n",
+            f.line,
+            f.rule.name(),
+            f.what
+        ));
+    }
+    print(&out)?;
+    if !checked.missing.is_empty() {
+        return Err(Fault::broken(format!(
+            "the check isn't complete: {} couldn't be read",
+            checked.missing.join(", ")
+        )));
+    }
+    if checked.passed() {
+        print("nothing found; this check can't see a detail in ordinary words\n")
+    } else {
+        Err(Fault::refused("the text breaks the rules above"))
+    }
+}
+
+/// Every command the program's help lists, with its full path.
+fn published_commands() -> BTreeSet<String> {
+    fn add(command: &clap::Command, above: &str, all: &mut BTreeSet<String>) {
+        for sub in command.get_subcommands().filter(|s| !s.is_hide_set()) {
+            let path = format!("{above}{}", sub.get_name());
+            add(sub, &format!("{path} "), all);
+            all.insert(path);
+        }
+    }
+    let mut all = BTreeSet::new();
+    add(&crate::Cli::command(), "", &mut all);
+    all
 }

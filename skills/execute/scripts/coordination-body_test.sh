@@ -99,6 +99,25 @@ for f in open mixed composed; do
     same_file "$f: byte-equal to testdata/rendered-body-$f.md" "$TD/rendered-body-$f.md" "$T/$f.md"
 done
 
+# --- the plain render, as coordination-gate-refs.sh reads it ---
+# The reader matches the render's own wording, so both sides are run here: every
+# node and live follow-up in whatever state, and the line for a run with none.
+jq '.records = {}' "$T/composed.json" > "$T/none.json"
+for f in open mixed composed none; do
+    cb_render_plain "$T/$f.json" > "$T/$f.plain.md" 2> "$T/$f.err"
+    rc=$?
+    if [ "$rc" -eq 0 ]; then pass "$f, plain: renders (exit 0)"; else fail "$f, plain: renders (exit 0)" "exit $rc: $(cat "$T/$f.err")"; fi
+    want=$(jq -r '. as $d | [$d.nodes[] | select(.kind == "pr") | .name as $n | select($d.records | has($n))
+        | $d.records[$n], (($d.follow_ups[$n] // [])[] | select((.removed // false) | not))
+        | "\(.repo):pull/\(.pr)#\(.pr)"] | sort | unique | .[]' "$T/$f.json")
+    got=$(bash "$GATE_REFS" acme/repo-a 10 < "$T/$f.plain.md")
+    rc=$?
+    if [ "$rc" -eq 0 ] && [ "$got" = "$want" ]; then pass "$f, plain: coordination-gate-refs.sh lists exactly the nodes and follow-ups"
+    else fail "$f, plain: coordination-gate-refs.sh lists exactly the nodes and follow-ups" "exit $rc: [$got], want [$want]"; fi
+    if bash "$GATE_REFS" --is-coordination < "$T/$f.plain.md"; then pass "$f, plain: it's read as a coordination PR's body"
+    else fail "$f, plain: it's read as a coordination PR's body"; fi
+done
+
 # top_level_seps <file> -- the number of `---` lines outside a ``` fence.
 top_level_seps() {
     awk '/^[ \t]*```/ { f = !f; next } !f && /^[ \t]*---[ \t\r]*$/ { n++ } END { print n + 0 }' "$1"

@@ -41,11 +41,11 @@
 #   fix-in        a traced or fix-named finding, and a fix pull request not
 #                 yet recorded against any of its sources
 #   and then the step the issue alone owes (read --finding's `owed`):
-#   closable, stopgap-live, ask-expired, ask-owed, person-owed, ask-pending,
-#   fix-pending or settled.
+#   closable, stopgap-live, ask-expired, ask-owed, judge-owed, person-owed,
+#   ask-pending, fix-pending or settled.
 #
 # Detail key coord/finding.json: {verdict, number, repo, id, state, status,
-# owed, person_answer, stopgaps, product_check, input: {kind, text}, mark,
+# owed, person_answer, judged, stopgaps, product_check, input: {kind, text}, mark,
 # unmatched, topic, ref, subject_opens, levels, next_level, why}: `ref` is
 # finding_ref, or the subject's ref when that is empty (finding_ask's
 # --to-ref at level 0; a step up the told-by chain goes to the brief's
@@ -142,6 +142,7 @@ emit() {
         | {verdict: $v, number: (if $n == "" then null else ($n | tonumber) end), repo: $repo,
            id: ($f.id // null), state: ($rd.state // null), status: ($rd.status // null),
            owed: ($rd.owed // null), person_answer: ($rd.person_answer // null),
+           judged: ($rd.judged // null),
            stopgaps: ($rd.stopgaps // null), product_check: ($rd.product_check // null),
            input: {kind: $kind, text: (if $text == "" then null else $text end)},
            mark: (if $mark == "" then null else $mark end),
@@ -268,7 +269,7 @@ esac
 
 VERDICT=$(jq -r '.owed // ""' "$T/read.json")
 case "$VERDICT" in
-    closable|stopgap-live|ask-expired|ask-owed|person-owed|ask-pending|fix-pending|settled) ;;
+    closable|stopgap-live|ask-expired|ask-owed|judge-owed|person-owed|ask-pending|fix-pending|settled) ;;
     *) lib_die2 "misbehavior.sh read gave no owed step for #$FINDING" ;;
 esac
 emit

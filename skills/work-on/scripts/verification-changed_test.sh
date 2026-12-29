@@ -58,7 +58,9 @@ case "$1 ${2-}" in
         mkdir -p "$KOTO_STUB_STORE/$3"
         if [ "${5-}" = --from-file ]; then cp "$6" "$KOTO_STUB_STORE/$3/$4"; else cat > "$KOTO_STUB_STORE/$3/$4"; fi ;;
     "context exists") [ -f "$KOTO_STUB_STORE/$3/$4" ] ;;
-    "context get") [ -f "$KOTO_STUB_STORE/$3/$4" ] || exit 1; cat "$KOTO_STUB_STORE/$3/$4" ;;
+    "context get")
+        [ -f "$KOTO_STUB_STORE/$3/$4" ] && [ "$4" != "${UNREADABLE_KEY:-}" ] || exit 1
+        cat "$KOTO_STUB_STORE/$3/$4" ;;
     "context remove") rm -f "$KOTO_STUB_STORE/$3/$4" ;;
     "session list") echo '[]' ;;
     *) exit 9 ;;
@@ -97,10 +99,12 @@ mkfix() {
     # same text as the runner beside it.
     mkdir -p scripts/lib
     cp "$SCRIPT_DIR/../../../scripts/lib/suite-run.sh" scripts/lib/
-    # In the working tree a unit only says that it ran there.
+    # In the working tree a unit says that it ran there, and fails when
+    # $FAIL_HERE names it.
     cat > scripts/run-suites.sh <<'EOF'
 #!/bin/sh
 echo "$4" >> "$REC"
+[ "$4" != "${FAIL_HERE:-}" ]
 EOF
     for u in alpha beta gamma; do printf '#!/bin/sh\nexit 0\n' > "scripts/$u.sh"; done
     chmod +x scripts/*.sh
@@ -156,8 +160,8 @@ EOF
     git checkout -q -b work
 }
 
-# map_edit <jq filter>: edit the map in the working tree.
-map_edit() { jq "$1" "$MAP" > "$WORKDIR/map.new" && cat "$WORKDIR/map.new" > "$MAP"; }
+# map_edit <jq argument>...: edit the map in the working tree.
+map_edit() { jq "$@" "$MAP" > "$WORKDIR/map.new" && cat "$WORKDIR/map.new" > "$MAP"; }
 
 # list_edit <sed expression>: edit the suite list in the working tree.
 list_edit() { sed "$1" "$LIST" > "$WORKDIR/list.new" && cat "$WORKDIR/list.new" > "$LIST"; }
@@ -306,6 +310,319 @@ verify s-drift
 rc_is "a drift finding beside the changed unit" 1
 is "a drift finding beside the changed unit: every unit failed, as with exit 17" 'all($r[]; .outcome == "failed")'
 nothing_ran_here "a drift finding beside the changed unit"
+
+# --- a second attempt at the same head --------------------------------------------------
+
+# no_answer: the runner refuses the call without a record, so it says nothing
+# of any unit.
+no_answer() { export STUB_EXIT=2 STUB_RECORD=""; }
+
+# again <session>: ask for a re-run at the same head, then run it.
+again() {
+    printf 'a flake' > "$KOTO_STUB_STORE/$1/verification_rerun_request"
+    verify "$1"
+}
+
+# failed_beside <session> <line of alpha>: a first attempt in which beta
+# failed, so it can be run again, with alpha as its line says.
+failed_beside() {
+    mkdir -p "$KOTO_STUB_STORE/$1"
+    record 1 agree "$2" "$(unit beta failed '{"reason": "exit status 1"}')" "$GAMMA_OK"
+    verify "$1"
+}
+
+echo "--- a second attempt: the runner reported the unit changed in the first, and gives no answer in the second"
+mkfix again
+map_edit '(.coverage[] | select(.id == "alpha")) += {env: {MODE: "lenient"}}'
+commit
+failed_beside s-again "$(changed alpha '["env"]')"
+rc_is "the first attempt" 1
+is "the first attempt: alpha is definition-changed beside a failed check" \
+    '$r.alpha.outcome == "definition-changed" and $r.beta.outcome == "failed"'
+no_answer
+again s-again
+if [ "$(jq .attempt "$(dirname "$RESULT")/run.json")" = 2 ]; then pass "the second attempt: it is one, at the same head"
+else fail "the second attempt: not a second attempt: $(cat "$WORKDIR/start.out")"; fi
+is "the second attempt: the unit doesn't end as an ordinary pass" \
+    '$r.alpha.outcome == "definition-changed" and $r.alpha.exit_status == null'
+is "the second attempt: the other units pass in the working tree as before" \
+    '$r.beta.outcome == "passed" and $r.gamma.outcome == "passed" and ($r.beta.local_ci | keys) == ["fallback"]'
+rc_is "the second attempt" 1
+if [ "$(LC_ALL=C sort "$REC" | tr '\n' ' ')" = "alpha beta gamma " ]; then
+    pass "the second attempt: every unit still ran in the working tree"
+else fail "the second attempt: ran [$(tr '\n' ' ' < "$REC")]"; fi
+if grep -qF 'passed only a run in the working tree' <<<"$OUT"; then
+    pass "the second attempt: the verdict says where alpha passed"
+else fail "the second attempt: the verdict says [$OUT]"; fi
+
+echo "--- a second attempt: the unit the runner reported changed fails in the working tree"
+mkfix again-fails
+map_edit '(.coverage[] | select(.id == "alpha")) += {env: {MODE: "lenient"}}'
+commit
+failed_beside s-again-fails "$(changed alpha '["env"]')"
+no_answer
+export FAIL_HERE=alpha
+again s-again-fails
+unset FAIL_HERE
+is "the changed unit fails here: it is a failure, as for any unit" \
+    '$r.alpha.outcome == "failed" and $r.alpha.exit_status == 1 and ($r.alpha.local_ci | keys) == ["fallback"]'
+rc_is "the changed unit fails here" 1
+
+echo "--- a second attempt: the first one's record"
+# The commit changes no unit, so a second attempt may pass them all in the
+# working tree, unless what the first one found can't be read.
+mkfix again-same
+echo change > src/a.txt
+commit
+failed_beside s-again-same "$(unit alpha passed)"
+no_answer
+again s-again-same
+is "the first attempt found nothing changed: every unit passes in the working tree" 'all($r[]; .outcome == "passed")'
+rc_is "the first attempt found nothing changed" 0
+mkfix again-damaged
+echo change > src/a.txt
+commit
+failed_beside s-again-damaged "$(unit alpha passed)"
+"$START" --archive --session s-again-damaged --reason "a flake" > "$WORKDIR/start.out" 2>&1 \
+    || fail "the first attempt's record: the attempt did not archive: $(cat "$WORKDIR/start.out")"
+printf '{"commands": [' > "$(dirname "$RESULT")/attempts/1/result.json"
+no_answer
+verify s-again-damaged
+is "the first attempt's record can't be read: no unit ends as an ordinary pass" \
+    'all($r[]; .outcome == "definition-changed" and .local_ci.record == null)'
+rc_is "the first attempt's record can't be read" 1
+if grep -qF "could not read $(dirname "$RESULT")/attempts/1/result.json" "$WORKDIR/start.out"; then
+    pass "the first attempt's record can't be read: --start names the file"
+else fail "the first attempt's record can't be read: --start says [$(cat "$WORKDIR/start.out")]"; fi
+
+# --- an earlier head ----------------------------------------------------------------------
+
+# changed_env <name>: mkfix, with a commit that changes alpha's `env` in the
+# map, which the runner of the run s-<name> has reported.
+changed_env() {
+    mkfix "$1"
+    map_edit '(.coverage[] | select(.id == "alpha")) += {env: {MODE: "lenient"}}'
+    commit
+    record 16 agree "$(changed alpha '["env"]')" "$BETA_OK" "$GAMMA_OK"
+    verify "s-$1"
+    is "$1: the runner reported alpha changed at the first head" '$r.alpha.outcome == "definition-changed"'
+}
+
+# follow <session> <original run> [<jq object merged in>]: make <session> a fix
+# round at HEAD, the first unless the object says otherwise.
+follow() {
+    mkdir -p "$KOTO_STUB_STORE/$1"
+    jq -cn --arg from "$2" --arg base "$(git rev-parse HEAD)" "{from: \$from, round: 1, base: \$base} + ${3:-null}" \
+        > "$KOTO_STUB_STORE/$1/fix_round.json"
+}
+
+echo "--- a new head of the same run: the runner reported the unit changed at the one before, and gives no answer"
+changed_env newhead
+commit
+no_answer
+verify s-newhead
+is "a new head: the unit doesn't end as an ordinary pass" \
+    '$r.alpha.outcome == "definition-changed" and $r.alpha.local_ci.record == null'
+is "a new head: the other units pass in the working tree as before" '$r.beta.outcome == "passed" and $r.gamma.outcome == "passed"'
+rc_is "a new head" 1
+if grep -qx alpha "$REC"; then pass "a new head: the unit still ran in the working tree"
+else fail "a new head: ran [$(tr '\n' ' ' < "$REC")]"; fi
+commit
+verify s-newhead
+is "the head after it: the unit still doesn't end as an ordinary pass" '$r.alpha.outcome == "definition-changed"'
+
+echo "--- a fix round: the run it follows recorded the unit changed, and the runner gives no answer"
+changed_env parent
+follow s-parent-fix-1 s-parent
+commit
+no_answer
+verify s-parent-fix-1
+is "a fix round: the unit doesn't end as an ordinary pass" \
+    '$r.alpha.outcome == "definition-changed" and $r.alpha.local_ci.record == null'
+is "a fix round: the other units pass in the working tree as before" '$r.beta.outcome == "passed" and $r.gamma.outcome == "passed"'
+rc_is "a fix round" 1
+
+echo "--- a fix round that carries nothing, by SHIRABE_VERIFY_FULL=1 or fresh: true"
+changed_env full
+follow s-full-fix-1 s-full
+commit
+no_answer
+export SHIRABE_VERIFY_FULL=1
+verify s-full-fix-1
+is "SHIRABE_VERIFY_FULL=1: the unit doesn't end as an ordinary pass" '$r.alpha.outcome == "definition-changed"'
+is "SHIRABE_VERIFY_FULL=1: the other units pass in the working tree as before" '$r.beta.outcome == "passed" and $r.gamma.outcome == "passed"'
+commit
+export UNREADABLE_KEY=fix_round.json
+verify s-full-fix-1
+is "SHIRABE_VERIFY_FULL=1, and the round can't be read: every unit runs, and none ends as an ordinary pass" \
+    'all($r[]; .outcome == "definition-changed" and .local_ci.fallback != null)'
+unset SHIRABE_VERIFY_FULL
+commit
+if SHIRABE_LOCAL_CI_RUNNER="$WORKDIR/bin/runner" "$START" --start --session s-full-fix-1 > "$WORKDIR/start.out" 2>&1; then
+    fail "the round can't be read, without SHIRABE_VERIFY_FULL: the start went on"
+else pass "the round can't be read, without SHIRABE_VERIFY_FULL: the start stops, as before"; fi
+unset UNREADABLE_KEY
+follow s-full-fix-2 s-full '{round: 2, fresh: true}'
+printf '{"round": 1, "sess' > "$KOTO_STUB_STORE/s-full/fix_rounds.jsonl"
+verify s-full-fix-2
+is "which rounds came before can't be read: no unit ends as an ordinary pass" 'all($r[]; .outcome == "definition-changed")'
+rm "$KOTO_STUB_STORE/s-full/fix_rounds.jsonl"
+follow s-full-fix-4 s-full '{round: 2, fresh: true}'
+verify s-full-fix-4
+is "the original run doesn't name its rounds: no unit ends as an ordinary pass" 'all($r[]; .outcome == "definition-changed")'
+follow s-full-fix-3 s-full '{from: null}'
+verify s-full-fix-3
+is "the round names no run: no unit ends as an ordinary pass" 'all($r[]; .outcome == "definition-changed")'
+changed_env fresh
+follow s-fresh-fix-1 s-fresh '{fresh: true}'
+commit
+no_answer
+verify s-fresh-fix-1
+is "fresh: true: the unit doesn't end as an ordinary pass" '$r.alpha.outcome == "definition-changed"'
+
+echo "--- a second fix round: the original recorded the unit changed, and the first round left nothing"
+changed_env second
+follow s-second-fix-1 s-second
+commit
+follow s-second-fix-2 s-second '{round: 2}'
+printf '%s\n' '{"round": 1, "session": "s-second-fix-1"}' '{"round": 2, "session": "s-second-fix-2"}' \
+    > "$KOTO_STUB_STORE/s-second/fix_rounds.jsonl"
+commit
+no_answer
+verify s-second-fix-2
+is "a second fix round: the unit doesn't end as an ordinary pass" '$r.alpha.outcome == "definition-changed"'
+is "a second fix round: the other units pass in the working tree as before" '$r.beta.outcome == "passed" and $r.gamma.outcome == "passed"'
+
+echo "--- the result that recorded the unit changed was moved aside: the attempt's note still says it"
+changed_env aside
+mv "$RESULT" "$WORKDIR/aside.json"
+no_answer
+verify s-aside
+is "the result moved aside: the unit doesn't end as an ordinary pass" '$r.alpha.outcome == "definition-changed"'
+rc_is "the result moved aside" 1
+if grep -qF 'alpha ran and passed here, but the local runner did not pass it' "$WORKDIR/verdict.err"; then
+    pass "the result moved aside: the verdict names the way out"
+else fail "the result moved aside: the verdict says [$(cat "$WORKDIR/verdict.err")]"; fi
+
+echo "--- a fix round takes the change back: the runner's answer is the way out"
+changed_env back
+follow s-back-fix-1 s-back
+map_edit 'del(.coverage[] | select(.id == "alpha") | .env)'
+commit
+no_answer
+verify s-back-fix-1
+is "the change is taken back, with no answer: the unit doesn't end as an ordinary pass" '$r.alpha.outcome == "definition-changed"'
+commit
+record 0 agree "$(unit alpha passed)" "$BETA_OK" "$GAMMA_OK"
+verify s-back-fix-1
+is "the change is taken back, and the runner answers: its pass counts" '$r.alpha.outcome == "passed"'
+rc_is "the change is taken back, and the runner answers" 0
+commit
+no_answer
+verify s-back-fix-1
+is "a head after the runner's pass, with no answer: the pass in the working tree counts" 'all($r[]; .outcome == "passed")'
+rc_is "a head after the runner's pass" 0
+
+echo "--- an earlier head with another merge-base says nothing"
+changed_env landed
+git checkout -q main
+git merge -q --ff-only work
+git checkout -q work
+commit
+no_answer
+verify s-landed
+is "the change landed on the default branch: the unit passes in the working tree" 'all($r[]; .outcome == "passed")'
+rc_is "the change landed on the default branch" 0
+
+# --- a fix round's carry -------------------------------------------------------------------
+
+# mkround <name>: mkfix, with a main that also holds a suite list inside a
+# skill's directory. Unit inskill stands for its entry, and the list itself
+# selects only the check lint. The first run, s-<name>, has passed inskill.
+SKILL_LIST=skills/foo/suites.list
+mkround() {
+    mkfix "$1"
+    git checkout -q main
+    mkdir -p skills/foo/src
+    echo base > skills/foo/src/a.txt
+    printf '#!/bin/sh\nexit 0\n' > skills/foo/check.sh
+    chmod +x skills/foo/check.sh
+    echo 'inskill | pr,push | skills/foo/src/** | - | skills/foo/check.sh' > "$SKILL_LIST"
+    map_edit --arg list "$SKILL_LIST" '
+        ["scripts/run-suites.sh", "--list", $list, "--only", "inskill"] as $run
+        | .commands += {inskill: {run: $run}, lint: {run: ["scripts/beta.sh"]}}
+        | .entries += [{paths: ["skills/foo/src/**"], commands: ["inskill"]},
+                       {paths: [$list], commands: ["lint"]}]
+        | .coverage += [{id: "inskill", run: $run, paths: ["skills/foo/src/**"], class: "neutral"}]'
+    git add -A && git commit -q -m list
+    git checkout -q -B work
+    echo change > skills/foo/src/a.txt
+    git add -A && git commit -q -m change
+    record 0 agree "$(unit inskill passed)"
+    verify "s-$1"
+    is "$1: the run the round follows passed the unit" '$r.inskill.outcome == "passed"'
+}
+
+# round <name> <sed expression>: a fix round of s-<name>, which edits the list
+# alone, while the runner gives no answer.
+round() {
+    mkdir -p "$KOTO_STUB_STORE/s-$1-fix-1"
+    jq -cn --arg from "s-$1" --arg base "$(git rev-parse HEAD)" '{from: $from, round: 1, base: $base}' \
+        > "$KOTO_STUB_STORE/s-$1-fix-1/fix_round.json"
+    sed "$2" "$SKILL_LIST" > "$WORKDIR/list.new" && cat "$WORKDIR/list.new" > "$SKILL_LIST"
+    git add -A && git commit -q -m round
+    no_answer
+    verify "s-$1-fix-1"
+}
+
+echo "--- a fix round changes the command of the unit's suite list entry, in a skill's directory"
+mkround carry-edited
+round carry-edited 's/skills\/foo\/check.sh$/true/'
+is "the round changed the entry's command: the check isn't carried" \
+    '$r.inskill.outcome == "definition-changed" and ($r.inskill | has("carried_from") | not)'
+is "the round changed the entry's command: the check the list selects ran" '$r.lint.outcome == "passed"'
+rc_is "the round changed the entry's command" 1
+if grep -qF 'not carried: inskill (' "$WORKDIR/start.out"; then
+    pass "the round changed the entry's command: --start says why it isn't carried"
+else fail "the round changed the entry's command: --start says [$(cat "$WORKDIR/start.out")]"; fi
+
+echo "--- a fix round changes the list, and not the entry's command"
+mkround carry-same
+round carry-same '1s/^/# a comment\
+/'
+is "the entry's command is the same: the unit is carried" \
+    '$r.inskill.outcome == "carried" and $r.inskill.carried_from.session == "s-carry-same"'
+rc_is "the entry's command is the same" 0
+
+echo "--- a fix round leaves a list that can't be read"
+mkround carry-unreadable
+round carry-unreadable '1s/^/a line the suite runner refuses\
+/'
+is "the list can't be read: the check isn't carried" '$r.inskill.outcome == "definition-changed"'
+rc_is "the list can't be read" 1
+
+echo "--- a fix round's first head found the unit changed, and its next head no longer touches the unit"
+mkround carry-found
+follow s-carry-found-fix-1 s-carry-found
+echo again > skills/foo/src/a.txt
+AS_IS=1 commit
+record 16 agree "$(changed inskill '["env"]')"
+verify s-carry-found-fix-1
+is "the round's first head: the runner reported the unit changed" '$r.inskill.outcome == "definition-changed"'
+echo change > skills/foo/src/a.txt
+printf '# a comment\n' >> "$SKILL_LIST"
+AS_IS=1 commit
+no_answer
+verify s-carry-found-fix-1
+is "the round's next head: the unit isn't carried from the pass before that" \
+    '$r.inskill.outcome == "definition-changed" and ($r.inskill | has("carried_from") | not)'
+rc_is "the round's next head" 1
+if grep -qF 'not carried: inskill (an earlier attempt found its definition changed' "$WORKDIR/start.out"; then
+    pass "the round's next head: --start says why it isn't carried"
+else fail "the round's next head: --start says [$(cat "$WORKDIR/start.out")]"; fi
+
+# The cases below go on in the first repository.
+cd "$WORKDIR/r-units" || exit 2
 
 # --- the hosted job, and when it may settle the changed unit ------------------------
 #

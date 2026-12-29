@@ -125,6 +125,18 @@ def mb_product_sources:
          else first(($f.accounts // [])[] | select(.seq == ($from.n | tonumber))) // null end) as $acct
       | $s + {parsed: $p, quote: ($s.quote // $acct.slots.quote // null)} ];
 
+# Whether the view names a product source: a traced source, or the source a
+# session's own account gives, is a product line or doesn't parse. The one
+# test behind every refusal to close a finding for its product source.
+def mb_names_product:
+  any(((.sources // [])[] | .source), ((.accounts // [])[] | .slots.source? // empty);
+      (mb_parse_source | .kind) as $k | $k == "product" or $k == "bad");
+
+# The latest judgment of a view, {seq, by, reserved, reason, at}, or null.
+def mb_judged:
+  [ (.records // [])[] | select(.kind == "judged") ] | last
+  | if . == null then null else {seq, by, reserved, reason, at} end;
+
 # Whether the view traced: at least one source, none unknown or malformed.
 def mb_traced:
   ((.sources // []) | length) > 0
@@ -372,6 +384,10 @@ def mb_ask_status($v; $a; $now):
   elif (($a.at | mb_epoch) as $t | $t == null or $now - $t >= mb_ask_window) then "expired"
   else "pending" end;
 
+# Whether an ask in the view (input) is still pending at time $now.
+def mb_ask_out($now):
+  . as $v | ($now | mb_epoch) as $t | any(mb_level_asks[]; mb_ask_status($v; .; $t) == "pending");
+
 # Whether an ask is owed: no ask on any level yet, or a told-by step one level
 # up. The step up is owed when the latest `by: own` account at the highest
 # asked level says a brief told it, names no product source and doesn't read
@@ -404,6 +420,67 @@ def mb_answer_binds($pask; $raiser):
   and ("\($raiser)/\(.decision.target.decision // "")" == ($pask.question // ""))
   and ((.decision.time | mb_ts) // "") >= (($pask.at | mb_ts) // "~");
 
+# The choice a question's stored content (input) gives the option labelled
+# $chosen: the one of `local-close` and `dismiss` that stands as a word in
+# that option's label or reason. "" unless each word stands in exactly one
+# option and the two stand in different options.
+def mb_content_choice($chosen):
+  [ (.options // [])[] | objects ] as $o
+  | def at($w): [ range($o | length) as $i
+        | select([$o[$i].label, $o[$i].reason] | map(strings)
+                 | any(test("(^|[^A-Za-z0-9_-])" + $w + "($|[^A-Za-z0-9_-])"))) | $i ];
+  at("local-close") as $l | at("dismiss") as $d
+  | if ($l | length) != 1 or ($d | length) != 1 or $l == $d then ""
+    elif $o[$l[0]].label == $chosen then "local-close"
+    elif $o[$d[0]].label == $chosen then "dismiss"
+    else "" end;
+
+# How a question to a person stands, from koto's history of it (input):
+# {end, why}, `end` one of
+#   open        it still waits for its answer
+#   answered    a person gave an answer that counts
+#   taken-back  withdrawn, reversed or closed as needing no answer, with none
+#               given and nothing in its place
+#   unclear     anything else, `why` saying what: an answer koto doesn't
+#               count, a session's answer or settle, the owner's intent, a
+#               question that replaces it, or a form this list doesn't know
+# koto stores a withdrawal as an answer whose outcome is `withdrawn`.
+def mb_question_end:
+  def person: .outcome == "answered" and .decider.kind == "person";
+  def unclear($why): {end: "unclear", why: $why};
+  [ .entries[]? | select(.entry == "answer" and .outcome != "withdrawn") ] as $given
+  | (.answer | if .outcome? == "withdrawn" then null else . end) as $answer
+  | (.closed_by.kind? // "") as $by
+  | if (.open | type) != "boolean" then error("no open field")
+    elif ($answer != null and ($answer | person)) or any($given[]; .counted == true and person) then {end: "answered"}
+    elif any($given[]; .counted != true) then unclear("it holds an answer koto doesn't count")
+    elif $answer != null or ($given | length) > 0 then unclear("it holds an answer or a settle that isn't a person's")
+    elif .open then
+      if .status == "in-effect" and .answer == null and .closed_by == null then {end: "open"}
+      else unclear("koto says it's open and closed at once") end
+    elif (.status == "in-effect" or .status == "reversed") | not then unclear("koto gives it the status \(.status)")
+    elif $by == "settled-on-intent" then unclear("it was settled on the owner's intent")
+    elif $by == "moot" and .closed_by.superseded_by != null then unclear("another question replaces it")
+    elif $by == "moot" and (.closed_by.disposition | . == null or . == "obsolete" or . == "invalid") then {end: "taken-back"}
+    elif $by == "moot" then unclear("it was dismissed as \(.closed_by.disposition)")
+    elif .closed_by != null then unclear("koto closed it as \($by)")
+    elif .status == "reversed" or .answer != null then {end: "taken-back"}
+    else unclear("koto doesn't say what closed it") end;
+
+# The step a finding whose recorder may settle it owes, or null when the
+# recorder can't: $c.manager says the reader is the finding's recorder and
+# the finding isn't about it; an account is in and names no product source;
+# no ask is pending; every question about it that was looked up is open or
+# taken back (mb_question_end); and each open one is the reader's to take back. A judgment is owed
+# first. `none` leaves the finding closable; a reserved class leaves it to a
+# person.
+def mb_manager_step($c; $pending):
+  if ($c.manager and ((.accounts // []) | length) > 0 and (mb_names_product | not)
+      and ($pending | not) and ($c.answered | not) and $c.here) | not then null
+  else (mb_judged | .reserved?) as $r
+    | if $r == null then "judge-owed" elif $r == "none" then "closable" else null end
+  end;
+
 # The step a finding owes. Input: its current view (mb_current). $c holds
 #   state     the derived state (mb_state)
 #   check_ok  whether the product check passed
@@ -413,8 +490,15 @@ def mb_answer_binds($pask; $raiser):
 #             (raised, unanswered or not resolved here), bound (a person's
 #             answer binds to it, choosing local-close or dismiss) or unbound
 #             (closed without such an answer)
-# In the design's order: closable, stopgap-live, ask-expired, ask-owed,
-# person-owed, ask-pending, fix-pending, settled.
+#   here      whether every question to a person still open was raised by the
+#             reader or a session it continues
+#   answered  whether any of them ended `answered` or `unclear`
+#             (mb_question_end) or went to a session koto no longer lists, so
+#             the reader's own judgment can't settle it
+#   manager   whether the reader recorded the finding and isn't its subject
+# In this order: closable, stopgap-live, ask-expired, ask-owed, judge-owed,
+# person-owed, ask-pending, fix-pending, settled. closable on the reader's own
+# judgment stands where judge-owed does (mb_manager_step).
 def mb_owed($c):
   . as $v
   | ($c.now | mb_epoch) as $now
@@ -422,11 +506,13 @@ def mb_owed($c):
   | (((.accounts // []) | length) > 0) as $acct
   | ((mb_product_sources | length) > 0) as $prod
   | any((.sources // [])[]; ((.source | mb_parse_source | .kind) as $k | $k == "unknown" or $k == "bad")) as $unk
+  | mb_manager_step($c; any($st[]; . == "pending")) as $step
   | if $c.state == "closed-product" or $c.state == "closed-local" or $c.state == "dismissed" then
       if $c.state == "closed-product" and $c.ends == true then "stopgap-live" else "settled" end
     elif $c.check_ok == true or $c.person == "bound" then "closable"
     elif any($st[]; . == "expired") then "ask-expired"
     elif mb_ask_up_owed then "ask-owed"
+    elif $step != null then $step
     elif $acct and (($prod | not) or $unk) and (any($st[]; . == "pending") | not)
          and ($c.person == "none" or $c.person == "unbound") then "person-owed"
     elif any($st[]; . == "pending") then "ask-pending"

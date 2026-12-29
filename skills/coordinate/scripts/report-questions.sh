@@ -63,7 +63,49 @@
 # The holding's row and the Decisions section serve only a question, a
 # citation or a coordinator's fixed lines, so they are read only when the
 # report's text has one of those or koto lists a question waiting on this
-# session. koto's list of open questions is read for every report.
+# session; the plain check below reads the row too, for its return path. koto's
+# list of open questions is read for every report but one: a plain checkpoint
+# message, whose verdict is `none` at once (shirabe#3560). The read's cost grows
+# with every run the host keeps, and such a message asks nothing. It is plain
+# only when all of this holds, and a check that fails or can't be made has the
+# list read as ever:
+#   - it arrived as the wait state's `progress` event, as the session log has
+#     it (a report take_report demoted, which reads as progress too, isn't
+#     plain), and report_facts found its holding and refused no pull request;
+#   - its text holds no line that seems to ask something (`unplaced`, below), no
+#     question identity and no coordinator's fixed line, wherever they stand.
+#     That is wider than what is extracted below, which passes over a question
+#     inside a line and a quoted or fenced one;
+#   - this visit's tries aren't spent (see "the reads that failed");
+#   - wait_target is there (each `leg` tick writes it, a ring's included) and
+#     lists no question here without an entry (`unentered`);
+#   - this run continues no other (no `koto/links/continues/` key, none that
+#     starts `coord/predecessor`). `unentered` holds what is addressed to this
+#     session by name, and a worker taken over from an earlier run may still
+#     address that one. Nothing in the record tells such a worker for good: a
+#     re-brief moves its holding's `dispatched`;
+#   - the worker's holding names a request leg and koto reads that request here.
+#     `unentered` comes from this machine's store alone, and a worker on another
+#     one always reports by message;
+#   - the worker is no coordinator itself (entry point /shirabe:coordinate). A
+#     question it passed up is its own worker's, whose machine the leg says
+#     nothing about.
+# A question raised in koto beside a plain message isn't lost: it stays open
+# there, the next `leg` tick lists it in `unentered`, and from then on any
+# progress message has the list read, so its raiser's opens the entry.
+#
+# A line of a checkpoint message that seems to ask something, though no question
+# was taken from it, opens no entry, beside a taken one too, and the verdict
+# ends `unplaced:<n>`, n the number of such lines: one with a question mark or a
+# decision phrasing, each line under a questions heading up to a blank line and
+# each list item after it, and any other line with the word `question` in it or a
+# `Q1` or `Q` standing on its own, a heading with nothing under it included. Two shapes ask nothing, each only with a blank line or the
+# end of the message after it: a line that says there are none and nothing else
+# (`No open questions.`, `Questions: none`), and a bare questions heading with
+# only that or a word for nothing (`None.`, `n/a`) under it. A
+# line that only speaks of a question is counted too, since it can't be told
+# from one that asks. A question written with none of these can't be told from a
+# plain sentence.
 #
 # The reads that failed. koto runs this in the background with a limit of 300
 # seconds, and starts it again on the tick after a run that ended badly. Such
@@ -86,9 +128,10 @@
 # coordinator's fixed line (it can't be checked without the holding) and any
 # other failure short of the seal are `unreadable`, with no such decision.
 #
-# On every other run the questions koto lists as open at this session and
-# raised by the reporting worker (see "questions held by identity" below) are
-# items whatever the text says, and stand first in the list. A run that ends
+# On every other run but a plain checkpoint message's (above), the questions
+# koto lists as open at this session and raised by the reporting worker (see
+# "questions held by identity" below) are items whatever the text says, and
+# stand first in the list. A run that ends
 # before it stores a list, on a re-sent escalation's `none` for one, opens none
 # of them: they stay open in koto, and in wait-target.sh's `unentered`. A text
 # line naming a question identity
@@ -110,6 +153,7 @@
 # state-decision.sh --open-from-report adds it.
 #
 # Verdicts (sealed to this visit; each may end `dropped:<n>`, then
+# `unplaced:<n>`, then
 # `unknown:<machines>`, then `unread:koto-questions` when the tries were
 # spent, see above):
 #   questions <count> keyseal:<seq>:<sha256>   the list is in coord/questions.json,
@@ -170,6 +214,9 @@ rs_once_begin "$T/once" "holdings decisions" || lib_die2 "cannot make a temporar
 # in every verdict as `dropped:<n>` when there are any, so no line goes
 # unaccounted for.
 DROPPED=0
+# UNPLACED: a checkpoint message's lines that seem to ask something and from
+# which no question was taken (see the header).
+UNPLACED=0
 # UNKNOWN: the machines whose part of this session's tree koto couldn't read.
 UNKNOWN=
 # This visit's failed runs, and whether they are spent (see the header).
@@ -177,6 +224,7 @@ bg_tries report_questions
 verdict() {
     local t=$1
     [ "$DROPPED" -gt 0 ] && t="$t dropped:$DROPPED"
+    [ "$UNPLACED" -gt 0 ] && t="$t unplaced:$UNPLACED"
     [ -n "$UNKNOWN" ] && t="$t unknown:$UNKNOWN"
     [ "$SPENT" = 1 ] && t="$t unread:koto-questions"
     bash "$HERE/coord-log.sh" seal --session "$SESSION" --state report_questions --token "$t" || lib_die2 "cannot seal the verdict"
@@ -315,6 +363,124 @@ RE_ESC_LINES="$PFX(Digest: [0-9a-f]{64}|Answer naming decision [1-9][0-9]* round
 RE_WDR_LINES="${PFX}Withdrawn: decision [1-9][0-9]* round [1-9][0-9]*\\."
 FIXED=0
 if [[ $FIRST =~ $RE_ESC ]] || [[ $FIRST =~ $RE_WDR ]] || grep -qaE "$RE_ESC_LINES|$RE_WDR_LINES" "$T/report"; then FIXED=1; fi
+# The lines of a checkpoint message that seem to ask something and weren't taken
+# above (see the header). It isn't a list of known headings: any line with the
+# word `question` in it does, and so does one with `Q1` or `Q:` in front. Two
+# shapes alone are exempt (exempt, below); any other such line is counted, or
+# what stands under it. The count is still 0 when all that stands under it was
+# taken as questions, so plain_progress needs its own check that none was.
+# A report take_report demoted to `progress` is counted as well.
+if [ "${REPORT%% *}" = progress ] && [ "$FIXED" = 0 ]; then
+    phrase_lines decision "$T/report" > "$T/asks" || fail "the phrasing list can't be read"
+    cut -f1 "$T/all.raw" > "$T/taken" || fail "cannot read the report's lines"
+    # A NUL would end the line in some awks and not in others.
+    UNPLACED=$(tr '\000' '\001' < "$T/report" | LC_ALL=C awk '
+        function count(l) { if (!(l in taken) && !(l in seen)) { seen[l] = 1; n++ } }
+        function close_part() { if (head && !under) count(head); head = 0 }
+        # The raw line decides, so a line of markup alone (a code fence) is not blank.
+        function blank(i) { return i > last || raw[i] ~ /^[ \t]*$/ }
+        # nothing: only a word for nothing. A - alone on its line is not one: it
+        # is an empty item or underlines a heading.
+        function nothing(s) { return s != "-" && s ~ ("^" NOTHING "$") }
+        # says_none: only a sentence that there are no questions. One that ends in
+        # a colon announces something.
+        function says_none(s) { return s ~ ("^" LEAD "(no|zero)( " KIND ")* questions?" TAIL STOP "$") || s ~ ("^" BEFORE "question(s|[(]s[)])?" TAIL ":[ ]*" NOTHING "$") }
+        # speaks: the word, or a label standing on its own anywhere in the line: `Q1`,
+        # `Q` or a small `q`, but not the option in `grep -q`.
+        function speaks(i) {
+            return text[i] ~ /question/ || raw[i] ~ /(^|[^A-Za-z0-9])(Q|[Qq][0-9]+)([^A-Za-z0-9]|$)/ ||
+                raw[i] ~ /(^-?|[^A-Za-z0-9-])q([^A-Za-z0-9]|$)/
+        }
+        # exempt: the line says there are none, or is a bare questions heading
+        # with only that under it; and a blank line or the end follows.
+        function exempt(i,    j) {
+            if (says_none(text[i])) return blank(i + 1)
+            if (text[i] !~ ("^" BEFORE "questions?" TAIL ":?$")) return 0
+            for (j = i + 1; j <= last && blank(j); j++) continue
+            return j <= last && (nothing(text[j]) || says_none(text[j])) && blank(j + 1)
+        }
+        # heads: whether what stands under the line belongs to it.
+        function heads(i,    w, words) {
+            if (says_none(text[i]) || text[i] ~ /:$/ || raw[i] ~ /^[ \t>]*#/ || raw[i] ~ /^[ \t>]*(([-*+]|[0-9]+[.)])[ \t]+)?(\*\*|__).*(\*\*|__)[ \t]*$/) return 1
+            w = text[i]; gsub(/[^a-z0-9]+/, " ", w); sub(/^ /, "", w); sub(/ $/, "", w)
+            return split(w, words, " ") <= 4 && text[i] !~ /:/ && raw[i] !~ ITEM
+        }
+        BEGIN {
+            ITEM = "^[ \t>]*([-*+][ \t]|[0-9]+[.)]|[A-Za-z][.)][ \t])"
+            STOP = "[.!]?"
+            TAIL = "( (so far|yet|open|now|for now|right now|here|at this time|at this point|at the moment|for (you|me|us|the coordinator)|from (you|me|us|my side)))*"
+            LEAD = "((there are|i have|we have|still|currently) )?"
+            KIND = "(more|open|new|further|other|pending|blocking|outstanding|unresolved|unanswered)"
+            BEFORE = "((my|" KIND ") )*"
+            NOTHING = "(none|no|nothing|n/a|0|-)" TAIL STOP
+        }
+        FILENAME == ARGV[1] { taken[$1 + 0] = 1; next }
+        FILENAME == ARGV[2] { count($1 + 0); next }
+        {
+            sub(/\r$/, ""); last = FNR; raw[last] = $0
+            t = tolower($0); gsub(/[_*#>`~ \t]+/, " ", t); sub(/^ /, "", t); sub(/ $/, "", t)
+            sub(/^([-+]|[0-9]+[.)]) +/, "", t)
+            gsub(/ +:/, ":", t); gsub(/ +[.]/, ".", t)   # **Questions**: none
+            text[last] = t
+        }
+        END {
+            for (i = 1; i <= last; i++) {
+                if (index(raw[i], "?") || index(raw[i], "\357\274\237")) count(i)   # and the full-width one
+                if (blank(i)) { gap = 1; continue }
+                if (!(i in taken) && speaks(i)) {
+                    if (exempt(i)) close_part()
+                    else if (heads(i)) { head = i; under = 0; gap = 0 }
+                    else { count(i); under = 1 }
+                    continue
+                }
+                if (!head) continue
+                if (raw[i] ~ /^[ \t]*#/) { close_part(); continue }
+                if (text[i] == "" || nothing(text[i])) { gap = 0; continue }
+                # Up to a blank line, all that stands under the heading; after
+                # one, only a further item.
+                if (raw[i] ~ ITEM || !under || !gap) { count(i); under = 1; gap = 0 }
+                else close_part()
+            }
+            close_part(); print n + 0
+        }' "$T/taken" "$T/asks" -) || fail "cannot read the report's lines"
+fi
+# own_dispatches: whether this run continues no other, so every worker it has
+# is one it dispatched (see the header). A failed read is no.
+own_dispatches() {
+    local p keys
+    for p in koto/links/continues/ coord/predecessor; do
+        keys=$("$KOTO" context list "$SESSION" --prefix "$p" < /dev/null 2> /dev/null) || return 1
+        printf '%s' "$keys" | jq -e 'type == "array" and length == 0' > /dev/null 2>&1 || return 1
+    done
+}
+# local_leg: whether the reporting worker answers a leg opened here and is no
+# coordinator, so that a question of its own is in the store `unentered` is read
+# from (see the header). A failed read is no.
+local_leg() {
+    local rp
+    rp=$(bash "$HERE/state-holding.sh" --session "$SESSION" --topic "$TOPIC" --read 2> /dev/null \
+        | jq -r 'select((.entry_point // "") | ltrimstr("/shirabe:") != "coordinate") | .return_path // "" | strings') || return 1
+    [[ $rp =~ ^leg\ [a-z0-9_][a-z0-9_-]{0,63}:[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$ ]] || return 1
+    rp=${rp#leg }
+    "$KOTO" request get "${rp%%:*}" < /dev/null 2> /dev/null > "$T/request" || return 1
+    jq -e --arg l "${rp#*:}" '(.request // .) | .legs | has($l)' "$T/request" > /dev/null 2>&1
+}
+# plain_progress: whether this is a plain checkpoint message (see the header).
+plain_progress() {
+    local ev
+    [ "${REPORT%% *}" = progress ] && [ "$SPENT$FIXED$UNPLACED" = 000 ] && [ ! -s "$T/all.raw" ] || return 1
+    # An escalation's first line counts here wherever it stands; FIXED takes it
+    # only as the first line, since it has the report checked as a rendering.
+    grep -qaE "$RE_IDENT|${PFX}Decision [1-9][0-9]* round [1-9][0-9]*\\." "$T/report"
+    [ $? -eq 1 ] || return 1
+    ev=$(bash "$HERE/coord-log.sh" evidence --session "$SESSION" --state wait --where 'event=report|progress' 2> /dev/null) || return 1
+    [ "$(printf '%s' "$ev" | jq -r '.fields.event // ""')" = progress ] || return 1
+    # Missing (no `leg` tick yet) or unreadable: what is listed isn't known.
+    "$KOTO" context get "$SESSION" wait_target 2> /dev/null > "$T/target" || return 1
+    jq -e 'type == "object" and .unentered == []' "$T/target" > /dev/null 2>&1 || return 1
+    own_dispatches && local_leg
+}
+! plain_progress || verdict none
 if [ "$SPENT" = 1 ]; then
     [ "$HOLDING$FIXED" != 11 ] || { echo "$PROG: the report carries a coordinator's fixed lines, which can't be checked without its holding" >&2; verdict unreadable; }
 elif [ "$HOLDING" = 1 ] && { [ -s "$T/all" ] || [ "$FIXED" = 1 ]; }; then

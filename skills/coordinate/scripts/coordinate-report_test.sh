@@ -9,6 +9,7 @@
 # With --session the last line is findings_open=<n>, the host's open, traced
 # and fix-named findings from a stand-in misbehavior.sh read --open: 0 for
 # none, unknown (exit 0, the reason on stderr) for a failed read or no host.
+# A finding the session settled on its own judgment has a line before it.
 # Usage: bash skills/coordinate/scripts/coordinate-report_test.sh
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/suite-skip.sh" || exit 1
@@ -139,7 +140,12 @@ printf '#5 open\n#7 traced\n#9 fix-named\n#11 closed-product end=s1\nskipped #12
 fo '{outcome: "closed", scope: "roadmap", host: "acme/widgets"}'
 eqr "the last line counts the host's open, traced and fix-named findings" "0 outcome=closed|scope=roadmap|host=acme/widgets|events=4|findings_open=3" \
     "$RC $(printf '%s\n' "$OUT" | tr '\n' '|' | sed 's/|$//')"
-eqr "  ... from one read --open of the host" "misbehavior read --open --repo acme/widgets" "$(cat "$T/mb.log")"
+eqr "  ... from one read --open of the host" "misbehavior read --open --repo acme/widgets --closed-by $SESS" "$(cat "$T/mb.log")"
+printf '#5 open\n#6 closed-local by=manager class=none reason=Told the worker again.\n#8 dismissed by=manager class=none reason=The file was the right one.\n' > "$T/mb.out"
+fo '{outcome: "closed", scope: "roadmap", host: "acme/widgets"}'
+eqr "each finding the session settled itself has a line, with class and reason, before the count" \
+    "finding_settled=#6 closed-local by=manager class=none reason=Told the worker again.|finding_settled=#8 dismissed by=manager class=none reason=The file was the right one.|findings_open=1" \
+    "$(printf '%s\n' "$OUT" | tail -3 | tr '\n' '|' | sed 's/|$//')"
 : > "$T/mb.out"
 fo '{outcome: "closed", scope: "roadmap", host: "acme/widgets"}'
 eqr "a run with none prints findings_open=0" "findings_open=0" "$(printf '%s\n' "$OUT" | tail -1)"

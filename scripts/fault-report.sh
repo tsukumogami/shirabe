@@ -5,6 +5,7 @@
 #
 # The text stays in a private folder on this machine and is sent nowhere. It
 # comes from standard input, never as an argument, and no koto store gets it.
+# `check` alone reads a file, and it keeps nothing.
 #
 # Usage: fault-report.sh <verb> [arguments]
 #
@@ -18,6 +19,9 @@
 #                      or --as delegate --session <name>
 #   not-private <id>   put an unsure private finding among the ordinary ones,
 #                      in a terminal of your own
+#   check <file>       look for private details in a text before you file it by
+#                      hand. Prints the rule and the line of each finding,
+#                      for a name also which word it is, never the words
 #   help               what the program itself says
 #
 # The rules are in the `shirabe` program (`shirabe fault-report`). This script
@@ -38,7 +42,7 @@ set -u
 
 # The contract this script was written for (CONTRACT in
 # crates/shirabe/src/fault_report_cli.rs).
-NEEDS=1
+NEEDS=2
 
 HERE=$(CDPATH='' cd "$(dirname "$0")" && pwd -P) || exit 5
 PLUGIN=$(dirname "$HERE")

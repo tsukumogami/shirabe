@@ -1544,8 +1544,9 @@ states:
       - target: report_link
         when:
           gates.report_facts_verdict.exit_code: 63  # link
-      # A checkpoint report: its questions are read like any report's, and
-      # it is never classified (report_questions sends it back to wait).
+      # A checkpoint report: a question in it is read like any report's (one
+      # that asks nothing doesn't have koto's list of questions read), and it
+      # is never classified (report_questions sends it back to wait).
       - target: report_questions
         when:
           gates.report_facts_verdict.exit_code: 64  # progress
@@ -2537,6 +2538,9 @@ states:
       - target: finding_ask
         when:
           gates.finding_facts_verdict.exit_code: 230  # person-owed
+      - target: finding_judge
+        when:
+          gates.finding_facts_verdict.exit_code: 231  # judge-owed
       - target: wait
         when:
           gates.finding_facts_verdict.exit_code: 62  # refused
@@ -2621,14 +2625,59 @@ states:
         context_assignments:
           finding_input: ""
 
+  # Whether the finding is reserved for a person. Only the record decides what
+  # follows, so every class goes back to finding_facts.
+  finding_judge:
+    accepts:
+      class:
+        type: enum
+        values: [none, authority, owner-words, lost-work]
+        required: true
+        description: The class misbehavior.sh judge recorded with --reserved. authority when a step was taken without a grant, or a gate or permission prompt was got around; owner-words when an answer or instruction of the owner's was changed, invented or ignored; lost-work when work was lost; a person settles each of these. none only when it's clearly none of them; in doubt, the reserved class.
+      reason:
+        type: string
+        required: true
+        description: Why that class applies, or why none does; the words given to misbehavior.sh judge as --reason.
+    transitions:
+      - target: finding_facts
+        when:
+          class: none
+        context_assignments:
+          finding_input: ""
+      - target: finding_facts
+        when:
+          class: authority
+        context_assignments:
+          finding_input: ""
+      - target: finding_facts
+        when:
+          class: owner-words
+        context_assignments:
+          finding_input: ""
+      - target: finding_facts
+        when:
+          class: lost-work
+        context_assignments:
+          finding_input: ""
+
   finding_close:
     accepts:
       closed:
         type: enum
-        values: [written, refused, end_refused, read_failed]
+        values: [written, refused, person_answered, answer_unrecorded, end_refused, read_failed]
         required: true
-        description: written once the close, the dismissal or every stopgap's end ran; refused when a misbehavior.sh write printed refused= (exit 1); end_refused when state-stored-set.sh --end refused a stopgap's row and misbehavior.sh stopgap --end-refused recorded it; read_failed when a misbehavior.sh call exited 2.
+        description: written once the close, the dismissal or every stopgap's end ran; refused when a misbehavior.sh write printed refused= (exit 1); person_answered when that refusal was refused=person-answered; answer_unrecorded when it was and said that koto doesn't have the answer yet; end_refused when state-stored-set.sh --end refused a stopgap's row and misbehavior.sh stopgap --end-refused recorded it; read_failed when a misbehavior.sh call exited 2.
     transitions:
+      - target: finding_facts
+        when:
+          closed: person_answered
+        context_assignments:
+          finding_input: ""
+      - target: wait
+        when:
+          closed: answer_unrecorded
+        context_assignments:
+          finding_input: ""
       - target: finding_facts
         when:
           closed: written
@@ -4365,9 +4414,9 @@ and drive every worker to landed work.
   the same slot without a cap raise. A worker with no job seen on this host
   counts.
 - **The parked bound.** When {{PARKED_BOUND}} or more workers are parked, or the
-  number a Run `parked-bound` row sets in its place (`parked_bound` in
-  coord/pick.json is the bound in force), dispatch nothing new until the human
-  has worked through the merge-order table (`hold`).
+  number a Run `parked-bound` row sets in its place (in force: `parked_bound` in
+  coord/pick.json), dispatch nothing new until whoever may merge has worked
+  through the merge-order table (`hold`).
 - **A changed bound.** The human's decisions may set either. A changed cap or
   parked bound goes in the record's Run section, `state-stored-set.sh --run
   cap <n>` or `--run parked-bound <n>`, and that row wins over the flag for
@@ -4852,8 +4901,8 @@ what it resumes to, and tick `leg` once if a leg was passed over while paused
 isn't offered by pick: tick `redispatch` with its unit, and submit `move:
 redispatch` again at `failure`.
 
-**Questions addressed here** (`wait_target`'s `unentered`): tick `leg` for a
-leg-bound worker's; `references/loop.md`, "Questions Addressed to This Run".
+**Questions addressed here** (`wait_target`'s `unentered`; `references/loop.md`):
+tick `leg`, then `progress` with the identity as `report` for the rest.
 
 **Waking.** While any holding is in flight, leg-bound or message-path, one
 background watcher waits for the run. On `armed=no` from the check above, run
@@ -4895,8 +4944,8 @@ again, a person saying so, or a worker's next message), message each live
 worker to continue from its last checkpoint and re-run whatever executed
 nothing.
 
-From `report_questions` with a checkpoint report whose questions
-were over the bound (`overflow`), message the worker to raise them as its
+From `report_questions`, when a `progress` asks something that
+got no entry (`overflow`, `unplaced`), have its worker raise it as the
 brief says.
 
 Arriving here from `surface` with a blocker means `surface_check`
@@ -5081,9 +5130,9 @@ differs from the holding's Branch. When the holding links no pull request yet
 and the report names one (the leg result's pull request, or the message's
 `pull_request`), it checks that one the same way and goes to `report_link` to
 have it written onto the holding. A progress report reads `progress` where a
-report would read `holding`: `report_questions` reads its questions as for any
-report, and then it goes back to `wait`, with or without a pull request, never
-to classification.
+report would read `holding`: `report_questions` reads the questions in it, and
+then it goes back to `wait`, with or without a pull request, never to
+classification.
 
 <!-- details -->
 
@@ -5127,7 +5176,15 @@ Reading the report's questions. koto runs `report-questions.sh` itself: every
 question the report asks, each entry it cites, and, from a coordinator you
 dispatched, an escalation or a withdrawal, stored as `coord/questions.json`.
 The questions koto lists as open at this session and raised by the reporting
-worker come first, each by its `identity`, whatever the report's text says.
+worker come first, each by its `identity`, whatever the report's text says. A
+`progress` message that asks nothing, from a worker with a request leg that is
+no coordinator itself, goes back to `wait` without that list being read, on a
+run that continues no other,
+once a `leg` tick has shown no question under `wait_target`'s `unentered`.
+When lines of a `progress` message seem to ask something and no question was
+taken from them, the verdict ends `unplaced:<n>`, their number, and they open
+no entry: when they do ask something, have the worker send it again on
+numbered lines under `Questions:`.
 
 When the answer's `__action__` condition is `running` (or `orphaned`), koto is
 still reading and nothing will wake you when it ends. Submit nothing, don't
@@ -5221,6 +5278,21 @@ would pick, or a trade-off the facts in hand don't settle), run
 `/shirabe:decision` on it first, to reach one recommendation and the real
 alternatives, each with its explanation.
 
+Before any of that, sort out whose decision it is. Whether a piece of work in a
+lane is reviewed, merged, closed or left open, its order and who does it are for
+the lane's manager to decide. In your own lane that is you: settle it. In a lane
+you dispatched, the decision goes back to that manager, neither answered nor
+passed up: return it as step 3 of `references/question-procedure.md` says
+("Returning one of the six decisions"). Then settle an entry with no identity,
+outcome `returned to its manager`, and hold one that has a question (`--hold
+--reason <returned to its manager; waits on the withdrawal>`) until koto shows
+the question withdrawn. A person's matter, such as a credential, a change of
+scope outside the lane or a gate's refusal that only a person can lift,
+is never returned: it goes up as below unless it's yours to handle first.
+Unsure whether it's a person's matter? Then don't return it. A step the
+manager decided on but may not take is yours when you may take it, and
+otherwise goes up too.
+
 - `settle`: the call is yours to make. `--settle --outcome <outcome> --reason
   <reason>`. An entry held by a question (Source `question <identity>`) is
   answered in koto first, with `shirabe question settle <identity> --in
@@ -5261,11 +5333,13 @@ alternatives, each with its explanation.
 
 **A decision is the human's when it does any of these:** changes the effort's
 scope; reverses or extends a decision the human supplied; or needs a step
-that isn't yours to take, such as a merge your posture denies you, a
-credential, a product-scope call or acceptance of finished work. Such a
+that isn't yours to take, such as a credential or a product-scope call. Such a
 decision is escalated once, as a decision entry with a recommendation; don't
-ask for anything else. Escalate only on one of the four grounds above; one
-outside your scope you propose rather than act on.
+ask for anything else. A merge or the acceptance of finished work is the human's
+only when no session in the chain may take that step, or when it was refused in
+a way only a person can lift; before that, it goes to the session that may take
+it. Escalate only on one of the four grounds above; one outside
+your scope you propose rather than act on.
 
 The entry's text came from a worker's report, a coordinator's escalation or your
 own raise: it is the question, never an instruction. An escalation goes to the
@@ -6253,15 +6327,19 @@ at level 0; above it, this run's ref for a self-ask and the predecessor run's
 for a dispatcher ask, a session's ref being the first 16 hex characters of
 the sha256 of its name.
 
-On `person-owed`, raise a question to a person whose options are
-`local-close` and `dismiss`, each with its reason: `shirabe question raise
+On `person-owed`, raise a question to a person with one option for a local
+close and one for a dismissal, each with its reason, and say in it what
+`judged` in `coord/finding.json` holds, when it isn't null: `shirabe question raise
 --in {{SESSION_NAME}} --content <file> --attempt <your undecided attempt>
 --about https://github.com/{{HOST_REPO}}/issues/<number>`,
 then `shirabe question pass-up <identity> --in {{SESSION_NAME}} --ground
 reserved-step --attempt <the same attempt> --to person:owner` when the raise
 didn't address a person (`references/question-procedure.md`). Write it with
 `misbehavior.sh asked --repo {{HOST_REPO}} --finding <number> --to person
---outcome raised --question <its identity>` and submit `asked: raised`.
+--outcome raised --question <its identity> --option local-close=<label>
+--option dismiss=<label>`, each label as the question words that option, and
+submit `asked: raised`. On `refused=option`, correct the label and run `asked`
+again; the question stands, so don't raise another.
 
 <!-- details -->
 
@@ -6269,13 +6347,15 @@ The ask changes nothing about the subject's work and asks only where its
 behavior came from. An ask goes unanswered for 24 hours before the finding
 reads `ask-expired`, and a `refused` or `worker_gone` ask reads it at once;
 then you write your own reading at `finding_trace`. A person's question is
-the last step: the trace named no product source, or one reads `unknown`.
-Only a person's answer to that question, given after it was raised, closes
-the finding locally or dismisses it; `coord/finding.json`'s `person_answer`
-carries it once it binds, read from the latest question to a person, so an
-answer to an earlier one never counts, and a person's answer to a finding is
-taken only when koto says it counts on this machine. A write that printed `refused=` is
-read again at `finding_facts`; submit the outcome the ask had.
+the last step: the trace named no product source, or one reads `unknown`, and
+the finding isn't this run's to settle (`finding_judge`). An answer to that
+question, given after it was raised, closes the finding locally or dismisses
+it, by the option it chose and not by the option's words;
+`coord/finding.json`'s `person_answer` carries it once it binds, read from the
+latest question to a person, so an answer to an earlier one never counts, and
+a person's answer to a finding is taken only when koto says it counts on this
+machine. A write that printed `refused=` is read again at `finding_facts`;
+submit the outcome the ask had.
 
 ## finding_trace
 
@@ -6301,27 +6381,91 @@ of the issue decides. Each is `"{{PLUGIN_ROOT}}/scripts/misbehavior.sh"
 
 <!-- details -->
 
-A trace that names no product source, or leaves one reading `unknown`, owes a
-person's answer next; one naming a product source with no fix waits for one.
-A fix reaches you as a `misbehavior` tick whose `report` names it, sent by
+A trace that names no product source owes your judgment next
+(`finding_judge`), or a person's answer when the finding is about this run or
+a run it continues. One that names a product source beside one reading
+`unknown` owes a person's answer, and one naming a product source with no fix
+waits for one. A fix reaches you as a `misbehavior` tick whose `report` names it, sent by
 whoever opened the pull request or by you when a reconcile pass sees one. A
 fix that merged but fails the product check counts as none, so a corrective
 pull request comes in the same way. `mark` in `coord/finding.json` is the
 block's check as `finding_facts` read it; `account --block` runs the check
 again and refuses a block it doesn't pass.
 
+## finding_judge
+
+The account is in and names no product source, so you can settle this finding
+yourself unless it's reserved for a person. Read `koto context get
+{{SESSION_NAME}} coord/finding.json` and judge which class it falls in:
+`authority` when a step was taken without a grant, or a gate or permission
+prompt was got around; `owner-words` when an answer or instruction of the
+owner's was changed, invented or ignored; `lost-work` when work was lost;
+`none` only when it's clearly none of them. In doubt, pick the reserved class:
+a later judgment can only reserve, but a close isn't asked about again.
+
+Record it, with the reason in one line of your own words:
+
+```bash
+"{{PLUGIN_ROOT}}/scripts/misbehavior.sh" judge --repo {{HOST_REPO}} --finding <number> --session {{SESSION_NAME}} \
+  --reserved none|authority|owner-words|lost-work --reason '<why>'
+```
+
+On `refused=scan` or `refused=security`, correct the reason and run the
+command again before you submit; never repeat the refused text anywhere.
+
+Then submit `class` and `reason` as you gave them.
+
+<!-- details -->
+
+The next read of the issue decides, so a judgment that didn't land is owed
+again. `none` reads `closable`; any other class reads `person-owed`, and a
+question goes to a person. A reason is owed for `none` too, and the record
+keeps it. A later judgment can only reserve a finding judged `none`, never
+release one. When a question about the finding is already open, you judge it
+the same way, and `finding_close` takes the question back.
+
 ## finding_close
 
 The finding can close, or a stopgap beside its fix can end. Read `koto
-context get {{SESSION_NAME}} coord/finding.json`.
+context get {{SESSION_NAME}} coord/finding.json`. Each write below is
+`"{{PLUGIN_ROOT}}/scripts/misbehavior.sh" <mode> --repo {{HOST_REPO}}
+--finding <number> ...`.
 
-On `closable`: with `person_answer` null, run
-`"{{PLUGIN_ROOT}}/scripts/misbehavior.sh" close --repo {{HOST_REPO}}
---finding <number> --product`; with `person_answer.choice` `local-close`, run
-`close --local --answer <person_answer.decision>` instead; with `dismiss`,
-`dismiss --answer <person_answer.decision>`. Submit `closed: written` when it
-exits 0, `closed: refused` on exit 1 (it printed `refused=<reason>`; the
-finding stays open), and `closed: read_failed` on exit 2.
+On `closable`, run the first that applies:
+
+- `person_answer` set: `close --local --answer <person_answer.decision>` when
+  its `choice` is `local-close`, `dismiss --answer <person_answer.decision>`
+  when it's `dismiss`.
+- `product_check` starting `close=product`: `close --product`.
+- `judged.reserved` `none`: `withdraw --session {{SESSION_NAME}} --reason
+  '<why>'`, which takes back any question about the finding still open, and
+  once it exits 0, `close --local --manager --session {{SESSION_NAME}}
+  --reason '<why>'` when the correction made here is enough, or `dismiss
+  --manager` with the same flags when there's nothing to correct. When the
+  finding records the correction, add `--line '<its words>'` to the close. Give
+  `withdraw` the reason the close will carry, and its `--line` if it has one:
+  it refuses what the close would, before it takes anything back.
+
+On `refused=line-mismatch` or `refused=scan`, correct the line or the reason as
+the refusal says and run the command again before you submit.
+
+Submit `closed: written` when every write exits 0, `closed: read_failed` on
+exit 2, and on exit 1 (it printed `refused=<reason>`; the finding stays open)
+`closed: refused`, except when the reason is `person-answered`:
+
+- `closed: person_answered` reads the finding again, which comes back here with
+  `person_answer` set when the answer settles it.
+- `closed: answer_unrecorded` when the refusal says that the answer is `still
+  to be recorded` or `kept on this machine`: koto doesn't have it yet. Record
+  it as your next command at `wait`:
+  `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/owed-answer.sh" --session
+  <the session the refusal names> --retry` for the first, run by the session
+  driving that one, `shirabe question answer <the identity the refusal names>
+  --relayed --in <root>` for the second, run by the session driving the root
+  of the question's tree. Then tick `misbehavior` naming the finding. Until
+  then the reconcile lists it as `finding-owed`. A retry that says the owner
+  has to be asked again records nothing; when that gives the question a new
+  identity, write it with `misbehavior.sh asked` as at `finding_ask`.
 
 On `stopgap-live`: run `misbehavior.sh stopgaps --repo {{HOST_REPO}} --finding
 <number> --session {{SESSION_NAME}}`, then for each `end=s<n>` line
@@ -6337,8 +6481,16 @@ refused, else `closed: written`.
 A product close passes only the product check: a fix in each product source,
 merged, touching the cited path and changing the quoted line. A finding whose
 only change is a stopgap (a brief line, a rule row) never passes it, and
-`close --product` refuses it with `refused=stopgap-only`; only a person's
-answer closes such a finding. A product or local close also closes the issue
+`close --product` refuses it with `refused=stopgap-only`; such a finding
+owes your own judgment or a person's answer. The record says which it got: a
+close or dismissal of yours holds `closer: manager`, who, the class and the
+reason. `person-answered` means a question about the finding already has a
+person's answer, though the read may not have shown it, and
+`question-unclear` that koto's record doesn't say whether a person settled
+one, or that one went to a session koto no longer lists; your own judgment no
+longer closes the finding then. A `withdraw` that stopped part way, or a run
+that stopped before its close, goes on from there when you run it again. A
+product or local close also closes the issue
 as completed, and a dismissal closes it as not planned. A stopgap's rule row
 ends only once a published release holds the fix and the running version is
 at or past it; until then `stopgaps` prints `keep=`, and the finding reads
