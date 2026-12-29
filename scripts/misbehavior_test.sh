@@ -3,8 +3,9 @@
 # misbehavior_test.sh - the reader modes of scripts/misbehavior.sh (read and
 # stopgaps), run on fixture issues served by a stubbed gh.
 #
-# The stub is a script put first on PATH. It answers `gh api <path>` from a
-# fixture directory: the path, with every character outside [A-Za-z0-9._-]
+# The stub is a script put first on PATH. It answers `gh api graphql` through
+# lib/misbehavior-graphql-stub.sh, and `gh api <path>` from the same fixture
+# directory: the path, with every character outside [A-Za-z0-9._-]
 # turned into `_`, names a file. A `.fail` file of that name makes the call
 # fail with its text on stderr; no file at all is GitHub's 404. Each fixture
 # issue is built here from its final misbehavior/1 object: one audit comment
@@ -66,7 +67,11 @@ mkdir -p "$FX" "$BIN" || exit 2
 cat >"$BIN/gh" <<'EOF'
 #!/bin/sh
 # gh stand-in for misbehavior_test.sh: `gh api <path>` from $GH_FIXTURES,
-# by default the fx directory beside this stub's own.
+# by default the fx directory beside this stub's own, and `gh api graphql -f
+# query=<query>` from the same files (lib/misbehavior-graphql-stub.sh).
+if [ $# -eq 4 ] && [ "$1 $2 $3" = "api graphql -f" ]; then
+    exec bash "$(dirname "$0")/graphql-stub" "${GH_FIXTURES:-$(cd "$(dirname "$0")/../fx" && pwd)}" "${4#query=}"
+fi
 [ "$1" = api ] && [ $# -eq 2 ] || { echo "stub gh: unexpected call: $*" >&2; exit 1; }
 GH_FIXTURES=${GH_FIXTURES:-$(cd "$(dirname "$0")/../fx" && pwd)}
 key=$(printf '%s' "$2" | tr -c 'A-Za-z0-9._-' '_')
@@ -81,7 +86,7 @@ fi
 echo "gh: Not Found (HTTP 404)" >&2
 exit 1
 EOF
-chmod +x "$BIN/gh" || exit 2
+chmod +x "$BIN/gh" && cp "$HERE/lib/misbehavior-graphql-stub.sh" "$BIN/graphql-stub" || exit 2
 PATH="$BIN:$PATH"
 export PATH
 GH_FIXTURES=$FX
@@ -671,6 +676,10 @@ cat >"$T/fakekoto/koto" <<'EOF'
 #!/bin/sh
 # Stand-in koto for misbehavior_test.sh: `decisions history [--] <raiser>/<id>`
 # and `decisions show <session> <id>` from $KOTO_FX, every call logged.
+# The one session it lists is the raiser, whose id here is its own name, and
+# which continues no other. Neither read is logged.
+if [ "$1 $2" = "session list" ]; then echo '[{"id":"coord-owed","session_id":"coord-owed"}]'; exit 0; fi
+if [ "$1 $2" = "context list" ]; then echo '[]'; exit 0; fi
 printf '%s\n' "$*" >>"$KOTO_FX/.log"
 f=
 if [ "$1" = decisions ] && [ "$2" = history ]; then
@@ -682,20 +691,17 @@ elif [ "$1" = decisions ] && [ "$2" = show ]; then
 fi
 if [ -n "$f" ] && [ -f "$f.fail" ]; then cat "$f.fail" >&2; exit 2; fi
 if [ -n "$f" ] && [ -f "$f" ]; then cat "$f"; exit 0; fi
-echo '{"error":{"code":"decision_not_found"}}' >&2
+echo '{"code":"decision_not_found","command":"stand-in","error":"none here"}'
 exit 2
 EOF
 chmod +x "$T/fakekoto/koto" || exit 2
 KOTO_FX=$KFX
 export KOTO_FX
-# history <question id> <answer id, or "" while the question is open>
+# history <question id> <answer id, or "" while the question is open>, as koto prints each
 history_fx() {
-    if [ -z "$2" ]; then
-        jq -n '{open: true, answer: null}' >"$KFX/history.$S_OWED.$1.json"
-    else
-        jq -n --arg a "$2" '{open: false, answer: {session: "anchor-owner", id: $a, outcome: "answered"}}' \
-            >"$KFX/history.$S_OWED.$1.json"
-    fi
+    jq --arg a "$2" 'if $a == "" then .open
+        else .person | (.answer, .entries[-1]) |= (.session = "anchor-owner" | .id = $a) end' \
+        "$HERE/fixtures/question-history/ways.json" >"$KFX/history.$S_OWED.$1.json"
 }
 # show <answer id> <decider kind> <choice> <question it answers> <time>
 show_fx() {

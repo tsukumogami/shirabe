@@ -68,6 +68,10 @@
 # `blocked access <owner/repo>` (13) when the live head can't be read,
 # writing nothing.
 #
+# On a long record (shirabe#3587) --require reads the entries written since a
+# day before the pull request was opened, and every one when there is no such
+# time, so a call is never read as missing.
+#
 # Every script runs on the koto stand-in (testdata/koto) and one store; the
 # writers read GitHub through testdata/gh and land-check.sh through gh-board
 # in the localized plugin tree the board helpers build.
@@ -568,6 +572,37 @@ require acme/widgets#21 > "$T/out" 2>"$T/err"; rc=$?
 eq "a live head that can't be read: blocked access, exit 13" "13 blocked access acme/widgets" "$rc $(cat "$T/out")"
 eq "  ... writing nothing" "$E0" "$(entries "$SQ")"
 headok
+
+echo "== --require on a long record (shirabe#3587) =="
+# The live head's read says when the pull request was created, and no call on it
+# is older, so the check reads what was written from a day before.
+db '(.prs[] | select(.number == 21)).createdAt = "2026-09-26T08:00:00Z"'
+ereads() { grep -c "^context get $SQ record/entries/" "$KOTO_STORE/calls"; }
+for n in 12 48; do
+    SQ=coordinate-roadmap-long$n-20260926T080000Z
+    found_session "$SQ" "$(roadmap_vars require)"
+    seed_session "$SQ" "$(record_json roadmap require | jq -c --argjson b "$(holding mgr-widgets "{\"pull_request\": \"$(link 21)\"}")" \
+        --argjson c "$(run_row coordinator director-a)" --argjson r "$(run_row role director)" '.holdings = [$b] | .run = [$c, $r]')"
+    log_to "$SQ" reconcile wait
+    old_entries "$SQ" "$n"
+    qcall acme/widgets#21 "$MOVED" fits
+    : > "$KOTO_STORE/calls"
+    require acme/widgets#21 > "$T/out" 2>"$T/err"; rc=$?
+    eq "on $n older entries: --require passes on the call" "0 pass $MOVED" "$rc $(cat "$T/out")"
+    ereads > "$T/ereads-$n"
+done
+eq "  ... reading as many entries of 48 as of 12" "$(cat "$T/ereads-12")" "$(cat "$T/ereads-48")"
+# With no creation time every entry is read: a call logged long ago still counts.
+db 'del((.prs[] | select(.number == 21)).createdAt)'
+SQ=coordinate-roadmap-doubt-20260926T080000Z
+found_session "$SQ" "$(roadmap_vars require)"
+seed_session "$SQ" "$(record_json roadmap require)"
+log_to "$SQ" reconcile wait
+callat acme/widgets#21 "$MOVED" fits
+jq -nc --rawfile t "$T/call.txt" '{n: 1, stamp: "2026-01-01T00:00:00Z", kind: "alignment", text: ($t | rtrimstr("\n"))}' | koto context add "$SQ" record/entries/000001
+log_ev "$SQ" context_added '{"key":"record/entries/000001"}' 2026-01-01T00:00:00.000Z
+require acme/widgets#21 > "$T/out" 2>"$T/err"; rc=$?
+eq "with no creation time a call is never read as missing" "0 pass $MOVED" "$rc $(cat "$T/out")"
 
 eq "nothing in this suite was written on GitHub" "" "$(gh_writes)"
 

@@ -4,7 +4,10 @@
 //! [`record`] holds the folder, its lock and the record; [`text`] a text in
 //! its canonical form and the digest an approval names; [`settings`] the
 //! person's, a repository's and a task's value; [`asks`] which run will ask
-//! about a line; [`sums`] the checksums of the plugin's files.
+//! about a line; [`sums`] the checksums of the plugin's files; [`access`] who
+//! may see or handle an entry; [`check`] looks for private details in a text, with
+//! the names [`names`] finds on this machine, and `copies` for copied lines, in
+//! the [`places`] a session worked in.
 //!
 //! No text of a report ever reaches an error. A [`Fault`] is built from words
 //! of this program and, at most, a path of the folder itself; what a parser or
@@ -12,9 +15,16 @@
 //! types that hold a text have no `Debug`, so no `unwrap` or `{:?}` can print
 //! one.
 
+pub mod access;
 pub mod asks;
+pub mod check;
+mod copies;
+mod git;
+pub mod names;
+pub mod places;
 pub mod record;
 pub mod settings;
+mod shell;
 pub mod sums;
 pub mod text;
 
@@ -65,4 +75,32 @@ impl fmt::Display for Fault {
             Fault::Busy => f.write_str("another command is using the kept reports; try again"),
         }
     }
+}
+
+/// Whether `c` leaves nothing to see or turns the reading order around: the
+/// characters Unicode ignores by default when it shows a text, and with them
+/// the line and paragraph separators, the blank Braille pattern and the marks
+/// around annotations.
+pub fn hidden_character(c: char) -> bool {
+    matches!(
+        c,
+        '\u{ad}'
+            | '\u{34f}'
+            | '\u{61c}'
+            | '\u{115f}'..='\u{1160}'
+            | '\u{17b4}'..='\u{17b5}'
+            | '\u{180b}'..='\u{180f}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{2800}'
+            | '\u{3164}'
+            | '\u{fe00}'..='\u{fe0f}'
+            | '\u{feff}'
+            | '\u{ffa0}'
+            | '\u{fff0}'..='\u{fffb}'
+            | '\u{1bca0}'..='\u{1bca3}'
+            | '\u{1d173}'..='\u{1d17a}'
+            | '\u{e0000}'..='\u{e0fff}'
+    )
 }

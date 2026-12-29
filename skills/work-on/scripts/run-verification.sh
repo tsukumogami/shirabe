@@ -68,9 +68,11 @@
 #          Nothing selected: the entry point as in step 4, or `no-map`
 #          without one. A selected `unattended: false` command: `attended`,
 #          and nothing is started.
-#       5b. In a fix round, carry what the run it follows passed (below).
+#       5b. In a fix round, carry what the run it follows passed, unless an
+#          attempt at this head and merge-base shows otherwise (below).
 #       5c. Under this head's hosted-ci plan with placements, start only the
-#          commands placed local_only; the hosted ones run on their twins
+#          commands placed local_only, and those step 5b no longer carries
+#          that the plan placed nowhere; the hosted ones run on their twins
 #          (start_placed).
 #       6. A lock naming a live supervisor for this head: exit 0. A lock
 #          whose process is gone is removed.
@@ -458,7 +460,7 @@
 # --base-ref names the default branch. Without it: the ref origin/HEAD points
 # at, else origin/main, else main.
 #
-# A fix round's carry (step 4b). A session whose koto context holds
+# A fix round's carry (step 5b). A session whose koto context holds
 # `fix_round.json` ({from, round, base}, written by fix-round.sh) is a fix
 # round, and `base` is the head the run it follows left. That run is the
 # previous round (the line before this session's in the original's
@@ -477,13 +479,53 @@
 #     same map, doesn't select it: it doesn't run. Its record is written with
 #     `outcome: carried` and `carried_from: {session, head}` naming the
 #     parent session and the carry base, exit_status 0, duration_secs 0,
-#     not_started false, log and suites null;
+#     not_started false, log and suites null. The exception is a coverage unit
+#     whose suite list entry has another command at the head than at the
+#     merge-base, or can't be read on one of them (entry_edited): the parent's
+#     pass says nothing of the new command, so the unit isn't carried and goes
+#     to the local runner, and --start names it on stderr. It is the same with
+#     a unit that an earlier attempt recorded definition-changed and the runner
+#     hasn't passed since (changed_before);
 #   - the parent passed it and the round's diff selects it: it runs, and an
 #     `each` row's command (check `<row id>:<leaf>`) gets
 #     SHIRABE_VERIFY_BASE=<carry base> in its environment, so check-skill.sh
 #     --changed diffs against it, not the merge-base;
 #   - otherwise (the parent failed it, timed out, never ran it) it runs as in
 #     a full run, with no SHIRABE_VERIFY_BASE.
+# The attempts already made at this head and merge-base come before the
+# parent's pass (carry_history, by verification-eligibility.sh's
+# verification_carry_history). For each check the carry would carry or give a
+# base, the newest attempt that says anything of it decides:
+#   - it passed there: carried, or run on its base, as above;
+#   - it failed, couldn't start, timed out, was skipped for want of a sign-off,
+#     wasn't run because its definition changed, or has an outcome this script
+#     doesn't know: it runs, and a skipped one asks the local runner again;
+#   - the result has no record of it: it runs, unless the attempt's run.json
+#     shows it wasn't to run it, in which case an older attempt decides;
+#   - the attempt has no result (it was cut off, or the result was moved
+#     aside, or dropped by a start that no longer let it stand): each check
+#     its run.json lists as one to run runs again. A check it only carried,
+#     and an attempt whose units.json still says `waiting`, say nothing, so an
+#     older attempt decides. That changes to `running` just before the first
+#     command, and a supervisor stopped by HUP, INT or TERM writes a result
+#     even while it waits, one with no commands. That attempt isn't passed
+#     over while its result is in place; once the result is moved aside, the
+#     note still says `waiting`, and it is. A signal before the supervisor has
+#     set its traps leaves no result, and the attempt is passed over too. No
+#     failure is lost by it, since nothing ran in such an attempt;
+#   - a result or ledger that can't be read, a result the ledger doesn't name
+#     or gives other facts, or an attempt with neither a result nor a run.json
+#     (one made before each kept its own copy): every check still undecided
+#     runs. It never stops the start;
+#   - no attempt says anything of it: carried as above.
+# A check that runs for one of these runs in full, with no
+# SHIRABE_VERIFY_BASE, since a narrower run could miss what the last one here
+# found, unless the attempt that decided had run it on that same base. What
+# shows an attempt is its files here and its ledger line: with the whole head
+# directory moved aside before the attempt was archived, neither is left, and
+# the check is carried. --start names on stderr, with the reason, each check
+# these attempts keep it from carrying ("not carried") and each one that loses
+# only its base ("not narrowed to the round's changes").
 # A round that touches shared code reruns the full selection: when the
 # round's diff holds a path outside one skill's directory (not under
 # skills/<name>/) or a path no map entry matches, nothing is carried, since
@@ -494,8 +536,13 @@
 # when the base or no parent result at or before it can be read; each but
 # the first says so on stderr. koto runs this launcher in a cleared
 # environment, so SHIRABE_VERIFY_FULL=1 takes effect on a --start run by
-# hand. A koto failure reading the keys is exit 2, as in step 0. None of this
-# runs a result already at this head again: move it aside for that.
+# hand. A koto failure reading the keys is exit 2, as in step 0. With `fresh`
+# or SHIRABE_VERIFY_FULL=1 a key that exists and can't be read doesn't stop the
+# start: every check runs, and changed_before treats every unit as one an
+# earlier attempt found changed. It does so too when fix_round.json names no
+# run, round or base, and in a second or later round when the original run has
+# no fix_rounds.jsonl. None of this runs a result already at this head again:
+# move it aside for that.
 #
 # When a result is reused, and when a run goes on with no hosted checks. Where
 # the answer isn't clear, the checks run here.
@@ -533,10 +580,10 @@
 # <session>/<head>/, every directory created with mode 0700, outside every
 # repository, and only the ten most recent heads per session kept. The head
 # directory holds the supervisor's log, run.json, the lock and result.json, and
-# one folder per attempt, attempts/<n>/, numbered from 1, holding that
-# attempt's command logs (<index>-<id>.log, mode 0600, the id with every
+# one folder per attempt, attempts/<n>/, numbered from 1, holding a copy of that
+# attempt's run.json, its command logs (<index>-<id>.log, mode 0600, the id with every
 # character outside [A-Za-z0-9._-] replaced) and, once archived, its
-# result.json and run.json, and units.json, the note of what the local runner
+# result.json, and units.json, the note of what the local runner
 # answered (below). A run.json from before attempt folders, with no
 # "attempt", keeps its command logs in the head directory itself. result.json
 # is written atomically:
@@ -553,8 +600,11 @@
 #
 # The note, attempts/<n>/units.json, outlives a supervisor that is killed, or
 # whose result is moved aside, so a later attempt that skips a check can tell
-# whether this one ran it (verification-eligibility.sh's
-# verification_held_skips reads it for a folder with no result.json). It is
+# whether this one ran it, and a fix round's carry whether it ran anything
+# (verification-eligibility.sh's verification_held_skips and
+# verification_carry_history read it for a folder with no result.json).
+# changed_before reads every note, also beside a result and at other heads, and
+# takes one without a `commands` array as one it can't read. It is
 # {"head", "merge_base", "state", "commands": [the coverage units' records]},
 # `state` one of: waiting, written by --start, when nothing has run; running,
 # from before the runner's call until it has answered; answered. While it says
@@ -642,6 +692,23 @@
 #     where the row starts the check itself, pass while nobody is shown the
 #     change. It doesn't run: outcome definition-changed, exit_status null,
 #     and `local_ci.record` null, with which no hosted job can settle it.
+#     A unit that an earlier attempt with this merge-base recorded
+#     definition-changed does run here, but a pass doesn't count
+#     (changed_before): the runner had found a change, in the unit's `env` say,
+#     that the entry's command doesn't show, and the run here has the
+#     merge-base's definition. The attempt may be one at this head, at another
+#     head of this session, or, in a fix round, of the original run or an
+#     earlier round. The unit's record is definition-changed too, with
+#     exit_status null and `local_ci` {fallback, outcome, reason, record:
+#     null}. So is that of a unit whose newest record can't be read. A failure
+#     or a timed-out run is recorded as for any other command. The runner's own
+#     pass ends it, also when a later commit took the change back, since a run
+#     here can't show that it did. So does another merge-base. A record that
+#     can't be read holds at any merge-base until the runner passes the unit,
+#     or until it is moved aside with each result that recorded the unit
+#     definition-changed because of it. A key of the round that can't be read
+#     holds until it can, and so do the results made meanwhile. A unit the
+#     runner reports not run here gets no pass from it.
 # A unit that runs here after falling back has no GitHub sign-in, as it would
 # have none under the runner, so a test that reaches the real gh doesn't spend
 # the account's hourly quota. The variables gh takes a token from are unset, and
@@ -666,19 +733,23 @@
 # Each command's `outcome` says how it ended, as one of seven values:
 #   passed            exit 0 inside its limit;
 #   carried           not run: a fix round's parent passed it at the carry
-#                     base and the round's diff doesn't select it (above);
-#                     the verdict counts it as passed;
+#                     base, the round's diff doesn't select it, and no
+#                     attempt at this head shows otherwise (above); the
+#                     verdict counts it as passed;
 #   skipped-no-signoff
 #                     not run: a sign-off-only coverage unit the local runner
 #                     could not run on this host (above); the verdict counts
 #                     it neither as a failure nor as a pass, and a fix round
 #                     never carries it;
 #   definition-changed
-#                     not run: a coverage unit whose definition the commit
-#                     changes (above). Neither a pass nor a failure: the
-#                     verdict holds on it, and only its hosted job can settle
-#                     it (verification-changed.sh says when); a fix round
-#                     never carries it;
+#                     not run, or passed only in the working tree after an
+#                     earlier attempt had found the change: a coverage unit
+#                     whose definition the commit changes (above). Neither a
+#                     pass nor a failure: the verdict holds on it. With a
+#                     record of the runner's, its hosted job can settle it
+#                     (verification-changed.sh says when), and without one it
+#                     holds until the runner answers in a later attempt or the
+#                     merge-base is another; a fix round never carries it;
 #   timed-out-limit   stopped at its timeout_secs (or the run's budget), with
 #                     no failure before the stop: none in its suite summary
 #                     and no failure line in its log;
@@ -1638,8 +1709,9 @@ unit_note() {
 # list as JSON text, `null` when there is no list (an empty <list blob>) or no
 # such entry, `unreadable` when the suite runner's own reader refuses the list.
 entry_command() {
-    local file="$SUP_DIR/.entry.list" out
+    local file out
     [ -n "$1" ] || { echo null; return 0; }
+    file=$(mktemp "${TMPDIR:-/tmp}/run-verification-entry.XXXXXX") || { echo unreadable; return 0; }
     # shellcheck source=verification-changed.sh
     out=$(git -C "$ROOT" cat-file blob "$1" > "$file" && . "$LIB_DIR/verification-changed.sh" \
         && vc_list_json "$file" | jq -ce --arg e "$2" '[.[] | select(.name == $e) | .command] | first | tojson') || out='"unreadable"'
@@ -1649,19 +1721,18 @@ entry_command() {
     jq -r . <<<"$out"
 }
 
-# unit_entries <index>: the suite list entries the unit stands for, each as a
-# line of JSON, [<list>, <entry>]; nothing when it names none, 1 when that can't
-# be read. An entry counts when the unit's `run` names it, in the map at the
-# merge-base or at the head, or its `commands` row does: the row may start the
-# check itself, and then only `run` says what the hosted job starts. The form
-# is list_ref's in scripts/local-ci/units.sh, which is not here in a repository
-# without the local runner: a change to that form has to reach both, and the
-# stricter one vc_compare asks for (verification-changed.sh).
+# unit_entries <id> <argv json>: the suite list entries the unit stands for,
+# <argv json> being its `commands` row's command, each as a line of JSON,
+# [<list>, <entry>]; nothing when it names none, 1 when that can't be read. An
+# entry counts when the unit's `run` names it, in the map at the merge-base or at
+# the head, or its `commands` row does: the row may start the check itself, and
+# then only `run` says what the hosted job starts. The form is list_ref's in
+# scripts/local-ci/units.sh, which is not here in a repository without the local
+# runner: a change to that form has to reach both, and the stricter one
+# vc_compare asks for (verification-changed.sh).
 unit_entries() {
-    local id old new row
-    id=$(jq -r --argjson i "$1" '.invocations[$i].id' "$RUN") \
-        && row=$(jq -c --argjson i "$1" '.invocations[$i].argv' "$RUN") \
-        && old=$(git -C "$ROOT" show "$MB:$MAP_PATH" | jq -c --arg id "$id" '.coverage[] | objects | select(.id == $id) | .run') \
+    local id=$1 row=$2 old new
+    old=$(git -C "$ROOT" show "$MB:$MAP_PATH" | jq -c --arg id "$id" '.coverage[] | objects | select(.id == $id) | .run') \
         && [ -n "$old" ] || return 1
     # A map the head broke or deleted names nothing, and the runner refuses it.
     # git or jq says why on stderr, and the line after it says what counts then.
@@ -1674,12 +1745,12 @@ unit_entries() {
         | [(.[2] | ltrimstr("./")), .[4]]] | unique | .[]'
 }
 
-# entry_edited <index>: 0 when the commit changes the command of a suite list
-# entry the unit stands for, or nothing shows that it doesn't; 1 when it
-# doesn't, or the unit names no entry.
+# entry_edited <id> <argv json>: 0 when the commit changes the command of a
+# suite list entry the unit stands for, or nothing shows that it doesn't; 1 when
+# it doesn't, or the unit names no entry.
 entry_edited() {
     local refs ref list entry blobs old new
-    refs=$(unit_entries "$1") || return 0
+    refs=$(unit_entries "$1" "$2") || return 0
     while IFS= read -r ref; do
         [ -n "$ref" ] || continue
         list=$(jq -r '.[0]' <<<"$ref")
@@ -1690,7 +1761,10 @@ entry_edited() {
             && new=$(vc_list_blob "$HEAD_SHA" "$list" git -C "$ROOT") \
             && printf '%s %s\n' "$old" "$new") || return 0
         old=$(entry_command "${blobs%% *}" "$entry")
-        new=$(entry_command "${blobs#* }" "$entry")
+        # The same file on both sides is read once: --start may have only 30
+        # seconds.
+        if [ "${blobs%% *}" = "${blobs#* }" ]; then new=$old
+        else new=$(entry_command "${blobs#* }" "$entry"); fi
         if [ "$old" != "$new" ] || [ "$old" = unreadable ]; then return 0; fi
     done <<EOF
 $refs
@@ -1702,7 +1776,10 @@ EOF
 # no answer for the unit, so it runs in the working tree, unless entry_edited
 # holds it back (see the header).
 unit_fallback() {
-    if ! entry_edited "$1"; then
+    local id argv
+    id=$(jq -r --argjson i "$1" '.invocations[$i].id' "$RUN") || id=""
+    argv=$(jq -c --argjson i "$1" '.invocations[$i].argv' "$RUN") || argv=null
+    if ! entry_edited "$id" "$argv"; then
         printf '%s\n' "$2" > "$SUP_DIR/.unit-$1.fallback"
         return 0
     fi
@@ -1962,7 +2039,7 @@ supervise() {
     verification_exec_probe_scope
 
     local n i id safe limit maxp prog log pid status timed_out runaway carried vbase
-    local budget sup_start left capped=0 over=0 stopped="" sumf form suites outcome progress attempt logdir fallback ghdir
+    local budget sup_start left capped=0 over=0 stopped="" sumf form suites outcome progress attempt logdir fallback ghdir changed
     # The attempt's folder holds its logs; a run.json without one (written
     # before attempt folders) keeps them in the head directory.
     logdir=$dir
@@ -2089,17 +2166,29 @@ supervise() {
         rm -rf "$dir/.unit-$i.gh"
         suites=$(suites_of "$sumf")
         outcome=$(outcome_of "$status" "$timed_out" "$runaway" "$suites" "$form" "$log")
+        # A pass here can't stand for a unit an earlier attempt found changed
+        # (changed_before). A failure or a timed-out run stays what it is.
+        changed=false
+        if [ -n "$fallback" ] && [ "$outcome" = passed ] \
+            && [ "$(jq --argjson i "$i" '.invocations[$i].changed_before == true' "$RUN")" != false ]; then
+            changed=true
+            outcome=definition-changed
+            status=null
+        fi
         progress=null
         [ "$timed_out" = true ] && progress=$(progress_of "$suites")
         jq -cn --arg id "$id" --argjson i "$i" --slurpfile run "$RUN" --argjson status "$status" \
             --argjson dur "$VL_DURATION_SECS" --argjson to "$timed_out" --argjson ra "$runaway" \
             --argjson pgid "$pid" --arg log "$log" --arg outcome "$outcome" --argjson suites "$suites" --arg fb "$fallback" \
-            --argjson progress "${progress:-null}" \
+            --argjson progress "${progress:-null}" --argjson changed "$changed" \
             '{id: $id, check: $run[0].invocations[$i].check, argv: $run[0].invocations[$i].argv, exit_status: $status, duration_secs: $dur,
               timed_out: $to, runaway: $ra, not_started: false, pgid: $pgid, log: $log,
               outcome: $outcome, suites: $suites}
              + (if $progress == null then {} else {progress: $progress} end)
-             + (if $fb == "" then {} else {local_ci: {fallback: $fb}} end)' >> "$SUP_ENTRIES"
+             + (if $fb == "" then {} else {local_ci: ({fallback: $fb}
+                 + (if $changed then {outcome: "definition-changed", record: null,
+                     reason: "an earlier attempt from this merge-base found that the commit changes its definition, or left a record that can not be read, and the local runner has not passed it since, so its pass in the working tree could not stand for this check"}
+                    else {} end))} end)' >> "$SUP_ENTRIES"
         i=$((i + 1))
         if [ "$timed_out" = true ] && [ "$capped" -eq 1 ]; then
             over=1; stopped=$id; break
@@ -2297,9 +2386,142 @@ note() {
     echo "run-verification: fix round: $*" >&2
 }
 
+# changed_before <ids>: those of the coverage units <ids>, a JSON array, that an
+# earlier attempt with this merge-base recorded definition-changed. For each unit
+# the newest file that speaks of it decides: definition-changed says it is, a
+# pass the local runner gave says it isn't, and one that can't be read says it is
+# for every unit. An ordinary pass in the working tree, a carry and a failure say
+# nothing. A pass there that didn't count is recorded definition-changed, so the
+# finding stays with the unit from one record to the next.
+# The files are the results and notes of every head this session has a folder
+# for, and in a fix round of the runs before it (EARLIER_RUNS). When those
+# couldn't be read (EARLIER_UNREAD), every unit counts as changed.
+changed_before() {
+    local s h f rows="" row files=()
+    [ -z "$EARLIER_UNREAD" ] || { printf '%s\n' "$1"; return 0; }
+    while IFS= read -r s; do
+        s="${SESSION_DIR%/*}/$s"
+        for h in "$s"/*; do
+            case "${h##*/}" in ''|*[!0-9a-f]*) continue ;; esac
+            for f in "$h"/result.json "$h"/attempts/*/result.json "$h"/attempts/*/units.json; do
+                [ -e "$f" ] || [ -L "$f" ] || continue
+                files+=("$f")
+            done
+        done
+    done <<<"${SESSION_DIR##*/}${EARLIER_RUNS:+
+$EARLIER_RUNS}"
+    [ "${#files[@]}" -gt 0 ] || { echo '[]'; return 0; }
+    # ls -t sorts by modification time, newest first.
+    while IFS= read -r f; do
+        row=$(jq -sc --arg mb "$MB" '
+            if length == 1 and (.[0] | type) == "object" and (.[0].commands | type) == "array"
+            then .[0] | if .merge_base != $mb then [] else
+                [.commands[] | objects
+                 | if .outcome == "definition-changed" then {id, changed: true}
+                   elif .outcome == "passed" and (.local_ci | type) == "object" and (.local_ci | has("fallback") | not)
+                   then {id, changed: false} else empty end] end
+            else null end' "$f") || row=null
+        [ "$row" != null ] || echo "run-verification: could not read $f, an earlier attempt's record: a unit that no newer record speaks of counts as changed" >&2
+        rows="$rows$row
+"
+    done < <(ls -dt "${files[@]}")
+    jq -cs --argjson ids "$1" '. as $rows
+        | [$ids[] | . as $id
+           | select(first($rows[] | if . == null then true else (.[] | select(.id == $id) | .changed) end))]' <<<"$rows"
+}
+
+# coverage_ids: the ids of the map's coverage units, a JSON array.
+coverage_ids() {
+    printf '%s' "$MAP_JSON" | jq -c '[(.coverage // []) | if type == "array" then .[] else empty end
+        | objects | .id | strings]' 2>/dev/null || echo '[]'
+}
+
+# carry_unedited: take the carry back from each coverage unit entry_edited
+# names, since the parent's pass was of another command, or nothing shows that
+# it wasn't, and from each one changed_before names, since an attempt after that
+# pass found the unit changed. Say so on stderr. Such a check gets `rerun`, as
+# in carry_history, and then goes the way of a unit the parent never passed.
+carry_unedited() {
+    local ids before units unit id why
+    ids=$(coverage_ids)
+    before=$(changed_before "$ids") || die "could not read what earlier attempts found of the coverage units"
+    units=$(jq -c --argjson units "$ids" --argjson before "$before" \
+        '.[] | select(.carried != null and .check == .id) | select(.id as $i | $units | index([$i]) != null)
+         | {id, argv, before: (.id as $i | $before | index([$i]) != null)}' \
+        <<<"$INVOCATIONS") || die "could not read which coverage units the round carries"
+    while IFS= read -r unit; do
+        [ -n "$unit" ] || continue
+        id=$(jq -r .id <<<"$unit")
+        if entry_edited "$id" "$(jq -c .argv <<<"$unit")"; then
+            why="its suite list entry has another command than at the merge-base, or one of the two can not be read"
+        elif [ "$(jq .before <<<"$unit")" = true ]; then
+            why="an earlier attempt found its definition changed, or that attempt can not be read"
+        else
+            continue
+        fi
+        INVOCATIONS=$(jq -c --arg id "$id" --arg why "$why" \
+            'map(if .check == $id and .carried != null then del(.carried) + {rerun: $why} else . end)' <<<"$INVOCATIONS") \
+            || die "could not take the carry back from $id"
+        note "not carried: $id ($why)"
+    done <<EOF
+$units
+EOF
+}
+
+# carry_history: take the carry, and the round's base, back from each check the
+# attempts at this head and merge-base don't show passed since it last ran here
+# (verification_carry_history), and say why on stderr. Such a check gets
+# `rerun`, the reason, which start_placed reads. Never stops the start: a
+# history that can't be read makes the checks run.
+carry_history() {
+    local open ledger why line
+    open=$(jq -c '[.[] | select(.carried != null or .verify_base != null) | {check, id, base: .verify_base}]' \
+        <<<"$INVOCATIONS") || die "could not read what the round carries"
+    [ "$open" != "[]" ] || return 0
+    ledger=$(mktemp "${TMPDIR:-/tmp}/run-verification-ledger.XXXXXX") || ledger=""
+    # Without the ledger's file every check in the list runs.
+    if [ -n "$ledger" ] && ! ledger_fetch "$ledger"; then
+        rm -f "$ledger"
+        ledger=""
+    fi
+    verification_carry_history "$HEAD_DIR" "$ledger" "$HEAD_SHA" "$MB" "$open" \
+        || VE_RERUN=$(jq -c 'map({check, keep_base: false, why: "the attempts at this commit could not be compared"})' <<<"$open")
+    [ -z "$ledger" ] || rm -f "$ledger"
+    [ "$VE_RERUN" != "[]" ] || return 0
+    INVOCATIONS=$(printf '%s\n%s\n' "$INVOCATIONS" "$VE_RERUN" | jq -cn 'input as $inv | input as $again
+        | [$inv[] | .check as $c | ([$again[] | select(.check == $c)][0]) as $r
+           | if $r == null or $r.keep_base then . else del(.carried, .verify_base) + {rerun: $r.why} end]') \
+        || die "could not apply what the attempts at this commit show"
+    # A check with a base would have run anyway, on the round's changes alone.
+    why=$(printf '%s\n%s\n' "$open" "$VE_RERUN" | jq -rn 'input as $open | input as $again
+        | [$again[] | select(.keep_base | not) | .check as $c
+           | {check, why, had: (if any($open[]; .check == $c and .base != null)
+                                then "not narrowed to the round\u0027s changes" else "not carried" end)}]
+        | unique | group_by([.had, .why])[]
+        | "\(.[0].had): \(map(.check) | join(", ")) (\(.[0].why)); to be run in full"')
+    while IFS= read -r line; do
+        [ -z "$line" ] || note "$line"
+    done <<<"$why"
+}
+
+# carry_unread <why>: a key of the round can't be read. The start stops, unless
+# nothing would be carried anyway ($off, carry's reason): then every check runs.
+carry_unread() {
+    [ -n "$off" ] || die "$1"
+    EARLIER_UNREAD=1
+    note "$1. $off, and a unit that passes only in the working tree counts as definition-changed"
+}
+
+# carry: set what a fix round carries in INVOCATIONS, and the runs before it in
+# EARLIER_RUNS, one a line: the original and the rounds since. EARLIER_UNREAD is
+# non-empty when those can't be known.
 carry() {
-    local rc fr from round fresh base prev rounds sdir cbase d h parent_result round_changed round_sel round_checks shared out
+    local rc fr from round fresh base prev rounds sdir cbase d h parent_result round_changed round_sel round_checks shared out off=""
+    EARLIER_RUNS=""
+    EARLIER_UNREAD=""
     if ! command -v koto >/dev/null 2>&1; then
+        # Nothing says then whether this is a fix round, so changed_before
+        # reads this session's results alone.
         note "koto is not on PATH, so no fix_round.json can be read and nothing is carried; every selected check runs"
         return 0
     fi
@@ -2310,11 +2532,9 @@ carry() {
         1) return 0 ;;
         *) die "koto context exists $SESSION fix_round.json exited $rc" ;;
     esac
-    if [ "${SHIRABE_VERIFY_FULL:-}" = 1 ]; then
-        note "SHIRABE_VERIFY_FULL=1, so nothing is carried; every selected check runs"
-        return 0
-    fi
-    fr=$(koto context get "$SESSION" fix_round.json) || die "could not read the fix_round.json key of $SESSION"
+    [ "${SHIRABE_VERIFY_FULL:-}" != 1 ] || off="SHIRABE_VERIFY_FULL=1, so nothing is carried; every selected check runs"
+    fr=$(koto context get "$SESSION" fix_round.json) \
+        || { carry_unread "could not read the fix_round.json key of $SESSION"; return 0; }
     # One line per field, each empty when the key doesn't hold it as expected.
     out=$(printf '%s' "$fr" | jq -r 'if type == "object" then . else {} end
         | (.from | if type == "string" then . else "" end),
@@ -2323,25 +2543,30 @@ carry() {
           (if .fresh == true then "true" else "false" end)') || out=""
     from=$(sed -n 1p <<<"$out"); round=$(sed -n 2p <<<"$out")
     base=$(sed -n 3p <<<"$out"); fresh=$(sed -n 4p <<<"$out")
-    if [ "$fresh" = true ]; then
-        note "fix_round.json has fresh: true, so nothing is carried; every selected check runs"
-        return 0
+    if [ -z "$off" ] && [ "$fresh" = true ]; then
+        off="fix_round.json has fresh: true, so nothing is carried; every selected check runs"
     fi
     if ! grep -Eq '^[A-Za-z0-9._][A-Za-z0-9._-]*$' <<<"$from" || [ -z "$round" ] \
         || ! grep -Eq '^[0-9a-f]{40}([0-9a-f]{24})?$' <<<"$base"; then
-        note "fix_round.json of $SESSION names no run, round or base head, so nothing is carried; every selected check runs"
+        note "${off:-fix_round.json of $SESSION names no run, round or base head, so nothing is carried; every selected check runs}"
+        # Which runs came before isn't known then.
+        EARLIER_UNREAD=1
+        note "$SESSION's earlier runs aren't known, so a unit that passes only in the working tree counts as definition-changed"
         return 0
     fi
 
     # The run this round follows: the previous round, else the original.
+    # changed_before reads the results of every run before this one, also when
+    # nothing is carried.
     prev=$from
+    EARLIER_RUNS=$from
     if [ "$round" -gt 1 ]; then
         koto context exists "$from" fix_rounds.jsonl
         rc=$?
         case "$rc" in
             0)
                 rounds=$(koto context get "$from" fix_rounds.jsonl) \
-                    || die "could not read the fix_rounds.jsonl key of $from"
+                    || { carry_unread "could not read the fix_rounds.jsonl key of $from"; return 0; }
                 prev=$(printf '%s' "$rounds" | jq -rs --arg s "$SESSION" --argjson r "$round" --arg from "$from" '
                     map(select(type == "object")) as $l
                     | ($l | map(.session) | index($s)) as $i
@@ -2349,12 +2574,22 @@ carry() {
                       elif $i > 0 then ($l[$i - 1].session // $from)
                       else $from end
                     | if type == "string" then . else $from end') || prev=$from
+                EARLIER_RUNS=$(printf '%s' "$rounds" | jq -rs --arg s "$SESSION" --arg from "$from" '
+                    [.[] | objects | .session | strings] as $l
+                    | [$from] + $l[0:($l | index($s))] | unique | .[]
+                    | select(test("^[A-Za-z0-9._][A-Za-z0-9._-]*$"))') \
+                    || { EARLIER_RUNS=$from; EARLIER_UNREAD=1
+                         note "could not read which rounds follow $from, so a unit that passes only in the working tree counts as definition-changed"; }
                 ;;
-            1) ;;
-            *) die "koto context exists $from fix_rounds.jsonl exited $rc" ;;
+            1)
+                EARLIER_UNREAD=1
+                note "$from has no fix_rounds.jsonl, so the rounds between it and $SESSION aren't known, and a unit that passes only in the working tree counts as definition-changed"
+                ;;
+            *) carry_unread "koto context exists $from fix_rounds.jsonl exited $rc"; return 0 ;;
         esac
         grep -Eq '^[A-Za-z0-9._][A-Za-z0-9._-]*$' <<<"$prev" || prev=$from
     fi
+    [ -z "$off" ] || { note "$off"; return 0; }
 
     if ! git -C "$ROOT" rev-parse --verify -q "${base}^{commit}" >/dev/null; then
         note "the round's base $base is not a commit here, so nothing is carried; every selected check runs"
@@ -2426,6 +2661,8 @@ carry() {
         --argjson round "$round_checks" --arg from "$prev" --arg base "$cbase" \
         '$parent[0] as $parent | '"$CARRY_JQ") \
         || die "could not apply the carry from $parent_result"
+    carry_unedited
+    carry_history
     note "$(printf '%s' "$INVOCATIONS" | jq -r --arg p "$prev" --arg b "$cbase" '
         "carried \([.[] | select(.carried)] | length) check(s) \($p) passed at \($b); running \([.[] | select(.carried | not)] | length): \([.[] | select(.carried | not) | .check] | join(", "))"')"
 }
@@ -4028,21 +4265,24 @@ prune
 consume_request
 
 # placed_here: set PLACED_HERE to the checks a hosted plan made for this head
-# and merge-base leaves to this host, [] when there is no such plan, and
-# PLACED_PLAN to 1 when there is a hosted plan, whatever its commit. Step 1 and
-# step 5d both decide by it.
+# and merge-base leaves to this host and PLACED_ALL to every check it places,
+# both [] when there is no such plan, and PLACED_PLAN to 1 when there is a
+# hosted plan, whatever its commit. Step 1 and step 5d both decide by it.
 placed_here() {
     local here
     PLACED_HERE="[]"
+    PLACED_ALL="[]"
     PLACED_PLAN=0
     command -v koto >/dev/null 2>&1 || return 0
     plan_hosted || return 0
     PLACED_PLAN=1
     here=$(printf '%s' "$CTX_VALUE" | jq -c --arg head "$HEAD_SHA" --arg mb "$MB" '
         if .head == $head and .merge_base == $mb and (.placements | type) == "array"
-        then [.placements[] | select(.place == "local_only") | .check] else [] end' 2>/dev/null) \
+        then {here: [.placements[] | select(.place == "local_only") | .check], all: [.placements[].check]}
+        else {here: [], all: []} end' 2>/dev/null) \
         || return 0
-    PLACED_HERE=$here
+    PLACED_HERE=$(jq -c .here <<<"$here")
+    PLACED_ALL=$(jq -c .all <<<"$here")
 }
 
 # 1. A result for this head and merge-base stands, except a dirty-tree one,
@@ -4148,17 +4388,22 @@ carry
 
 # 5c. Coverage units (see the header): a plain row whose id is a unit of the
 #     map's `coverage` section, not carried, is marked `unit: true`, and the
-#     supervisor runs it through the local runner instead of here.
-COVERAGE_IDS=$(printf '%s' "$MAP_JSON" | jq -c '[(.coverage // []) | if type == "array" then .[] else empty end
-    | objects | .id | strings]' 2>/dev/null) || COVERAGE_IDS='[]'
+#     supervisor runs it through the local runner instead of here. One an
+#     earlier attempt found changed is marked `changed_before: true`.
+COVERAGE_IDS=$(coverage_ids)
 INVOCATIONS=$(printf '%s' "$INVOCATIONS" | jq -c --argjson units "$COVERAGE_IDS" \
     'map(.id as $i | if .carried == null and .check == $i and ($units | index([$i])) != null
                      then . + {unit: true} else . end)') \
     || die "could not mark the coverage units"
+CHANGED_BEFORE=$(changed_before "$COVERAGE_IDS") || die "could not read what earlier attempts found of the coverage units"
+INVOCATIONS=$(printf '%s' "$INVOCATIONS" | jq -c --argjson ids "$CHANGED_BEFORE" \
+    'map(.id as $i | if .unit == true and ($ids | index([$i])) != null then . + {changed_before: true} else . end)') \
+    || die "could not mark the units an earlier attempt found changed"
 
 # 5d. Under a hosted plan for this head and merge-base, a command placed on a
-#     hosted job runs there and not here: only the local_only ones start (a
-#     carried one still writes its record). A plan with no local_only command
+#     hosted job runs there and not here: only the local_only ones start, and
+#     those the plan took for carried that run again (a carried one still
+#     writes its record). A plan with no local_only command
 #     never sends the run here, so an empty set runs everything, as before.
 #     PLACED_ONLY marks the run, so its result isn't reused for a whole one.
 PLACED_ONLY=false
@@ -4173,11 +4418,21 @@ start_placed() {
         fi
         return 0
     fi
-    kept=$(jq -c --argjson local "$local_checks" \
-        '[.[] | select(.carried != null or (.check as $c | $local | index([$c]) != null))]' <<<"$INVOCATIONS") \
+    # A check that runs again though the plan took it for carried has no
+    # placement: no hosted job was asked for it, so it runs here.
+    kept=$(jq -c --argjson local "$local_checks" --argjson all "$PLACED_ALL" \
+        '[.[] | .check as $c | select(.carried != null or ($local | index([$c]) != null)
+            or (.rerun != null and ($all | index([$c]) == null)))]' <<<"$INVOCATIONS") \
         || die "could not apply the plan's placements"
     [ "$(jq '[.[] | select(.carried == null)] | length' <<<"$kept")" -gt 0 ] || return 0
-    echo "run-verification: hosted jobs run the rest of the selection; starting only the local-only commands: $(jq -r 'join(", ")' <<<"$local_checks")" >&2
+    echo "run-verification: hosted jobs run the rest of the selection; starting only $(jq -r --argjson local "$local_checks" '
+        def names: map(.check) | join(", ");
+        [.[] | select(.carried == null)]
+        | (map(select(.check as $c | $local | index([$c]) == null))) as $more
+        | (. - $more) as $here
+        | if $here == [] then "the checks the plan took for carried: \($more | names)"
+          else "the local-only commands: \($here | names)"
+              + (if $more == [] then "" else "; and, since the plan took them for carried: \($more | names)" end) end' <<<"$kept")" >&2
     INVOCATIONS=$kept
     PLACED_ONLY=true
 }
@@ -4272,6 +4527,12 @@ jq -cn --arg root "$ROOT" --arg head "$HEAD_SHA" --arg mb "$MB" --argjson inv "$
      + (if $placed then {placed_only: true} else {} end)' \
     > "$HEAD_DIR/run.json" \
     || { held_abort; die "could not write run.json"; }
+
+# The attempt's own copy, which the next start's run.json doesn't replace: it
+# says which checks the attempt only carried once its result is gone. Without
+# it a fix round runs those again (carry_history), so a failed copy stops nothing.
+(umask 077 && cp "$HEAD_DIR/run.json" "$HEAD_DIR/attempts/$ATTEMPT/run.json") \
+    || echo "run-verification: could not copy run.json into $HEAD_DIR/attempts/$ATTEMPT" >&2
 
 test_pause held
 printf 'go\n' >&3 || { held_abort; die "could not release the supervisor"; }

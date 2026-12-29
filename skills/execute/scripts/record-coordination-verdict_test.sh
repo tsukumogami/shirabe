@@ -85,6 +85,7 @@ cp "$SCRIPT_DIR/run-record.sh" "$SCRIPT_DIR/run-record-lib.sh" "$SCRIPT_DIR/coor
     "$SCRIPT_DIR/coord-render.sh" "$STUBDIR/"
 cp "$SCRIPT_DIR/../../../scripts/lib/coordination-body.sh" "$SCRIPT_DIR/../../../scripts/lib/plain-body.sh" \
     "$CT_WORK/tree/scripts/lib/"
+cp "$SCRIPT_DIR/../../../scripts/coordination-gate-refs.sh" "$CT_WORK/tree/scripts/"
 # The ownership lookup and the held body's keep run from their own place, so
 # they find their library and the setting.
 for t in held-own.sh held-body.sh; do

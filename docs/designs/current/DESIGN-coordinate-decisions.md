@@ -283,8 +283,8 @@ promotes onto that leg. A check the worker's question never passes through isn't
 
 After the dispatch path's `take_report` admits a report, `report_facts` reads the reporting
 holding and prints `holding`, `unknown` or `refused`. All three of its arms go to a new check
-state, `report_questions`, so no admitted report reaches `wait` without its questions being
-extracted; `report_questions` then routes on to where `report_facts`' arm went before
+state, `report_questions`, so no admitted report reaches `wait` without the questions in its
+text being extracted; `report_questions` then routes on to where `report_facts`' arm went before
 (`classify_report` for a holding, `wait` otherwise) once its questions are recorded. It runs
 `report-questions.sh` over the admitted report text (`worker_report`, which `take_report`
 itself gates and, on the leg path, checks against the result koto holds). It extracts the
@@ -314,9 +314,58 @@ produced, not a copy the coordinator edited.
 
 koto runs the script in the background with a limit of 300 seconds, because its own read of the
 open questions (`koto decisions open`) may take 120 and a foreground action is stopped at 30
-(shirabe#2270). So a report takes one tick to start the read and one after it ends. The
-holding's row and the Decisions section are read only when the text holds something that needs
-them or koto lists a question waiting on this run. A run that fails, times out or is lost seals
+(shirabe#2270). So a report takes one tick to start the read and one after it ends.
+
+A checkpoint message (the `progress` event) that asks nothing is answered `none` without that list
+(shirabe#3560): reading it costs more the more runs the host keeps, and the message has no use for
+it. The check is on the text alone, and wider than the extraction. A message is plain only when no
+line of it, quoted and fenced ones included, holds a question mark, the word `question`, a `Q1` or
+`Q` standing on its own (whatever marks are around it), a decision phrasing, a question identity or a
+coordinator's fixed line. Two shapes with the word in them don't count, each only when a blank line
+or the end of the message follows: a line that says there are none and nothing else (`No open
+questions.`, `Questions: none`), and a bare questions heading with only that or a word for nothing
+(`None.`, `n/a`) under it. What stands after that blank line is judged on its own. The rule is this
+narrow on purpose: a list of heading forms, or of ways to say there are none inside a longer line,
+always misses the next one, and a line that only mentions a question costs no more than the read it
+cost before. A question written with none of these (`I need a decision on the pin.`) can't be told
+from a plain sentence: it counts as plain, and the extraction would have found nothing in it either.
+Six facts of the run have to hold as well:
+
+- the session log has the message as a `progress` event, not a `report` that was demoted to one,
+  and `report_facts` found its holding and refused no pull request;
+- this visit's tries at the read aren't spent;
+- a `leg` tick has written `wait_target`, and its `unentered` is empty;
+- the run continues no other. `unentered` holds only what is addressed to the run by name, and a
+  worker taken over from an earlier run may still address that one. The record has no lasting
+  mark for such a worker, since a re-brief moves its holding's `dispatched`, so a run that
+  continues another reads the list for every message, and gains nothing for as long as it lasts;
+- the worker's holding names a request leg, and koto reads that request here. `unentered` is read
+  from this machine's store alone, while the list covers every machine. A leg is opened only for a
+  worker on this one, so a message-path worker's messages read the list and gain nothing;
+- the worker is no coordinator itself. A question a nested coordinator passed up was raised by a
+  worker of its own, and the leg says nothing about that worker's machine.
+
+Anything else, and any check that fails, reads the list. A question raised in koto beside a plain
+message stays open there. The next `leg` tick lists it in `unentered`, and from then on every
+progress message reads the list, so its raiser's next one opens the entry, as does a `progress`
+tick whose report names the identity.
+
+A checkpoint message may ask something in a shape no question can be taken from: inside a line,
+quoted or fenced, as anything but a numbered item under `Questions:`, or under a heading in
+another form.
+The list is read, such a line opens no entry, and the verdict ends `unplaced:<n>`, the number of
+these lines, also when other questions of the message were taken. A line that only mentions a
+question is counted with them, since the text doesn't tell the two apart. Opening an entry from them
+would turn every link with a `?` and every quoted line into
+a decision. The coordinator has the message in front of it and, when it does ask something, has
+the worker send it again on numbered lines under `Questions:`.
+
+The check sits in the script rather than on an edge from `report_facts` to `wait`, so the
+template's structure is the one a run already under way was compiled from.
+
+The holding's row and the Decisions section are read only when the text holds something that needs
+them or koto lists a question waiting on this run; the check for a plain message reads the row too,
+for the worker's return path. A run that fails, times out or is lost seals
 nothing and starts again on the next tick. After three in one visit the next run leaves koto's
 questions unread and adds one item marked `unread`, which opens as a `proposed` entry, Source
 `self`, naming the worker, the report, the part that wasn't read and the command that reads it.
