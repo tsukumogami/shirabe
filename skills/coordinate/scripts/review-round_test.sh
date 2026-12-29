@@ -208,6 +208,39 @@ eq "seats: a session with no logs on this machine: stored as unchecked" "0 unche
 CLAUDE_CODE_SESSION_ID=session-gone rec away_5 '.seats[1] += {agent: "nobody01", elsewhere: "ran on another machine"}'
 eq "seats:   ... and with elsewhere, its reason is the one stored" "0 elsewhere: ran on another machine" "$RC $(kept_round away_5 | jq -r '.seats[1].check.why')"
 
+# A log under another session of this machine, with private words in its prompt
+# and its answer. silent <label> <session> <exit code and the seat's result>
+# <jq>: record that round, and find the words neither in what record printed
+# nor in the round it stored.
+FAR="$T/config/projects/other/session-two/subagents"
+mkdir -p "$FAR"
+# far <agent> <model>...: such a log, with an answer for each model.
+far() {
+    local a=$1 m; shift
+    jq -nc --arg a "$a" --arg h "$H" '{type: "user", agentId: $a, message: {content: "Review \($h). private words"}}' > "$FAR/agent-$a.jsonl"
+    for m in "$@"; do
+        jq -nc --arg a "$a" --arg m "$m" '{type: "assistant", agentId: $a, timestamp: "t1", message: {model: $m, content: "private words"}}' >> "$FAR/agent-$a.jsonl"
+    done
+}
+silent() {
+    rec "$2" "$4"
+    eq "seats: another session's log, $1: $3" "$3" "$RC $(kept_round "$2" | jq -r '.seats[1].check.result')"
+    case "$OUT$ERR$(kept_round "$2")" in *"private words"*) bad "seats:   ... and none of its lines" "$OUT$ERR" ;; *) ok "seats:   ... and none of its lines" ;; esac
+}
+far far01 claude-opus-5-6
+silent "on the model the round says" far_1 "0 seen" '.seats[1].agent = "far01"'
+far far02 claude-opus-5-6 claude-sonnet-5-6
+silent "with two models" far_2 "0 unchecked" '.seats[1].agent = "far02"'
+far far03
+silent "with no answer" far_3 "0 unchecked" '.seats[1].agent = "far03"'
+far else01 claude-opus-5-6 && mv "$FAR/agent-else01.jsonl" "$FAR/agent-far04.jsonl"
+silent "with another agent's lines" far_4 "0 unchecked" '.seats[1].agent = "far04"'
+far far05 claude-sonnet-5-6
+silent "on another model" far_5 "1 " '.seats[1].agent = "far05"'
+mkdir "$T/nodigest" && printf '#!/bin/sh\nexit 1\n' > "$T/nodigest/sha256sum" && cp "$T/nodigest/sha256sum" "$T/nodigest/shasum" \
+    && chmod +x "$T/nodigest/sha256sum" "$T/nodigest/shasum"
+PATH="$T/nodigest:$PATH" silent "that can't be digested" far_6 "2 " '.seats[1].agent = "far01"'
+
 rule '## Review Seat Model: opus'
 rec rule_1
 eq "seats: with a rule that is met: stored with the rule" '0 {"model":"opus","from":"workspace"}' "$RC $(kept_round rule_1 | jq -c .seat_model)"

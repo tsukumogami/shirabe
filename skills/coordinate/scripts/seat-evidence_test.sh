@@ -119,6 +119,45 @@ eq "a half-written last line and a size suffix: still seen" "0 seen claude-opus-
 log "$OWN/agent-size01.jsonl" size01 'claude-opus-5-6[2m]'
 unchecked "another ending in brackets" size01 "its log isn't in a form this version knows"
 
+# Logs under another session, each holding the private words in its prompt or
+# its answer. silent <label> <agent> <exit code and result>: what came back,
+# and that neither output holds the words.
+silent() {
+    local got; got=$(look "$2")
+    eq "another session's log, $1: $3" "$3" "${got%% *} $(field .result "$got")"
+    case "$got$(cat "$T/err")" in *"private words"*) bad "  ... and none of its lines" "$got $(cat "$T/err")" ;; *) ok "  ... and none of its lines" ;; esac
+}
+silent "in the form known here" far01 "0 seen"
+log "$OTHER/agent-far02.jsonl" far02
+silent "with no answer" far02 "0 unchecked"
+log "$OTHER/agent-far03.jsonl" far03 '<synthetic>'
+silent "with only the tool's own error lines" far03 "0 unchecked"
+log "$OTHER/agent-far04.jsonl" far04 claude-opus-5-6 claude-sonnet-5-6
+silent "with two models" far04 "0 unchecked"
+log "$OTHER/agent-far05.jsonl" else01 claude-opus-5-6
+silent "with another agent's lines" far05 "0 unchecked"
+log "$OTHER/agent-far06.jsonl" far06 "private words"
+silent "with a model's name in no known form" far06 "0 unchecked"
+printf 'private words\n' > "$OTHER/agent-far07.jsonl"
+silent "that isn't JSON" far07 "0 unchecked"
+log "$OTHER/agent-far08.jsonl" far08 claude-opus-5-6
+printf '{"type":"assistant","agentId":"far08","message":{"content":"private words' >> "$OTHER/agent-far08.jsonl"
+silent "with a half-written last line" far08 "0 seen"
+if [ "$(id -u)" != 0 ]; then
+    log "$OTHER/agent-far09.jsonl" far09 claude-opus-5-6 && chmod 000 "$OTHER/agent-far09.jsonl"
+    silent "that can't be read" far09 "0 unchecked"
+    chmod 600 "$OTHER/agent-far09.jsonl"
+else
+    echo "not run as root: another session's log that can't be read"
+fi
+# The two errors: a digest that fails, and a jq that fails on the log.
+mkdir "$T/nodigest" "$T/nojq"
+printf '#!/bin/sh\nexit 1\n' > "$T/nodigest/sha256sum" && cp "$T/nodigest/sha256sum" "$T/nodigest/shasum"
+printf '#!/bin/sh\n[ "$1" != -Rnc ] || exit 5\nexec "%s" "$@"\n' "$(command -v jq)" > "$T/nojq/jq"
+chmod +x "$T/nodigest/sha256sum" "$T/nodigest/shasum" "$T/nojq/jq"
+PATH="$T/nodigest:$PATH" silent "that can't be digested" far01 "2 "
+PATH="$T/nojq:$PATH" silent "that jq fails on" far01 "2 "
+
 for a in '../own01' 'own01*' 'a b' ''; do eq "the id [$a]: exit 64" "64 " "$(look "$a")"; done
 eq "a head that isn't one: exit 64" "64 " "$(look own01 abc)"
 

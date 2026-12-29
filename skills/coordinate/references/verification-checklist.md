@@ -152,6 +152,8 @@ skills/coordinate/scripts/review-round.sh record --session <worker's run> <round
            {"seat": "pragmatic", "model": "sonnet", "run": "<label>", "agent": "<agent id>", "verdict": "pass"}]}
 ```
 
+Write `<round.json>` outside the checkout, so no commit can pick it up.
+
 At least three seats, each with its own Seat and a Run unique to that seat's
 run (the panel's label for it, or `comment-<id>` for a review comment the seat's
 verdict was posted as), every Verdict `pass`, and one reviewed head for all of
