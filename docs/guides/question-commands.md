@@ -1218,11 +1218,12 @@ Refusals:
   can't be read, the kept answer isn't used: `pending`, `render` and `answer`
   list the question as open, and name it and the reason in `kept_not_read`,
   which is a note and not something waiting on anyone. The record is read again
-  each time, so the answer counts again once its record shows it. An answer
-  whose relay already gave the question back (below) isn't in `kept_not_read`
-  and doesn't count again. The filter is this machine's: koto still holds the
-  question open until the root relays it, so a script reading `pending`
-  elsewhere still sees it under `questions`. A relay that closed nothing ends
+  each time, so the answer counts again once its record shows it. For those
+  three commands, an answer whose relay already gave the question back (below)
+  isn't in `kept_not_read` and doesn't count again; `answer --relayed` still
+  reads it. The filter is this machine's: koto still holds the question open
+  until the root relays it, so a script reading `pending` elsewhere still sees
+  it under `questions`. A relay that closed nothing ends
   this: the question can then be asked again
   ([below](#--relayed-closing-a-question-with-a-kept-answer));
 - exit 4 with code `session_elsewhere` when the asking session runs in another
@@ -2059,7 +2060,7 @@ Refusals with exit 9, by `code` and `check`:
 | `no_person_turn` | `wake-up` | a schedule or a program started the turn |
 | `no_person_turn` | `opening-turn` | the turn is the session's opening one, which can't be told from a brief |
 | `no_person_turn` | `not-typed` | any other turn the record doesn't show the owner typed |
-| `no_person_turn` | `unattended` | the run reads unattended, and no host states that a person sent the turn |
+| `no_person_turn` | `unattended` | the run reads unattended, and no host states that a person sent the turn, or the turn it states is the session's opening one |
 | `no_person_turn` | `record` | the harness record or the turn's text can't be read |
 | `unit_not_named` | `names-no-unit` | the turn names no unit the session holds, in a form listed above |
 | `unit_not_named` | `names-another-unit` | the turn names another unit and not this one |

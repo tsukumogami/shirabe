@@ -115,7 +115,7 @@ results. The full list is in [question-commands.md](question-commands.md).
 | `code` `no_person_turn` | Nothing shows a person there, or for `--typed`, that they sent the latest message. | Check that the variable equals the session's id, that the message had `origin`, and that `CLAUDE_CONFIG_DIR` is unset. |
 | `field` `kept` | The person answered before and koto refused that answer. It's kept on this machine. | Don't ask them again. The session at the root of the question's tree closes it. |
 | `field` `older_pick` | An answer kept earlier may be newer than this one, and its record doesn't show it now. | Nothing. The question can be asked again. |
-| `code` `prompt_unanswered` | koto found no answer to this question in the prompt. | As for `unanswered`. |
+| `code` `prompt_unanswered` | koto found no answer to this question in the prompt. | As for `unanswered`, and check that `questions` went back unchanged. |
 | `code` `prompt_unverified` | koto couldn't match the prompt with the question. `check` says where. | Check that `questions` went back unchanged. At `shape`, check that each answer is text, not a list or a number. |
 | `code` `koto_minimum` | koto is missing or too old. The message names the version needed, and the installed one if there is one. | Upgrade koto, then run the command again. |
 

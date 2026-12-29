@@ -539,7 +539,9 @@ struct RenderArgs {
     /// Render every question open for this person (only `owner`), and every
     /// one the session sent up that waits above it, in pending order.
     /// Refused (exit 9) where the question guard would deny a prompt: no
-    /// person attending. A question whose answer is kept is never rendered.
+    /// person attending, and no host that shows this session's prompts. A
+    /// question whose kept answer still counts is never rendered; one whose
+    /// kept answer its record doesn't show is, and `kept_not_read` names it.
     #[arg(long, value_name = "HANDLE", conflicts_with = "need")]
     person: Option<String>,
     /// Render the prompt for this owner-addressed need: its context,
@@ -5913,9 +5915,10 @@ fn answer_reads(
     // `render` reads the same one in an unattended session.
     let record = session::answer_record();
     // In a session that reads as unattended, an answer is a person's only
-    // when the record places its call in a turn a person was attending
-    // (below). With no record to read, no call can be placed, so the command
-    // refuses here, before it asks koto for anything, as `render` refuses.
+    // when the record places its call in a turn (below): one a person was
+    // attending, or any turn when the session's host shows its prompts. With
+    // no record to read, no call can be placed, so the command refuses here,
+    // before it asks koto for anything, as `render` refuses.
     if mode == RunMode::Unattended && record.is_none() {
         return Err(session::no_person_failure(
             "no person can be shown to be attending this session: it runs unattended and its record can't be read",
@@ -6062,6 +6065,9 @@ fn answer_reads(
     }
     // An answer kept before that its record doesn't show holds nothing back,
     // but it may be the owner's newer word: only a later pick replaces it.
+    // `kept_not_read` has an entry here only when `kept::blocking` above
+    // passed over this question's kept answer. The prompt that answer came
+    // from is let through (`own`): recording it records that same answer.
     if !kept_not_read.is_empty() {
         if let Some(k) = kept::get(&a.identity) {
             let at = record
@@ -6090,10 +6096,12 @@ fn answer_reads(
         .cause_kind(CauseKind::Refused));
     }
     // The pick is recorded as a person's only when `render` would have put
-    // the prompt to them in the turn the call sits in (the one rule both
-    // read, `session::person_can_answer`). One from an earlier turn may be a
-    // pick they have since taken back, so what they typed since is read by
-    // the caller first.
+    // the prompt to them in the turn the call sits in. Both read
+    // `session::person_can_answer`, except where the session's host shows its
+    // prompts: there any turn will do, and an unattended session only needs
+    // the record to place the call. A pick from an earlier turn may be one
+    // they have since taken back, so what they typed since is read by the
+    // caller first.
     let since = session::answer_verdict(
         record.as_deref(),
         &call,

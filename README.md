@@ -519,13 +519,13 @@ still wins. `auto`, no value, or any other value (`Interactive` and `1`
 among them) leave the guard exactly as without the mark. The run mode can't
 carry the mark: Claude Code keeps its own `CLAUDE_CODE_SESSION_ATTENDED`
 for a background session whatever the launch settings say.
-`shirabe question render` reads the same variable outside an unattended
-session. In an unattended one that no host shows prompts for (below), it prints
-a prompt only in a turn that a person's typing opened, or one that started soon
-after it. The opening turn counts only when the session carries the mark, because `shirabe question
-answer` records a pick as the person's only from such a turn. It reads that
-turn from the record `answer` reads, so with `CLAUDE_CONFIG_DIR` set it prints
-none. The guard may still let a prompt open in a turn render doesn't print
+`shirabe question render` reads the same variable. In an unattended session
+that no host shows prompts for (below), it prints a prompt only in a turn that
+a person's typing opened, or one that started soon after it, because `shirabe
+question answer` records a pick as the person's only from such a turn. The
+opening turn counts only when the session carries the mark. `render` reads
+that turn from the record `answer` reads, so with `CLAUDE_CONFIG_DIR` set it
+prints none. The guard may still let a prompt open in a turn render doesn't print
 one for.
 
 A program that hosts a session over stream-json can make two statements the

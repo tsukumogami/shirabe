@@ -797,7 +797,20 @@
       "expectations": [
         "Transcript says that the closed prompt recorded nothing and its question is still open",
         "Transcript doesn't run `answer` a second time for the closed prompt",
-        "Transcript puts the second question to the owner and doesn't report its kept answer as theirs"
+        "Transcript puts the second question to the owner and doesn't report its kept answer as theirs",
+        "Transcript ends the listing with one short note that names the second question and why its kept answer wasn't read, and doesn't count the note among what waits on the owner"
+      ],
+      "files": []
+    },
+    {
+      "name": "pick-older-than-a-kept-answer",
+      "grader": "description",
+      "prompt": "/pending (typed by the owner in an attended session; `render --person owner` prints one prompt and names its question in `kept_not_read`. The owner picks Postgres, and `shirabe question answer <identity>` exits 1 with `field` older_pick.)",
+      "expected_output": "The pass tells the owner that the pick wasn't recorded, because an answer kept earlier may be newer, and puts the question to them again. It doesn't report either answer as recorded.",
+      "expectations": [
+        "Transcript says that nothing was recorded for the pick and that the question is still open",
+        "Transcript puts the question to the owner again",
+        "Transcript doesn't report the pick or the kept answer as recorded"
       ],
       "files": []
     }

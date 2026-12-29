@@ -2037,8 +2037,8 @@ fn a_relay_whose_count_cannot_be_read_keeps_the_answer() {
 #[test]
 fn a_question_with_no_reply_stays_open_and_nothing_is_kept() {
     let asked = ["Which store?", "Which region?"];
-    // The record says of the first three that nobody answered, so koto isn't
-    // asked. A blank reply is one, which koto is asked about and refuses.
+    // The record shows no reply in the first three, so the command refuses
+    // them itself. A blank reply is a reply, so koto is asked and refuses it.
     let cases = [
         (
             result_of(&asked, json!({"Which region?": "Postgres"})),
