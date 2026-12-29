@@ -109,7 +109,9 @@
 # other-unit:<which>, unit-unknown, malformed:<rule>, too-few-seats, not-unanimous,
 # seat-unproven:<seat>, seat-model:<seat>, seat-unchecked:<seat>, level-mismatch, stale:<why>,
 # role-unreadable,
-# body-checks or message); the changed files, the evidence as parsed, the freshness result, the body checks' findings, the
+# body-checks or message); the changed files, the evidence as parsed, who sat
+# on its seats and the model they had to run on (`seat_evidence`), the
+# freshness result, the body checks' findings, the
 # built message and the holds with their states, as far as the check got;
 # and from step 9, `milestone` ({tag, evidence}) when the milestone's
 # Evidence was read, or `milestone_error` (why it couldn't be) when it wasn't.

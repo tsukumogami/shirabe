@@ -70,6 +70,14 @@
 # and one with no message are refused, each naming the re-run that recovers
 # at surface.
 #
+# Who sat on the round's seats: a seat whose agent has no evidence in the
+# round, one on another model than written, and, with a rule for the model, one
+# on another model than the rule's, with only a label or not checked, are each
+# unready; without a rule an unchecked seat lands and the detail lists it. The
+# rule: the workspace's before the repository's, which is read on the base
+# branch and only when the workspace has none, before the one the round was
+# recorded under. A round recorded without checks lands with a notice.
+#
 # A long record (shirabe#3587): the call is looked for among the entries written
 # since a day before the pull request was opened, however many older ones there
 # are, and in the full list when GitHub gives no time to go by.
@@ -85,6 +93,8 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/land-check-test.XXXXXX") || exit 1
 ktg_on_exit 'rm -rf "$T"'
 . "$HERE/testdata/board/helpers.sh"
 bt_setup
+# The workspace the land step runs in is the test's own.
+mkdir -p "$T/ws/.niwa" && printf '{}' > "$T/ws/.niwa/instance.json" && cd "$T/ws" || exit 1
 LC="$PS/land-check.sh"
 CL="$PS/coord-log.sh"
 PERMIT="readable merge:permit close:permit teardown:permit release:permit"
@@ -1170,7 +1180,7 @@ eq "a v1 roadmap adds nothing" "permit 12 $H null null" "$(token) $(landjson | j
 scenario "$PERMIT" "$PERMIT"
 main_roadmap "$T/v2.md"
 eq "no holding naming the pull request adds nothing" "permit 12 $H null null" "$(token) $(landjson | jq -c '.milestone, .milestone_error' | tr '\n' ' ' | sed 's/ $//')"
-grep -q 'contents/' "$GH_BOARD_DIR/calls" && bad "  ... and reads no roadmap" "$(cat "$GH_BOARD_DIR/calls")" || ok "  ... and reads no roadmap"
+grep -q 'contents/docs/' "$GH_BOARD_DIR/calls" && bad "  ... and reads no roadmap" "$(cat "$GH_BOARD_DIR/calls")" || ok "  ... and reads no roadmap"
 scenario "$PERMIT" "$PERMIT"
 milestone_record MV1; main_roadmap "$T/v2.md"
 K="$GH_BOARD_DIR/contents-main-docs__roadmaps__ROADMAP-demo.md"
@@ -1360,6 +1370,95 @@ eq "  ... a permit at the head, with MV1's Evidence" "permit 12 $H MV1" "${FEW% 
 eq "  ... reading the four sections it judges" "holdings holds reversals standing" \
     "$(sed -n 's|^context get [^ ]* record/\([a-z-]*\)$|\1|p' "$T/kc.calls" | grep -vx meta | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/ $//')"
 eq "  ... never listing record/" 0 "$(grep -cE '^context list (.* )?--prefix record/( |$)' "$T/kc.calls")"
+
+echo "== who sat on the seats =="
+# checked [jq]: a round recorded with checks, its three reviewers seen on
+# Opus, with the patch applied.
+checked() {
+    bt_round | jq -c '.seat_check = 1 | .seats |= [to_entries[] | .value + {model: "opus", agent: "agent0\(.key + 1)",
+        check: {result: "seen", model: "claude-opus-5-6", first: "t1", last: "t2", bytes: 9, sha256: ("a" * 64), names_head: true, checked_at: "t3"}}]' | jq -c "${1:-.}"
+}
+OPUS='.seat_model = {model: "opus", from: "workspace"}'
+UNCHECKED='.seats[1].check = {result: "unchecked", why: "elsewhere: ran on another machine"}'
+LABEL='.seats[0] |= (del(.agent) | .check = {result: "unchecked", why: "no agent id given"})'
+ONSONNET='.seats[2] |= (.model = "sonnet" | .check.model = "claude-sonnet-5-6")'
+# seats <round> [workspace CLAUDE.md] [repository CLAUDE.md]: the token of a
+# land with that round and those rules, and the detail's reason when unready.
+seats() {
+    scenario "$PERMIT" "$PERMIT"
+    bt_reported_round "$S" worker-f12 "$1"
+    rm -f "$T/ws/CLAUDE.md"
+    [ -z "${2-}" ] || printf '%s\n' "$2" > "$T/ws/CLAUDE.md"
+    if [ -n "${3-}" ]; then
+        rm -f "$GH_BOARD_DIR/contents-main-CLAUDE.md.err" "$GH_BOARD_DIR/contents-main-CLAUDE.md.rc"
+        jq -nc --arg c "$(printf '%s\n' "$3" | base64)" '{content: $c, encoding: "base64"}' > "$GH_BOARD_DIR/contents-main-CLAUDE.md.out"
+    fi
+    TOK=$(token)
+    case "$TOK" in unready*) TOK="$TOK $("$KOTO_BIN" context get "$S" coord/land.json | jq -r .reason)" ;; esac
+}
+sev() { "$KOTO_BIN" context get "$S" coord/land.json | jq -r ".seat_evidence$1"; }
+says() { case "$(cat "$T/err")" in *"$2"*) ok "$1" ;; *) bad "$1" "$(cat "$T/err")" ;; esac; }
+RULE_OPUS='## Review Seat Model: opus' RULE_SONNET='## Review Seat Model: sonnet'
+
+seats "$(checked)"
+eq "three seats seen, no rule: lands" "permit 12 $H" "$TOK"
+eq "  ... with nothing unchecked in the detail" "true none 0 0" "$(sev ' | "\(.checked) \(.rule) \(.faults | length) \(.unchecked | length)"')"
+seats "$(checked "$UNCHECKED")"
+eq "an unchecked seat, no rule: lands" "permit 12 $H" "$TOK"
+eq "  ... and the detail lists it with its reason" "maintainer elsewhere: ran on another machine" "$(sev '.unchecked[] | "\(.seat) \(.why)"')"
+seats "$(checked 'del(.seats[0].check)')"
+eq "an agent the round holds no evidence for: unready" "unready 12 $H seat-unproven:architect" "$TOK"
+seats "$(checked '.seats[0].check = {result: "seen", model: "claude-opus-5-6"}')"
+eq "a check that isn't in the form record writes counts as none" "unready 12 $H seat-unproven:architect" "$TOK"
+seats "$(checked '.seats[1].agent = "agent01"')"
+eq "two seats with one agent: unready" "unready 12 $H malformed:agent-repeated" "$TOK"
+seats "$(checked '.seats[2].check.model = "claude-sonnet-5-6"')"
+eq "a seat on another model than written: unready" "unready 12 $H seat-model:pragmatic" "$TOK"
+says "  ... naming both models" "seat pragmatic ran on claude-sonnet-5-6, but the round says opus"
+
+seats "$(checked "$OPUS")" "$RULE_OPUS"
+eq "with a rule that is met: lands" "permit 12 $H" "$TOK"
+grep -q 'contents/CLAUDE.md' "$GH_BOARD_DIR/calls" && bad "  ... and the repository's isn't read" || ok "  ... and the repository's isn't read"
+seats "$(checked "$OPUS | $ONSONNET")" "$RULE_OPUS"
+eq "with a rule, a seat on another model: unready" "unready 12 $H seat-model:pragmatic" "$TOK"
+says "  ... naming the rule's model and its file" "reviews here have to run on opus (## Review Seat Model in the workspace's CLAUDE.md)"
+seats "$(checked "$OPUS | $LABEL")" "$RULE_OPUS"
+eq "with a rule, a seat with only its label: unready" "unready 12 $H seat-unproven:architect" "$TOK"
+seats "$(checked "$OPUS | $UNCHECKED")" "$RULE_OPUS"
+eq "with a rule, an unchecked seat: unready" "unready 12 $H seat-unchecked:maintainer" "$TOK"
+says "  ... with the reason" "elsewhere: ran on another machine"
+
+seats "$(checked "$ONSONNET")" '# ws' "$RULE_OPUS"
+eq "the repository's rule, on the base branch, counts when the workspace has none" "unready 12 $H seat-model:pragmatic" "$TOK"
+eq "  ... named as the repository's" "opus repository" "$(sev .rule)"
+seats "$(checked "$OPUS")" "$RULE_OPUS" "$RULE_SONNET"
+eq "the workspace's opus wins over the repository's sonnet" "permit 12 $H" "$TOK"
+seats "$(checked "$OPUS")" "$RULE_SONNET"
+eq "a rule that changed since the record: the one now is used" "unready 12 $H seat-model:architect" "$TOK"
+says "  ... and both are named" "then opus, set in the workspace's CLAUDE.md; now sonnet, set in the workspace's CLAUDE.md"
+seats "$(checked "$OPUS | $UNCHECKED")"
+eq "no rule found now: the recorded one is used" "unready 12 $H seat-unchecked:maintainer" "$TOK"
+seats "$(checked)" '## Review Seat Model: opsu'
+eq "a misspelt rule: exit 2" "" "$TOK"
+seats "$(checked)"
+echo 'gh: Server Error (HTTP 502)' > "$GH_BOARD_DIR/contents-main-CLAUDE.md.err"
+bash "$LC" --session "$S" --repo acme/widgets >/dev/null 2>&1
+eq "the repository's CLAUDE.md can't be read: exit 2" 2 $?
+
+seats "$(bt_round)"
+eq "a round recorded without checks, no rule: lands" "permit 12 $H" "$TOK"
+says "  ... with a notice on stderr" "NOBODY CHECKED WHO SAT ON THESE SEATS"
+case "$(sev .notice)" in "NOBODY CHECKED"*) ok "  ... and in the detail" ;; *) bad "  ... and in the detail" "$(sev '')" ;; esac
+seats "$(bt_round)" "$RULE_OPUS"
+eq "  ... with a rule its written model is compared" "unready 12 $H seat-model:architect" "$TOK"
+seats "$(bt_round | jq -c '.seats[].model = "opus"')" "$RULE_OPUS"
+eq "  ... and one that meets it lands, unchecked" "permit 12 $H false 3" "$TOK $(sev ' | "\(.checked) \(.unchecked | length)"')"
+seats "$(checked '.seats[].check += {host: "machine-one", session: "session-one"}')"
+case "$("$KOTO_BIN" context get "$S" coord/land.json)$(cat "$T/err")" in
+    *machine-one*|*session-one*) bad "a round's machine and session never reach the detail" ;;
+    *) ok "a round's machine and session never reach the detail" ;;
+esac
+cd "$HERE" || exit 1
 
 echo
 echo "land-check: $PASS passed, $FAIL failed"

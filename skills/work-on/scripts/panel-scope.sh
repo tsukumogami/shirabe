@@ -253,7 +253,12 @@
 #     "answers": [{"id": "<finding id>", "record": "holds|reverified|dismissed",
 #                  "reason": "...", "path": "<optional new location>"}],
 #     "test_edits": [{"path": "tests/a_test.sh", "judgment": "corrects|weakens",
-#                     "reason": "<optional>"}]}]
+#                     "reason": "<optional>"}],
+#     "agent": "<optional: the id the agent tool returned for the run>"}]
+#
+# `agent` is kept on the run's record in the ledger, so the reviewer that ran
+# can be named later (review-round.sh takes it as a seat's `agent`). It isn't
+# checked here.
 #
 # `test_edits` judges the unit's edited tests: the paths
 # scripts/lib/test-classify.sh's test_classify_unit labels `edited` from
@@ -1780,6 +1785,7 @@ if [ "$MODE" = "--record" ]; then
                 | {kind: "reviewer", name: $seat, run: $e.run} as $writer
                 | not_due($e) as $nd
                 | .runs[$e.run] = ({panel: $panel, rev: .rev, recorded: true}
+                    + (if ($e.agent | type) == "string" and ($e.agent | test("^[A-Za-z0-9][A-Za-z0-9_-]{3,127}$")) then {agent: $e.agent} else {} end)
                     + (if $nd != [] then {not_due_judgments: $nd} else {} end))
                 # Answers first: a finding the entry both answers and raises
                 # again stays open.
