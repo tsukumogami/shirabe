@@ -390,18 +390,27 @@ else
     fail "a tree with no skill-gate job: $out"
 fi
 
-# The macOS floor's coordinate slices, as this repository's own workflow has
-# them: a slice taken out of the matrix fails, and so does the job unsliced.
+# The macOS floor's coordinate and work-on slices, as this repository's own
+# workflow has them: a slice taken out of a matrix fails, and so does a job
+# unsliced.
 FLOOR_YML="$HERE/../.github/workflows/macos-floor.yml"
 sed 's/slice: \[1, 2, 3, 4\]/slice: [1, 2, 4]/' "$FLOOR_YML" > "$T/macos-floor.yml"
 expect "macos-floor.yml with a coordinate slice missing fails" 1 "$T/macos-floor.yml" \
     "macos-floor.yml: job coordinate: matrix.slice is [1,2,4]"
+sed 's/slice: \[1, 2, 3, 4, 5\]/slice: [1, 2, 4, 5]/' "$FLOOR_YML" > "$T/macos-floor.yml"
+expect "macos-floor.yml with a work-on slice missing fails" 1 "$T/macos-floor.yml" \
+    "macos-floor.yml: job work-on: matrix.slice is [1,2,4,5]"
 sed '/^      SUITE_SLICE/d' "$FLOOR_YML" > "$T/tree/.github/workflows/macos-floor.yml"
 out=$(CHECK_SUITE_SLICES_ROOT="$T/tree" bash "$CHECK" 2>&1)
 if grep -qF "macos-floor.yml: job coordinate: missing or not sliced" <<< "$out"; then
     pass "macos-floor.yml's coordinate job with no SUITE_SLICE fails and is named"
 else
     fail "macos-floor.yml unsliced: $out"
+fi
+if grep -qF "macos-floor.yml: job work-on: missing or not sliced" <<< "$out"; then
+    pass "macos-floor.yml's work-on job with no SUITE_SLICE fails and is named"
+else
+    fail "macos-floor.yml's work-on job unsliced: $out"
 fi
 
 echo

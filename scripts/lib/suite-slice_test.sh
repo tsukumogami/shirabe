@@ -3,7 +3,7 @@
 # suite runner filters its list through when a CI job sets SUITE_SLICE=i/n.
 #
 # Proves the partition (for lists of 1, 2 and 127 suites, with and without a
-# cost table, and for the coordinate floor list with its own, every suite
+# cost table, and for the coordinate and work-on floor lists with their own, every suite
 # lands in exactly one slice for n from 1 to 8), the
 # balance bound (the heaviest slice exceeds the lightest by no more than the
 # costliest suite), determinism across runs and locales, the pass-through
@@ -119,6 +119,20 @@ sed -e '/^#/d' -e '/^workflow:/d' -e '/^$/d' "$ROOT/scripts/bash-floor/coordinat
 printf 'skills/coordinate/scripts/no-cost-row_test.sh\n' >> "$T/coordinate"
 check_partition "the coordinate floor list and a file with no cost row" "$T/coordinate" \
     "$ROOT/skills/coordinate/check-skill.tsv"
+
+# The work-on floor list with its own `cost:` lines, as macos-floor.yml's and
+# check-work-on-scripts.yml's slices run it. A suite listed twice would run in
+# two slices, or twice in one, so the list may name each only once.
+WORK_ON="$ROOT/scripts/bash-floor/work-on.list"
+sed -e '/^#/d' -e '/^workflow:/d' -e '/^cost:/d' -e '/^$/d' "$WORK_ON" > "$T/work-on"
+awk '$1 == "cost:" { n = split($2, p, "/"); printf "cost\t%s\t%s\n", p[n], $3 }' "$WORK_ON" > "$T/work-on.costs"
+check_partition "the work-on floor list" "$T/work-on" "$T/work-on.costs"
+twice=$(LC_ALL=C sort "$T/work-on" | uniq -d)
+if [ -s "$T/work-on" ] && [ -z "$twice" ]; then
+    pass "the work-on floor list names each suite once"
+else
+    fail "the work-on floor list is empty or names a suite twice: [$twice]"
+fi
 
 # Balance is by cost, not by count: one suite as costly as eight others
 # together gets a slice to itself.
