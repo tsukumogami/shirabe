@@ -444,7 +444,6 @@ fn store(s: &Standin, identities: &[&str]) {
 fn need() -> Value {
     let mut v = good();
     let o = v.as_object_mut().unwrap();
-    o.remove("options");
     o.insert("need".into(), json!("credential"));
     o.insert(
         "needed".into(),

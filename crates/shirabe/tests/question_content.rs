@@ -411,7 +411,6 @@ fn a_decision_question_needs_an_undecided_attempt() {
 fn need() -> Value {
     let mut v = good();
     let o = v.as_object_mut().unwrap();
-    o.remove("options");
     o.insert("need".into(), json!("credential"));
     o.insert(
         "needed".into(),
@@ -445,7 +444,6 @@ fn a_need_takes_no_attempt_goes_to_the_owner_and_stores_its_state() {
     // A need's options take a label and a reason only: no standing mark and
     // no rule.
     let mut marked = need();
-    marked["options"] = good()["options"].clone();
     marked["options"][0]["standing"] = json!(true);
     refused(marked, "options[0]");
 }
@@ -461,29 +459,20 @@ fn stored_content(s: &Standin) -> Vec<u8> {
 }
 
 #[test]
-fn a_need_stores_its_options_or_the_default_ones() {
+fn a_need_stores_its_options_and_is_refused_without_them() {
     // The raiser's options are stored with the need, so koto can check the
     // owner's pick against them.
     let s = Standin::new();
-    let mut v = need();
-    v["options"] = good()["options"].clone();
-    raise_value(&s, &v, &[]).success();
+    raise_value(&s, &need(), &[]).success();
     let c: serde_json::Value = serde_json::from_slice(&stored_content(&s)).unwrap();
     assert_eq!(c["need"], json!("credential"));
     assert_eq!(c["options"], good()["options"]);
 
-    // A need with no options is stored with done, can't do it and do it
-    // another way.
-    let s = Standin::new();
-    raise_value(&s, &need(), &[]).success();
-    let c: serde_json::Value = serde_json::from_slice(&stored_content(&s)).unwrap();
-    let labels: Vec<&str> = c["options"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|o| o["label"].as_str().unwrap())
-        .collect();
-    assert_eq!(labels, ["Done", "Can't do it", "Do it another way"]);
+    // Nothing fills them in: the person would pick from options that say
+    // nothing about this need.
+    let mut v = need();
+    v.as_object_mut().unwrap().remove("options");
+    refused(v, "options");
 }
 
 #[test]
@@ -507,7 +496,7 @@ fn refuses_a_malformed_state() {
 
 #[test]
 fn standing_mark_refuses_what_would_need_shortening() {
-    let long = "r".repeat(1100);
+    let long = format!("One word after another {}", "r".repeat(1100));
     let mut v = good();
     v["options"][1]["reason"] = json!(long);
     // Unmarked, the long reason is accepted (render shortens it).

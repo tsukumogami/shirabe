@@ -11,7 +11,7 @@
 //!
 //! The review question is laid out from the judgment's stored fields, its
 //! session, id, `what` and recorded reason, with two constant options,
-//! `Confirm` first and `Overturn`. The other text is fixed: the command
+//! `Confirm` first and `Overturn`, each saying what happens next. The other text is fixed: the command
 //! composes nothing from the decision beyond quoting those fields.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,12 +22,18 @@ use super::{
     content, epoch_seconds, koto, ladder, now_seconds, record_question_with, Failure, OWNER,
 };
 
-/// The review question's two options, in order, with their reasons.
-pub const REVIEW_OPTIONS: [(&str, &str); 2] = [
-    ("Confirm", "The decision stands as recorded."),
+/// The review question's two options, in order: the label, the reason and
+/// what happens next.
+pub const REVIEW_OPTIONS: [(&str, &str, &str); 2] = [
+    (
+        "Confirm",
+        "The decision stands as recorded.",
+        "The decision counts as reviewed and nothing is redone.",
+    ),
     (
         "Overturn",
         "The decision is undone. Choose this, or answer in your own words with what to do instead.",
+        "The decision reads as overturned, and the session that relies on it has to undo it.",
     ),
 ];
 
@@ -306,12 +312,12 @@ pub fn review(in_: &str, target: &str) -> Result<Value, Failure> {
             .unwrap_or(target)
     );
     let input = json!({
-        "context": format!("A provisional decision recorded in an unattended run, {target}: {what}"),
-        "problem": format!("Recorded reason: {reason}"),
+        "context": format!("This provisional decision was recorded in an unattended run, {target}: {what}"),
+        "problem": format!("The run went on with it before a person had reviewed it. Recorded reason: {reason}"),
         "question": REVIEW_ASK,
         "options": REVIEW_OPTIONS
             .iter()
-            .map(|(label, reason)| json!({"label": label, "reason": reason}))
+            .map(|(label, reason, next)| json!({"label": label, "reason": reason, "next": next}))
             .collect::<Vec<_>>(),
         "ground": REVIEW_GROUND,
         "waiting": [],

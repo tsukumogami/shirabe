@@ -364,7 +364,10 @@ fn rendered_text_from_another_session_is_escaped_capped_and_the_tool_input_kept(
     let s = Standin::new();
     s.fleet_koto();
     let mut v = good();
-    let context = format!("Read <b>this</b> and [x](y) {}", "c".repeat(800));
+    let context = format!(
+        "Read <b>this</b> and [x](y) before you pick one of the two {}",
+        "c".repeat(800)
+    );
     v["context"] = json!(context);
     let stored = stored_of(&v);
     let a = s.serve("worker", "000000000001", &stored, "");
