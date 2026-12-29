@@ -789,8 +789,7 @@ whenever a session, a worker or this run, skipped or shortcut a step its text
 told it to take, or did something it was told not to, and you'd otherwise
 answer it with a rule row or a brief line. That correction can still go in at
 once: the finding records it as a stopgap, and a stopgap never closes it.
-Only a merged fix in the product source the session read closes a finding,
-or a person's answer choosing a local close or a dismissal.
+The steps say what a finding owes and who closes it.
 
 When to send the event. Tick `wait` with `event: misbehavior`. For a new
 observation, leave `finding` empty and put `observed <what the session did>`
@@ -846,7 +845,9 @@ over it.
 What doesn't wait. A finding waiting on its fix, or on a person's answer to
 its question, holds neither the reconcile nor close-out: it stays open in
 its issue, a roadmap can close with it, and the closing lines count it in
-`findings_open=`. A stopgap's rule row ends only once a release holds the
+`findings_open=`. A finding this session closed or dismissed on its own
+judgment is named, with the class and the reason, in the reconcile report
+and in a `finding_settled=` closing line. A stopgap's rule row ends only once a release holds the
 fix (`references/state-keys.md`, Rule rows).
 
 ## The Wait

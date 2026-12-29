@@ -181,10 +181,10 @@ The coordinated lifecycle has four phases, in order:
 The skill authors the coordination PR body from this template (it is not
 rendered by a CLI subcommand). Fill the bracketed slots from the PLAN and from
 live `gh` reads, keep the literal declaration marker line **verbatim** (the
-merge-last gate detects a coordination PR by grepping for it), and post with `gh
-pr create` / refresh with `gh pr edit`. This is the body `/scope` opens the
-coordination PR with; the amendment after the slot rules gives the shape
-`/execute` renders from the run's record:
+merge-last gate detects a coordination PR with this body by it), and post with `gh
+pr create` / refresh with `gh pr edit`. This is the body older runs opened the
+coordination PR with; the amendment after the slot rules describes the ones
+`/scope` and `/execute` post:
 
 ````markdown
 The coordination pull request for <effort-slug>, which merges after every node pull request.
@@ -224,7 +224,7 @@ Slot rules:
 
 - **Declaration marker** — the blockquote line carrying `This is a
   **coordination PR**` is fixed text; do not paraphrase it (`lifecycle.yml`
-  greps for it).
+  looks for it, through `scripts/coordination-gate-refs.sh --is-coordination`).
 - **PR Index** — one line per `(repo, pr_group)` node. Each cross-repo
   reference uses `owner/repo:path#number` and MUST satisfy F2 (below). A
   **private** node is redacted to its opaque node id + merge state only (F1).
@@ -232,9 +232,9 @@ Slot rules:
   node and gate node once, each after its predecessors, with its kind and its
   `waits_on` predecessors. It carries only the opaque node ids the PR index
   already uses: no repository reference (F1), and no merge state, which is
-  live and read by the gate. `/scope` opens
-  the coordination PR with the block empty; `/execute` renders it (see
-  **Merge-Order Model** below).
+  live and read by the gate. Older runs
+  opened the coordination PR with the block empty, and `/execute` rendered it
+  (see **Merge-Order Model** below).
 - **Checks** — run `shirabe validate --coordination-body <file>` before posting
   (declaration marker present, every ref passes F2, merge-order acyclic);
   `shirabe validate --merge-gate` is the live merge-last gate at merge time. The
@@ -300,6 +300,30 @@ run=<32 hex>
 - **Limits** — a render over 60,000 bytes is not posted; a record that would
   index a private repository under a public coordination PR is refused
   (`execute:visibility`) without naming the repository.
+
+**Amendment (2026-12-27): the plain body.** `/execute` now posts a shorter body
+from the same record. Part 1 is the live one, without what an older body carried
+there: the declaration, run marker and record lines, and the `## PR Index` and
+`## Merge Order` sections. Below the `---` there is only the list, one line per
+recorded node and live follow-up, or the line `No node pull request is open
+yet.`:
+
+````markdown
+<Part 1>
+
+---
+
+## Node pull requests
+
+- <owner/repo>#<number> (<open|merged|closed|unknown>)
+````
+
+It has no declaration marker, and neither has the body `/scope` opens the pull
+request with, which lists no pull request yet: `--is-coordination` knows the
+first by the text below its `---` and the second by its opening line, the one in
+the template above. `scripts/coordination-gate-refs.sh` reads the pull requests
+to wait for from any of these bodies. A line in this list that it can't read
+fails the merge-last gate, since the list may then be incomplete.
 
 ## Coarsest-Legal-Grouping Rule
 
@@ -551,8 +575,9 @@ under draft. The upstream-terminal verification that the gate folds in (a
 cross-repo upstream is at a terminal status) is part of the same mode; both the
 gate and the upstream-terminal check are validate modes, not coordination verbs.
 
-**Fail closed:** any PR the gate cannot resolve is treated as not-merged. The
-gate is pinned to the `draft == false` trigger (CI passes
+**Fail closed:** any PR the gate cannot read blocks it. The gate says how many it
+couldn't read, apart from the ones it knows are not merged, and names none of
+them. The gate is pinned to the `draft == false` trigger (CI passes
 `--mode=ready` there) so it cannot be skipped by toggling draft. A stale
 rendered body can mislead a human reader but cannot cause a wrong merge, because
 the gate never trusts it.

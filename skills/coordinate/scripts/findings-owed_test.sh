@@ -10,9 +10,9 @@
 #     with that finding and no tick input reads `<step> <n>`; the finding it
 #     lists as skipped reads refused, and another opener's isn't listed;
 #   - state-handover.sh --check lists `finding-owed #<n> <step>` for each
-#     finding at ask-owed, ask-expired, person-owed, closable or stopgap-live,
-#     its fix a misbehavior tick naming the finding, and none for ask-pending,
-#     fix-pending, settled or skipped; the read without --check prints every
+#     finding at ask-owed, ask-expired, judge-owed, person-owed, closable or
+#     stopgap-live, its fix a misbehavior tick naming the finding, and none for
+#     ask-pending, fix-pending, settled or skipped; the read without --check prints every
 #     finding under findings, the skipped one with its status; a read past
 #     its limit holds the gate as findings-unread, never as none owed;
 #   - closeout-read.sh reads findings while one owes a step or waits on an
@@ -83,8 +83,8 @@ cat > "$T/owed.want" <<'EOF'
 #707 ask-expired
 #708 ask-owed
 #709 ask-owed
-#710 person-owed
-#711 person-owed
+#710 judge-owed
+#711 judge-owed
 #712 fix-pending
 #713 fix-pending
 #714 settled
@@ -123,8 +123,8 @@ finding-owed #706 ask-expired
 finding-owed #707 ask-expired
 finding-owed #708 ask-owed
 finding-owed #709 ask-owed
-finding-owed #710 person-owed
-finding-owed #711 person-owed
+finding-owed #710 judge-owed
+finding-owed #711 judge-owed
 finding-owed #715 closable
 finding-owed #716 person-owed
 finding-owed #718 person-owed

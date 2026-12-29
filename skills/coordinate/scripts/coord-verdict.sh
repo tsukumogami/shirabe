@@ -154,6 +154,7 @@ case "$WORD" in
     finding-new) exit 220 ;; ask-owed) exit 221 ;; ask-pending) exit 222 ;; account-in) exit 223 ;;
     ask-expired) exit 224 ;; fix-pending) exit 225 ;; closable) exit 226 ;; stopgap-live) exit 227 ;;
     settled) exit 228 ;; fix-in) exit 229 ;; person-owed) exit 230 ;;
+    judge-owed) exit 231 ;;
     # off_path_facts (with unreadable 172)
     landed) exit 240 ;; open-pr) exit 241 ;; ended) exit 242 ;; handled) exit 243 ;; bad-decision) exit 244 ;;
     unmerged-work) exit 245 ;;

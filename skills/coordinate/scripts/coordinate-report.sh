@@ -27,6 +27,11 @@
 #   source_workspace=<path>, source_session=<session>, template_hash=<64 hex>
 #                              (with --session, for a run imported from another
 #                              host: record/host's import facts)
+#   finding_settled=#<n> <closed-local|dismissed> by=manager class=<class>
+#       reason=<text>          (with --session) one line per finding in host's
+#                              issues that this session closed or dismissed on
+#                              its own judgment, as misbehavior.sh read --open
+#                              --closed-by prints it
 #   findings_open=<n|unknown>  (with --session, always the last line) the
 #                              misbehavior findings open in host's issues,
 #                              misbehavior.sh read --open's open, traced and
@@ -109,7 +114,8 @@ if [ -n "$SESSION" ]; then
         emit source_session '^coordinate-[a-z0-9-]+-[0-9]{8}T[0-9]{6}Z$'
         emit template_hash '^[0-9a-f]{64}$'
     fi
-    # The closing line: how many misbehavior findings are open in the host's
+    # The findings this session settled on its own judgment, one line each,
+    # then the closing line: how many misbehavior findings are open in the host's
     # issues (open, traced or fix-named), however the run ended; a finding
     # waiting on its fix counts here and holds nothing. A read that fails
     # prints unknown, never 0.
@@ -119,8 +125,9 @@ if [ -n "$SESSION" ]; then
     elif ! ERRF=$(mktemp "${TMPDIR:-/tmp}/coordinate-report.XXXXXX"); then
         echo "coordinate-report: no temporary file for the misbehavior findings read" >&2
         echo "findings_open=unknown"
-    elif OPEN=$(bash "$HERE/../../../scripts/misbehavior.sh" read --open --repo "$HOST" </dev/null 2>"$ERRF"); then
+    elif OPEN=$(bash "$HERE/../../../scripts/misbehavior.sh" read --open --repo "$HOST" --closed-by "$SESSION" </dev/null 2>"$ERRF"); then
         rm -f "$ERRF"
+        printf '%s\n' "$OPEN" | grep -E '^#[1-9][0-9]* (closed-local|dismissed) by=manager ' | sed 's/^/finding_settled=/'
         printf 'findings_open=%s\n' "$(printf '%s\n' "$OPEN" | grep -cE '^#[1-9][0-9]* (open|traced|fix-named)$')"
     else
         echo "coordinate-report: the misbehavior findings of $HOST can't be read: $(head -c 300 "$ERRF" | tr '\n' ' ')" >&2

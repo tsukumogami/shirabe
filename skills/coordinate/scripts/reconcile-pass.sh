@@ -41,7 +41,8 @@
 # two, the sealing tick five at most. reconcile-pass_test.sh pins the counts.
 #
 # One re-check is not the record's: the misbehavior findings open in the
-# scope's repository, `misbehavior.sh read --open --repo <repo>`, launched
+# scope's repository and the ones this session settled on its own judgment,
+# `misbehavior.sh read --open --repo <repo> --closed-by <session>`, launched
 # like the others under its budget. Its lines go into the facts as
 # `findings`, which the report carries graded measured; a read that fails is
 # reported under "Not verified", never as none open.
@@ -567,7 +568,7 @@ plan() {
           # The misbehavior findings open in the scope'"'"'s repository: one
           # bounded read of its issues (misbehavior.sh read --open).
           (($rec.scope.repo // "") | strings | select(test("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"))
-            | {id: "fo", sub: "findings", args: ["--repo", .], natural: 20})
+            | {id: "fo", sub: "findings", args: ["--repo", ., "--closed-by", $session], natural: 20})
         ]
         | map(select($f[.id] == null) | .due = (.due // 0))[]'
 }
@@ -703,7 +704,7 @@ launch() {
             # lines only the ones of read --open's own shapes.
             "${RUNBASH[@]}" "$RD_MISBEHAVIOR" read --open ${args[@]+"${args[@]}"} > "$R/$id.lines" 2> "$R/$id.err" < /dev/null
             frc=$?
-            if [ "$frc" = 0 ] && ! grep -Ev '^(#[1-9][0-9]* (open|traced|fix-named|closed-product end=s[0-9]+[ -~]*)|skipped #[1-9][0-9]* [a-z-]+)$' "$R/$id.lines" | grep -q .; then
+            if [ "$frc" = 0 ] && ! grep -Ev '^(#[1-9][0-9]* (open|traced|fix-named|closed-product end=s[0-9]+[ -~]*|(closed-local|dismissed) by=manager class=[a-z-]+ reason=[^[:cntrl:]]+)|skipped #[1-9][0-9]* [a-z-]+)$' "$R/$id.lines" | grep -q .; then
                 jq -Rnc --arg repo "${args[1]-}" --arg at "$(iso)" \
                     '{kind: "findings", status: "ok", repo: $repo, lines: [inputs | select(. != "")], read_at: $at}' < "$R/$id.lines"
             else
