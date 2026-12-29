@@ -1,7 +1,8 @@
 # late-edit-testlib.sh -- sourced, never run: what the late-test-edit suites
 # share. Callers: late-test-edit_test.sh, late-test-edit-sent-back_test.sh,
-# late-test-edit-head_test.sh, late-test-edit-git-fails_test.sh and
-# late-test-edit-doubts_test.sh, each of which sources
+# late-test-edit-head_test.sh, late-test-edit-git-fails_test.sh,
+# late-test-edit-doubts_test.sh, late-test-edit-merge_test.sh and
+# late-test-edit-undone_test.sh, each of which sources
 # scripts/lib/koto-test-guard.sh first.
 #
 # It builds a throwaway repository and a session in a koto stand-in. The
