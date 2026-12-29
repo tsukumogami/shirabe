@@ -1088,6 +1088,18 @@ mod tests {
             assert_ne!(t.origin, Origin::TypedLabel, "{labels}");
             assert!(!t.stated, "{labels}");
         }
+        // Another way in than `sdk` isn't a host's statement, so an unattended
+        // session takes no reply from it.
+        for way in [
+            json!("typed"),
+            json!("queued"),
+            json!("suggestion_accepted"),
+            Value::Null,
+        ] {
+            let e = labelled(with("promptSource", way.clone()));
+            let t = turn_of(&[typed("d", 1), e], "p");
+            assert!(!t.stated, "{way}");
+        }
     }
 
     /// The statement stands in for the typed label and for nothing else.

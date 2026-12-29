@@ -2837,9 +2837,16 @@ fn a_reply_whose_call_is_not_in_the_record_is_neither_kept_nor_relayed() {
     let s = Standin::new();
     let identity = kept_pick(&s, Some("Postgres"));
     no_call(&s);
-    let e = given_back(&s, &identity, "unsure_reply", "no call");
-    let msg = e["message"].as_str().unwrap();
-    assert!(msg.contains("prompt can't be read"), "{msg}");
+    let before = std::fs::read(kept_file(&s, &identity)).unwrap();
+    let e = error_of(&mut relay(&s, &identity), 1);
+    assert_eq!(e["field"], json!("card"), "{e}");
+    assert_eq!(e["check"], json!("no-call"), "{e}");
+    assert_eq!(e["kept_not_read"][0]["identity"], json!(identity), "{e}");
+    assert!(!e.to_string().contains("Postgres"), "{e}");
+    let after = std::fs::read(kept_file(&s, &identity)).unwrap();
+    assert!(after == before, "{}", json(&after));
+    assert_eq!(settles(&s), 0, "{:?}", s.writes());
+    asked_again_and_answered(&s, &identity);
 }
 
 /// Without `--call` the prompt is found by its header, which a reworded one
@@ -3674,11 +3681,13 @@ fn a_hosted_unattended_session_records_nothing_it_cannot_place() {
 
 /// Ways a prompt comes back without the person's answer, and the case the
 /// refusal names.
-const NO_ANSWER: [(&str, &str); 5] = [
+const NO_ANSWER: [(&str, &str); 7] = [
     ("denied", "denied"),
     ("marked", "unanswered"),
     ("left out", "unanswered"),
     ("program", "source"),
+    ("setting", "source"),
+    ("unnamed", "source"),
     ("no result", "no-result"),
 ];
 
@@ -3698,6 +3707,8 @@ fn unanswer(s: &Standin, how: &str) {
             }
             "left out" => last["toolUseResult"]["answers"] = json!({}),
             "program" => last["permissionDecision"]["source"] = json!("hook"),
+            "setting" => last["permissionDecision"]["source"] = json!("config"),
+            "unnamed" => last["permissionDecision"] = json!({"decision": "accept"}),
             "no result" => {
                 rows.pop();
             }
@@ -3821,8 +3832,9 @@ fn listed(s: &Standin, identity: &str) -> [Value; 3] {
 /// An earlier version kept the text of prompts nobody answered.
 #[test]
 fn an_answer_kept_from_a_prompt_nobody_answered_is_removed() {
-    // With no result yet, nothing shows that nobody answered.
-    let shown = |(how, _): &(&str, &str)| *how != "no result";
+    // With no result yet, or one that doesn't name who accepted the prompt,
+    // nothing shows that nobody answered.
+    let shown = |(how, _): &(&str, &str)| !["no result", "unnamed"].contains(how);
     for (how, check) in NO_ANSWER.into_iter().filter(shown) {
         let kept = |s: &Standin| {
             let identity = kept_pick(s, Some("Postgres"));
@@ -3856,7 +3868,7 @@ fn an_answer_kept_from_a_prompt_nobody_answered_is_removed() {
 
 /// Ways the record can leave open whether the owner answered the prompt a kept
 /// answer came from, and words of the reason `kept_not_read` gives.
-const NOT_SHOWN: [(&str, &str); 7] = [
+const NOT_SHOWN: [(&str, &str); 13] = [
     ("no record", "can't be read"),
     ("no access", "can't be read"),
     ("no call", "doesn't show the prompt itself"),
@@ -3864,6 +3876,12 @@ const NOT_SHOWN: [(&str, &str); 7] = [
     ("no result", "doesn't show the prompt's result"),
     ("cut in the result", "doesn't show the prompt's result"),
     ("no decision", "doesn't say who answered"),
+    ("damaged call", "doesn't show the prompt itself"),
+    ("damaged call, denied", "doesn't show the prompt itself"),
+    ("no source", "doesn't name"),
+    ("unknown source", "doesn't name"),
+    ("standing approval", "doesn't name"),
+    ("two results", "contradict"),
 ];
 
 /// Leave the record of [`kept_pick`] as `how` says: its second line is the
@@ -3871,6 +3889,35 @@ const NOT_SHOWN: [(&str, &str); 7] = [
 /// a file whatever its mode.
 fn obscure(s: &Standin, how: &str) -> bool {
     let path = record_file(s);
+    let accepted = |source: Value| {
+        edit_record(s, |rows| {
+            rows[2]["permissionDecision"] = json!({"decision": "accept", "source": source});
+        });
+        true
+    };
+    match how {
+        "no source" => {
+            edit_record(s, |rows| {
+                rows[2]["permissionDecision"] = json!({"decision": "accept"});
+            });
+            return true;
+        }
+        "unknown source" => return accepted(json!("some_later_source")),
+        "standing approval" => return accepted(json!("user_permanent")),
+        "two results" => {
+            accepted(json!("user_temporary"));
+            edit_record(s, |rows| {
+                let mut denied = rows[2].clone();
+                denied["message"]["content"][0]["is_error"] = json!(true);
+                rows.push(denied);
+            });
+            return true;
+        }
+        "damaged call, denied" => edit_record(s, |rows| {
+            rows[2]["message"]["content"][0]["is_error"] = json!(true);
+        }),
+        _ => {}
+    }
     let text = std::fs::read_to_string(&path).unwrap();
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
     assert_eq!(lines.len(), 3, "{text}");
@@ -3887,6 +3934,7 @@ fn obscure(s: &Standin, how: &str) -> bool {
         }
         "no call" => lines[0].to_string(),
         "cut in the call" => cut_in(1),
+        "damaged call" | "damaged call, denied" => cut_in(1) + "\n" + lines[2],
         "no result" => lines[..2].concat(),
         "cut in the result" => cut_in(2),
         "no decision" => text.clone(),
@@ -3992,13 +4040,34 @@ fn an_answer_kept_from_a_record_that_is_gone_stays_and_blocks_nothing() {
     assert_eq!(settles(&s), 0, "{:?}", s.writes());
     assert!(kept_file(&s, &identity).exists());
 
-    // The owner's new answer is taken.
+    // The owner's new answer is taken and the kept one removed, so nothing
+    // says that one stays.
     s.write(
         "show-answer.json",
         json!({"v": 1, "id": "000000000009", "session": "solo", "reading": "verified", "decision": {"text": "Postgres"}}).to_string(),
     );
     let out = answer_pick(&s, &identity).assert().success();
-    names(&json(&out.get_output().stdout));
+    let j = json(&out.get_output().stdout);
+    assert!(j.get("kept_not_read").is_none(), "{j}");
+    assert!(!kept_file(&s, &identity).exists());
+}
+
+/// Koto refuses the owner's new answer too, and it's kept in the old one's
+/// place, so nothing says the old one stays.
+#[test]
+fn a_newer_answer_koto_refuses_replaces_one_whose_record_is_gone() {
+    let s = Standin::new();
+    let identity = refusing_question(&s);
+    answer_pick(&s, &identity).assert().code(4);
+    edit_kept(&s, &identity, |k| {
+        k.insert("harness_session".into(), json!("harness-gone"));
+        k.insert("reply".into(), json!("an older answer"));
+    });
+    let e = error_of(&mut answer_pick(&s, &identity), 4);
+    assert_eq!(e["kept"]["reply"], json!("Postgres"), "{e}");
+    assert!(e.get("kept_not_read").is_none(), "{e}");
+    let k = json(&std::fs::read(kept_file(&s, &identity)).unwrap());
+    assert_eq!(k["reply"], json!("Postgres"), "{k}");
 }
 
 /// The harness of a host that shows prompts writes who answered, so a kept

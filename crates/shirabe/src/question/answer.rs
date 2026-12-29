@@ -172,17 +172,24 @@ pub enum Card {
 /// Why a question of a prompt has no answer of the person's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoAnswer {
-    /// The record holds neither the prompt nor a result for it.
+    /// The record doesn't hold the prompt. It may hold a result for it.
     NoCall,
     NoResult,
     Denied,
-    /// The prompt was accepted by something other than the person.
+    /// A hook or a setting accepted the prompt, not the person.
     Source,
+    /// The prompt was accepted, and the result names no source, or one that
+    /// says neither that the person answered nor that a program did.
+    Unattributed,
     /// The prompt came back without an answer to this question.
     Unanswered,
     /// [`Card::NoDecision`], in a session whose host shows its prompts and so
     /// would have said who answered.
     NoDecision,
+    /// The prompt has several results, and only some say the person didn't
+    /// answer. Asked of a kept answer only: a new pick is refused with the
+    /// reason one of them gives.
+    Conflict,
 }
 
 impl NoAnswer {
@@ -192,9 +199,10 @@ impl NoAnswer {
             NoAnswer::NoCall => "no-call",
             NoAnswer::NoResult => "no-result",
             NoAnswer::Denied => "denied",
-            NoAnswer::Source => "source",
+            NoAnswer::Source | NoAnswer::Unattributed => "source",
             NoAnswer::Unanswered => "unanswered",
             NoAnswer::NoDecision => "no-decision",
+            NoAnswer::Conflict => "conflict",
         }
     }
 
@@ -209,10 +217,29 @@ impl NoAnswer {
             NoAnswer::Source => {
                 "the prompt was accepted by something other than the person, so its reply isn't theirs"
             }
+            NoAnswer::Unattributed => {
+                "the prompt's result doesn't name the person, or a program, as who accepted it"
+            }
             NoAnswer::Unanswered => "the prompt came back without an answer to this question",
             NoAnswer::NoDecision => {
                 "the prompt's result doesn't say who answered it, and this session's host shows prompts to a person"
             }
+            NoAnswer::Conflict => {
+                "the prompt has several results, and they contradict each other on whether it was answered"
+            }
+        }
+    }
+
+    /// Whether the record shows by this that the person didn't answer. The
+    /// others say that it shows nothing either way.
+    pub fn is_shown(self) -> bool {
+        match self {
+            NoAnswer::Denied | NoAnswer::Source | NoAnswer::Unanswered => true,
+            NoAnswer::NoCall
+            | NoAnswer::NoResult
+            | NoAnswer::Unattributed
+            | NoAnswer::NoDecision
+            | NoAnswer::Conflict => false,
         }
     }
 }
@@ -222,6 +249,33 @@ impl NoAnswer {
 /// record can't be read. With several results for the call, one that isn't an
 /// answer decides.
 pub fn card(path: &std::path::Path, call: &str, position: usize) -> Option<Card> {
+    Some(decide(&cards(path, call, position)?))
+}
+
+/// [`card`] for an answer kept earlier, whose file may be the only copy of the
+/// person's words: results that contradict each other are a
+/// [`NoAnswer::Conflict`].
+pub fn kept_card(path: &std::path::Path, call: &str, position: usize) -> Option<Card> {
+    let read = cards(path, call, position)?;
+    let shown = |c: &Card| matches!(c, Card::Not(why) if why.is_shown());
+    Some(if read.iter().any(shown) && !read.iter().all(shown) {
+        Card::Not(NoAnswer::Conflict)
+    } else {
+        decide(&read)
+    })
+}
+
+/// The one of `read` that decides: no answer before one nobody is named for,
+/// and that before an answer.
+fn decide(read: &[Card]) -> Card {
+    let first = |is: fn(&Card) -> bool| read.iter().copied().find(is);
+    first(|c| matches!(c, Card::Not(_)))
+        .or_else(|| first(|c| *c == Card::NoDecision))
+        .unwrap_or(Card::Answered)
+}
+
+/// What each result of the call says, or the one thing the record lacks.
+fn cards(path: &std::path::Path, call: &str, position: usize) -> Option<Vec<Card>> {
     let mut asked: Option<Vec<Value>> = None;
     let mut results: Vec<Value> = Vec::new();
     each_entry(path, |entry| {
@@ -235,26 +289,16 @@ pub fn card(path: &std::path::Path, call: &str, position: usize) -> Option<Card>
             results.push(entry.clone());
         }
     })?;
-    if results.is_empty() {
-        return Some(Card::Not(match asked {
-            None => NoAnswer::NoCall,
-            Some(_) => NoAnswer::NoResult,
-        }));
-    }
-    // Without the call nothing says which question the place holds.
+    // Without the call nothing says which question the place holds, whatever
+    // its result says.
     let Some(asked) = asked else {
-        return Some(Card::Answered);
+        return Some(vec![Card::Not(NoAnswer::NoCall)]);
     };
-    let read: Vec<Card> = results
-        .iter()
-        .map(|r| card_of(r, call, &asked, position))
-        .collect();
-    let first = |is: fn(&Card) -> bool| read.iter().copied().find(is);
-    Some(
-        first(|c| matches!(c, Card::Not(_)))
-            .or_else(|| first(|c| *c == Card::NoDecision))
-            .unwrap_or(Card::Answered),
-    )
+    if results.is_empty() {
+        return Some(vec![Card::Not(NoAnswer::NoResult)]);
+    }
+    let read = results.iter().map(|r| card_of(r, call, &asked, position));
+    Some(read.collect())
 }
 
 /// [`card`] for one result `entry` of a call that put the questions `asked`.
@@ -268,20 +312,25 @@ fn card_of(entry: &Value, call: &str, asked: &[Value], position: usize) -> Card 
         return Card::Not(NoAnswer::Denied);
     }
     let decision = entry.get("permissionDecision").filter(|d| !d.is_null());
+    // What an answer to the question counts as. One that isn't there is that
+    // whoever the result names.
+    let mut answered = Card::Answered;
     if let Some(d) = decision {
         if d.is_object() && d["decision"] != json!("accept") {
             return Card::Not(NoAnswer::Denied);
         }
-        if d["source"] != json!("user_temporary") {
-            return Card::Not(NoAnswer::Source);
+        match d["source"].as_str() {
+            Some("user_temporary") => {}
+            Some("hook" | "config") => return Card::Not(NoAnswer::Source),
+            _ => answered = Card::Not(NoAnswer::Unattributed),
         }
     }
     let at = position.checked_sub(1);
     let Some(question) = at.and_then(|i| asked.get(i)) else {
-        return Card::Answered;
+        return answered;
     };
     let Some(text) = question.get("question").and_then(Value::as_str) else {
-        return Card::Answered;
+        return answered;
     };
     let Some(result) = result else {
         return Card::Not(NoAnswer::Unanswered);
@@ -300,7 +349,7 @@ fn card_of(entry: &Value, call: &str, asked: &[Value], position: usize) -> Card 
             // `result_agrees` refuses it.
             let shown = at.and_then(|i| result.pointer(&format!("/questions/{i}/question")));
             if present(shown) && shown.and_then(Value::as_str) != Some(text) {
-                return Card::Answered;
+                return answered;
             }
             return Card::Not(NoAnswer::Unanswered);
         }
@@ -312,7 +361,7 @@ fn card_of(entry: &Value, call: &str, asked: &[Value], position: usize) -> Card 
     if decision.is_none() {
         return Card::NoDecision;
     }
-    Card::Answered
+    answered
 }
 
 /// What the harness writes as the answer to a question skipped without a
@@ -607,8 +656,9 @@ mod tests {
         use NoAnswer::*;
         assert_eq!(card_in(&[], 1), Some(Card::Not(NoCall)));
         assert_eq!(card_in(&[asked()], 1), Some(Card::Not(NoResult)));
+        assert_eq!(card_in(&[answered()], 1), Some(Card::Not(NoCall)));
         type Edit = fn(&mut Value);
-        let cases: [(&str, Edit, NoAnswer); 15] = [
+        let cases: [(&str, Edit, NoAnswer); 19] = [
             (
                 "an error result",
                 |r| r["message"]["content"][0]["is_error"] = json!(true),
@@ -630,9 +680,32 @@ mod tests {
                 Source,
             ),
             (
+                "accepted by a hook",
+                |r| r["permissionDecision"]["source"] = json!("hook"),
+                Source,
+            ),
+            (
                 "accepted by nothing named",
                 |r| r["permissionDecision"] = json!({"decision":"accept"}),
-                Source,
+                Unattributed,
+            ),
+            (
+                "accepted by a source not known here",
+                |r| r["permissionDecision"]["source"] = json!("some_later_source"),
+                Unattributed,
+            ),
+            (
+                "accepted under a standing approval",
+                |r| r["permissionDecision"]["source"] = json!("user_permanent"),
+                Unattributed,
+            ),
+            (
+                "left out, and accepted by a source not known here",
+                |r| {
+                    r["permissionDecision"]["source"] = json!("some_later_source");
+                    r["toolUseResult"]["answers"] = json!({"R":"x"});
+                },
+                Unanswered,
             ),
             (
                 "closed after a wait",

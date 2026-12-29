@@ -5397,7 +5397,16 @@ fn answer_picked_or_typed(
         }
     };
     match ready {
-        Ready::Write(r) => answer_write(a, *r),
+        Ready::Write(r) => {
+            // The new answer replaces a kept one, or removes it once koto
+            // counts it, and then nothing may say that one stays.
+            let before = kept::get(&a.identity);
+            let done = answer_write(a, *r);
+            if kept::get(&a.identity) != before {
+                kept_not_read.clear();
+            }
+            done
+        }
         Ready::Stands(out) => Ok(out),
     }
 }

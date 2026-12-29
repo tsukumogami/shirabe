@@ -232,13 +232,14 @@ pub const NOT_READ: &str = "kept_not_read";
 /// Read the prompt a kept answer came from, before the answer counts for
 /// anything. This is the one place that decides it: [`blocking`] and the relay
 /// both ask here. An earlier version kept the text of prompts nobody
-/// answered, so one the record shows wasn't answered is removed. A record that
-/// lacks the prompt or its result, as one with a damaged line can, or that
-/// doesn't say who answered, shows nothing of the kind and removes nothing.
+/// answered, so one the record shows wasn't answered is removed
+/// ([`NoAnswer::is_shown`]). A record that lacks the prompt or its result, as
+/// one with a damaged line can, that doesn't say who answered, or that
+/// contradicts itself, shows nothing of the kind and removes nothing.
 pub fn source(k: &Kept) -> Source {
     let card = answer::account_home()
         .and_then(|home| answer::record_path(&home, &k.harness_session))
-        .and_then(|p| answer::card(&p, &k.call, k.position));
+        .and_then(|p| answer::kept_card(&p, &k.call, k.position));
     let hosted = || {
         question_guard::names_session(
             question_guard::question_host().as_deref(),
@@ -249,15 +250,11 @@ pub fn source(k: &Kept) -> Source {
         None => Source::NotRead(None),
         Some(Card::NoDecision) if hosted() => Source::NotRead(Some(NoAnswer::NoDecision)),
         Some(Card::Answered | Card::NoDecision) => Source::Answer,
-        Some(Card::Not(why)) => match why {
-            NoAnswer::NoCall | NoAnswer::NoResult | NoAnswer::NoDecision => {
-                Source::NotRead(Some(why))
-            }
-            NoAnswer::Denied | NoAnswer::Source | NoAnswer::Unanswered => {
-                remove(&k.identity);
-                Source::NotAnAnswer(why)
-            }
-        },
+        Some(Card::Not(why)) if why.is_shown() => {
+            remove(&k.identity);
+            Source::NotAnAnswer(why)
+        }
+        Some(Card::Not(why)) => Source::NotRead(Some(why)),
     }
 }
 
@@ -286,6 +283,8 @@ pub fn unread_entry(identity: &str, lacks: Option<NoAnswer>) -> Value {
         None => format!("{record} is no longer on this machine or can't be read"),
         Some(NoAnswer::NoResult) => format!("{record} can be read but doesn't show the prompt's result: it isn't there, or its line is damaged"),
         Some(NoAnswer::NoDecision) => format!("{record} can be read but doesn't say who answered, and that session's host shows prompts to a person"),
+        Some(NoAnswer::Unattributed) => format!("{record} can be read but doesn't name the person, or a program, as who accepted the prompt"),
+        Some(NoAnswer::Conflict) => format!("{record} can be read but holds several results for the prompt, which contradict each other on whether it was answered"),
         Some(_) => format!("{record} can be read but doesn't show the prompt itself: it isn't there, or its line is damaged"),
     };
     json!({

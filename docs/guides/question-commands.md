@@ -1167,14 +1167,16 @@ Refusals:
   whose it is: nothing is recorded or kept, and both questions stay open, to be
   asked one at a time;
 - exit 1 with `field: card` when the record shows that the person didn't answer
-  the question in the prompt. `check` says what happened: `denied` (closed or
-  refused), `no-call` (the record doesn't hold the prompt a kept answer came
-  from), `unanswered` (this question came back without an answer), `source`
-  (something other than the person accepted the prompt), `no-result` (the
-  record has no result for it, or not yet) or `no-decision` (the result doesn't
-  say who answered, in a session whose host shows its prompts). Nothing is
-  recorded or kept, and the question stays open, for a new prompt or a typed
-  reply;
+  the question in the prompt, or doesn't show that they did. `check` says what
+  happened: `denied` (closed or refused), `unanswered` (this question came back
+  without an answer), `source` (the result doesn't name the person as who
+  accepted the prompt), `no-result` (the record has no result for it, or not
+  yet) or `no-decision` (the result doesn't say who answered, in a session whose
+  host shows its prompts). Nothing new is recorded or kept, and the question
+  stays open, for a new prompt or a typed reply. A relay of a kept answer is
+  refused with the same field, and with two more checks: `no-call` (the record
+  doesn't hold the prompt) and `conflict` (the prompt has several results that
+  contradict each other);
 - exit 4 with koto's `prompt_unanswered`, which has no `check`, when koto finds
   no answer to the question in the prompt. Nothing is recorded or kept, and the
   question stays open;
@@ -1203,11 +1205,14 @@ Refusals:
   `pending` and `render --person owner` list it under `kept`, with both null
   when koto didn't give the root in the listing's time, and never
   prompt it, and `answer`, `render <identity>` and `render --need` refuse it
-  (`field` `kept`). When its record shows that nobody answered the prompt, the
-  kept file is removed, and only then. When the record is gone, can't be read or
-  doesn't show what became of the prompt, the kept answer isn't used: the file stays, `pending`, `render` and
-  `answer` name the question and the reason in `kept_not_read`, and it can be
-  asked again. The filter is this machine's: koto still holds the
+  (`field` `kept`). The kept file is removed when its record shows that the
+  person didn't answer: the prompt was refused, this question came back without
+  an answer, or a hook or a setting accepted it. Otherwise it goes only once
+  koto counts its relay or a newer answer. When the record is gone, can't be
+  read, contradicts itself or doesn't show what became of the prompt or who
+  accepted it, the kept answer isn't used: the file stays, `pending`, `render`
+  and `answer` name the question and the reason in `kept_not_read`, and it can
+  be asked again. The filter is this machine's: koto still holds the
   question open until the root relays it, so a script reading `pending`
   elsewhere still sees it under `questions`. A relay that closed nothing ends
   this: the question can then be asked again
@@ -1467,13 +1472,15 @@ and `answer` take the question as open again:
   than the question has, by its record or by koto's `question-text` or
   `options` check;
 - exit 1, `field` `unsure_reply`: the answer can't be checked against the
-  question. Most often the record of the prompt is no longer on this machine,
-  and the message says so: the answer isn't lost, it stays kept, but it isn't
-  relayed and the question will be asked again. Otherwise the prompt or its
-  result can't be read in that record, the two show different questions (text,
-  header, option labels or multi-select), or the question's stored content
-  isn't there, isn't the content koto recorded or can't be read as one. No koto
-  check stands in for that comparison.
+  question. Most often the record of the prompt is no longer on this machine or
+  can't be read, and the message says so: the answer isn't lost, it stays kept,
+  but it isn't relayed and the question will be asked again. No `ask_again` is
+  written then, since such an answer holds nothing back. Otherwise the prompt
+  and its result show different questions (text, header, option labels or
+  multi-select), or the question's stored content isn't there, isn't the
+  content koto recorded or can't be read as one. No koto check stands in for
+  that comparison. A record that can be read but lacks the prompt or its result
+  is refused with `field` `card` instead (below).
 
 The last four write nothing and give the question back to the owner. `answer`
 keeps no such reply any more; an earlier version did, and its entries are
@@ -1488,7 +1495,9 @@ nothing back: `pending` lists its question as open, and relaying it is refused
 (exit 1, `field` `reply`) with nothing written. It also kept text from prompts
 that were denied, left unanswered or answered by a program. The first command
 that reads such an entry removes it and takes the question as open; a relay then
-exits 1 with `field` `card`.
+exits 1 with `field` `card`. A relay is refused with the same field when the
+record can be read but doesn't show whether the person answered. That entry
+stays as it is, is named in `kept_not_read`, and holds nothing back.
 
 On exit 7, `count_unread`, the close may have counted: the answer stays kept
 and the question isn't asked again. Read `koto decisions history <identity>`,

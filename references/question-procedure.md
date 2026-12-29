@@ -549,8 +549,8 @@ question as it was asked: `same_text`, `other_question`, `other_wording` or
 
 A question that got no reply in the prompt stays open: nothing is kept, and it
 is asked again. `answer` says so with exit 1 and `field` `card`, whose `check`
-names the case: `denied`, `unanswered`, `source` (a program accepted the
-prompt), `no-decision` (nothing says who did) or `no-result`. At `no-result` the
+names the case: `denied`, `unanswered`, `source` (the result doesn't
+name the person as who accepted the prompt), `no-decision` (nothing says who did) or `no-result`. At `no-result` the
 result may not be written yet, so run the command once more first. Exit 4 with
 koto's `prompt_unanswered` means the same as `unanswered`. If the owner types
 their reply instead, record it with `--typed` (below). Two questions with the same wording are asked one at a time,

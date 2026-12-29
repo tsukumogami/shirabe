@@ -300,8 +300,10 @@ naming it, so tell the person which session closes it and leave it there.
 Either close can fail and leave the question open: with `not_counted`, koto
 doesn't take words relayed from this session, and with `field` `same_text`,
 `other_question`, `other_wording` or `unsure_reply`, the reply isn't or may not
-be to this question as it was asked. With `field` `card`, what was kept was no
-answer of theirs. Say so. The question is asked
+be to this question as it was asked. With `field` `card`, `check` says why:
+at `denied`, `unanswered` or `source` without `kept_not_read`, what was kept
+was no answer of theirs, and it's gone. When the refusal has `kept_not_read`,
+the record doesn't show whether they answered, and the kept answer stays. Say so. The question is asked
 again below; the owner's own answer there counts.
 
 This step opens no prompt.

@@ -117,8 +117,10 @@ results. The full list is in [question-commands.md](question-commands.md).
 | `code` `prompt_unverified` | koto couldn't match the prompt with the question. `check` says where. | Check that `questions` went back unchanged. |
 | `code` `koto_minimum` | koto is missing or too old. The message names the version needed, and the installed one if there is one. | Upgrade koto, then run the command again. |
 
-After a `card` or `prompt_unanswered` refusal nothing is recorded or kept, and
-the person can still be asked again or type their reply.
+After a `card` or `prompt_unanswered` refusal nothing new is recorded or kept,
+and the person can still be asked again or type their reply. An answer kept
+earlier stays when the session's record doesn't show whether the person gave it.
+The commands then name it in `kept_not_read` and don't use it.
 
 ## Trust
 
