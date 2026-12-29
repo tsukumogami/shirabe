@@ -636,6 +636,9 @@ jobs:
 run_ 300 lint.yml -200 completed success; check "call / lint" lint.yml 300 skipping -190
 expect_list "a job skipped in another repository's workflow: it counts" "$GREEN"
 expect_says "a job skipped in another repository's workflow: the message names it" "call / lint (lint): skipped in run 300 before the pull request was marked ready, and it counts; $WF/lint.yml calls a workflow in another repository"
+edit checks 'map(.name = "call / li\nnt")'
+expect_list "a job name with a line break: it stays in the list" 'any(.[]; .name == "call / li\nnt")'
+expect_says "a job name with a line break is printed on one line" "checks-newest: call / li nt (lint): skipped in run 300"
 
 # A run from the first minute after "ready" can be from an event of the draft.
 # soon <on:>: lint.yml with a condition on drafts, run 300 created 3 s after
@@ -1051,6 +1054,11 @@ expect_list "a result from another pull request's run: pending" "$HELD"
 LIMIT=200
 expect_list "a result from another pull request's run, and the wait runs out: not passed" "$STUCK"
 LIMIT=""
+
+fixture; workflow gate.yml "$LISTENS"; run_ 100 gate.yml -200 completed success; relevant gate.yml gate
+nameless '.name = "ga\nte"'
+expect_wait "a relevant check of a workflow whose name has a line break: /work-on waits" 1
+expect_says "a workflow name with a line break is printed on one line" "pr-checks: gate isn't listed: ga te: starts when a pull request is marked ready"
 
 # written <bucket>: a check a job wrote through the API, with its own link.
 written() { check report one.yml 999 "$1"; edit checks 'map(if .name == "report" then .link = "https://ci.example.com/1" else . end)'; }

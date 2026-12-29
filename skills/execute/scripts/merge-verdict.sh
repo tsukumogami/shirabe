@@ -144,9 +144,10 @@
 #     gh pr view <pr> --repo <repo> --json state,isDraft,mergeStateStatus,reviewDecision,headRefOid,baseRefName,changedFiles,commits
 #   Head commit date, only when the snapshot's commit list lacks headRefOid:
 #     gh api repos/<repo>/commits/<headRefOid>
-#   Checks (after rows 1-4). An exit whose stderr says "no checks reported" is
-#   zero checks; any exit (including the pending exit, 8) whose stdout is a
-#   JSON array is read as that array. The read goes through work-on's
+#   Checks (after rows 1-4). An exit whose stderr has a line starting "no checks
+#   reported", and none naming a failed check, is zero checks; any exit
+#   (including the pending exit, 8) whose stdout is a JSON array is read as
+#   that array. The read goes through work-on's
 #   pr-checks.sh, which asks gh for every field, judges the list by the
 #   newest run of each workflow and returns the fields asked for, and
 #   only where GitHub refuses the check read lists the Actions jobs and the
@@ -501,7 +502,10 @@ while :; do
         relay_stderr
         break
     fi
-    if [ "$RC" -ne 0 ] && grep -q 'no checks reported' "$TMPD/err"; then
+    # Only gh's own line, at the start: an error text can hold other lines. A
+    # check named as failed goes first.
+    if [ "$RC" -ne 0 ] && grep -q '^no checks reported' "$TMPD/err" \
+        && ! grep -q '^checks-newest: failed at this head: ' "$TMPD/err"; then
         CHECKS='[]'
         break
     fi

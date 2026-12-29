@@ -531,6 +531,17 @@ expect_stderr "the failed read is named" "could not read the pull request's chec
 fixture
 declare_ci "$DECLARED"
 pr 7 OPEN "$MINE" "$RECORD" -- none
+echo "GraphQL: a line that holds the words no checks reported" > "$FIX/checks-7.err"
+run_script -- sess
+expect_exit "a failed read whose error text holds the words inside a line isn't zero checks" 1
+expect_no_note "the words inside a line record no note"
+echo "no checks reported on the '$BRANCH' branch" > "$FIX/checks-7.err"
+run_script -- sess
+expect_exit "gh's own line at the same head still reads as zero checks" 0
+
+fixture
+declare_ci "$DECLARED"
+pr 7 OPEN "$MINE" "$RECORD" -- none
 run_script KOTO_FAIL=1 -- sess
 expect_exit "a failed context write is not green" 1
 

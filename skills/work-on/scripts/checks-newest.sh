@@ -338,7 +338,7 @@ for id in $(jq -r '.[]' <<<"$NEED"); do
 done
 
 judge judge >"$T/out.json" || exit 1
-jq -r --arg p "$PROG" '.notes[] | "\($p): \(.)"' "$T/out.json" >&2
+jq -r --arg p "$PROG" '.notes[] | "\($p): \(.)" | gsub("[[:cntrl:]]"; " ")' "$T/out.json" >&2
 [ -z "$WF_OUT" ] || jq -c '.workflows' "$T/out.json" | hold '[ .[] | if .state == "UNSETTLED" then wait else . end ]' >"$WF_OUT" \
     || no "could not write $WF_OUT"
 jq -c '.list' "$T/out.json" | hold "$HOLD_LIST" || no "internal: the list could not be held"

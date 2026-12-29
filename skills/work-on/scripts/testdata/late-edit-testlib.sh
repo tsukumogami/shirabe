@@ -114,6 +114,8 @@ echo "$args" >> "$GH_ANSWERS/calls"
 case "$args" in
     "pr checks --json "*)
         [ ! -f "$GH_ANSWERS/silent" ] || exit 0
+        # With checks.err the read fails with that text.
+        [ ! -f "$GH_ANSWERS/checks.err" ] || { cat "$GH_ANSWERS/checks.err" >&2; exit 1; }
         [ -f "$GH_ANSWERS/checks" ] || { echo "gh stand-in: refused: $*" >&2; exit 1; }
         [ -s "$GH_ANSWERS/checks" ] || { echo "no checks reported on the 'x' branch" >&2; exit 1; }
         cat "$GH_ANSWERS/checks"; exit 0 ;;

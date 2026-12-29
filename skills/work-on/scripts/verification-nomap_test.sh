@@ -572,6 +572,13 @@ echo 'HTTP 502: Bad Gateway' > "$GH_STUB/checks.err"
 mode n-hosted --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
 eq "hosted, a failed read: exit 0" 0 "$RC"
 has "hosted, a failed read: stderr says so" "could not read the checks of #7" "$ERR"
+echo 'GraphQL: a line that holds the words no checks reported' > "$GH_STUB/checks.err"
+mode n-hosted --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+eq "hosted, a failed read whose error text holds the words inside a line isn't no checks: exit 0" 0 "$RC"
+has "hosted, the words inside a line: stderr says the read failed" "could not read the checks of #7" "$ERR"
+echo "no checks reported on the 'work' branch" > "$GH_STUB/checks.err"
+mode n-hosted --zero-checks SHIRABE_ZERO_CHECKS_WINDOW=0
+eq "hosted, gh's own line at the same head still reads as no checks: exit 3" 3 "$RC"
 rm -f "$GH_STUB/checks.err"
 
 rm -f "$GH_STUB/pr"

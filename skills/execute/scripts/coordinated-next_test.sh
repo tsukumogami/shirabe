@@ -449,6 +449,21 @@ touch "$CASE/refused/runs.fail"
 out=$(run_refused "$PLANDIR" --merge true)
 expect "a draft node whose check read returns 403 and whose runs can't be read" "evaluate:$CT_CORE" "$out"
 
+# coord_pr_checks alone: which error text of a failed read is the empty list.
+# read_says <error text> -- its return code and the list it read.
+read_says() {
+    printf 'cat "%s" >&2; exit 1\n' "$CT_WORK/read.err" > "$CT_WORK/read-checks.sh"
+    printf '%s\n' "$1" > "$CT_WORK/read.err"
+    # shellcheck disable=SC2030,SC2034
+    (set +e
+     COORD_SELF_DIR="$SCRIPT_DIR"; . "$SCRIPT_DIR/coord-common.sh"
+     COORD_PR_CHECKS="$CT_WORK/read-checks.sh"; sleep() { :; }; got=unread
+     coord_pr_checks got 11 "$CT_REPO" 2>/dev/null; echo "$? $got")
+}
+expect "a failed read whose error text holds the words inside a line isn't the empty list" "1 unread" \
+    "$(read_says "GraphQL: a line that holds the words no checks reported")"
+expect "gh's own line is still the empty list" "0 []" "$(read_says "no checks reported on the 'x' branch")"
+
 # The verification deferral: the core node's work items are 1 and 2, children
 # work-on-t-<node>-<item>; one holding verification_deferral deferred. An open
 # node PR whose body doesn't record it is never evaluated (readied) or merged.

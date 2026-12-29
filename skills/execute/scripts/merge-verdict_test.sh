@@ -941,6 +941,15 @@ else
     fail "no-checks exit was retried: $(calls '^pr checks') calls"
 fi
 
+new_case checks-words-inside; failing checks "GraphQL: a line that holds the words no checks reported"; fixture rules '[]'
+expect "a failed read whose error text holds the words inside a line isn't zero checks" "error:execute:status-read"
+new_case checks-words-second; failing checks "HTTP 502: Bad Gateway
+no checks reported on the 'impl/x' branch"; fixture rules '[]'
+expect "gh's own line below another line still reads as zero checks" "awaiting:no-checks"
+new_case checks-failed-and-none; failing checks "no checks reported on the 'impl/x' branch
+checks-newest: failed at this head: lint (CI)"; fixture rules '[]'
+expect "a check named as failed goes before gh's own line" "error:execute:ci"
+
 new_case checks-exit8; echo 8 > "$CASE/checks.rc"; fixture checks '[{"name":"build","bucket":"pending"}]'
 expect "pending exit 8 with JSON read as the JSON says" "pending:checks"
 if [ "$(calls '^pr checks')" -eq 1 ]; then

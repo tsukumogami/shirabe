@@ -558,7 +558,7 @@ if [ -n "$REL_MODE" ]; then
                     | if .name == "*" then .name = $names[0] else . end end ]
           end' "$TMP/list.json" >"$TMP/filtered.json" \
         || no "internal: the relevant filter could not be applied"
-    jq -r --arg p "$PROG" '.[] | select(.note != null) | "\($p): \(.name) isn\u0027t listed: \(.note)"' "$TMP/filtered.json" >&2
+    jq -r --arg p "$PROG" '.[] | select(.note != null) | "\($p): \(.name) isn\u0027t listed: \(.note)" | gsub("[[:cntrl:]]"; " ")' "$TMP/filtered.json" >&2
     mv "$TMP/filtered.json" "$TMP/list.json"
 fi
 
