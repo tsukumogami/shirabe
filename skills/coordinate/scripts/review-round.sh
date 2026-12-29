@@ -13,7 +13,33 @@
 #    "seats": [{"seat": "architect", "model": "sonnet",
 #               "run": "<the seat's run id>", "verdict": "pass"}, ...]}
 #
-# with an optional top-level "level": a document jury's round carries
+# A seat can also say who sat on it:
+#
+#    "agent": "<the id the agent tool returned when the reviewer was started>"
+#    "elsewhere": "<why no log of it is here: it ran on another machine, ...>"
+#
+# `run` stays the panel's own label; `agent` leads to the reviewer. The script
+# looks for that reviewer's log on this machine (seat-evidence.sh) and stores
+# what it found as the seat's `check`: `seen`, with the model its answers name
+# and a digest of the log, or `unchecked` with the reason, which is never read
+# as checked. A `check` in the round as given is dropped. The stored round
+# also carries `"seat_check": 1`, which marks it as recorded this way, and,
+# when a rule says which model review seats have to run on here
+# (scripts/review-seat-model.sh), that rule and where it was set, as
+# `seat_model`.
+#
+# It refuses the round, naming each seat and storing nothing, when:
+#   - a seat's agent leads to no log, though this session's logs are on this
+#     machine and the seat has no `elsewhere`;
+#   - the model a seat is written down with isn't the one its reviewer ran on;
+#   - there is a rule and a seat has only its label, or its written model or
+#     the one its reviewer ran on isn't the rule's.
+# With a rule, a round with an unchecked seat is stored with a notice, since
+# the land step answers `unready` to it. Without a rule it lands, and the land
+# step's detail lists the seat as not checked. panel-evidence.sh --seats
+# judges the seats for both steps.
+#
+# The round has an optional top-level "level": a document jury's round carries
 # `jury:<skill>` (`jury:design`, `jury:brief` or `jury:prd`), which the land
 # step holds to that jury's size and to a pull request of that skill's
 # documents. It is stored with the round.
@@ -64,8 +90,10 @@
 # stored with no telemetry and no notice.
 #
 # Exit codes: 0 stored (prints `recorded <count> seats at <reviewed head>`);
-# 1 the round is malformed (prints `malformed <reason> row <n>` on stderr);
-# 2 the round couldn't be read or koto couldn't store it; 64 usage.
+# 1 the round is malformed (prints `malformed <reason> row <n>` on stderr) or
+# refused for a seat (prints `refused <reason>: <why>` for each); 2 the round,
+# the seats' evidence or the rule for their model couldn't be read, or koto
+# couldn't store the round; 64 usage.
 #
 # ## audit: the light-cap audit's miss or no-miss
 #
@@ -262,7 +290,7 @@ SESSION=$3 IN=$4
 case "$IN" in --*) usage ;; esac
 
 T=$(mktemp "${TMPDIR:-/tmp}/review-round.XXXXXX") || exit 2
-trap 'rm -f "$T" "$T.seats" "$T.err"' EXIT
+trap 'rm -f "$T" "$T.seats" "$T.err" "$T.next"' EXIT
 if [ "$IN" = - ]; then
     cat > "$T" || exit 2
 else
@@ -270,13 +298,56 @@ else
     cat "$IN" > "$T" || exit 2
 fi
 
-# A unit the round came with is dropped before it is judged, too. Text that is
-# no JSON object stays as given, for panel-evidence.sh to name the fault.
-jq -Rsc 'fromjson? | objects | del(.unit)' "$T" > "$T.seats" || exit 2
+# A unit the round came with is dropped before it is judged, too, and so is
+# what only this script writes about its seats. Text that is no JSON object
+# stays as given, for panel-evidence.sh to name the fault.
+jq -Rsc 'fromjson? | objects | del(.unit, .seat_check, .seat_model)
+    | if (.seats | type) == "array" then .seats |= map(if type == "object" then del(.check) else . end) else . end' "$T" > "$T.seats" || exit 2
 [ ! -s "$T.seats" ] || cat "$T.seats" > "$T"
 EV=$(bash "$HERE/panel-evidence.sh" --round "$T") || { echo "$PROG: the round couldn't be judged" >&2; exit 2; }
 if [ "$(printf '%s' "$EV" | jq -r .status)" != ok ]; then
     echo "$PROG: $(printf '%s' "$EV" | jq -r '"malformed \(.reason) row \(.row)"')" >&2
+    exit 1
+fi
+
+# Who sat on the seats: the rule for their model, then each seat's reviewer,
+# looked up here, then the verdict on both (the header has the rules).
+RULE=$(bash "$HERE/../../../scripts/review-seat-model.sh") || {
+    echo "$PROG: the rule for the review seats' model couldn't be read, so nothing is stored" >&2; exit 2; }
+HEAD_SHA=$(printf '%s' "$EV" | jq -r .reviewed_head)
+NOW=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+LOST=0 I=0
+while [ "$I" -lt "$(printf '%s' "$EV" | jq .count)" ]; do
+    AGENT=$(jq -r --argjson i "$I" '.seats[$i].agent // ""' "$T") || exit 2
+    CHECK= RC=0
+    if [ -n "$AGENT" ]; then
+        CHECK=$(bash "$HERE/seat-evidence.sh" --agent "$AGENT" --head "$HEAD_SHA") || RC=$?
+        case "$RC" in 0|1) ;; *) echo "$PROG: agent $AGENT couldn't be looked up, so nothing is stored" >&2; exit 2 ;; esac
+    fi
+    # A log that is here says more than the seat's own word that it isn't.
+    if [ "$(printf '%s' "${CHECK:-null}" | jq -r '.result // ""')" != seen ] && jq -e --argjson i "$I" '.seats[$i] | has("elsewhere")' "$T" >/dev/null; then
+        CHECK=$(jq -c --argjson i "$I" --arg t "$NOW" '{result: "unchecked", why: "elsewhere: \(.seats[$i].elsewhere)", checked_at: $t}' "$T") || exit 2
+    elif [ -z "$AGENT" ]; then
+        CHECK=$(jq -nc --arg t "$NOW" '{result: "unchecked", why: "no agent id given", checked_at: $t}') || exit 2
+    elif [ "$RC" = 1 ]; then
+        LOST=1
+        echo "$PROG: refused seat-unproven: $(jq -r --argjson i "$I" '.seats[$i] | "seat \(.seat) names agent \(.agent), and no log of such a reviewer is on this machine, neither under this session nor under another one. Give the id the agent tool returned when it was started. If it ran on another machine, or its log is gone, say so in the seat\u0027s \"elsewhere\""' "$T")" >&2
+    fi
+    if [ -n "$CHECK" ]; then
+        jq -c --argjson i "$I" --argjson c "$CHECK" '.seats[$i].check = $c' "$T" > "$T.next" && cat "$T.next" > "$T" || exit 2
+    fi
+    I=$((I + 1))
+done
+jq -c --arg r "$RULE" '. + {seat_check: 1} + (if $r == "none" then {} else {seat_model: ($r | split(" ") | {model: .[0], from: .[1]})} end)' "$T" > "$T.next" \
+    && cat "$T.next" > "$T" || exit 2
+SEATS=$(bash "$HERE/panel-evidence.sh" --round "$T" | bash "$HERE/panel-evidence.sh" --seats - --rule "${RULE/ /:}") || {
+    echo "$PROG: the round's seats couldn't be judged" >&2; exit 2; }
+# A seat whose log is missing has been named above, with what to do about it.
+FAULTS=$(jq -r --slurpfile r "$T" '($r[0].seats | map(select(.agent != null and .check == null) | .seat)) as $named
+    | .faults[] | select(.reason != "seat-unchecked" and (.seat as $s | $named | index([$s]) | not)) | "refused \(.reason): \(.why)"' <<< "$SEATS") || exit 2
+if [ "$LOST" = 1 ] || [ -n "$FAULTS" ]; then
+    [ -z "$FAULTS" ] || printf '%s\n' "$FAULTS" | sed "s/^/$PROG: /" >&2
+    echo "$PROG: nothing is stored" >&2
     exit 1
 fi
 
@@ -302,9 +373,9 @@ round_unit() {
         | {repo: $r, branch: $b}
           + (if ($n | test("^[0-9]+$")) and ($ir | test("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")) then {issue: "\($ir)#\($n)"} else {} end)'
 }
-UNIT=$(round_unit "$(printf '%s' "$EV" | jq -r .reviewed_head)")
-# The stored copy is the round as given, compacted, with the unit this script
-# read in place of any it came with.
+UNIT=$(round_unit "$HEAD_SHA")
+# The stored copy is the round as given, compacted, with the checks and the
+# unit this script read in place of any it came with.
 jq -c --argjson u "${UNIT:-null}" '. + (if $u == null then {} else {unit: $u} end)' "$T" | "$KOTO" context add "$SESSION" review_round.json >/dev/null || {
     echo "$PROG: could not store review_round.json in $SESSION" >&2; exit 2; }
 
@@ -334,4 +405,6 @@ telemetry() {
         echo "$PROG: round $n went to koto's review telemetry, but review_round_count couldn't be stored in $SESSION" >&2
 }
 telemetry
+# With a rule, a seat nobody could check keeps the round from landing.
+printf '%s' "$SEATS" | jq -r '.faults[] | "review-round: the round is stored, but it won\u0027t land by itself: \(.why)"' >&2
 printf '%s\n' "$EV" | jq -r '"recorded \(.count) seats at \(.reviewed_head)"'
