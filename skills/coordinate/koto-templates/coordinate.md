@@ -5322,7 +5322,9 @@ otherwise goes up too.
   `--attempt`. The worker's own attempt doesn't count for you. A need takes
   no attempt. An entry with no identity (a report line that named none, or
   your own raise) can't be passed up until you raise it yourself: write its
-  content file, run `shirabe question raise --in {{SESSION_NAME}} --content
+  content file, each option with its `label`, its `reason` and its `next`
+  (one line on what happens once it is chosen), run
+  `shirabe question raise --in {{SESSION_NAME}} --content
   <file> --attempt <your undecided attempt>`, adding `--about <url>` when it
   is about one pull request or issue, hold the entry by the identity it
   prints with `--identity <identity>`, then pass it up as above.
@@ -6328,7 +6330,8 @@ for a dispatcher ask, a session's ref being the first 16 hex characters of
 the sha256 of its name.
 
 On `person-owed`, raise a question to a person with one option for a local
-close and one for a dismissal, each with its reason, and say in it what
+close and one for a dismissal, each with its `label`, its `reason` and its
+`next` (one line on what happens once it is chosen), and say in it what
 `judged` in `coord/finding.json` holds, when it isn't null: `shirabe question raise
 --in {{SESSION_NAME}} --content <file> --attempt <your undecided attempt>
 --about https://github.com/{{HOST_REPO}}/issues/<number>`,
