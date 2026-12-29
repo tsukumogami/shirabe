@@ -90,9 +90,10 @@ prompt unchanged, so `render` never alters a field koto compares:
   option whose reason and `next` are too long together.
 
 It also refuses content that says too little: a context or a problem under ten
-words, a reason under five words or one that only repeats its label, two
+words, a reason under five words or one with no word its label lacks, two
 options with the same reason, and a context, problem and question that repeat
-each other. The refusal names the part and shows a complete option to copy.
+each other. The refusal names the part, and that of an option shows a complete
+one to copy.
 
 These are shirabe's bounds, not limits the question tool publishes. The
 8,192-byte question text is an estimate: the length the tool accepts hasn't

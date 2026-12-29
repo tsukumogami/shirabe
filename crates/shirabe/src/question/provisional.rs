@@ -33,7 +33,7 @@ pub const REVIEW_OPTIONS: [(&str, &str, &str); 2] = [
     (
         "Overturn",
         "The decision is undone. Choose this, or answer in your own words with what to do instead.",
-        "The decision reads as overturned, and the session that relies on it has to undo it.",
+        "The decision reads as overturned, and whoever lists it tells the session that made it, which has to undo it.",
     ),
 ];
 

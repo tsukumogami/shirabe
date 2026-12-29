@@ -237,10 +237,16 @@ fn refuse(field: &str, message: impl Into<String>) -> Refusal {
 /// [`refuse`], for a part of an option: the message ends with a complete
 /// option to copy.
 fn refuse_option(field: &str, message: impl Into<String>) -> Refusal {
-    refuse(
-        field,
-        format!("{}. A complete option: {EXAMPLE_OPTION}", message.into()),
-    )
+    with_example(refuse(field, message))
+}
+
+/// `r`, ending with a complete option to copy. A refusal that has one already
+/// stays as it is.
+fn with_example(mut r: Refusal) -> Refusal {
+    if !r.message.contains(EXAMPLE_OPTION) {
+        r.message = format!("{}. A complete option: {EXAMPLE_OPTION}", r.message);
+    }
+    r
 }
 
 /// The phrase that opens the description and text of anything carrying the
@@ -530,7 +536,7 @@ fn parse(bytes: &[u8], source: Source) -> Result<Content, Refusal> {
                     if o.standing || o.rule.is_some() {
                         return Err(refuse(
                             &format!("options[{i}]"),
-                            format!("`options[{i}]` of a need takes a label and a reason only: a need sets no standing rule"),
+                            format!("`options[{i}]` of a need takes a label, a reason and a `next` only: a need sets no standing rule"),
                         ));
                     }
                 }
@@ -697,67 +703,76 @@ fn parse_options(v: &Value, question_marked: bool, source: Source) -> Result<Vec
             ),
         ));
     }
-    let mut out = Vec::with_capacity(items.len());
+    let mut out: Vec<Opt> = Vec::with_capacity(items.len());
     for (i, item) in items.iter().enumerate() {
-        let path = format!("options[{i}]");
-        let o = item
-            .as_object()
-            .ok_or_else(|| refuse(&path, format!("`{path}` must be an object")))?;
-        for key in o.keys() {
-            let known = ["label", "reason", "rule", "standing"].contains(&key.as_str())
-                || (source == Source::Input && key == "next");
-            if !known {
-                return Err(refuse(
-                    &format!("{path}.{key}"),
-                    format!("`{path}.{key}` is not a key an option takes"),
-                ));
-            }
-        }
-        let label = plain_text(o, "label", &format!("{path}.label"))?;
-        let mut reason = text_field(o, "reason", &format!("{path}.reason"))?;
-        if source == Source::Input {
-            reason = join_next(o, &path, reason)?;
-        }
-        let standing = standing_mark(o, &format!("{path}.standing"))?;
-        let rule = match o.get("rule") {
-            None => None,
-            Some(_) => {
-                let rule_path = format!("{path}.rule");
-                if !(question_marked || standing) {
-                    return Err(refuse(
-                        &rule_path,
-                        format!("`{rule_path}` is the rule a standing answer sets: mark the question or this option standing, or leave it out"),
-                    ));
-                }
-                let r = plain_text(o, "rule", &rule_path)?;
-                if r.len() > MAX_RULE {
-                    return Err(refuse(
-                        &rule_path,
-                        format!(
-                            "`{rule_path}` is {} bytes; a rule row's What holds {MAX_RULE} bytes",
-                            r.len()
-                        ),
-                    ));
-                }
-                Some(r)
-            }
-        };
-        out.push(Opt {
-            label,
-            reason,
-            rule,
-            standing,
-        });
+        out.push(parse_option(item, i, question_marked, source).map_err(with_example)?);
     }
     for (i, a) in out.iter().enumerate() {
         if out[..i].iter().any(|b| b.label == a.label) {
-            return Err(refuse(
+            return Err(refuse_option(
                 &format!("options[{i}].label"),
                 format!("`options[{i}].label` repeats an earlier option's label"),
             ));
         }
     }
     Ok(out)
+}
+
+fn parse_option(
+    item: &Value,
+    i: usize,
+    question_marked: bool,
+    source: Source,
+) -> Result<Opt, Refusal> {
+    let path = format!("options[{i}]");
+    let o = item
+        .as_object()
+        .ok_or_else(|| refuse(&path, format!("`{path}` must be an object")))?;
+    for key in o.keys() {
+        let known = ["label", "reason", "rule", "standing"].contains(&key.as_str())
+            || (source == Source::Input && key == "next");
+        if !known {
+            return Err(refuse(
+                &format!("{path}.{key}"),
+                format!("`{path}.{key}` is not a key an option takes"),
+            ));
+        }
+    }
+    let label = plain_text(o, "label", &format!("{path}.label"))?;
+    let mut reason = text_field(o, "reason", &format!("{path}.reason"))?;
+    if source == Source::Input {
+        reason = join_next(o, &path, reason)?;
+    }
+    let standing = standing_mark(o, &format!("{path}.standing"))?;
+    let rule = match o.get("rule") {
+        None => None,
+        Some(_) => {
+            let rule_path = format!("{path}.rule");
+            if !(question_marked || standing) {
+                return Err(refuse(
+                        &rule_path,
+                        format!("`{rule_path}` is the rule a standing answer sets: mark the question or this option standing, or leave it out"),
+                    ));
+            }
+            let r = plain_text(o, "rule", &rule_path)?;
+            if r.len() > MAX_RULE {
+                return Err(refuse(
+                    &rule_path,
+                    format!(
+                        "`{rule_path}` is {} bytes; a rule row's What holds {MAX_RULE} bytes",
+                        r.len()
+                    ),
+                ));
+            }
+            Some(r)
+        }
+    };
+    Ok(Opt {
+        label,
+        reason,
+        rule,
+        standing,
+    })
 }
 
 fn scan_secrets(v: &Value) -> Result<(), Refusal> {
@@ -808,7 +823,7 @@ fn check_prompt_limits(c: &Content) -> Result<(), Refusal> {
     };
     for (i, o) in opts.iter().enumerate() {
         if o.label.len() > MAX_OPTION_LABEL {
-            return Err(refuse(
+            return Err(refuse_option(
                 &format!("options[{i}].label"),
                 format!(
                     "`options[{i}].label` is {} bytes; the prompt's label bound is {MAX_OPTION_LABEL} bytes",
@@ -825,10 +840,15 @@ fn check_prompt_limits(c: &Content) -> Result<(), Refusal> {
                 } else {
                     format!("options[{i}].standing")
                 };
+                let parts = if o.parts().1.is_some() {
+                    format!("`options[{i}].reason` and `options[{i}].next`")
+                } else {
+                    format!("`options[{i}].reason`")
+                };
                 return Err(refuse(
                     &mark,
                     format!(
-                        "the standing mark (`{mark}`) needs `options[{i}].reason` shown unshortened, and its description would be {} bytes; the prompt's description bound is {MAX_DESCRIPTION} bytes",
+                        "the standing mark (`{mark}`) needs {parts} shown unshortened, and the description would be {} bytes; the prompt's description bound is {MAX_DESCRIPTION} bytes",
                         full.len()
                     ),
                 ));
@@ -838,15 +858,25 @@ fn check_prompt_limits(c: &Content) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// The words of `s` that hold a letter or a digit, lowercased and without
-/// the punctuation around them, so two texts that differ only in case,
-/// spacing or a full stop compare equal.
-fn words(s: &str) -> Vec<String> {
+/// How many words `s` has: what stands between blanks and holds a letter or
+/// a digit.
+fn word_count(s: &str) -> usize {
     s.split_whitespace()
-        .map(|w| {
-            w.trim_matches(|c: char| !c.is_alphanumeric())
-                .to_lowercase()
-        })
+        .filter(|w| w.contains(char::is_alphanumeric))
+        .count()
+}
+
+/// The words of `s` to compare it by, lowercased and without the marks that
+/// end or quote a sentence, so two texts that differ only in case, spacing or
+/// a full stop compare equal. Any other symbol counts: C isn't C++, and `<`
+/// isn't `>`.
+fn words(s: &str) -> Vec<String> {
+    const MARKS: [char; 14] = [
+        '.', ',', ';', ':', '!', '?', '"', '\'', '(', ')', '\u{201c}', '\u{201d}', '\u{2018}',
+        '\u{2019}',
+    ];
+    s.split_whitespace()
+        .map(|w| w.trim_matches(MARKS).to_lowercase())
         .filter(|w| !w.is_empty())
         .collect()
 }
@@ -867,21 +897,21 @@ fn check_parts(c: &Content) -> Result<(), Refusal> {
     for (field, part, what) in [
         (
             "context",
-            &context,
+            &c.context,
             "say what this is about, for a reader who sees only the prompt",
         ),
         (
             "problem",
-            &problem,
+            &c.problem,
             "say what is undecided and why it matters",
         ),
     ] {
-        if part.len() < MIN_PART_WORDS {
+        let count = word_count(part);
+        if count < MIN_PART_WORDS {
             return Err(refuse(
                 field,
                 format!(
-                    "`{field}` has {} words; {what}, in at least {MIN_PART_WORDS}",
-                    part.len()
+                    "`{field}` has {count} words; {what}, in at least {MIN_PART_WORDS} words with spaces between them"
                 ),
             ));
         }
@@ -902,12 +932,12 @@ fn check_parts(c: &Content) -> Result<(), Refusal> {
     let reasons: Vec<Vec<String>> = opts.iter().map(|o| words(o.parts().0)).collect();
     for (i, o) in opts.iter().enumerate() {
         let path = format!("options[{i}].reason");
-        if reasons[i].len() < MIN_REASON_WORDS {
+        let count = word_count(o.parts().0);
+        if count < MIN_REASON_WORDS {
             return Err(refuse_option(
                 &path,
                 format!(
-                    "`{path}` has {} words; say why to choose this option, in at least {MIN_REASON_WORDS}",
-                    reasons[i].len()
+                    "`{path}` has {count} words; say why to choose this option, in at least {MIN_REASON_WORDS} words with spaces between them"
                 ),
             ));
         }
@@ -915,7 +945,9 @@ fn check_parts(c: &Content) -> Result<(), Refusal> {
         if reasons[i].iter().all(|w| label.contains(w)) {
             return Err(refuse_option(
                 &path,
-                format!("`{path}` only repeats the option's label; say why to choose it"),
+                format!(
+                    "`{path}` holds no word that isn't in the option's label; say why to choose it"
+                ),
             ));
         }
         if let Some(j) = reasons[..i].iter().position(|r| *r == reasons[i]) {
@@ -1438,6 +1470,7 @@ mod tests {
                 "We do it. What happens next: it runs.",
                 "We do it. \nWhat happens next: it runs.",
                 "We do it. what happens next: it runs.",
+                "We do it. What happens next:it runs.",
             ] {
                 let r = refusal(&first_option(key, text));
                 assert_eq!(r.field, format!("options[0].{key}"), "{text:?}");
@@ -1513,6 +1546,74 @@ mod tests {
     }
 
     #[test]
+    fn reasons_that_differ_in_a_symbol_are_not_the_same() {
+        for (a, b) in [
+            (
+                "Rewrite the parser module in C",
+                "Rewrite the parser module in C++",
+            ),
+            (
+                "Drop rows older than < 5 days",
+                "Drop rows older than > 5 days",
+            ),
+        ] {
+            let mut v = good();
+            v["options"][0]["reason"] = serde_json::json!(a);
+            v["options"][1]["reason"] = serde_json::json!(b);
+            assert!(parse_input(v.to_string().as_bytes()).is_ok(), "{a} / {b}");
+        }
+    }
+
+    #[test]
+    fn every_refusal_of_an_option_shows_a_complete_one() {
+        let mut no_reason = good();
+        no_reason["options"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("reason");
+        let mut not_text = good();
+        not_text["options"][0]["next"] = serde_json::json!(7);
+        let mut same_label = good();
+        same_label["options"][1]["label"] = same_label["options"][0]["label"].clone();
+        for (field, v) in [
+            ("options[0].reason", no_reason),
+            ("options[0].next", not_text),
+            ("options[1].label", same_label),
+            ("options[0].next", first_option("next", "")),
+            ("options[0].label", first_option("label", "")),
+            ("options[0].label", first_option("label", &"l".repeat(65))),
+            ("options[0].description", first_option("description", "d")),
+        ] {
+            let r = refusal(&v);
+            assert_eq!(r.field, field);
+            assert_eq!(
+                r.message.matches(EXAMPLE_OPTION).count(),
+                1,
+                "{}",
+                r.message
+            );
+        }
+    }
+
+    #[test]
+    fn a_marked_option_too_long_for_its_next_names_both_parts() {
+        let mut v = first_option("next", &"n".repeat(MAX_DESCRIPTION));
+        v["options"][0]["standing"] = serde_json::json!(true);
+        let r = refusal(&v);
+        for part in ["`options[0].reason`", "`options[0].next`"] {
+            assert!(r.message.contains(part), "{}", r.message);
+        }
+    }
+
+    #[test]
+    fn a_marked_option_of_a_need_is_told_the_three_parts_it_takes() {
+        let mut v = need();
+        v["options"][0]["standing"] = serde_json::json!(true);
+        let r = refusal(&v);
+        assert!(r.message.contains("a `next`"), "{}", r.message);
+    }
+
+    #[test]
     fn a_context_problem_and_question_that_repeat_one_another_are_refused() {
         let g = good();
         for (key, from, field) in [
@@ -1565,6 +1666,24 @@ mod tests {
             assert_eq!(c.stored(), stored);
             // As a new question it is refused.
             assert!(parse_input(v.to_string().as_bytes()).is_err());
+        }
+    }
+
+    #[test]
+    fn a_carried_need_is_taken_as_it_was_stored() {
+        let stored = parse_input(need().to_string().as_bytes()).unwrap().stored();
+        let was = Content::from_stored(&stored).unwrap();
+        let v = read_back(&stored);
+        let c = parse_carried(v.to_string().as_bytes(), &was).unwrap();
+        assert_eq!(c.stored(), stored);
+        // Another kind, or another thing needed, is a new need.
+        for (key, val) in [("need", "credential"), ("needed", "Something else.")] {
+            let mut v = read_back(&stored);
+            v[key] = serde_json::json!(val);
+            assert!(
+                parse_carried(v.to_string().as_bytes(), &was).is_err(),
+                "{key}"
+            );
         }
     }
 

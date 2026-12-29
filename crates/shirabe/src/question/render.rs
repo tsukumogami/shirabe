@@ -77,7 +77,8 @@ pub enum Source {
     /// session rendering it, or a caller that presents it itself.
     Stored,
     /// From another session: each part the raiser wrote is escaped and cut
-    /// with [`untrusted::text`], except the command, which is shown as stored
+    /// with [`untrusted::text`], or in a prompt's `message` escaped and left
+    /// whole with [`untrusted::whole`], except the command, which is shown as stored
     /// in a code block, while the frame around it (the heading, the option
     /// phrases, the paragraph breaks) stays as written.
     Untrusted,
@@ -214,7 +215,7 @@ fn message(item: &Item, source: Source) -> String {
         parts.push(code_block(cmd));
     }
     if matches!(c.body, Body::Need { .. }) {
-        parts.push(NEED_FREE_TEXT.to_string());
+        parts.push(NEED_IN_PROMPT.to_string());
     }
     parts.extend(missing_line(c, source));
     if !c.unknown_keys.is_empty() {
@@ -372,6 +373,8 @@ pub fn text(item: &Item, source: Source) -> String {
 /// offers a free-text answer beside them, and a credential's value never
 /// goes in it.
 pub const NEED_FREE_TEXT: &str = "Or answer in your own words. A credential is supplied outside the prompt, never typed into it.";
+/// The same, before the prompt, where no option has been shown yet.
+pub const NEED_IN_PROMPT: &str = "Choose an option in the prompt, or answer in your own words there. A credential is supplied outside the prompt, never typed into it.";
 
 /// Name `field` in an output's `untrusted` list. The list has to be there
 /// already: without one this does nothing.
@@ -653,7 +656,8 @@ mod tests {
         let m = out["prompts"][0]["message"].as_str().unwrap();
         assert!(m.contains("Needed (reserved-step): A sudo install on the host."));
         assert!(m.contains("for \"Done\", \"No\"."), "{m}");
-        assert!(m.contains(NEED_FREE_TEXT), "{m}");
+        assert!(m.contains(NEED_IN_PROMPT), "{m}");
+        assert!(!m.contains(NEED_FREE_TEXT), "{m}");
     }
 
     #[test]
