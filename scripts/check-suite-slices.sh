@@ -102,6 +102,7 @@ check-rule-registry.yml test-rule-registry
 check-skill-gate.yml skill-gate-suites
 check-work-on-scripts.yml test-work-on-scripts
 macos-floor.yml coordinate
+macos-floor.yml work-on
 '
 
 ROOT=${CHECK_SUITE_SLICES_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}
