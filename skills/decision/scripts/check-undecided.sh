@@ -17,9 +17,11 @@
 #     (references/decision-report-format.md, Undecided report);
 #   - `<key_dir>/question.json`: the question in the form
 #     `shirabe question raise` takes -- non-empty `context`, `problem`,
-#     `question` and `label`, two to four `options` each with a non-empty
-#     `label` and `reason`, the first of them the report's Recommendation, a
-#     `ground` string and a `waiting` array;
+#     `question` and `label`, the first two of at least ten words, two to four
+#     `options` each with a non-empty `label`, a `reason` of at least five
+#     words and a one-line `next` (what happens once it is chosen), the first
+#     of them the report's Recommendation, a `ground` string and a `waiting`
+#     array. `raise` checks more, such as parts that repeat each other;
 #   - `<key_dir>/context.md`, `research.md` and `alternatives.md`: still
 #     present, since an undecided decision removes no intermediate key.
 #
@@ -219,11 +221,18 @@ qcheck() {
 for f in context problem question label; do
     qcheck "(.$f | type) == \"string\" and (.$f | test(\"\\\\S\"))" "$qkey has no $f"
 done
+# The words `raise` counts: a run of non-blanks holding a letter or a digit.
+WORDS='def words: [splits("\\s+") | select(test("[[:alnum:]]"))] | length;'
+qcheck "$WORDS (.context | words) >= 10" "the context in $qkey is under ten words"
+qcheck "$WORDS (.problem | words) >= 10" "the problem in $qkey is under ten words"
 qcheck '(.options | type) == "array"' "$qkey has no options"
 qcheck '(.options | length) >= 2' "$qkey has fewer than two options"
 qcheck '(.options | length) <= 4' "$qkey has more than four options"
 qcheck 'all(.options[]; (.label | type) == "string" and (.label | test("\\S")))' "an option in $qkey has no label"
 qcheck 'all(.options[]; (.reason | type) == "string" and (.reason | test("\\S")))' "an option in $qkey has no reason"
+qcheck "$WORDS all(.options[]; (.reason | words) >= 5)" "an option's reason in $qkey is under five words"
+qcheck 'all(.options[]; (.next | type) == "string" and (.next | test("\\S")))' "an option in $qkey has no next, what happens once it is chosen"
+qcheck 'all(.options[]; .next | test("[\\n\\r]") | not)' "an option's next in $qkey is more than one line"
 qcheck '(.ground | type) == "string"' "$qkey has no ground"
 qcheck '(.waiting | type) == "array"' "$qkey has no waiting list"
 # The recommendation first: the report's **Recommendation: <Name>** is the

@@ -141,7 +141,9 @@ A decider, or your own inline resolution, can end with no option chosen
 
    The content is the decider's question as written. Only `ground` and
    `waiting` may be replaced with what this run knows (the decisions and
-   documents waiting on it); nothing else is rewritten.
+   documents waiting on it); nothing else is rewritten. When `raise` refuses
+   the content itself, nothing was raised: treat its message as the missing
+   part of an exit 1 above.
 3. Record the decision in the manifest as `undecided`, with the question's
    identity (`"question": "<identity>"`) and the report key.
 4. Run the remaining decisions. Those that do not depend on the answer go on

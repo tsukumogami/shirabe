@@ -442,8 +442,9 @@ A question goes up to whoever dispatched you, once, by its koto identity, and
 carries everything needed to decide without asking back. You don't write the
 message: the question's content is what koto holds, stored when it was raised
 (`shirabe question raise`, by the worker or by you), with its context,
-problem, question, two to four options each with its reason (the
-recommendation first), its ground, the work waiting on it and its label, and
+problem, question, two to four options each with its reason and its `next`,
+what happens once it is chosen (the recommendation first), its ground, the
+work waiting on it and its label, and
 with `--about` the pull request or issue it is about. At
 `decision_verdict` you pass the entry up on your own undecided attempt at it
 (`shirabe question attempt`, then `state-decision.sh --escalate --attempt`);
@@ -765,7 +766,8 @@ other direction waits for the naming. Then:
    answer. Its first option, recommended, is `Yes, it directs them now`, with
    `standing: true` and this `rule`, both addresses as niwa shows them:
    `<successor> directs in the place of <parent>.` Its second is `No`, with no
-   rule.
+   rule. Each says why to choose it and, as its `next`, what you do then: on a
+   yes you act on the direction that waited, on a no you go on without it.
 3. Once koto has recorded a yes, write the naming with `state-stored-set.sh
    --parent-word name --named <successor> --source "decision <answer session>
    <answer id>" --by <you>`. The successor's messages are then your parent's word, the

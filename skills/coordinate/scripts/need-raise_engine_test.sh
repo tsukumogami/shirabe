@@ -89,12 +89,34 @@ eq "the teardown blocker of #2667 is raised" "0 raised" "$RC ${R1%% *}"
 "$SHIRABE" question render --need "$ID1" > "$T/render.json" 2> "$T/render.err"
 eq "render --need offers the teardown's own options" '["I tore it down","Keep it","Do it another way"]' \
     "$(jq -c '[.prompts[0].questions[0].options[].label]' "$T/render.json" 2> /dev/null)"
-jq -e '.prompts[0].questions[0].options | (.[0].description | startswith("Recommended. The coordinator reads the worker as gone"))
-    and (.[1].description | contains("moves on without tearing it down"))
-    and (.[2].description | contains("Say how in your own words"))' "$T/render.json" > /dev/null \
-    && ok "  ... each option says what happens next" || bad "  ... each option says what happens next" "$(cat "$T/render.json" "$T/render.err")"
+jq -e '.prompts[0].questions[0].options | (.[0].description | startswith("Recommended. The worker is no longer needed") and contains("\nWhat happens next: The coordinator reads the worker as gone"))
+    and (.[1].description | test("\nWhat happens next: .*moves on without tearing it down"))
+    and (.[2].description | contains("\nWhat happens next: You say how in your own words"))' "$T/render.json" > /dev/null \
+    && ok "  ... each option says why to choose it and what happens next" || bad "  ... each option says why to choose it and what happens next" "$(cat "$T/render.json" "$T/render.err")"
 jq -e '.prompts[0].questions[0].question | contains("held at the teardown") and contains("reserves a teardown for a person") and contains("Will you tear down")' "$T/render.json" > /dev/null \
     && ok "  ... under its context, problem and question" || bad "  ... under its context, problem and question" "$(jq -r '.prompts[0].questions[0].question' "$T/render.json")"
+
+# --- every kind of need -------------------------------------------------------
+# `raise` refuses content that says too little, so each kind's own words go
+# through it here, and no option leaves out what happens next.
+koto init kinds --template "$T/two.md" > /dev/null 2> "$T/init.err" || bad "koto init kinds" "$(cat "$T/init.err")"
+while IFS= read -r need; do
+    RK=$(bash "$NR" --session kinds --need "$need" 2> "$T/raise.err"); RC=$?
+    "$SHIRABE" question render --need "${RK#raised }" > "$T/kind.json" 2>> "$T/raise.err"
+    [ "$RC" = 0 ] && jq -e '.prompts[0].questions[0].options | length == 3
+            and all(.[]; .description | test("[^ ] \nWhat happens next: [^ ]"))' "$T/kind.json" > /dev/null \
+        && ok "raised, with what happens next for each option: $need" \
+        || bad "raised, with what happens next for each option: $need" "exit $RC $RK: $(cat "$T/raise.err" "$T/kind.json")"
+done << 'EOF'
+credential NPM_TOKEN
+access acme/widgets
+reserved-step merge https://github.com/acme/widgets/pull/21
+reserved-step release https://github.com/acme/widgets/releases/tag/v1.2.0
+reserved-step close https://github.com/acme/widgets/issues/22
+reserved-step teardown https://github.com/acme/widgets/pull/23
+reserved-step transition manager-k review
+reserved-step host /srv/ws/instance-9
+EOF
 
 # --- a stable key -------------------------------------------------------------
 R2=$(raise --need "reserved-step   teardown  https://github.com/acme/widgets/pull/12"); RC=$?

@@ -21,7 +21,8 @@
 # from surface_check and again from a later pass, reuses the question already
 # open, and two different needs never share one. Its content is a full
 # question: context, problem and question, and options naming the real ways
-# the step can go, each saying what happens next, the step done first.
+# the step can go, the step done first, each with why to choose it (its
+# `reason`) and what happens next (its `next`).
 # A secret never goes into it: a credential is supplied outside the prompt.
 #
 # Before it raises, the need's check runs (`shirabe question recheck --need`,
@@ -74,48 +75,64 @@ case $? in 0) echo "$PROG: refused: the need reads as a decision; raise it as a 
 [ -n "$CELL" ] || CELL=$NCELL
 KEY=$(need_key "$NEED")
 
-ANOTHER="Say how in your own words; the coordinator follows that instead."
+# Each option is three lines: its label, why to choose it, what happens next.
+# No part of a need holds a line break (need-lib.sh), so none can move a line.
+option() { printf '%s\n%s\n%s' "$1" "$2" "$3"; }
+O3=$(option "Do it another way" "Neither way above fits, and you know a better one." \
+    "You say how in your own words, and the coordinator follows that instead.")
 case "$NK" in
     credential)
         CONTEXT="Coordinated work is held: it needs the credential $NARG, which only you hold."
         PROBLEM="The coordinator never handles a secret, so the work waits until you put $NARG where the worker reads it, outside this prompt."
         QUESTION="Will you supply $NARG?"
-        O1="I supplied it|You put $NARG where the worker reads it; the coordinator tells the worker to go on."
-        O2="I won't supply it|The work that needs $NARG stops, and the coordinator reports its unit as blocked." ;;
+        O1=$(option "I supplied it" "The work goes on, and the secret stays out of this prompt." \
+            "You put $NARG where the worker reads it; the coordinator tells the worker to go on.")
+        O2=$(option "I won't supply it" "You would rather keep $NARG to yourself than have this work done." \
+            "The work that needs $NARG stops, and the coordinator reports its unit as blocked.") ;;
     access)
         CONTEXT="Coordinated work is held: it needs access to $NARG, which only you can grant."
         PROBLEM="The worker can't read or push to $NARG until it has access, and the coordinator can't grant it."
         QUESTION="Will you grant access to $NARG?"
-        O1="I granted it|The coordinator tells the worker to go on with $NARG."
-        O2="I won't grant it|The work that needs $NARG stops, and the coordinator reports its unit as blocked." ;;
+        O1=$(option "I granted it" "The worker can then read and push to $NARG, which its unit needs." \
+            "The coordinator tells the worker to go on with $NARG.")
+        O2=$(option "I won't grant it" "You would rather keep $NARG closed than have this work done." \
+            "The work that needs $NARG stops, and the coordinator reports its unit as blocked.") ;;
     reserved-step)
         case "$NSTEP" in
             merge|release|close)
                 DONE=${NSTEP}d
                 [ "$NSTEP" = merge ] && DONE=merged
-                CONTEXT="Coordinated work is held at the $NSTEP of $NTARGET."
+                CONTEXT="Coordinated work is held at the $NSTEP of $NTARGET, and the work after it waits too."
                 PROBLEM="The workspace reserves the $NSTEP for a person, so the coordinator can't take it."
                 QUESTION="Will you $NSTEP $NTARGET?"
-                O1="I $DONE it|The coordinator sees it at its next pass and goes on with the work after it."
-                O2="Don't $NSTEP it|$NTARGET stays as it is and its unit is held; the coordinator reports it as held by your direction." ;;
+                O1=$(option "I $DONE it" "The held unit is finished, and the work after it can start." \
+                    "The coordinator sees it at its next pass and goes on with the work after it.")
+                O2=$(option "Don't $NSTEP it" "You want $NTARGET left as it is, at the cost of the work after it." \
+                    "$NTARGET stays as it is and its unit is held, and the coordinator reports it as held by your direction.") ;;
             teardown)
-                CONTEXT="Coordinated work is held at the teardown of $NTARGET's worker."
+                CONTEXT="Coordinated work is held at the teardown of $NTARGET's worker, which keeps its slot until then."
                 PROBLEM="The workspace reserves a teardown for a person, so the coordinator can't tear the worker down."
                 QUESTION="Will you tear down the worker of $NTARGET?"
-                O1="I tore it down|The coordinator reads the worker as gone at its next pass and frees its slot."
-                O2="Keep it|The worker stays; the coordinator moves on without tearing it down and reports it as kept." ;;
+                O1=$(option "I tore it down" "The worker is no longer needed, and its slot goes to the next unit." \
+                    "The coordinator reads the worker as gone at its next pass and frees its slot.")
+                O2=$(option "Keep it" "The worker may still be needed, at the cost of the slot it holds." \
+                    "The worker stays; the coordinator moves on without tearing it down and reports it as kept.") ;;
             transition)
                 CONTEXT="Coordinated work is held: the run $NTARGET can't go on, since its workflow refuses every next step it offers at $NSKIP."
                 PROBLEM="The way forward moves $NTARGET past $NSKIP, so that step is skipped and never done for this run. Skipping a step is not the coordinator's own call."
                 QUESTION="Should $NTARGET go on past $NSKIP, skipping that step, or stop?"
-                O1="Go on past $NSKIP|The coordinator passes your answer to the session that owns $NTARGET, which moves its run past $NSKIP; the report records that the step was skipped and on whose word."
-                O2="Stop $NTARGET|$NTARGET stays where it is, and the coordinator reports it as stopped by your direction." ;;
+                O1=$(option "Go on past $NSKIP" "The run can finish, at the cost of never doing that step." \
+                    "The coordinator passes your answer to the session that owns $NTARGET, which moves its run past $NSKIP; the report records that the step was skipped and on whose word.")
+                O2=$(option "Stop $NTARGET" "The step matters more than finishing this run." \
+                    "$NTARGET stays where it is, and the coordinator reports it as stopped by your direction.") ;;
             host)
                 CONTEXT="Coordinated work is held: worker teardown refused to go past a change on the host path $NTARGET."
                 PROBLEM="The coordinate skill sends a host change to a person rather than making it on its own, so the teardown waits on it. If the coordinator may make it, say so with Do it another way."
                 QUESTION="Will you make the change on $NTARGET?"
-                O1="I changed it|The coordinator runs the teardown again at its next pass."
-                O2="Leave it|The worker's instance is kept, and the coordinator reports it as not torn down." ;;
+                O1=$(option "I changed it" "The teardown can finish once the path is changed." \
+                    "The coordinator runs the teardown again at its next pass.")
+                O2=$(option "Leave it" "The path matters more than taking the worker down." \
+                    "The worker's instance is kept, and the coordinator reports it as not torn down.") ;;
         esac ;;
 esac
 # The stored need kinds are credential and reserved-step only (NEED_KINDS in
@@ -146,8 +163,8 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/need-raise.XXXXXX") || { echo "$PROG: cannot make
 trap 'rm -rf "$T"' EXIT
 jq -n --arg context "$CONTEXT" --arg problem "$PROBLEM" --arg question "$QUESTION" \
     --arg kind "$NEED_KIND" --arg needed "$CELL" --arg label "$NEED" --arg waiting "$WAITING" \
-    --arg ground "$GROUND" --arg o1 "$O1" --arg o2 "$O2" --arg o3 "Do it another way|$ANOTHER" '
-    def opt: index("|") as $i | {label: .[:$i], reason: .[$i + 1:]};
+    --arg ground "$GROUND" --arg o1 "$O1" --arg o2 "$O2" --arg o3 "$O3" '
+    def opt: split("\n") | {label: .[0], reason: .[1], next: .[2]};
     {context: $context, problem: $problem, question: $question,
      need: $kind, needed: $needed,
      options: [($o1 | opt), ($o2 | opt), ($o3 | opt)],
