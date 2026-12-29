@@ -173,7 +173,8 @@ on no model: leave it out of the round.
 `seen` says that this reviewer ran, and on which model. It doesn't say what the
 reviewer read. The check's `names_head` says whether its prompt named the
 reviewed head; when it is `false` in a code round, look at that seat before you
-rely on it.
+rely on it. The land step reads the check as it was stored; it opens no log
+itself.
 
 A workspace can say which model review seats have to run on, with
 `## Review Seat Model: opus` in its CLAUDE.md; a repository's committed

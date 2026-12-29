@@ -1451,6 +1451,11 @@ eq "  ... whose free text is neither in the detail nor on stderr" 0 "$(unsaid ma
 seats "$(checked "$ONSONNET")" '# ws' "$RULE_OPUS"
 eq "the repository's rule, on the base branch, counts when the workspace has none" "unready 12 $H seat-model:pragmatic" "$TOK"
 eq "  ... named as the repository's, found at landing" "opus repository landing" "$(sev ' | "\(.rule) \(.rule_source)"')"
+# GitHub answers with the link itself, without content, when it leads to no
+# file of the repository.
+seats "$(checked "$ONSONNET")" '# ws'
+echo '{"type": "symlink", "target": "../outside.md", "path": "CLAUDE.md"}' > "$GH_BOARD_DIR/contents-main-CLAUDE.md.out"
+eq "a repository's CLAUDE.md that links to no file of it: no rule, as at the record" "permit 12 $H none" "$(token) $(sev .rule)"
 seats "$(checked "$OPUS")" '' "$RULE_SONNET"
 eq "no workspace rule found, but one in the round: it counts, not the repository's" "permit 12 $H" "$TOK"
 eq "  ... named as the workspace's, from the round" "opus workspace round" "$(sev ' | "\(.rule) \(.rule_source)"')"

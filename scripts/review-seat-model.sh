@@ -39,9 +39,10 @@
 # a worker's copy, so the two steps would disagree. When that file carries the
 # header, a line on stderr says that it has no effect and where it belongs.
 # A CLAUDE.md that is a link to another file of the repository is followed one
-# step, as GitHub does for the land step. A line on stderr also says when origin is there
-# but its default branch, or a merge-base with it, isn't, so that the
-# repository's rule couldn't be read.
+# step, as GitHub does for the land step. One that leads to no file of the
+# repository names no model, in both steps. A line on stderr also says when
+# origin is there but its default branch, or a merge-base with it, isn't, so
+# that the repository's rule couldn't be read.
 #
 # Exit codes: 0 printed; 2 the header is there with another value, with none,
 # or more than once, or a file couldn't be read (a line on stderr says which,
