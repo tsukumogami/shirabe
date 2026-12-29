@@ -56,9 +56,6 @@ bt_case() {
 bt_materialize() {
     local f=$1 d=$2 k n i suffix
     rm -rf "$d"; mkdir -p "$d"
-    # The repository has no CLAUDE.md on its base branch until a test writes
-    # one, so it names no model for review seats.
-    echo 'gh: Not Found (HTTP 404)' > "$d/contents-main-CLAUDE.md.err"; echo 1 > "$d/contents-main-CLAUDE.md.rc"
     for k in $(jq -r 'keys[] | select(startswith("__") | not)' "$f"); do
         n=$(jq -r --arg k "$k" '.[$k] | if type == "object" and has("__seq") then (.__seq | length) else 1 end' "$f")
         i=1

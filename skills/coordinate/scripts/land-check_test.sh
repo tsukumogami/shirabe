@@ -1390,7 +1390,6 @@ seats() {
     rm -f "$T/ws/CLAUDE.md"
     [ -z "${2-}" ] || printf '%s\n' "$2" > "$T/ws/CLAUDE.md"
     if [ -n "${3-}" ]; then
-        rm -f "$GH_BOARD_DIR/contents-main-CLAUDE.md.err" "$GH_BOARD_DIR/contents-main-CLAUDE.md.rc"
         jq -nc --arg c "$(printf '%s\n' "$3" | base64)" '{content: $c, encoding: "base64"}' > "$GH_BOARD_DIR/contents-main-CLAUDE.md.out"
     fi
     TOK=$(token)
@@ -1445,7 +1444,7 @@ eq "no rule found now: the recorded one is used" "unready 12 $H seat-unchecked:m
 seats "$(checked)" '## Review Seat Model: opsu'
 eq "a misspelt rule: exit 2" "" "$TOK"
 seats "$(checked)"
-echo 'gh: Server Error (HTTP 502)' > "$GH_BOARD_DIR/contents-main-CLAUDE.md.err"
+echo 'gh: Server Error (HTTP 502)' > "$GH_BOARD_DIR/contents-main-CLAUDE.md.err"; echo 1 > "$GH_BOARD_DIR/contents-main-CLAUDE.md.rc"
 bash "$LC" --session "$S" --repo acme/widgets >/dev/null 2>&1
 eq "the repository's CLAUDE.md can't be read: exit 2" 2 $?
 
