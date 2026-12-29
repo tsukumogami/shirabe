@@ -915,8 +915,8 @@ placed=$({ sed -n 's/^alone=//p' "$T/list-out" | jq -r '.[]'
     yq -r '.env.FLOOR_SLICED_SUITES' "$FLOOR_YML" | tr ' ' '\n'; } | LC_ALL=C sort)
 want=$(sed -n 's/^suites=//p' "$T/list-out" | jq -r '.[]' | LC_ALL=C sort)
 if [ -n "$want" ] && [ "$placed" = "$want" ] \
-    && grep -qxF "::notice title=macOS floor: sliced::coordinate" <<<"$list_log"; then
-    pass "this repository's suites job places every floor suite once, coordinate in the slices"
+    && grep -qxF "::notice title=macOS floor: sliced::coordinate work-on" <<<"$list_log"; then
+    pass "this repository's suites job places every floor suite once, coordinate and work-on in the slices"
 else
     fail "suites job: placed [$placed], want [$want], log: $list_log"
 fi

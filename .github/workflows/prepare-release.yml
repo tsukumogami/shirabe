@@ -76,7 +76,11 @@ jobs:
         macos-floor.yml: macOS floor: scope-shared
         macos-floor.yml: macOS floor: skill-gate
         macos-floor.yml: macOS floor: smoke
-        macos-floor.yml: macOS floor: work-on
+        macos-floor.yml: macOS floor: work-on (1/5)
+        macos-floor.yml: macOS floor: work-on (2/5)
+        macos-floor.yml: macOS floor: work-on (3/5)
+        macos-floor.yml: macOS floor: work-on (4/5)
+        macos-floor.yml: macOS floor: work-on (5/5)
         macos-floor.yml: macOS floor: work-on-shared
         macos-floor.yml: macOS floor (folded)
     secrets:
