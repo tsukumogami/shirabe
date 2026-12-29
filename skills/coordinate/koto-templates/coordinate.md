@@ -4740,8 +4740,8 @@ header; 10 with `nobody was launched` means the stopped worker's unit can't
 be handed on yet: another holding has the unit, the worker's session still
 runs or can't be seen from this machine, its leg holds a success `wait` hasn't
 taken in, its pull request is merged or can't be read, it left a question a
-person has to answer, or a new worker can't open the runs it left. The
-message names which, and the record keeps it as an entry; 5 means a live session already uses the topic, niwa is still making
+person has to answer, a new worker can't open the runs it left, or reading
+its questions took too long for the launch to fit. The message names which, and the record keeps it as an entry; 5 means a live session already uses the topic, niwa is still making
 an instance for it (wait and run the script again), niwa lists a half-removed
 instance for it (use another topic), or niwa lists something for
 it that can't be told apart (stderr says which), 8 the record refused the

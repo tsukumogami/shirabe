@@ -215,6 +215,28 @@ one_worker() { # one_worker <label>: the end every completed handover has
     eq "$1: the old leg is closed as superseded" "closed|superseded" "$(leg_reads)"
 }
 
+# cut_dispatch <before|after> <glob>: dispatch_as_agent, killed at that call.
+cut_dispatch() {
+    (cd "$WD" && koto context add "$S" brief_input.json --from-file "$T/brief.json" > /dev/null)
+    : > "$T/work/.niwa/workspace.toml"
+    PATH="$T/niwa-bin:$PATH"
+    cd "$WD" || return 1
+    NIWA=niwa cut_run "$1" "$2" bash "$PS/dispatch-worker.sh" --session "$S"
+    cd "$HERE" || return 1
+    PATH=${PATH#"$T/niwa-bin:"}
+    rm -f "$T/work/.niwa/workspace.toml"
+}
+
+# A second run in the old worker's instance, which its leg doesn't name.
+in_instance() {
+    mkdir -p "$T/inst/cfg+$OLD_SESSION/wd" && git -C "$T/inst/cfg+$OLD_SESSION/wd" init -q -b main 2> /dev/null
+    jq -nc --arg n "$OLD_SESSION" --arg r "$T/inst" '{session_name: $n, workspace_root: $r, instance_name: ("cfg+" + $n)}' > "$T/identity.json"
+    write_as_agent state-holding.sh --topic feat-1 --identity "$T/identity.json" || bad "a second run: keep the instance" "$(cat "$T/w.err")"
+    koto status second-run > /dev/null 2>&1 \
+        || (cd "$T/inst/cfg+$OLD_SESSION/wd" && koto init second-run --template "$T/tpl/work-on.md" --var ISSUE_NUMBER=101 > /dev/null 2> "$T/w.err") \
+        || bad "a second run: open it" "$(cat "$T/w.err")"
+}
+
 echo "== a worker that may still run is left alone =="
 if from dispatch; then
     job working
@@ -364,15 +386,6 @@ if from dispatch; then
     eq "a shared request: nobody is launched, and the leg stands" "0 open|null" "$(launches) $(leg_reads)"
     said "a shared request: the message names the other holding" "is on a request the live holding other-1 also names"
 fi
-# A second run in the old worker's instance, which its leg doesn't name.
-in_instance() {
-    mkdir -p "$T/inst/cfg+$OLD_SESSION/wd" && git -C "$T/inst/cfg+$OLD_SESSION/wd" init -q -b main 2> /dev/null
-    jq -nc --arg n "$OLD_SESSION" --arg r "$T/inst" '{session_name: $n, workspace_root: $r, instance_name: ("cfg+" + $n)}' > "$T/identity.json"
-    write_as_agent state-holding.sh --topic feat-1 --identity "$T/identity.json" || bad "a second run: keep the instance" "$(cat "$T/w.err")"
-    koto status second-run > /dev/null 2>&1 \
-        || (cd "$T/inst/cfg+$OLD_SESSION/wd" && koto init second-run --template "$T/tpl/work-on.md" --var ISSUE_NUMBER=101 > /dev/null 2> "$T/w.err") \
-        || bad "a second run: open it" "$(cat "$T/w.err")"
-}
 second_log() { ls "$HOME"/.koto/sessions/second-run/koto-*.state.jsonl; }
 if from dispatch; then
     in_instance
@@ -463,18 +476,112 @@ else
     echo "every case with a question the old worker left is left out: they need a shirabe with the question commands (SHIRABE_BIN): $(cat "$T/q.err" 2> /dev/null)"
 fi
 
-echo "== a handover cut part way is run again, and ends with one worker =="
-# cut_dispatch <before|after> <glob>: dispatch_as_agent, killed at that call.
-cut_dispatch() {
-    (cd "$WD" && koto context add "$S" brief_input.json --from-file "$T/brief.json" > /dev/null)
-    : > "$T/work/.niwa/workspace.toml"
-    PATH="$T/niwa-bin:$PATH"
-    cd "$WD" || return 1
-    NIWA=niwa cut_run "$1" "$2" bash "$PS/dispatch-worker.sh" --session "$S"
-    cd "$HERE" || return 1
-    PATH=${PATH#"$T/niwa-bin:"}
-    rm -f "$T/work/.niwa/workspace.toml"
+echo "== a list that can't be written, and a koto that answers slowly =="
+# Stand-ins first on PATH for one dispatch, each on only when its setting is:
+#   FULL=<list>    dispatch-worker.sh can't write that list in its work dir
+#   Q_RUN=<how>    how teardown-questions.sh ends: `no-last` drops its last
+#                  line and exits 0; `carry-no-last` and `carry-74` do so, or
+#                  exit 74, once the carry is made
+#   SPENT=<n>      dispatch-worker.sh starts with n seconds on its clock
+#   LATE=<n>       the brief, rendered after the questions, takes n seconds
+#   SLOW=<n>       each `koto decisions open` first waits n seconds, and is noted
+# Every wait of the time limits is noted in $T/shims/waits.
+mkdir -p "$T/shims"
+cat > "$T/shims/mktemp" <<EOF
+#!$BASH
+d=\$("$(command -v mktemp)" "\$@") || exit
+case "\$d" in */dispatch-worker.*) [ -z "\${FULL-}" ] || mkdir "\$d/\$FULL" ;; esac
+printf '%s\n' "\$d"
+EOF
+cat > "$T/shims/bash" <<EOF
+#!$BASH
+case "\${1-}" in
+    */dispatch-worker.sh) [ -z "\${SPENT-}" ] || exec env SECONDS="\$SPENT" "$BASH" "\$@" ;;
+    */render-brief.sh) case "\$*" in *--workspace-root*) [ -z "\${LATE-}" ] || sleep "\$LATE" ;; esac ;;
+    */teardown-questions.sh)
+        case "\${Q_RUN-} \$2" in
+            no-last\ * | carry-no-last\ --no-person) "$BASH" "\$@" | sed '\$d'; exit 0 ;;
+            carry-74\ --no-person) "$BASH" "\$@" | sed '\$d'; exit 74 ;;
+        esac ;;
+esac
+exec "$BASH" "\$@"
+EOF
+cat > "$T/shims/koto" <<EOF
+#!$BASH
+case "\$1 \${2-}" in "decisions open") [ -z "\${SLOW-}" ] || { echo open >> "$T/shims/opens"; sleep "\$SLOW"; } ;; esac
+exec "$(command -v koto)" "\$@"
+EOF
+cat > "$T/shims/sleep" <<EOF
+#!$BASH
+echo "\$1" >> "$T/shims/waits"
+exec "$(command -v sleep)" "\$@"
+EOF
+chmod +x "$T/shims"/*
+broken() { : > "$T/shims/waits"; : > "$T/shims/opens"; local PATH="$T/shims:$PATH"; dispatch_new; }
+asked() { ! q_have || { q_session "$T/work" peer && q_raise "$T/work" "$CHILD" session:peer "Which night should the jobs move?" "Move night" "Sunday" "Monday"; } || bad "$1: raise the question" "$(cat "$T/q.err")"; }
+# then_whole <label>: run again with nothing in the way.
+then_whole() {
+    dispatch_new
+    exits "$1, run again: exit 0" 0
+    one_worker "$1, run again"
+    ! q_have || eq "$1, run again: the question is carried once" "true 1" \
+        "$(q_open "$T/work" "$QI") $(jq '[.entries[] | select(.entry == "carried")] | length' "$T/q-history.json")"
 }
+for list in koto.dirs hand.sessions; do
+    from dispatch || continue
+    in_instance
+    asked "$list can't be written"
+    FULL=$list broken
+    exits "$list can't be written: exit 10" 10
+    untouched "$list can't be written"
+    said "$list can't be written: the message names the list" "dispatch-worker.sh can't write its list $list"
+    then_whole "$list can't be written"
+done
+for how in no-last carry-no-last carry-74; do
+    from dispatch || continue
+    asked "$how"
+    Q_RUN=$how broken
+    exits "the questions end $how: exit 10" 10
+    untouched "the questions end $how"
+    case "$how" in
+        *74) said "the questions end $how: the message names the list" "teardown-questions.sh can't write its list questions.out" ;;
+        *) said "the questions end $how: the message says so" "teardown-questions.sh ended without its last line" ;;
+    esac
+    then_whole "the questions end $how"
+done
+# koto never answers, with ten seconds left of the 170 before a launch.
+if from dispatch; then
+    asked "too slow a koto"
+    SPENT=160 SLOW=300 broken
+    exits "too slow a koto: exit 10" 10
+    untouched "too slow a koto"
+    said "too slow a koto: the message says that running it again is safe" "the 170 seconds a handover has before its launch were over. Nothing is lost, and running this again is safe"
+    then_whole "too slow a koto"
+fi
+# A slow one that is done in time: the launch gets what is left of the ten
+# minutes, less the 70 seconds kept for settling it.
+if from dispatch; then
+    asked "a slow koto"
+    SPENT=100 SLOW=2 broken
+    exits "a slow koto: exit 0" 0
+    one_worker "a slow koto"
+    SPENT=$((100 + 2 * $(grep -c . "$T/shims/opens"))) LIMIT=$(sort -n "$T/shims/waits" | tail -n 1)
+    [ "$SPENT" -ge 104 ] && [ "$LIMIT" -ge 360 ] && [ $((SPENT + LIMIT + 70)) -le 600 ] && ok "a slow koto: both visits and the launch fit in ten minutes" \
+        || bad "a slow koto: both visits and the launch fit in ten minutes" "$SPENT seconds were gone, and the launch may take $LIMIT"
+fi
+# The time runs out after the row is written: the rerun goes on from there.
+if from dispatch; then
+    asked "no time for the launch"
+    new_brief > "$T/brief.json"
+    cut_dispatch before "niwa dispatch *--name*"
+    SPENT=150 LATE=21 broken
+    exits "no time for the launch: exit 10" 10
+    said "no time for the launch: the message says that running it again is safe" "Nothing is lost, and running this again is safe"
+    eq "no time for the launch: nobody is launched, and the unit stays held" "0 feat-1:stranded $NEW:dispatching" "$(launches) $(unit_rows)"
+    then_whole "no time for the launch"
+fi
+
+echo "== a handover cut part way is run again, and ends with one worker =="
 if q_have; then CUTS="koto decisions carry *"; else CUTS=""; fi
 while IFS= read -r glob; do
     [ -n "$glob" ] || continue

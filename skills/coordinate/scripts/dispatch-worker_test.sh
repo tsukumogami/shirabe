@@ -3568,6 +3568,26 @@ nothing_out
 resumed dispatched
 eq  "  ... and a worker already launched stands" "0 already-dispatched" "$RC $OUT"
 
+# The same rerun, whose brief names another unit than the row it wrote: the
+# worker would be launched on the wrong one. Two spellings are one unit.
+rerun_as() { # rerun_as <the row's unit> <the brief's unit>
+    two_spellings relaunch "" dispatch-failed "$1" "$2"
+    jq -c --arg u "$1" '.worker = "relaunch" | .unit = $u | .dispatch_status = "dispatching"' "$ST/rows/plugin-api.json" >"$ST/rows/relaunch.json"
+    : >"$ST/calls.log"
+    printf '[]\n' >"$ST/sessions.json" # that run launched one
+    OUT=$(run 2>"$T/rd.err"); RC=$?
+}
+rerun_as "#12" "#120"
+eq  "a rerun whose brief names another unit than its row: exit 1" 1 "$RC"
+has "  ... naming both, and what to do" "$(cat "$T/rd.err")" \
+    "relaunch was to be dispatched for unit [#12], and brief_input.json now names unit [#120]. Correct the unit in brief_input.json and run this again"
+nothing_out
+eq  "  ... and its row stands" "#12 dispatching" "$(jq -r '"\(.unit) \(.dispatch_status)"' "$ST/rows/relaunch.json")"
+for pair in "#12|acme/widgets#12" "Feature 2: the plugin API|Milestone 2"; do
+    rerun_as "${pair%%|*}" "${pair#*|}"
+    eq  "a rerun for ${pair%%|*} whose brief says ${pair#*|}: launched" "0 session=relaunch-1a2b3c4d 1" "$RC $OUT $(grep -c '^niwa dispatch' "$ST/calls.log")"
+done
+
 # A brief with no unit is refused for that, not for the record.
 two_spellings relaunch "" dispatched "#12" ""
 eq  "a brief with no unit is exit 1" 1 "$RC"

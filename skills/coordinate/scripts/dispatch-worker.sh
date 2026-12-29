@@ -212,7 +212,12 @@
 #      its name, since any of them could be one the new worker's skills open
 #      again (hand_names). Otherwise exit 10. Just before the new leg opens, the
 #      questions are carried to this run (teardown-questions.sh), the old request is abandoned as superseded
-#      and the old row is stranded. The old koto runs' names are kept in
+#      and the old row is stranded. The questions are read twice, and koto may
+#      be slow: once 50 seconds and a quarter of the launch's limit are gone
+#      (170 with the default), nobody is launched, exit 10, and running it
+#      again is safe. What was spent past 50 seconds comes off the launch's
+#      limit, so that all of it fits in the ten minutes a shell may allow.
+#      The old koto runs' names are kept in
 #      coord/handover/<topic>.json, so that when the new worker is replaced
 #      too, a question or a person's answer from an earlier one is still
 #      found. A run cut in between is run again: each step finds what is done. The old koto runs, branch and instance stay
@@ -673,9 +678,9 @@
 #   10 a new dispatch of a unit a pause holds, a decision parks or whose
 #      milestone verdict is owed, as pick
 #      marked it; nothing written (submit `dispatched: paused`). Also a
-#      handover that can't be made (step 4a): the message starts `nobody was
-#      launched` and says what to do, and the record gets the same text as an
-#      entry, once for each reason
+#      handover that can't be made, or not in time (step 4a): the message
+#      starts `nobody was launched` and says what to do, and the record gets
+#      the same text as an entry, once for each reason
 #   11 niwa refused the launch because the grant asked for is wider than the
 #      dispatcher's (every line of its refusal contains `is wider than the
 #      dispatcher's grant:`, which is printed); the row says
@@ -721,6 +726,13 @@ NIWA="${NIWA:-niwa}"
 # that stops this script first leaves the row dispatching, for a re-run to
 # settle.
 DEADLINE="${DISPATCH_DEADLINE_SECS:-480}"
+# A handover also reads the old worker's questions before its launch, twice,
+# and each read of koto can take many seconds where its store is large. Its
+# launch starts within HAND_BY seconds or not at all, and gives up what was
+# spent past those 50 (hand_in_time), so it keeps 360 of its 480 or more. A
+# shorter launch would be stopped in setup, and a longer read cut by the shell.
+HAND_FREE=50
+HAND_BY=$((HAND_FREE + DEADLINE / 4))
 RE_REQ="$DC_RE_REQ"
 # The repository's one event helper, found from this script's own directory;
 # nothing in the environment names another.
@@ -3048,6 +3060,10 @@ hand_stopped() {
     esac
 }
 
+# hand_unwritten <list>: always 1. A line missing from a list here would hide
+# a run, and with it a question.
+hand_unwritten() { HAND_WHY="dispatch-worker.sh can't write its list $1"; return 1; }
+
 # hand_sessions: the koto runs the old worker left, one name per line in
 # $WORK/hand.sessions: the one koto bound to its leg, and those that ran in
 # its instance, and with them the runs of the workers before it
@@ -3056,7 +3072,7 @@ hand_stopped() {
 # question for it; stderr says so when it is the leg's or an earlier worker's.
 hand_sessions() {
     local d root iname
-    : >"$WORK/hand.sessions"
+    : >"$WORK/hand.sessions" || hand_unwritten hand.sessions || return 1
     HAND_CHILD=""
     hand_inherited || return 1
     case "$HAND_RP" in message | '') return 0 ;; esac
@@ -3067,7 +3083,7 @@ hand_sessions() {
     fi
     if [ -n "$HAND_CHILD" ]; then
         if [ -d "$KOTO_SESSIONS/$HAND_CHILD" ]; then
-            printf '%s\n' "$HAND_CHILD" >>"$WORK/hand.sessions"
+            printf '%s\n' "$HAND_CHILD" >>"$WORK/hand.sessions" || hand_unwritten hand.sessions || return 1
         else
             printf "%s: koto's store on this machine doesn't hold %s, the run of %s, so no question of it is looked for\n" "$PROG" "$HAND_CHILD" "$CONTINUES" >&2
         fi
@@ -3088,11 +3104,11 @@ hand_sessions() {
     HAND_WHY=$(ac_koto_unread "$WORK" "$KOTO_SESSIONS")
     [ -z "$HAND_WHY" ] || return 1
     [ $# -gt 0 ] || return 0
-    ac_koto_find "$WORK" "$KOTO_SESSIONS" "$@"
+    ac_koto_find "$WORK" "$KOTO_SESSIONS" "$@" || hand_unwritten koto.dirs || return 1
     while IFS= read -r d; do
-        [ -z "$d" ] || printf '%s\n' "${d##*/}" >>"$WORK/hand.sessions"
+        [ -z "$d" ] || printf '%s\n' "${d##*/}" >>"$WORK/hand.sessions" || hand_unwritten hand.sessions || return 1
     done <"$WORK/koto.dirs"
-    sort -u -o "$WORK/hand.sessions" "$WORK/hand.sessions"
+    sort -u -o "$WORK/hand.sessions" "$WORK/hand.sessions" || hand_unwritten hand.sessions
 }
 
 # hand_inherited: the runs of the workers $CONTINUES itself took over from,
@@ -3112,7 +3128,7 @@ hand_inherited() {
             jq -r '.sessions[] | strings | select(test("^[A-Za-z0-9][A-Za-z0-9._-]*$"))' "$WORK/inherited.json" >"$WORK/inherited" 2>/dev/null || return 1
             while IFS= read -r s; do
                 if [ -d "$KOTO_SESSIONS/$s" ]; then
-                    printf '%s\n' "$s" >>"$WORK/hand.sessions"
+                    printf '%s\n' "$s" >>"$WORK/hand.sessions" || hand_unwritten hand.sessions || return 1
                 else
                     printf "%s: koto's store on this machine doesn't hold %s, the run of a worker before %s, so no question of it is looked for\n" "$PROG" "$s" "$CONTINUES" >&2
                 fi
@@ -3141,20 +3157,50 @@ hand_keep() {
 # hand_questions [--check]: the open questions of those runs, carried to this
 # run by the code the teardown uses (teardown-questions.sh), or, with
 # --check, only read. One that waits on a person stops it either way. 1 when
-# it refused, with its lines in HAND_WHY.
+# it refused, with its lines in HAND_WHY, or didn't end with its last line, so
+# that some may be missing. Its reads get the time left before the launch.
 hand_questions() {
+    local rc left last=done
     [ -s "$WORK/hand.sessions" ] || return 0
-    sort -u -o "$WORK/hand.sessions" "$WORK/hand.sessions"
+    HAND_READ=1
+    left=$((HAND_BY - SECONDS))
+    [ "$left" -ge 1 ] || { HAND_WHY=$HAND_LATE; return 1; }
+    [ "$left" -le 540 ] || left=540
+    [ $# -eq 0 ] || last=check
+    sort -u -o "$WORK/hand.sessions" "$WORK/hand.sessions" || hand_unwritten hand.sessions || return 1
+    : >"$WORK/questions.out" || hand_unwritten questions.out || return 1
     # shellcheck disable=SC2046 # one session name per line, checked by the script
-    KOTO="$KOTO" bash "$HERE/teardown-questions.sh" ${1+"$1"} --no-person --to "$SESSION" \
+    KOTO="$KOTO" TEARDOWN_READS_SECS="$left" bash "$HERE/teardown-questions.sh" ${1+"$1"} --no-person --to "$SESSION" \
         --reason "the worker $CONTINUES stopped and $TOPIC takes over its unit, so the question moves to $SESSION, which dispatched it" \
-        $(cat "$WORK/hand.sessions") >"$WORK/questions.out" 2>"$WORK/questions.err" </dev/null && return 0
+        $(cat "$WORK/hand.sessions") >"$WORK/questions.out" 2>"$WORK/questions.err" </dev/null
+    rc=$?
+    case "$rc $(tail -n 1 "$WORK/questions.out")" in
+        "0 teardown-questions: $last "*) return 0 ;;
+        "0 "*) HAND_WHY="teardown-questions.sh ended without its last line, so some may be missing"; return 1 ;;
+        "74 "*) HAND_WHY="teardown-questions.sh can't write its list questions.out"; return 1 ;;
+    esac
     HAND_WHY=$(grep '^left ' "$WORK/questions.out" | tr '\n' ' ')
     HAND_WHY="$HAND_WHY$(sed -n 's/^teardown-questions: refused: //p' "$WORK/questions.out" | tail -1)"
     ! grep -q '^left [^ ]* waiting on person:' "$WORK/questions.out" ||
         HAND_WHY="$HAND_WHY. Once they have answered, or the question is closed, choose redispatch again: the new brief then names the answer"
     [ -n "$HAND_WHY" ] || HAND_WHY="teardown-questions.sh failed: $(head -c 300 "$WORK/questions.err" | tr '\n' ' ')"
+    case "$HAND_WHY" in
+        # The seconds it names differ from run to run, and an entry is made once.
+        *" seconds for all of koto's reads were over"*)
+            printf '%s: %s\n' "$PROG" "$HAND_WHY" >&2
+            HAND_WHY=$HAND_LATE ;;
+        *" seconds and was stopped"*) HAND_WHY="$HAND_WHY. Running this again is safe" ;;
+    esac
     return 1
+}
+# hand_in_time: right before the launch of a dispatch that read those
+# questions. Its limit is cut by what went past HAND_FREE.
+HAND_READ=0
+HAND_LATE="the $HAND_BY seconds a handover has before its launch were over. Nothing is lost, and running this again is safe"
+hand_in_time() {
+    [ "$HAND_READ" = 1 ] || return 0
+    [ "$SECONDS" -lt "$HAND_BY" ] || hand_refused "$HAND_LATE"
+    [ "$SECONDS" -le "$HAND_FREE" ] || DEADLINE=$((DEADLINE + HAND_FREE - SECONDS))
 }
 
 # hand_names: whether the new worker can open its runs, read after
@@ -3757,6 +3803,18 @@ unit_held() {
     fi
     die 10 "nobody was launched: unit [$UNIT_IN] is held by $other ($st), whose worker is ${who:-not named in the record}. Submit dispatched: paused; if that worker is the one to replace, choose redispatch for $other then"
 }
+# unit_same: a run that resumes a dispatch launches only on the unit of the row
+# it wrote. The brief is written again for each run, and the worker would do
+# what it names while the row holds another unit. A row that names no unit
+# holds none, and is dispatched as before.
+unit_same() {
+    local unit
+    unit=$(jq -r '.unit // "" | strings' <<<"$ROW") || die 2 "the holding of $TOPIC is not JSON"
+    [ -n "$unit" ] || return 0
+    pick_read
+    jq -ne --arg r "$unit" --arg u "$UNIT_IN" --arg h "$UNIT_HOST" "$UNIT_DEFS"'($r | unit_key($h)) == ($u | unit_key($h))' >/dev/null ||
+        die 1 "refused: $TOPIC was to be dispatched for unit [$unit], and brief_input.json now names unit [$UNIT_IN]. Correct the unit in brief_input.json and run this again"
+}
 # A resumed dispatch is held only where it would launch, below: its own worker
 # may be there already.
 [ -n "$STATUS" ] || unit_held
@@ -3850,6 +3908,7 @@ if [ "$STATUS" = dispatching ]; then
             esac
             grant_ok
             [ ! -s "$WORK/left.json" ] || die 6 "an earlier run left $TOPIC dispatching and $(unsettled "$WORK/left.json")"
+            unit_same
             unit_held
             [ -z "$HAND_UNREAD" ] || hand_refused "$HAND_UNREAD"
             # One raised since the cut moves here too, before the launch.
@@ -4097,6 +4156,7 @@ esac
 
 # Launch (launch_niwa), asking for niwa's document when it can print one.
 help_lists --json && JSON_ARGS=(--json)
+hand_in_time
 launch_niwa "$PROMPT" "$TOPIC" ${LINEAGE[@]+"${LINEAGE[@]}"}
 if [ "$RC" -eq 0 ]; then
     NAME=$LAUNCH_NAME
