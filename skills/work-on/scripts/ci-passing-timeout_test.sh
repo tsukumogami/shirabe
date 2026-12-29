@@ -28,8 +28,8 @@
 # Why the slow case sleeps: the only way to show the gate no longer runs
 # under the 30 s default is to make its command take longer than that. The
 # stub sleeps SLEEP_PER_READ seconds on each of the fallback's five REST
-# reads, about 35 s in all, so this file takes that long. It is one case on
-# purpose. skills/work-on/scripts/pr-checks_test.sh covers what the fallback
+# reads and on the two checks-newest.sh makes to judge its list, about 49 s in
+# all, so this file takes that long. It is one case on purpose. skills/work-on/scripts/pr-checks_test.sh covers what the fallback
 # lists and how the gate filter reads it; this file covers only the time limit.
 #
 # Usage: ci-passing-timeout_test.sh
@@ -44,9 +44,9 @@ REPO_ROOT=$(CDPATH='' cd "$SCRIPT_DIR/../../.." && pwd)
 WORK_ON="$REPO_ROOT/skills/work-on/koto-templates/work-on.md"
 EXECUTE="$REPO_ROOT/skills/execute/koto-templates/execute.md"
 
-# The fallback's reads took about 28 s by hand on a loaded host, and the
-# not-green path can make up to three of them; a limit under 120 s leaves too
-# little room for even two.
+# The fallback's five reads took about 28 s by hand on a loaded host, so about
+# 39 s with the two that judge its list, and the not-green path can make up to
+# three passes, about 118 s; a limit under 120 s has no room for them.
 MIN_TIMEOUT=120
 SLEEP_PER_READ=7
 
@@ -141,7 +141,11 @@ mkdir -p "$T/bin" "$FIX" || exit 1
 #   pr view ...            pull request 7 at head $H, base main
 #   api --method GET ...   the fallback's five reads: one passing run with one
 #                          passing job, no statuses, an unprotected base and no
-#                          rules; each sleeps SLEEP_PER_READ seconds first
+#                          rules; then the runs again, to judge the list; each
+#                          sleeps SLEEP_PER_READ seconds first
+#   api graphql ...        when pull request 7 was marked ready: never, after
+#                          the same sleep
+# A call for another pull request, repository or head is refused.
 # koto runs the gate in a cleared environment, so the stub finds its fixture
 # beside itself rather than through a variable.
 cat > "$T/bin/gh" <<STUB
@@ -153,7 +157,10 @@ BRANCH="$BRANCH"
 SLEEP_PER_READ="$SLEEP_PER_READ"
 STUB
 cat >> "$T/bin/gh" <<'STUB'
-echo "$*" >> "$FIX/gh.log"
+args="$*"
+nl='
+'
+echo "${args//$nl/ }" >> "$FIX/gh.log"
 jqf=""
 prev=""
 for a in "$@"; do
@@ -162,6 +169,9 @@ for a in "$@"; do
 done
 out() { if [ -n "$jqf" ]; then jq -r "$jqf"; else cat; fi; }
 case "$1 ${2:-}" in
+    "pr checks"|"pr view") [ "${3:-}" = 7 ] || { echo "gh stub: not pull request 7: $args" >&2; exit 1; } ;;
+esac
+case "$1 ${2:-}" in
     "pr list") echo '[{"number": 7}]' | out ;;
     "pr checks")
         echo "GraphQL: Resource not accessible by personal access token (node.statusCheckRollup)" >&2
@@ -169,24 +179,31 @@ case "$1 ${2:-}" in
     "pr view")
         jq -n --arg u "https://github.com/$R/pull/7" --arg h "$H" --arg b "$BRANCH" \
             '{url: $u, headRefOid: $h, headRefName: $b, baseRefName: "main"}' | out ;;
+    "api graphql")
+        case "$args" in
+            "api graphql --include -f owner=${R%%/*} -f name=${R#*/} -F pr=7 "*READY_FOR_REVIEW_EVENT*" --hostname github.com") ;;
+            *) echo "gh stub: not the ready read of pull request 7: $args" >&2; exit 1 ;;
+        esac
+        sleep "$SLEEP_PER_READ"
+        printf 'HTTP/2.0 200 OK\r\nDate: %s\r\n\r\n' "$(jq -nr 'now | strftime("%a, %d %b %Y %H:%M:%S GMT")')"
+        echo '{"data": {"repository": {"pullRequest": {"state": "OPEN", "isDraft": false, "mergeable": "MERGEABLE", "updatedAt": "2020-01-01T00:00:00Z", "timelineItems": {"nodes": []}}}}}' ;;
     "api --method")
         sleep "$SLEEP_PER_READ"
-        path="${4%%\?*}"
-        case "$path" in
-            repos/*/*/actions/runs)
+        case "${3:-} ${4:-}" in
+            "GET repos/$R/actions/runs?head_sha=$H&per_page=100")
                 jq -n --arg h "$H" --arg r "$R" '{total_count: 1, workflow_runs: [{id: 100, name: "CI",
                     workflow_id: 5, event: "pull_request", head_sha: $h, status: "completed",
                     conclusion: "success", run_attempt: 1, created_at: "2026-11-13T07:00:00Z",
                     run_started_at: "2026-11-13T07:00:00Z", html_url: "https://github.com/\($r)/actions/runs/100"}]}' ;;
-            repos/*/*/actions/runs/100/jobs)
+            "GET repos/$R/actions/runs/100/jobs?"*)
                 jq -n --arg r "$R" '{total_count: 1, jobs: [{id: 1001, run_id: 100, name: "test",
                     status: "completed", conclusion: "success", started_at: "2026-11-13T07:01:00Z",
                     completed_at: "2026-11-13T07:02:00Z", run_attempt: 1,
                     steps: [{name: "step", conclusion: "success"}],
                     html_url: "https://github.com/\($r)/actions/runs/100/job/1001"}]}' ;;
-            repos/*/*/commits/*/status) echo '{"state": "pending", "total_count": 0, "statuses": []}' ;;
-            repos/*/*/rules/branches/*) echo '[]' ;;
-            repos/*/*/branches/*) echo '{"protected": false}' ;;
+            "GET repos/$R/commits/$H/status?"*) echo '{"state": "pending", "total_count": 0, "statuses": []}' ;;
+            "GET repos/$R/rules/branches/main"*) echo '[]' ;;
+            "GET repos/$R/branches/main") echo '{"protected": false}' ;;
             *) echo "gh stub: unexpected path: $*" >&2; exit 1 ;;
         esac ;;
     *) echo "gh stub: unexpected call: $*" >&2; exit 1 ;;

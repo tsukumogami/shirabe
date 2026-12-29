@@ -958,6 +958,12 @@ make a copy the script's full path and this rule.
   **treat any answer that is not exactly `root` as `child`** — that is what
   makes its fail-safe hold. The script's header covers calling it from a
   `work-on.md` state directive, where `{{SESSION_NAME}}` supplies the name.
+- `scripts/ci-gate.sh <session-name> --ci-wait <all|>|--owned <held-own.sh arguments>`
+  — run by koto, never by the agent, as `ci_passing` (`--ci-wait`) and
+  `/execute`'s `owned_ci_passing` (`--owned`): it reads the pull request's
+  checks and then asks the two fallbacks below. It exits 0 when the checks are
+  green, 4 when waiting can't settle one of them, and 1 otherwise.
+  `scripts/ci-gate_test.sh` is its harness.
 - `scripts/ci-cancel-after-merge.sh <session-name>` — run by koto, never by the
   agent, as `ci_passing`'s fallback when its filter says not green. It exits 0
   only when GitHub reports the PR MERGED and every non-green check is a
@@ -986,13 +992,17 @@ make a copy the script's full path and this rule.
   of a pull request's checks, in place of `gh pr checks` with the same
   arguments: `ci_passing`, `/execute`'s `owned_ci_passing`, both fallbacks
   below and `/execute`'s merge-verdict.sh read through it. Wherever the token
-  can read checks it runs `gh pr checks` and passes its output, stderr and exit
-  status through unchanged. Where GitHub refuses the check read (a
-  fine-grained token on some repositories, #1132) it builds the same list from
-  the Actions jobs at the head and the commit's statuses, and lists each
-  required check neither answers, or that only another app's check run could,
-  in the bucket `unreadable`, which no gate counts as green. It never touches
-  the token. `--relevant <file>` keeps only the checks whose workflow and job
+  can read checks it runs `gh pr checks` and passes its stderr and exit
+  status through unchanged. A `--json` list is judged by
+  `scripts/checks-newest.sh` first, so a check from a workflow run counts
+  only when that run is the newest of its workflow that didn't skip every job;
+  `SHIRABE_CHECKS_WAIT_LIMIT` (seconds, 7200) ends the wait for a run or a check
+  that isn't listed. `scripts/checks-newest_test.sh` is its
+  harness. Where GitHub refuses the check read (a fine-grained token on some
+  repositories, #1132) it builds the same list from the Actions jobs at the
+  head and the commit's statuses, and lists each required check neither
+  answers, or that only another app's check run could, in the bucket
+  `unreadable`, which no gate counts as green. It never touches the token. `--relevant <file>` keeps only the checks whose workflow and job
   match a line of the relevant set, listing one not reported yet as pending;
   `--outside <file>` keeps the others. gh never sees either flag, and both
   work on the fallback too. `scripts/pr-checks_test.sh` is its harness.
@@ -1020,7 +1030,9 @@ make a copy the script's full path and this rule.
   koto, never by the agent, as `ci_passing`'s first read (see **Waiting Only on
   Relevant Checks**). It reads the relevant set with `run-verification.sh
   --relevant`, exits 0 when every relevant check passed, 1 when one hasn't, and
-  3 when the filter is off, which sends the gate to its read of every check. On
+  3 when the filter is off, which sends the gate to its read of every check. When
+  waiting can't settle a relevant check it prints `ci-relevant: stuck` with its
+  exit 1, and the gate stops the run. On
   green it comments once per head on each failing check outside the set and
   records it in `ci_outside_failures.txt`. `scripts/ci-relevant_test.sh` is its
   harness.

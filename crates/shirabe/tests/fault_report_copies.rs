@@ -705,6 +705,12 @@ fn a_torn_line_of_the_record_is_still_compared() {
 fn the_command_refuses_a_copy_and_fails_when_the_record_can_not_be_read() {
     let s = Scene::new();
     s.places();
+    // The command also refuses the names of the folders above the repository,
+    // so the words of the text are exempt here, wherever the tests run.
+    s.w.write(
+        "plugin/scripts/fault-report/exempt-words.txt",
+        include_str!("../../../scripts/fault-report/exempt-words.txt"),
+    );
     s.w.write("bin/gh", "#!/bin/sh\nexit 1\n");
     fs::set_permissions(s.w.at("bin/gh"), fs::Permissions::from_mode(0o755)).unwrap();
     fs::create_dir_all(s.w.at("koto-home/sessions")).unwrap();

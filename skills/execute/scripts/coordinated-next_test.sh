@@ -165,7 +165,7 @@ expect() {
 
 # wrote_nothing <label> -- no write-shaped gh call and no koto context write.
 wrote_nothing() {
-    if ct_calls | grep -Eq '^(pr (create|edit|ready|merge|close)|api -X|api --method)'; then
+    if ct_calls | grep -Eq '^(pr (create|edit|ready|merge|close)|api -X|api --method (POST|PUT|PATCH|DELETE))'; then
         fail "$1 made a GitHub write: $(ct_calls | grep -m1 -E '^pr (create|edit|ready|merge|close)')"
     elif [ -n "$(ct_ctx_writes)" ]; then
         fail "$1 wrote koto context: $(ct_ctx_writes | head -1)"
@@ -354,20 +354,25 @@ R="${CT_REFUSED:?}"
 case "$1 ${2:-}" in
     "pr checks")
         echo "$*" >> "$R/gh.log"
+        case "$*" in
+            "pr checks 11 --repo $CT_REPO "*) ;;
+            *) echo "refused gh: not pull request 11 of $CT_REPO: $*" >&2; exit 1 ;;
+        esac
         echo "GraphQL: Resource not accessible by personal access token (node.statusCheckRollup.nodes.0.commit.statusCheckRollup.contexts.nodes.0)" >&2
         exit 1
         ;;
     "api --method")
         echo "$*" >> "$R/gh.log"
-        path="${4%%\?*}"
+        path="${4:-}"
+        # Only the case's repository and head are answered.
         case "$path" in
-            repos/*/*/actions/runs)
+            "repos/$CT_REPO/actions/runs?head_sha=$CT_HEAD&per_page=100")
                 if [ -f "$R/runs.fail" ]; then echo "HTTP 502: Bad Gateway" >&2; exit 1; fi
                 jq -c '{total_count: length, workflow_runs: .}' "$R/runs.json" ;;
-            repos/*/*/actions/runs/100/jobs) jq -c '{total_count: length, jobs: .}' "$R/jobs.json" ;;
-            repos/*/*/commits/*/status) echo '{"state": "pending", "total_count": 0, "statuses": []}' ;;
-            repos/*/*/rules/branches/*) echo '[]' ;;
-            repos/*/*/branches/*) cat "$R/branch.json" 2>/dev/null || echo '{"protected": false}' ;;
+            "repos/$CT_REPO/actions/runs/100/jobs?"*) jq -c '{total_count: length, jobs: .}' "$R/jobs.json" ;;
+            "repos/$CT_REPO/commits/$CT_HEAD/status"|"repos/$CT_REPO/commits/$CT_HEAD/status?"*) echo '{"state": "pending", "total_count": 0, "statuses": []}' ;;
+            "repos/$CT_REPO/rules/branches/main"|"repos/$CT_REPO/rules/branches/main?"*) echo '[]' ;;
+            "repos/$CT_REPO/branches/main") cat "$R/branch.json" 2>/dev/null || echo '{"protected": false}' ;;
             *) echo "refused gh: unexpected path: $*" >&2; exit 1 ;;
         esac
         exit 0
@@ -402,7 +407,7 @@ refused_run() {
         > "$CASE/refused/jobs.json"
 }
 run_refused() {
-    (export CT_REFUSED="$CASE/refused" CT_HARNESS_GH="$CT_BIN/gh" PATH="$REFUSED_BIN:$PATH"
+    (export CT_REPO CT_HEAD CT_REFUSED="$CASE/refused" CT_HARNESS_GH="$CT_BIN/gh" PATH="$REFUSED_BIN:$PATH"
      run_next "$@")
 }
 
@@ -443,6 +448,21 @@ refused_run completed failure completed failure
 touch "$CASE/refused/runs.fail"
 out=$(run_refused "$PLANDIR" --merge true)
 expect "a draft node whose check read returns 403 and whose runs can't be read" "evaluate:$CT_CORE" "$out"
+
+# coord_pr_checks alone: which error text of a failed read is the empty list.
+# read_says <error text> -- its return code and the list it read.
+read_says() {
+    printf 'cat "%s" >&2; exit 1\n' "$CT_WORK/read.err" > "$CT_WORK/read-checks.sh"
+    printf '%s\n' "$1" > "$CT_WORK/read.err"
+    # shellcheck disable=SC2030,SC2034
+    (set +e
+     COORD_SELF_DIR="$SCRIPT_DIR"; . "$SCRIPT_DIR/coord-common.sh"
+     COORD_PR_CHECKS="$CT_WORK/read-checks.sh"; sleep() { :; }; got=unread
+     coord_pr_checks got 11 "$CT_REPO" 2>/dev/null; echo "$? $got")
+}
+expect "a failed read whose error text holds the words inside a line isn't the empty list" "1 unread" \
+    "$(read_says "GraphQL: a line that holds the words no checks reported")"
+expect "gh's own line is still the empty list" "0 []" "$(read_says "no checks reported on the 'x' branch")"
 
 # The verification deferral: the core node's work items are 1 and 2, children
 # work-on-t-<node>-<item>; one holding verification_deferral deferred. An open

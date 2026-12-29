@@ -595,6 +595,13 @@ drive ci_monitor "" owned_ci_passing=0 owned_merge_state_clean=1 owned_pr_merged
 expect "owned_merge_state_clean 1, no evidence" escalate_dirty_merge_state
 drive ci_monitor "" owned_ci_passing=1 owned_merge_state_clean=1 owned_pr_merged=1
 expect "owned_merge_state_clean 1 with red CI, no evidence" escalate_dirty_merge_state
+# owned_ci_passing 4: waiting can't settle a check, so no evidence is asked for.
+drive ci_monitor "" owned_ci_passing=4 owned_merge_state_clean=0 owned_pr_merged=1
+expect_step "owned_ci_passing 4, no evidence" execute:ci
+drive ci_monitor "" owned_ci_passing=4 owned_merge_state_clean=1 owned_pr_merged=1
+expect "owned_ci_passing 4 on a DIRTY pull request" escalate_dirty_merge_state
+drive ci_monitor "" owned_ci_passing=4 owned_merge_state_clean=0 owned_pr_merged=0
+expect "owned_ci_passing 4 on a merged pull request" merge_readiness
 for pair in 3:execute:pr-adopt 2:execute:status-read; do
     set_rc check-pr-output.sh--owned-pr "${pair%%:*}"
     drive ci_monitor "" owned_ci_passing=1 owned_merge_state_clean=1 owned_pr_merged=1

@@ -53,6 +53,7 @@ ktg_on_exit cleanup
 
 REPO_URL="https://github.com/acme/widgets"
 RUN="$REPO_URL/actions/runs"
+HEAD_SHA=1111111111111111111111111111111111111111
 
 # ---------------------------------------------------------------------------
 # Stubs
@@ -70,11 +71,19 @@ mkdir -p "$T/bin" "$T/fixture" || exit 1
 # $FIX/notes-<job id>.json, or without one what GitHub put on #950's two
 # cancelled jobs; notes-<job id>.fail is an error to answer instead, and
 # notes-<job id>.502 how many reads answer 502 first. A run's jobs are
-# $FIX/jobs-<run id>.json. Every call is logged to $FIX/gh.log.
+# $FIX/jobs-<run id>.json. The reads checks-newest.sh makes are answered by
+# testdata/newest-reads.sh. A pull request, repository or host other than the
+# fixture's is refused. Every call is logged to $FIX/gh.log, on one line.
+cp "$SCRIPT_DIR/testdata/newest-reads.sh" "$T/bin/" || exit 1
 cat > "$T/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 FIX="${GH_FIXTURE:?}"
-echo "$*" >> "$FIX/gh.log"
+args="$*"
+nl='
+'
+echo "${args//$nl/ }" >> "$FIX/gh.log"
+. "$(dirname "$0")/newest-reads.sh"
+refuse() { echo "gh stub: refused, $1: $args" >&2; exit 1; }
 jqf=""
 host=github.com
 prev=""
@@ -87,14 +96,23 @@ serve() {
     [ -f "$FIX/$1.json" ] || { echo "gh: no $1 fixture" >&2; exit 1; }
     if [ -n "$jqf" ]; then jq -r "$jqf" "$FIX/$1.json"; else cat "$FIX/$1.json"; fi
 }
+# The pull request a view or a checks read names: none is the current branch's.
+is_pr() {
+    case "${1:-}" in
+        ""|-*|7) ;;
+        *) [ "$1" = "$(jq -r .url "$FIX/view.json")" ] || refuse "not pull request 7" ;;
+    esac
+}
 case "$1 $2" in
     "pr list") serve list ;;
-    "pr view") serve view ;;
-    "pr checks") serve checks ;;
+    "pr view") is_pr "${3:-}"; serve view ;;
+    "pr checks") is_pr "${3:-}"; serve checks ;;
     "api "*)
         served=github.com
         [ -f "$FIX/host" ] && served=$(cat "$FIX/host")
         [ "$host" = "$served" ] || { echo "gh: HTTP 404: Not Found" >&2; exit 1; }
+        newest_reads "$FIX" "$@"
+        case "$2" in repos/acme/widgets/*) ;; *) refuse "not repository acme/widgets" ;; esac
         case "$2" in
             repos/*/check-runs/*/annotations*)
                 id=${2#*/check-runs/}
@@ -188,7 +206,7 @@ fixture() {
     else
         echo '[]' > "$T/fixture/list.json"
     fi
-    jq -cn --arg s "$state" --arg u "$PR_URL" '{number: 7, state: $s, url: $u}' > "$T/fixture/view.json"
+    jq -cn --arg s "$state" --arg u "$PR_URL" --arg h "$HEAD_SHA" '{number: 7, state: $s, url: $u, headRefOid: $h}' > "$T/fixture/view.json"
     echo "$RUNS_HOST" > "$T/fixture/host"
     printf '%s\n' "$@" | jq -s . > "$T/fixture/checks.json"
     cat > "$T/fixture/runs" <<RUNS
@@ -556,7 +574,7 @@ RUNS_HOST=ghe.example.com:8443
 fixture MERGED "" "$(check cancel "ported" "Check rule registry" "https://ghe.example.com:8443/acme/widgets/actions/runs/200/job/3")"
 run_fallback "$REPO"
 expect_exit "a PR on a host with a port passes" 0
-if [ "$(gh_calls "^api .* --hostname ghe.example.com:8443 ")" = 1 ]; then
+if [ "$(gh_calls "^api repos/acme/widgets/actions/runs/200 --hostname ghe.example.com:8443 ")" = 1 ]; then
     pass "a host's port is kept in the run read"
 else
     fail "the run read did not keep the port: $(grep '^api' "$T/fixture/gh.log")"
@@ -603,9 +621,9 @@ if [ -z "$RAW" ]; then
 else
     GATE=$(koto_unquote_scalar "$RAW")
     case "$GATE" in
-        *'{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-cancel-after-merge.sh'*'{{SESSION_NAME}}'*'|| exit 1') \
-            pass "ci_passing falls back to ci-cancel-after-merge.sh and ends in || exit 1" ;;
-        *) fail "ci_passing does not end in the fallback: $GATE" ;;
+        *'"{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-gate.sh" "{{SESSION_NAME}}" --ci-wait "{{CI_WAIT}}"') \
+            pass "ci_passing runs ci-gate.sh, which falls back to ci-cancel-after-merge.sh" ;;
+        *) fail "ci_passing does not run ci-gate.sh: $GATE" ;;
     esac
 
     # run_gate <plugin-root> [env assignments...]: the gate as koto runs it.
@@ -614,6 +632,7 @@ else
         shift
         local cmd="${GATE//\{\{PLUGIN_ROOT\}\}/$root}"
         cmd="${cmd//\{\{SESSION_NAME\}\}/sess}"
+        cmd="${cmd//\{\{CI_WAIT\}\}/}"
         (cd "$REPO" && env PATH="$T/bin:$PATH" GH_FIXTURE="$T/fixture" "$@" sh -c "$cmd") \
             >"$T/out" 2>"$T/err"
         GOT=$?
@@ -624,7 +643,9 @@ else
     fixture OPEN 7 "$PASS_CHECK" "$SKIP_CHECK"
     run_gate "$REPO_ROOT"
     expect_exit "the gate passes a green PR" 0
-    if [ "$(gh_calls "pr view")" = 0 ] && [ ! -s "$T/fixture/koto.log" ]; then
+    # checks-newest.sh reads the pull request's URL and head; the fallback's own
+    # read is of its number, state and URL.
+    if [ "$(gh_calls "^pr view .*--json number,state,url ")" = 0 ] && [ ! -s "$T/fixture/koto.log" ]; then
         pass "a green PR never reaches the fallback"
     else
         fail "a green PR reached the fallback: $(cat "$T/fixture/gh.log")"

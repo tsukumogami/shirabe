@@ -618,6 +618,16 @@ $have"
         fail "the added slice was not the one difference: [$extra]"
     fi
 
+    # A slice's line taken out of the list leaves that one floor job unrequired,
+    # a difference the exact-list case above fails on.
+    lacking=$(printf '%s\n' "$have" | grep -vxF 'macOS floor: work-on (3/5)' \
+        | LC_ALL=C comm -23 <(printf '%s\n' "$want") -)
+    if [ "$lacking" = "macOS floor: work-on (3/5)" ]; then
+        pass "a work-on slice the list doesn't name is a floor job the list lacks"
+    else
+        fail "no slice of macOS floor: work-on is a required check of its own: [$lacking]"
+    fi
+
     # Every line names its workflow, so the release can dispatch any check the
     # commit lacks.
     bare=$(required_lines "$PREPARE_YML" | grep -v -e "$PREFIX_RE" || true)

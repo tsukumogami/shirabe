@@ -340,7 +340,7 @@ A suite too long for one job runs in slices, one job per slice, named
 when any slice failed, passed when every slice from 1 to n is listed and
 passed, and not run otherwise. The `suites` job names the sliced suites in a
 notice, so one with no slice listed at all is not run too. The coordinate
-suite runs this way, in four slices.
+suite runs this way, in four slices, and the work-on suite in five.
 
 When the `suites` job fails or is cancelled, GitHub lists each matrix job that
 needs it once, under its unexpanded name, such as
@@ -551,7 +551,8 @@ lost jobs only. A release that finds a green run for its commit starts
 none.
 
 These figures predate the coordinate slices, which add three jobs and an
-expected ten or so macOS minutes to each run.
+expected ten or so macOS minutes to each run, and the work-on slices, which add
+four jobs and a few minutes of setup.
 
 ### Considered and left out
 

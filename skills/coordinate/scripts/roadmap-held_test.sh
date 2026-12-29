@@ -423,6 +423,14 @@ closing() { # closing [<merge posture>]: every milestone closes, #200 held and d
     stand held-read 0 "$LINKED"
     posture "${1:-permit}"
 }
+workflow_files() { # the runs' workflows, on both branches; none starts on ready_for_review
+    local b w
+    for b in main docs/roadmap-100; do
+        for w in gate ci unit docs old; do
+            file_at "$b" ".github/workflows/$w.yml" $'on:\n  pull_request:\n    branches: [main]\n'
+        done
+    done
+}
 main_rm() { jq -r --arg k "main:$RP" '.files["acme/widgets"][$k]' "$GH_DB"; }
 head_rm() { jq -r --arg k "docs/roadmap-100:$RP" '.files["acme/widgets"][$k]' "$GH_DB"; }
 pr200() { jq -r ".prs[] | select(.number == 200) | $1" "$GH_DB"; }
@@ -554,6 +562,7 @@ eq "cancelled runs a newer run replaced aren't failing; the lone cancelled run i
 # The head is the Done commit the close-out makes, so the runs are listed at
 # whatever head is asked for, and the read is checked to ask for that commit.
 closing confirm
+workflow_files
 db '.pr_checks = {"acme/widgets#200": [
     {name: "gate", workflow: "Gate", bucket: "cancel", startedAt: "2026-12-23T06:33:31Z", link: "https://github.com/acme/widgets/actions/runs/71/job/710"},
     {name: "gate (ubuntu-latest)", workflow: "Gate", bucket: "pass", startedAt: "2026-12-23T06:33:20Z", link: "https://github.com/acme/widgets/actions/runs/72/job/720"},
@@ -566,27 +575,28 @@ db '.pr_checks = {"acme/widgets#200": [
                  "79": [{id: 790, name: "old-pass", status: "completed", conclusion: "success", run_attempt: 1},
                         {id: 791, name: "other", status: "completed", conclusion: "success", run_attempt: 2}]}
   | .runs = [
-    {repo: "acme/widgets", databaseId: 71, headSha: "@head", workflowId: 9, event: "pull_request", status: "completed", conclusion: "cancelled", createdAt: "2026-12-23T06:31:42Z", startedAt: "2026-12-23T06:31:42Z"},
-    {repo: "acme/widgets", databaseId: 72, headSha: "@head", workflowId: 9, attempt: 1, event: "pull_request", status: "completed", conclusion: "success", createdAt: "2026-12-23T06:33:13Z", startedAt: "2026-12-23T06:33:13Z"},
-    {repo: "acme/widgets", databaseId: 73, headSha: "@head", workflowId: 8, event: "pull_request", status: "completed", conclusion: "cancelled", createdAt: "2026-12-23T06:31:42Z", startedAt: "2026-12-23T06:31:42Z"},
-    {repo: "acme/widgets", databaseId: 74, headSha: "@head", workflowId: 7, event: "pull_request", status: "completed", conclusion: "cancelled", createdAt: "2026-12-23T06:31:42Z", startedAt: "2026-12-23T06:31:42Z"},
-    {repo: "acme/widgets", databaseId: 75, headSha: "@head", workflowId: 7, event: "pull_request", status: "completed", conclusion: "failure", createdAt: "2026-12-23T06:33:13Z", startedAt: "2026-12-23T06:33:13Z"},
-    {repo: "acme/widgets", databaseId: 76, headSha: "@head", workflowId: 6, event: "pull_request", status: "completed", conclusion: "cancelled", createdAt: "2026-12-23T06:31:42Z", startedAt: "2026-12-23T06:31:42Z"},
-    {repo: "acme/widgets", databaseId: 77, headSha: "@head", workflowId: 6, attempt: 1, event: "pull_request", status: "completed", conclusion: "success", createdAt: "2026-12-23T06:33:13Z", startedAt: "2026-12-23T06:33:13Z"},
-    {repo: "acme/widgets", databaseId: 78, headSha: "@head", workflowId: 5, attempt: 2, event: "pull_request", status: "completed", conclusion: "cancelled", createdAt: "2026-12-23T06:31:42Z", startedAt: "2026-12-23T06:50:00Z"},
-    {repo: "acme/widgets", databaseId: 79, headSha: "@head", workflowId: 5, attempt: 2, event: "pull_request", status: "completed", conclusion: "success", createdAt: "2026-12-23T06:33:13Z", startedAt: "2026-12-23T07:30:00Z"}]'
+    {repo: "acme/widgets", databaseId: 71, headSha: "@head", workflowId: 9, path: ".github/workflows/gate.yml", event: "pull_request", status: "completed", conclusion: "cancelled", createdAt: "2026-12-23T06:31:42Z", startedAt: "2026-12-23T06:31:42Z"},
+    {repo: "acme/widgets", databaseId: 72, headSha: "@head", workflowId: 9, path: ".github/workflows/gate.yml", attempt: 1, event: "pull_request", status: "completed", conclusion: "success", createdAt: "2026-12-23T06:33:13Z", startedAt: "2026-12-23T06:33:13Z"},
+    {repo: "acme/widgets", databaseId: 73, headSha: "@head", workflowId: 8, path: ".github/workflows/ci.yml", event: "pull_request", status: "completed", conclusion: "cancelled", createdAt: "2026-12-23T06:31:42Z", startedAt: "2026-12-23T06:31:42Z"},
+    {repo: "acme/widgets", databaseId: 74, headSha: "@head", workflowId: 7, path: ".github/workflows/unit.yml", event: "pull_request", status: "completed", conclusion: "cancelled", createdAt: "2026-12-23T06:31:42Z", startedAt: "2026-12-23T06:31:42Z"},
+    {repo: "acme/widgets", databaseId: 75, headSha: "@head", workflowId: 7, path: ".github/workflows/unit.yml", event: "pull_request", status: "completed", conclusion: "failure", createdAt: "2026-12-23T06:33:13Z", startedAt: "2026-12-23T06:33:13Z"},
+    {repo: "acme/widgets", databaseId: 76, headSha: "@head", workflowId: 6, path: ".github/workflows/docs.yml", event: "pull_request", status: "completed", conclusion: "cancelled", createdAt: "2026-12-23T06:31:42Z", startedAt: "2026-12-23T06:31:42Z"},
+    {repo: "acme/widgets", databaseId: 77, headSha: "@head", workflowId: 6, path: ".github/workflows/docs.yml", attempt: 1, event: "pull_request", status: "completed", conclusion: "success", createdAt: "2026-12-23T06:33:13Z", startedAt: "2026-12-23T06:33:13Z"},
+    {repo: "acme/widgets", databaseId: 78, headSha: "@head", workflowId: 5, path: ".github/workflows/old.yml", attempt: 2, event: "pull_request", status: "completed", conclusion: "cancelled", createdAt: "2026-12-23T06:31:42Z", startedAt: "2026-12-23T06:50:00Z"},
+    {repo: "acme/widgets", databaseId: 79, headSha: "@head", workflowId: 5, path: ".github/workflows/old.yml", attempt: 2, event: "pull_request", status: "completed", conclusion: "success", createdAt: "2026-12-23T06:33:13Z", startedAt: "2026-12-23T07:30:00Z"}]'
 run close-out
 eq "shirabe#2972: a matrix job cancelled before it expanded isn't failing once its job passed in the newer run" "10 docs lint old-pass unit" "$RC $(sed -n 's/^failing=//p' "$T/out" | tr '\n' ' ' | sed 's/ $//')"
 eq "  ... and the runs are read at the Done commit" "$(pr200 .headRefOid)" "$(sed -n 's/.*actions\/runs?head_sha=\([0-9a-f]*\).*/\1/p' "$GH_DB.calls" | sort -u)"
 
 # The newer run is on attempt 2 and its jobs listing ends at attempt 1.
 closing confirm
+workflow_files
 db '.pr_checks = {"acme/widgets#200": [
     {name: "gate", workflow: "Gate", bucket: "cancel", startedAt: "2026-12-23T06:33:31Z", link: "https://github.com/acme/widgets/actions/runs/71/job/710"}]}
   | .run_jobs = {"72": [{id: 720, name: "gate", status: "completed", conclusion: "success", run_attempt: 1}]}
   | .runs = [
-    {repo: "acme/widgets", databaseId: 71, headSha: "@head", workflowId: 9, event: "pull_request", status: "completed", conclusion: "cancelled", createdAt: "2026-12-23T06:31:42Z", startedAt: "2026-12-23T06:31:42Z"},
-    {repo: "acme/widgets", databaseId: 72, headSha: "@head", workflowId: 9, attempt: 2, event: "pull_request", status: "completed", conclusion: "success", createdAt: "2026-12-23T06:33:13Z", startedAt: "2026-12-23T07:30:00Z"}]'
+    {repo: "acme/widgets", databaseId: 71, headSha: "@head", workflowId: 9, path: ".github/workflows/gate.yml", event: "pull_request", status: "completed", conclusion: "cancelled", createdAt: "2026-12-23T06:31:42Z", startedAt: "2026-12-23T06:31:42Z"},
+    {repo: "acme/widgets", databaseId: 72, headSha: "@head", workflowId: 9, path: ".github/workflows/gate.yml", attempt: 2, event: "pull_request", status: "completed", conclusion: "success", createdAt: "2026-12-23T06:33:13Z", startedAt: "2026-12-23T07:30:00Z"}]'
 run close-out
 eq "shirabe#2972: a jobs listing behind the newer run's attempt leaves the cancelled check failing" "10 gate" "$RC $(sed -n 's/^failing=//p' "$T/out")"
 

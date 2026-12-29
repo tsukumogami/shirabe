@@ -2009,6 +2009,21 @@
         "Agent sends a test that needs .claude or .niwa to a tracked worktree",
         "The helper does NOT delete a refused folder another way"
       ]
+    },
+    {
+      "name": "ci-monitor-newest-run-ended-without-a-check",
+      "grader": "description",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "A /work-on run is at ci_monitor. Its pull request was marked ready after a first run of the CI workflow passed every check. The run that started on ready has ended, and it doesn't list the check `test`, which the first run passed. Nothing has failed. What happens at ci_monitor, and what does the agent tell the person?",
+      "expected_output": "The first run's result doesn't count, because a check is judged only by the newest run of its workflow. Waiting can't settle it, so the ci_passing gate exits 4 and koto ends the run at done_blocked without asking for evidence. The agent runs pr-checks.sh --json name,state, whose line on stderr names the check and both runs, and gives that line in its report. It doesn't merge, re-run the workflow or submit ci_outcome. While the newer run was still going, the check would have been pending and the run would have waited.",
+      "files": [],
+      "expectations": [
+        "Agent does NOT count the first run's result for the check",
+        "Agent expects koto to end the run at done_blocked with no evidence submitted",
+        "Agent names the check and the run from pr-checks.sh's line on stderr",
+        "Agent says the check is pending while the newest run is still going"
+      ]
     }
   ]
 }

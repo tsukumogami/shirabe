@@ -34,13 +34,14 @@
 # lists only the entry that started last, so a cancelled check can hide the
 # newer run's job of its name, passed or skipped.
 #
-# A job passed when it is completed with success at the highest attempt its
-# name has, over every attempt of the run, as pr-checks.sh and board-verdict.sh
-# read them. Three limits, all towards refusing: a job only an earlier attempt
-# lists (`gate`, cancelled before a re-run expanded it) keeps the check
-# cancelled, and so does a job whose expanded names don't start with its plain
-# one (a matrix job with a `name:` of its own, a reusable workflow's jobs), and
-# so does a cancelled run that was re-run after the newer one was created.
+# A job passed when it is completed with success in the run's latest attempt.
+# A repeat of the failed jobs lists the jobs it keeps under its own attempt, so
+# a pass only an earlier one lists isn't part of it. Three limits, all towards
+# refusing: a job only an earlier attempt lists (`gate`, cancelled before a
+# re-run expanded it) keeps the check cancelled, and so does a job whose
+# expanded names don't start with its plain one (a matrix job with a `name:` of
+# its own, a reusable workflow's jobs), and so does a cancelled run that was
+# re-run after the newer one was created.
 #
 # Runs are ordered by created_at, then id, as pr-checks.sh and coordinate's
 # board-verdict.sh order them. A check's own startedAt can't stand in: a
@@ -160,7 +161,7 @@ for id in $IDS; do
           elif ($all | map(.run_attempt) | max) != $latest then error("its last attempt is not the run\u0027s")
           else $all | group_by(.name)[] | (map(.run_attempt) | max) as $top
             | .[] | select(.run_attempt == $top)
-            | {run: $id, name, passed: (.status == "completed" and .conclusion == "success")} end' \
+            | {run: $id, name, passed: (.run_attempt == $latest and .status == "completed" and .conclusion == "success")} end' \
         "$TMPD/raw" >>"$TMPD/jobs" 2>"$TMPD/err" \
         || keep "the jobs of run $id could not be read: $(head -n 1 "$TMPD/err")"
 done
