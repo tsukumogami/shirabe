@@ -25,7 +25,7 @@
 # issue left out when none is known (review-round.sh writes it, and the land
 # step matches it with the pull request).
 #
-# Four more fields say who sat on the seats. A seat's `agent` is the id the
+# More fields say who sat on the seats. A seat's `agent` is the id the
 # agent tool returned when its reviewer was started, and its `elsewhere` says
 # why no log of that reviewer is on the recording machine. review-round.sh
 # record adds the other ones: a seat's `check`, what seat-evidence.sh found
@@ -99,7 +99,8 @@
 #
 # In a round recorded without checks only the written model can be compared,
 # with the rule. A written `opus` is met by every Opus version, a written
-# version (`claude-opus-5-6`, `Opus 5.6`) by that version.
+# version (`claude-opus-5-6`, `Opus 5.6`) by that version. A `[1m]` at
+# its end is the size of the context and doesn't count.
 #
 # Output, one JSON object on stdout:
 #   {"status":"malformed","reason":R,"row":N}   N is the 1-based seat, or 0
@@ -134,7 +135,7 @@ if [ "${1-}" = --seats ]; then
     else [ -r "$2" ] || { echo "panel-evidence: can't read $2" >&2; exit 2; }; IN=$2; fi
     jq -c --arg rule "$4" --argjson fam "$FAMILIES" '
       if .status != "ok" then error("not a round --round found ok") else . end
-      | def plain: ascii_downcase | gsub("[ ._]"; "-") | ltrimstr("claude-");
+      | def plain: ascii_downcase | sub("\\[1m\\]$"; "") | gsub("[ ._]"; "-") | ltrimstr("claude-");
         def family: plain | split("-") as $w | first($fam[] | select(. as $f | any($w[]; . == $f))) // "";
         # Is the model as written ($w) the one the log names ($l)?
         def same($w; $l): if any($fam[]; . == ($w | plain)) then ($w | plain) == ($l | family)
@@ -152,13 +153,14 @@ if [ "${1-}" = --seats ]; then
                  elif $checked and $m != null and (has("agent") | not) and ($c == null or $c.why == "no agent id given") then
                      ["seat-unproven", "seat \(.seat) names no reviewer: its run \(.run) is only a label, and \($has). Give the id the agent tool returned as the seat\u0027s \"agent\""]
                  elif $seen and (same(.model; $c.model) | not) then
-                     ["seat-model", "seat \(.seat) ran on \($c.model), but the round says \(.model)"]
+                     ["seat-model", "seat \(.seat) ran on \($c.model), but the round says \(.model)"
+                      + ((.model | family) as $w | if $w != "" and $w == ($c.model | family) then ". The family name alone is enough: \($w)" else "" end)]
                  elif $m != null and (.model | family) != $m then
                      ["seat-model", "seat \(.seat) is written down as \(.model)\(if $seen then " and ran on \($c.model)" else "" end), but \($has)"]
                  elif $m != null and $seen and ($c.model | family) != $m then
                      ["seat-model", "seat \(.seat) ran on \($c.model), but \($has)"]
                  elif $checked and $m != null and ($seen | not) then
-                     ["seat-unchecked", "nobody checked who sat on seat \(.seat) (\($c.why)), and \($has)"]
+                     ["seat-unchecked", "nobody checked who sat on seat \(.seat) (\($c.why)), and \($has). Someone who looks the seat up and finds that it holds can land the pull request by hand; otherwise the seat has to be reviewed again"]
                  else null end)}]
         | {checked: $checked,
            faults: [.[] | select(.fault != null) | {seat, reason: .fault[0], why: .fault[1]}],

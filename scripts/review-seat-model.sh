@@ -32,13 +32,15 @@
 # CLAUDE.md is read as it stands at the merge-base of HEAD with origin's
 # default branch, not from the working tree. The land step has no checkout: it
 # asks with --workspace first, which reads step 1 alone, and then with --text
-# for the CLAUDE.md it read from GitHub at the pull request's base branch.
+# for the CLAUDE.md it read from GitHub at the pull request's base branch. A
+# workspace's rule the round was recorded under goes before that one.
 #
 # The repository's CLAUDE.local.md is never read: the land step couldn't see
-# a worker's copy, so the two steps would disagree. When it carries the header
-# a line on stderr says that it has no effect and where it belongs. A line on
-# stderr also says when origin is there but its default branch, or a
-# merge-base with it, isn't, so that the repository's rule couldn't be read.
+# a worker's copy, so the two steps would disagree. When the workspace names no
+# model and that file carries the header, a line on stderr says that it has no
+# effect and where it belongs. A line on stderr also says when origin is there
+# but its default branch, or a merge-base with it, isn't, so that the
+# repository's rule couldn't be read.
 #
 # Exit codes: 0 printed; 2 the header is there with another value, with none,
 # or more than once, or a file couldn't be read (a line on stderr says which,

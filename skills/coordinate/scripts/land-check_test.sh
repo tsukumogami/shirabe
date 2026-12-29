@@ -1429,18 +1429,25 @@ eq "with a rule, a seat with only its label: unready" "unready 12 $H seat-unprov
 seats "$(checked "$OPUS | $UNCHECKED")" "$RULE_OPUS"
 eq "with a rule, an unchecked seat: unready" "unready 12 $H seat-unchecked:maintainer" "$TOK"
 says "  ... with the reason" "nobody checked who sat on seat maintainer (elsewhere), and reviews here have to run on opus"
+says "  ... and the way on" "can land the pull request by hand"
 eq "  ... whose free text is neither in the detail nor on stderr" 0 "$(unsaid machine-two)"
 
 seats "$(checked "$ONSONNET")" '# ws' "$RULE_OPUS"
 eq "the repository's rule, on the base branch, counts when the workspace has none" "unready 12 $H seat-model:pragmatic" "$TOK"
-eq "  ... named as the repository's" "opus repository" "$(sev .rule)"
+eq "  ... named as the repository's, found at landing" "opus repository landing" "$(sev ' | "\(.rule) \(.rule_source)"')"
+seats "$(checked "$OPUS")" '' "$RULE_SONNET"
+eq "no workspace rule found, but one in the round: it counts, not the repository's" "permit 12 $H" "$TOK"
+eq "  ... named as the workspace's, from the round" "opus workspace round" "$(sev ' | "\(.rule) \(.rule_source)"')"
+says "  ... and the repository's is named as not used" "now sonnet, set in the repository's CLAUDE.md. The recorded one is used"
 seats "$(checked "$OPUS")" "$RULE_OPUS" "$RULE_SONNET"
 eq "the workspace's opus wins over the repository's sonnet" "permit 12 $H" "$TOK"
 seats "$(checked "$OPUS")" "$RULE_SONNET"
 eq "a rule that changed since the record: the one now is used" "unready 12 $H seat-model:architect" "$TOK"
-says "  ... and both are named" "then opus, set in the workspace's CLAUDE.md; now sonnet, set in the workspace's CLAUDE.md"
+says "  ... and both are named" "isn't the one the round was recorded under: then opus, set in the workspace's CLAUDE.md; now sonnet, set in the workspace's CLAUDE.md"
 seats "$(checked "$OPUS | $UNCHECKED")"
 eq "no rule found now: the recorded one is used" "unready 12 $H seat-unchecked:maintainer" "$TOK"
+seats "$(checked "$OPUS | .seat_model.from = \"repository\"")" '' "$RULE_SONNET"
+eq "two rules of the repository: the one now is used" "unready 12 $H seat-model:architect" "$TOK"
 seats "$(checked)" '## Review Seat Model: opsu'
 eq "a misspelt rule: exit 2" "" "$TOK"
 seats "$(checked)"
@@ -1456,6 +1463,20 @@ seats "$(bt_round)" "$RULE_OPUS"
 eq "  ... with a rule its written model is compared" "unready 12 $H seat-model:architect" "$TOK"
 seats "$(bt_round | jq -c '.seats[].model = "opus"')" "$RULE_OPUS"
 eq "  ... and one that meets it lands, unchecked" "permit 12 $H false 3" "$TOK $(sev ' | "\(.checked) \(.unchecked | length)"')"
+# entry_seats: the line about unchecked seats in the hand-over block of the
+# round just landed.
+entry_seats() {
+    bt_capture "$S" LAND "$(bash "$LC" --session "$S" --repo acme/widgets 2>/dev/null)"
+    MOE=$(bash "$PS/merge-order-entry.sh" --session "$S" --repo acme/widgets 2>"$T/moe.err")
+    printf '%s\n' "$MOE" | grep '^- Seats nobody checked' || printf '%s' "$MOE" | grep -c '^- Review: 3 of 3'
+}
+seats "$(checked)"
+eq "the hand-over block says nothing more when every seat was checked" 1 "$(entry_seats)"
+seats "$(checked "$UNCHECKED")"
+eq "  ... and names the seats nobody checked" "- Seats nobody checked: 1 of 3 (maintainer)" "$(entry_seats)"
+seats "$(bt_round)"
+eq "  ... and says when the round has no seat evidence" \
+    "- Seats nobody checked: 3 of 3 (architect, maintainer, pragmatic); the round was recorded without seat evidence" "$(entry_seats)"
 seats "$(checked '.seats[].check += {host: "machine-one", session: "session-one"}')"
 case "$("$KOTO_BIN" context get "$S" coord/land.json)$(cat "$T/err")" in
     *machine-one*|*session-one*) bad "a round's machine and session never reach the detail" ;;

@@ -34,7 +34,7 @@
 # Callers: skills/work-on/scripts/fix-kind.sh reads `## Fix Labels:` with it,
 # and skills/work-on/scripts/clean-build-output.sh `## Build Output Cleanup:`
 # through claude_md_header_named. scripts/review-seat-model.sh reads
-# `## Review Seat Model:` with claude_md_header_named too.
+# `## Review Seat Model:` with claude_md_header and claude_md_header_at.
 #
 # Written for the bash 3.2 floor.
 

@@ -181,6 +181,9 @@ eq "seats: a check and a rule the round came with are dropped" "0 claude-opus-5-
     "$RC $(kept_round given_1 | jq -r '"\(.seats[0].check.model) \(.seat_check) \(has("seat_model"))"')"
 
 refused "an agent with no log" lost_1 '.seats[1].agent = "nobody01"' "refused seat-unproven: seat maintainer names agent nobody01" elsewhere
+: > "$T/config/projects/proj/session-bare.jsonl"
+CLAUDE_CODE_SESSION_ID=session-bare refused "an agent with no log, in a session with no agent logs yet" lost_2 '.seats[1].agent = "nobody01"' \
+    "refused seat-unproven: seat maintainer names agent nobody01" elsewhere
 refused "two seats with one agent" twice_1 '.seats[1].agent = "opus01"' "malformed agent-repeated"
 refused "a seat whose reviewer ran on another model than it says" model_1 '.seats[2].agent = "sonnet01"' \
     "refused seat-model: seat adversarial ran on claude-sonnet-5-6, but the round says opus"
@@ -194,6 +197,11 @@ eq "seats: a reviewer that ran elsewhere: stored as unchecked, with the reason" 
     "$RC $(kept_round away_1 | jq -r '.seats[1].check | "\(.result) \(.why)"')"
 rec away_2 '.seats[1].elsewhere = "ran on another machine"'
 eq "seats:   ... but a log that is here is read all the same" seen "$(kept_round away_2 | jq -r '.seats[1].check.result')"
+reviewer both01 claude-opus-5-6
+sed 's/claude-opus-5-6/claude-sonnet-5-6/' "$LOGS/agent-both01.jsonl" | tail -n 1 > "$T/second" && cat "$T/second" >> "$LOGS/agent-both01.jsonl"
+rec away_4 '.seats[1] += {agent: "both01", elsewhere: "ran on another machine"}'
+eq "seats:   ... and one that is here and can't be used keeps its reason" "0 its log names more than one model" \
+    "$RC $(kept_round away_4 | jq -r '.seats[1].check.why')"
 CLAUDE_CODE_SESSION_ID=session-gone rec away_3 '.seats[1].agent = "nobody01"'
 eq "seats: a session with no logs on this machine: stored as unchecked" "0 unchecked" "$RC $(kept_round away_3 | jq -r '.seats[1].check.result')"
 
@@ -207,10 +215,22 @@ refused "with a rule, a seat on another model" rule_3 '.seats[2] += {agent: "son
 rec rule_4 '.seats[1] += {agent: "nobody01", elsewhere: "ran on another machine"}'
 eq "seats: with a rule, an unchecked seat is stored" "0 unchecked" "$RC $(kept_round rule_4 | jq -r '.seats[1].check.result')"
 case "$ERR" in *"won't land by itself"*"seat maintainer"*) ok "seats:   ... with a notice that it won't land by itself" ;; *) bad "seats:   ... with a notice that it won't land by itself" "$ERR" ;; esac
+CLAUDE_CODE_SESSION_ID=session-gone rec rule_6 '.seats[1].agent = "nobody01"'
+eq "seats: with a rule, a session with no logs on this machine: stored as unchecked" "0 unchecked" "$RC $(kept_round rule_6 | jq -r '.seats[1].check.result')"
+case "$ERR" in *"won't land by itself"*"seat maintainer"*) ok "seats:   ... with the same notice" ;; *) bad "seats:   ... with the same notice" "$ERR" ;; esac
+rec rule_7 '.seats[1] |= (del(.agent) | .elsewhere = "a person reviewed it")'
+eq "seats: with a rule, a seat with elsewhere and no agent: stored as unchecked" "0 elsewhere: a person reviewed it" "$RC $(kept_round rule_7 | jq -r '.seats[1].check.why')"
 rule '## Review Seat Model: opsu'
 rec rule_5
 eq "seats: a misspelt rule: exit 2, nothing stored" "2 " "$RC $(kept_round rule_5)"
 rm "$T/CLAUDE.md"
+# The repository's own rule, committed on the default branch.
+git checkout -q -b feat/rule && printf '## Review Seat Model: opus\n' > CLAUDE.md && git add CLAUDE.md && git commit -q -m rule \
+    && git update-ref refs/remotes/origin/main HEAD || exit 1
+rec rule_8
+eq "seats: with a rule from the repository: stored with it" '0 {"model":"opus","from":"repository"}' "$RC $(kept_round rule_8 | jq -c .seat_model)"
+refused "with a rule from the repository, a seat with only its label" rule_9 'del(.seats[0].agent)' "repository's CLAUDE.md"
+git checkout -q feat/x && git update-ref refs/remotes/origin/main "$G" || exit 1
 
 # The unit: whose round it is, read from the checkout.
 unit() { cat "$KOTO_STORE/context/$1/review_round.json" | jq -c '.unit // "none"'; }

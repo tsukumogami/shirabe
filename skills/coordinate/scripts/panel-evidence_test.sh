@@ -161,10 +161,13 @@ eq "  ... with both models and the place of the rule" \
 eq "a round without checks: its written model is compared with a rule, nothing without one" \
     " / architect maintainer pragmatic| / architect maintainer pragmatic|architect=seat-model maintainer=seat-model pragmatic=seat-model / architect maintainer pragmatic" \
     "$(faults 'del(.seat_check)' none)|$(faults 'del(.seat_check)' "$SM")|$(faults 'del(.seat_check)' "$OM")"
-for M in sonnet Sonnet claude-sonnet-5-6 "Sonnet 5.6" "Claude Sonnet 5.6" claude-sonnet-5; do
+for M in sonnet Sonnet claude-sonnet-5-6 "Sonnet 5.6" "Claude Sonnet 5.6" claude-sonnet-5 'claude-sonnet-5-6[1m]'; do
     eq "written as $M, seen on claude-sonnet-5-6: the same" " / " "$(faults ".seats[].model = \"$M\"" "$SM")"
 done
-for M in opus "Sonnet 4.5" claude-sonnet-5-5 sonn; do
+eq "  ... and the refusal of another version says that the family name is enough" \
+    "seat architect ran on claude-sonnet-5-6, but the round says Sonnet 4.5. The family name alone is enough: sonnet" \
+    "$(why '.seats[0].model = "Sonnet 4.5"' none)"
+for M in opus "Sonnet 4.5" claude-sonnet-5-5 sonn 'claude-opus-5-6[1m]' 'claude-sonnet-5-6[2m]'; do
     eq "written as $M, seen on claude-sonnet-5-6: another" "architect=seat-model / " "$(faults ".seats[0].model = \"$M\"" none)"
 done
 rparse "$R3" > "$T/parsed.json"

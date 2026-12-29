@@ -29,11 +29,13 @@
 # `seat_model`.
 #
 # It refuses the round, naming each seat and storing nothing, when:
-#   - a seat's agent leads to no log, though this session's logs are on this
-#     machine and the seat has no `elsewhere`;
+#   - no log names a seat's agent, though this session is on this machine, and
+#     the seat has no `elsewhere`;
 #   - the model a seat is written down with isn't the one its reviewer ran on;
-#   - there is a rule and a seat has only its label, or its written model or
-#     the one its reviewer ran on isn't the rule's.
+#   - there is a rule and a seat has only its label and no `elsewhere`, or its
+#     written model or the one its reviewer ran on isn't the rule's.
+# A seat with `elsewhere` needs no `agent`, with a rule or without: it is stored
+# as unchecked.
 # With a rule, a round with an unchecked seat is stored with a notice, since
 # the land step answers `unready` to it. Without a rule it lands, and the land
 # step's detail lists the seat as not checked. panel-evidence.sh --seats
@@ -324,8 +326,10 @@ while [ "$I" -lt "$(printf '%s' "$EV" | jq .count)" ]; do
         CHECK=$(bash "$HERE/seat-evidence.sh" --agent "$AGENT" --head "$HEAD_SHA") || RC=$?
         case "$RC" in 0|1) ;; *) echo "$PROG: agent $AGENT couldn't be looked up, so nothing is stored" >&2; exit 2 ;; esac
     fi
-    # A log that is here says more than the seat's own word that it isn't.
-    if [ "$(printf '%s' "${CHECK:-null}" | jq -r '.result // ""')" != seen ] && jq -e --argjson i "$I" '.seats[$i] | has("elsewhere")' "$T" >/dev/null; then
+    # A log that is here says more than the seat's own word that it isn't, also
+    # when it couldn't be used: then its reason stays.
+    NOLOG=$(printf '%s' "${CHECK:-null}" | jq -r '. == null or (.why | IN("this session has no agent logs on this machine", "some folders with agent logs couldn\u0027t be read here"))') || exit 2
+    if [ "$NOLOG" = true ] && jq -e --argjson i "$I" '.seats[$i] | has("elsewhere")' "$T" >/dev/null; then
         CHECK=$(jq -c --argjson i "$I" --arg t "$NOW" '{result: "unchecked", why: "elsewhere: \(.seats[$i].elsewhere)", checked_at: $t}' "$T") || exit 2
     elif [ -z "$AGENT" ]; then
         CHECK=$(jq -nc --arg t "$NOW" '{result: "unchecked", why: "no agent id given", checked_at: $t}') || exit 2

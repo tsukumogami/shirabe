@@ -28,12 +28,13 @@ mkdir -p "$OWN" "$OTHER"
 H=1111111111111111111111111111111111111111
 
 # log <file> <agent> <model>...: a made-up log: the prompt, naming the head,
-# then one answer for each model.
+# then one answer for each model, at t1, t2 and so on.
 log() {
-    local f=$1 a=$2 m; shift 2
+    local f=$1 a=$2 m n=0; shift 2
     jq -nc --arg a "$a" --arg h "$H" '{type: "user", agentId: $a, timestamp: "t0", message: {content: "Review \($h). private words"}}' > "$f"
     for m in "$@"; do
-        jq -nc --arg a "$a" --arg m "$m" '{type: "assistant", agentId: $a, timestamp: "t1", message: {model: $m, content: "private words"}}' >> "$f"
+        n=$((n + 1))
+        jq -nc --arg a "$a" --arg m "$m" --arg t "t$n" '{type: "assistant", agentId: $a, timestamp: $t, message: {model: $m, content: "private words"}}' >> "$f"
     done
 }
 # look <agent> [head]: the exit code and what it printed, stopped after ten
@@ -49,10 +50,10 @@ field() { printf '%s' "${2#* }" | jq -r "$1"; }
 mkfifo "$OWN/agent-beside.jsonl" "$OWN/agent-own01.meta.json" "$OTHER/agent-beside2.jsonl" "$OTHER/agent-far01.meta.json" \
     "$T/config/projects/proj/session-one.jsonl"
 
-log "$OWN/agent-own01.jsonl" own01 claude-opus-5-6
+log "$OWN/agent-own01.jsonl" own01 claude-opus-5-6 claude-opus-5-6
 GOT=$(look own01)
 eq "a log under this session: seen, on its model, opening no other file" "0 seen claude-opus-5-6" "${GOT%% *} $(field '"\(.result) \(.model)"' "$GOT")"
-eq "  ... with the session, the times and the prompt's head" "session-one t1 t1 true" "$(field '"\(.session) \(.first) \(.last) \(.names_head)"' "$GOT")"
+eq "  ... with the session, the times and the prompt's head" "session-one t1 t2 true" "$(field '"\(.session) \(.first) \(.last) \(.names_head)"' "$GOT")"
 eq "  ... with the log's size" "$(wc -c < "$OWN/agent-own01.jsonl" | tr -d ' ')" "$(field .bytes "$GOT")"
 if command -v sha256sum >/dev/null 2>&1; then SUM=$(sha256sum < "$OWN/agent-own01.jsonl"); else SUM=$(shasum -a 256 < "$OWN/agent-own01.jsonl"); fi
 eq "  ... and its digest" "${SUM%% *}" "$(field .sha256 "$GOT")"
@@ -66,8 +67,21 @@ eq "a log under another session of this machine: seen there" "0 seen session-two
 
 eq "an id that leads to no log: exit 1, nothing printed" "1 " "$(look nobody01)"
 eq "an id that is only the start of another's: exit 1" "1 " "$(look own0)"
+mkfifo "$T/config/projects/proj/session-bare.jsonl"
+eq "  ... in a session that has only its transcript here, too" "1 " "$(CLAUDE_CODE_SESSION_ID=session-bare look nobody01)"
+GOT=$(CLAUDE_CODE_SESSION_ID=session-bare look far01)
+eq "  ... where a log under another session is still seen" "0 seen" "${GOT%% *} $(field .result "$GOT")"
+# Root reads every folder, so the case needs another user.
+if [ "$(id -u)" != 0 ]; then
+    SHUT="$T/config/projects/other/session-shut"
+    mkdir "$SHUT" && chmod 000 "$SHUT"
+    GOT=$(CLAUDE_CODE_SESSION_ID=session-bare look nobody01)
+    chmod 700 "$SHUT" && rmdir "$SHUT"
+    eq "a folder with logs that can't be read: unchecked, not missing" "0 unchecked some folders with agent logs couldn't be read here" \
+        "${GOT%% *} $(field '"\(.result) \(.why)"' "$GOT")"
+fi
 GOT=$(CLAUDE_CODE_SESSION_ID=session-gone look nobody01)
-eq "this session has no logs here: unchecked, with the reason" "0 unchecked this session has no agent logs on this machine" "${GOT%% *} $(field '"\(.result) \(.why)"' "$GOT")"
+eq "neither this session's transcript nor its logs are here: unchecked, with the reason" "0 unchecked this session has no agent logs on this machine" "${GOT%% *} $(field '"\(.result) \(.why)"' "$GOT")"
 GOT=$(unset CLAUDE_CODE_SESSION_ID; look nobody01)
 eq "no session id: unchecked" "0 unchecked" "${GOT%% *} $(field .result "$GOT")"
 GOT=$(unset CLAUDE_CODE_SESSION_ID; look far01)
@@ -99,6 +113,9 @@ log "$OWN/agent-cut01.jsonl" cut01 claude-opus-5-6 '<synthetic>' 'claude-opus-5-
 printf '{"type":"assistant","agentId":"cut' >> "$OWN/agent-cut01.jsonl"
 GOT=$(look cut01)
 eq "a half-written last line and a size suffix: still seen" "0 seen claude-opus-5-6" "${GOT%% *} $(field '"\(.result) \(.model)"' "$GOT")"
+
+log "$OWN/agent-size01.jsonl" size01 'claude-opus-5-6[2m]'
+unchecked "another ending in brackets" size01 "its log isn't in a form this version knows"
 
 for a in '../own01' 'own01*' 'a b' ''; do eq "the id [$a]: exit 64" "64 " "$(look "$a")"; done
 eq "a head that isn't one: exit 64" "64 " "$(look own01 abc)"

@@ -36,13 +36,18 @@
 # names_head false isn't a refusal: a document jury's prompt names no head.
 # It shows a reader the id of a run that may have been about something else.
 #
+# A log whose answers name two models is `unchecked`: no single model gave the
+# verdict, and the log doesn't say which of them did. `<synthetic>` is what the
+# tool writes in its own error lines, so it names no model, and a `[1m]` at the
+# end of a model's name is the size of its context, so it's cut off.
+#
 # `session` and `host` are for the round in the worker's own koto session.
 # They never go into a report, a land detail or anything public:
 # render-result.sh and panel-evidence.sh leave them out.
 #
-# Exit codes: 0 printed; 1 this session's logs are on this machine and no log
-# of that id is, here or under another session: the id leads to no reviewer;
-# 2 the log couldn't be judged; 64 usage.
+# Exit codes: 0 printed; 1 this session is on this machine and no log names
+# that id, here or under another session: the id leads to no reviewer; 2 the
+# log couldn't be judged; 64 usage.
 #
 # Written for the bash 3.2 floor.
 set -uo pipefail
@@ -66,8 +71,11 @@ unchecked() {
 BASE=${CLAUDE_CONFIG_DIR:-${HOME:-}/.claude}/projects
 SESSION=${CLAUDE_CODE_SESSION_ID:-}
 [[ $SESSION =~ ^[A-Za-z0-9_-]+$ ]] || SESSION=
+# This session is on this machine when its agent logs are, or its transcript is.
+# The transcript is only looked for, never opened.
 LOG= OWN=0
 if [ -n "$SESSION" ]; then
+    for f in "$BASE"/*/"$SESSION.jsonl"; do [ ! -e "$f" ] || OWN=1; done
     for d in "$BASE"/*/"$SESSION"/subagents; do
         [ -d "$d" ] || continue
         OWN=1
@@ -81,6 +89,10 @@ if [ -z "$LOG" ]; then
 fi
 if [ -z "$LOG" ]; then
     [ "$OWN" = 1 ] || unchecked "this session has no agent logs on this machine"
+    # A folder that can't be looked into may hold it.
+    for d in "$BASE"/* "$BASE"/*/* "$BASE"/*/*/subagents; do
+        [ ! -d "$d" ] || { [ -r "$d" ] && [ -x "$d" ]; } || unchecked "some folders with agent logs couldn't be read here"
+    done
     exit 1
 fi
 [ -f "$LOG" ] && [ -r "$LOG" ] || unchecked "its log can't be read"
@@ -104,7 +116,7 @@ FACTS=$(head -c "$BYTES" "$LOG" | jq -Rnc --arg id "$AGENT" --arg head "$HEAD" '
          elif $l.type == "user" then
              if .prompt == null then .prompt = ($l.message.content? | text | contains($head)) else . end
          elif ($l.message.model? | type) == "string" and $l.message.model != "<synthetic>" then
-             ($l.message.model | sub("\\[[^\\]]*\\]$"; "")) as $m
+             ($l.message.model | sub("\\[1m\\]$"; "")) as $m
              | .models |= (if index($m) then . else . + [$m] end)
              | if ($l.timestamp | type) == "string" then .first = (.first // $l.timestamp) | .last = $l.timestamp else . end
          else . end)') || { echo "$PROG: the log couldn't be read" >&2; exit 2; }

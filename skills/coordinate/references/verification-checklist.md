@@ -147,13 +147,13 @@ skills/coordinate/scripts/review-round.sh record --session <worker's run> <round
 
 ```json
 {"reviewed_head": "<40-hex sha>",
- "seats": [{"seat": "architect", "model": "sonnet", "run": "<run id>", "verdict": "pass"},
-           {"seat": "maintainer", "model": "sonnet", "run": "<run id>", "verdict": "pass"},
-           {"seat": "pragmatic", "model": "sonnet", "run": "<run id>", "verdict": "pass"}]}
+ "seats": [{"seat": "architect", "model": "sonnet", "run": "<label>", "agent": "<agent id>", "verdict": "pass"},
+           {"seat": "maintainer", "model": "sonnet", "run": "<label>", "agent": "<agent id>", "verdict": "pass"},
+           {"seat": "pragmatic", "model": "sonnet", "run": "<label>", "agent": "<agent id>", "verdict": "pass"}]}
 ```
 
 At least three seats, each with its own Seat and a Run unique to that seat's
-run (an agent or session id, or `comment-<id>` for a review comment the seat's
+run (the panel's label for it, or `comment-<id>` for a review comment the seat's
 verdict was posted as), every Verdict `pass`, and one reviewed head for all of
 them: the head itself, or one that only merge-ins of the base branch have moved
 past since. The script stores it as the session's `review_round.json`.
@@ -162,19 +162,31 @@ A seat also names who sat on it: `"agent"`, the id the agent tool returned when
 the reviewer was started. `run` alone is only a label. The script looks for
 that reviewer's log on the machine it runs on and stores what it found as the
 seat's `check`: `seen`, with the model its answers name, or `unchecked` with
-the reason. It refuses an id that leads to no reviewer, and a seat that ran on
-another model than it says. For a reviewer that ran on another machine, or
-whose log is gone, add `"elsewhere": "<why>"`: the seat is stored as unchecked.
+the reason. An id that no log of this session names is refused, and so is a
+seat that ran on another model than it says. For a reviewer that ran on another
+machine, or whose log is gone, add `"elsewhere": "<why>"`: the seat is stored
+as unchecked, with an `agent` or without one. A verdict posted as
+`comment-<id>` by someone who isn't an agent of this session needs it too, once
+a model is set as below.
+
+`seen` says that this reviewer ran, and on which model. It doesn't say what the
+reviewer read. The check's `names_head` says whether its prompt named the
+reviewed head; when it is `false` in a code round, look at that seat before you
+rely on it.
 
 A workspace can say which model review seats have to run on, with
 `## Review Seat Model: opus` in its CLAUDE.md; a repository's committed
 CLAUDE.md counts when the workspace has no such line. Recording and landing
 then both refuse a seat with only a label and a seat on another model, and the
 land step answers `unready` with `seat-unchecked:<seat>` to an unchecked one.
-Look that seat up yourself, and if it holds, land the pull request by hand.
-Without the line, an unchecked seat lands. Either way `coord/land.json`'s
-`seat_evidence` lists the seats nobody checked, and its `notice` says when a
-round was recorded without seat evidence at all.
+Look that seat up yourself, and if it holds, land the pull request by hand;
+otherwise have it reviewed again. When you land from a place where the
+workspace's CLAUDE.md isn't found, the workspace's rule stored in the round
+counts before the repository's, and `rule_source` in `seat_evidence` says
+`round`. Without the line, an unchecked seat lands. Either way
+`coord/land.json`'s `seat_evidence` lists the seats nobody checked, and its `notice` says when a
+round was recorded without seat evidence at all. The block for whoever merges
+names those seats too.
 
 Run it in the worker's checkout, on the branch the pull request is from: the
 script adds the unit the round is of, which the land step matches with the pull
@@ -194,8 +206,8 @@ jury's size instead of three:
 
 ```json
 {"reviewed_head": "<40-hex sha>", "level": "jury:design",
- "seats": [{"seat": "architecture", "model": "opus", "run": "<run id>", "verdict": "pass"},
-           {"seat": "security", "model": "opus", "run": "<run id>", "verdict": "pass"}]}
+ "seats": [{"seat": "architecture", "model": "opus", "run": "<label>", "agent": "<agent id>", "verdict": "pass"},
+           {"seat": "security", "model": "opus", "run": "<label>", "agent": "<agent id>", "verdict": "pass"}]}
 ```
 
 `jury:design` needs two seats, `jury:brief` one and `jury:prd` three

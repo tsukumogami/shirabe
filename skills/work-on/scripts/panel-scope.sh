@@ -257,8 +257,9 @@
 #     "agent": "<optional: the id the agent tool returned for the run>"}]
 #
 # `agent` is kept on the run's record in the ledger, so the reviewer that ran
-# can be named later (review-round.sh takes it as a seat's `agent`). It isn't
-# checked here.
+# can be named later (review-round.sh takes it as a seat's `agent`). Nobody
+# looks the id up here, and one that isn't 4 to 128 letters, digits, `_` and
+# `-`, starting with a letter or digit, is left out of the record.
 #
 # `test_edits` judges the unit's edited tests: the paths
 # scripts/lib/test-classify.sh's test_classify_unit labels `edited` from
@@ -380,7 +381,7 @@
 #   verdict_ledger.json   {"rev": N, "seats": {"<panel>/<seat>": {...}},
 #                          "findings": {"<id>": {id, panel, severity, round,
 #                          raiser, run, location, summary, rule_id?, records}},
-#                          "runs": {"<run>": {panel, rev, recorded,
+#                          "runs": {"<run>": {panel, rev, recorded, agent?,
 #                          not_due_judgments?: [{path or item, judgment,
 #                          reason?}]}},
 #                          "reverified": {"<panel>": {rev, run, head}},

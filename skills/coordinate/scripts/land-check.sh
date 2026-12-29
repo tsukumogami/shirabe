@@ -50,18 +50,21 @@
 # 4a. Who sat on the round's seats, from the checks review-round.sh stored with
 #    it (panel-evidence.sh --seats; no reviewer's log is read here), and the
 #    model review seats have to run on, when a rule names one
-#    (scripts/review-seat-model.sh): the workspace's, else the one in the
-#    repository's CLAUDE.md at the base branch, read only then, else the one
-#    the round was recorded under. `unready <pr> <sha>` when a seat's agent has
+#    (scripts/review-seat-model.sh): the workspace's found here, else the
+#    workspace's the round was recorded under, else the one in the
+#    repository's CLAUDE.md at the base branch, else the repository's the
+#    round was recorded under. `unready <pr> <sha>` when a seat's agent has
 #    no evidence in the round, or with a rule a seat has only a label
 #    (`seat-unproven:<seat>`); when the model a reviewer ran on isn't the one
 #    written down, or isn't the rule's (`seat-model:<seat>`); and, with a rule
 #    only, when a seat's reviewer wasn't checked (`seat-unchecked:<seat>`),
 #    which a person who has checked the seat can land by hand. Without a rule
 #    an unchecked seat lands. The detail's `seat_evidence` lists every such
-#    seat with its words, the unchecked ones, the rule used and the one the
-#    round was recorded under. A round recorded without checks carries a
-#    `notice` there, also on stderr, that nobody checked who sat on its seats.
+#    seat with its words, the unchecked ones, the rule used, whether it was
+#    found here or comes from the round (`rule_source`: `landing` or `round`),
+#    and the one the round was recorded under. A round recorded without checks
+#    carries a `notice` there, also on stderr, that nobody checked who sat on
+#    its seats.
 # 5. The reviewed head against <sha> (board-lib.sh's bl_reviewed_fresh): a
 #    head further from it than merge-ins of the base branch is `unready`.
 # 6. The body's mechanical checks (shirabe validate --pr-body, with the
@@ -377,18 +380,23 @@ seat_rule() {
 }
 RULE=$(seat_rule) || { echo "$PROG: the rule for the review seats' model couldn't be read" >&2; exit 2; }
 RECORDED=$(printf '%s' "$EV" | jq -r '.seat_model // {} | if .model then "\(.model) \(.from)" else "none" end') || exit 2
-USED=$RULE
-[ "$USED" != none ] || USED=$RECORDED
+# A workspace's rule wins over a repository's, also when only the round holds
+# it: this session may run where the workspace's CLAUDE.md isn't.
+USED=$RULE SOURCE=landing
+case "$RULE:$RECORDED" in
+    *" workspace:"*|none:none) ;;
+    none:*|*" workspace") USED=$RECORDED SOURCE=round ;;
+esac
 SEATS=$(printf '%s' "$EV" | bash "$HERE/panel-evidence.sh" --seats - --rule "${USED/ /:}") || exit 2
-detail '.seat_evidence = ($s + {rule: $u, recorded_rule: $r}
+detail '.seat_evidence = ($s + {rule: $u, recorded_rule: $r} + (if $u == "none" then {} else {rule_source: $o} end)
     + (if $s.checked then {} else {notice: "NOBODY CHECKED WHO SAT ON THESE SEATS: this round was recorded without seat evidence. Its ids and models are only what the worker wrote."} end))' \
-    --argjson s "$SEATS" --arg u "$USED" --arg r "$RECORDED"
+    --argjson s "$SEATS" --arg u "$USED" --arg r "$RECORDED" --arg o "$SOURCE"
 printf '%s' "$DETAIL" | jq -r '.seat_evidence.notice // empty' >&2
 # Two rules that differ are said, whatever the seats: the round was reviewed
-# under one and lands under the other.
+# under one, and another is found here.
 if [ "$RULE" != "$RECORDED" ] && [ "$(printf '%s' "$SEATS" | jq -r .checked)" = true ]; then
-    DIFFER=$(jq -nr --arg l "$RULE" --arg r "$RECORDED" 'def say: if . == "none" then "no model" else split(" ") | "\(.[0]), set in the \(.[1])\u0027s CLAUDE.md" end;
-        "the rule for the review seats\u0027 model changed since the round was recorded: then \($r | say); now \($l | say)" + (if $l == "none" then ". The recorded one is used" else ". The one now is used" end)')
+    DIFFER=$(jq -nr --arg l "$RULE" --arg r "$RECORDED" --arg o "$SOURCE" 'def say: if . == "none" then "no model" else split(" ") | "\(.[0]), set in the \(.[1])\u0027s CLAUDE.md" end;
+        "the rule for the review seats\u0027 model isn\u0027t the one the round was recorded under: then \($r | say); now \($l | say)" + (if $o == "round" then ". The recorded one is used" else ". The one now is used" end)')
     echo "$PROG: $DIFFER" >&2
     detail '.seat_evidence.rules_differ = $d' --arg d "$DIFFER"
 fi
