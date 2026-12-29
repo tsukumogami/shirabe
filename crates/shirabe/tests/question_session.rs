@@ -2846,6 +2846,12 @@ fn a_reply_whose_call_is_not_in_the_record_is_neither_kept_nor_relayed() {
     let after = std::fs::read(kept_file(&s, &identity)).unwrap();
     assert!(after == before, "{}", json(&after));
     assert_eq!(settles(&s), 0, "{:?}", s.writes());
+    // A new prompt has a call of its own, while the stand-in calls each one
+    // toolu_1. Under one name the new prompt would be the missing one, back.
+    edit_kept(&s, &identity, |k| {
+        k.insert("call".into(), json!("toolu_0"));
+        k.insert("prompt".into(), json!(format!("{HID}/toolu_0/1")));
+    });
     asked_again_and_answered(&s, &identity);
 }
 
