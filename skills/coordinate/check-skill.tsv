@@ -71,6 +71,7 @@ cost	cut-capture_engine_test.sh	250
 cost	brief-intake_engine_test.sh	248
 cost	state-stored-set_test.sh	237
 cost	alignment_engine_test.sh	236
+cost	stopped-worker_engine_test.sh	194
 cost	dispatch-worker_test.sh	191
 cost	state-confirm_test.sh	183
 cost	coordinate-takeover_engine_test.sh	168

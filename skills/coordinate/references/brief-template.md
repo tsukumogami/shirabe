@@ -42,7 +42,7 @@ script's header lists every field and its rule; this is the shape:
   "surfaces": [{"surface": "ci-health", "coordinator": "<its session name>"}],
   "standing_rules": ["<the workspace's own rules for workers, copied verbatim>"],
   "review_level": {"ceiling": "standard"},
-  "continues": "<the stranded topic this dispatch continues, only when it continues one>"
+  "continues": "<the topic of the stopped worker this dispatch takes over from; dispatch-worker.sh fills it in on a redispatch>"
 }
 ```
 
@@ -79,15 +79,27 @@ The brief gets one line in Acceptance criteria and the invocation gets
 level names always go through its check. Leave the field out and the brief
 is the same as before it existed.
 
-`continues` is the topic of the stranded holding this dispatch continues
-(`state-holding.sh --strand`), given only when the unit goes out again after
-its worker was stranded. `dispatch-worker.sh` reads it: the brief's
+`read_first` takes repository paths, issue and pull request references and
+https URLs, and one command: `"${CLAUDE_PLUGIN_ROOT}/scripts/handoff-brief.sh"
+read --session <koto session>`, written exactly so with its quotes, for a unit
+whose last worker left a handoff brief. Other shell text is refused.
+
+`continues` is the topic of the holding this dispatch continues: a stranded
+one (`state-holding.sh --strand`), or one still on a request leg whose worker
+stopped, which `dispatch-worker.sh` ends and strands itself. On a redispatch
+the script fills it in from `dispatch_check`, and an input that names another
+is refused. The brief's
 Decisions name that holding's branch and last pushed head, and its row alone
 is retired once the new worker is dispatched. A unit can hold more than one
 topic, so a dispatch without `continues` names and retires no stranded row,
 even one on the same unit. A `continues` that isn't a valid topic, is the
-dispatch's own topic, or names no stranded holding of the unit is refused
+dispatch's own topic, or names no such holding of the unit is refused
 with nothing written.
+
+`open_questions` and `answered_questions` are never given by hand either:
+`dispatch-worker.sh` writes them when the worker it hands on from left
+questions open, or ones a person answered whose answer no run has used, and
+the Goal names them and says how to read each.
 
 `answered_question` is never given by hand. `dispatch-worker.sh --rebrief`
 writes it, from koto, when the unit's leg holds the worker's waiting result

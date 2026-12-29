@@ -39,19 +39,25 @@
 #                      coordinate, a lane, since a brief naming this run's
 #                      own scope is refused (below). Anything else exits
 #                      1 with nothing written. Its optional `continues` is
-#                      the topic of the stranded holding this dispatch
-#                      continues: that row alone is named in the brief (its
-#                      branch and last pushed head) and retired once this
-#                      one is dispatched, and its leg's request, still open,
-#                      is abandoned with the rationale `superseded` before
-#                      the new leg opens, so a result its worker promotes
-#                      later never passes the wait (shirabe#2681). With no `continues` the dispatch
-#                      takes no stranded row, whatever else is stranded on
-#                      the unit. On a new dispatch, a `continues` that isn't
-#                      a string, isn't a valid topic, is this topic, or
-#                      names no stranded holding of the unit exits 1 with
-#                      nothing written; a resumed `dispatching` run never
-#                      refuses it and takes what it finds
+#                      the topic of the holding this dispatch continues,
+#                      stranded, or dispatched on a request leg with its
+#                      worker stopped (the handover, step 4a): that row
+#                      alone is named in the brief (its branch and last
+#                      pushed head, and the open questions its runs left)
+#                      and retired once this one is dispatched, and its
+#                      leg's request, still open, is abandoned with the
+#                      rationale `superseded` before the new leg opens, so a
+#                      result its worker promotes later never passes the
+#                      wait (shirabe#2681). dispatch_check's detail names it
+#                      for a redispatch, and an input that leaves it out
+#                      gets it from there; one that names another exits 1.
+#                      With neither, the dispatch takes no such row,
+#                      whatever else is stranded on the unit. On a new
+#                      dispatch, a `continues` that isn't a string, isn't a
+#                      valid topic, is this topic, or names no such holding
+#                      of the unit exits 1 with nothing written; a resumed
+#                      `dispatching` run never refuses it and takes what it
+#                      finds
 #   the authority read one fresh read of the coordinator's own grant,
 #                      `posture-read.sh --no-seal --detail`, made before a
 #                      dispatch whose `grant` is a non-empty list or `own`
@@ -149,8 +155,13 @@
 #
 #   1. Read the topic's holding. `dispatched`: print already-dispatched, exit
 #      0, first finishing what a cut run owed when its marker is still owed
-#      (step 7). `dispatch-failed` or `stranded`: exit 3 (such a topic is
-#      re-dispatched under a new topic, by the coordinator's choice).
+#      (step 7). When that visit was a redispatch, stderr and an entry in
+#      the record say that nobody was launched, and `dispatched: paused` is
+#      the answer that says so. `dispatch-failed` or `stranded`: exit 3 (such
+#      a topic is re-dispatched under a new topic, which dispatch_check
+#      gives a redispatch from failure). So does a `dispatched` holding on a
+#      leg whose worker stopped, when the check that passed it was made
+#      before dispatch_check gave new topics.
 #      `dispatching`: an earlier run
 #      stopped partway. When `niwa list --json` shows the topic's session, go
 #      to step 7 and confirm, with the ids niwa printed taken from the cut
@@ -185,6 +196,33 @@
 #      admitting its templates and pinning the listed inputs. The return path
 #      is `<request-id>:<leg>`, and `--koto-leg=<request-id>:<leg>` joins the
 #      worker's invocation. Otherwise the return path is `message`.
+#   4a. The handover, when `continues` names a holding still `dispatched` on
+#      a leg (shirabe#3259). Before anything is written it's checked that no
+#      other holding of the unit may have a worker (unit_held, for every
+#      redispatch), that koto here has the leg and it holds no success that
+#      `wait` hasn't taken in, that no other live holding is on its request,
+#      that GitHub can show the unit's pull request and it isn't merged, that
+#      the old worker's session on this machine has finished (a holding that
+#      pairs with no session here may run on another machine, so it doesn't
+#      count), that every koto session here can be read, and that each open
+#      question the old worker's koto runs left can move here: one that waits
+#      on a person can't, since the answer would go to the stopped session.
+#      For an entry point other than /work-on and /coordinate it's checked too
+#      that no live run and no open question of the old worker stands, whatever
+#      its name, since any of them could be one the new worker's skills open
+#      again (hand_names). Otherwise exit 10. Just before the new leg opens, the
+#      questions are carried to this run (teardown-questions.sh), the old request is abandoned as superseded
+#      and the old row is stranded. The questions are read twice, and koto may
+#      be slow: once 50 seconds and a quarter of the launch's limit are gone
+#      (170 with the default), nobody is launched, exit 10, and running it
+#      again is safe. What was spent past 50 seconds comes off the launch's
+#      limit, so that all of it fits in the ten minutes a shell may allow.
+#      The old koto runs' names are kept in
+#      coord/handover/<topic>.json, so that when the new worker is replaced
+#      too, a question or a person's answer from an earlier one is still
+#      found. A run cut in between is run again: each step finds what is done. The old koto runs, branch and instance stay
+#      as they are, and the brief names the branch, the last pushed head, the
+#      run, the questions, and each one a person answered that no run used.
 #   5. Write ahead: the holding row with dispatch status `dispatching`, branch
 #      empty (not yet known) and the pull request cell empty, the record's
 #      "none yet". A run that stops between steps 4 and 5, this write failing
@@ -597,14 +635,17 @@
 #      execution's, a /shirabe:deliver or /shirabe:scope brief for a unit
 #      whose scoping landed (pick's follow_up), a new dispatch of a roadmap
 #      unit that records no issue (pick's `"issue": null`), or a new dispatch whose
-#      `continues` names no stranded holding of its unit; nothing written.
+#      `continues` names no holding of its unit a dispatch can continue, or
+#      another than dispatch_check's detail names; nothing written.
 #      A plain dispatch whose grant is refused exits 0 instead when the
 #      topic's holding reads `dispatching` or `dispatched` and it finishes
 #      what a cut run owed for a worker that run launched (grant_refused)
 #   2  usage, mismatched topic, no workspace root, a failed read or write,
 #      or, on the worker path, coord-log.sh run-facts that can't be read
 #      (names its exit) where a coordinate brief or a role_change needs it
-#   3  the topic already failed or is stranded; dispatch under a new topic
+#   3  the topic already failed or is stranded, or its worker on a leg
+#      stopped; dispatch under a new topic, which submitting `dispatched:
+#      failed` and then `redispatch` gives
 #   4  the launch failed; the row says dispatch-failed. stderr names an
 #      instance niwa left half made, and the deadline when it stopped niwa
 #   5  a live session already uses the topic, niwa is still making an
@@ -636,7 +677,10 @@
 #      half-done
 #   10 a new dispatch of a unit a pause holds, a decision parks or whose
 #      milestone verdict is owed, as pick
-#      marked it; nothing written (submit `dispatched: paused`)
+#      marked it; nothing written (submit `dispatched: paused`). Also a
+#      handover that can't be made, or not in time (step 4a): the message
+#      starts `nobody was launched` and says what to do, and the record gets
+#      the same text as an entry, once for each reason
 #   11 niwa refused the launch because the grant asked for is wider than the
 #      dispatcher's (every line of its refusal contains `is wider than the
 #      dispatcher's grant:`, which is printed); the row says
@@ -664,8 +708,13 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/dispatch-common.sh"
 # shellcheck source=worker-join.sh
 . "$HERE/worker-join.sh"
+# shellcheck source=archive-common.sh
+. "$HERE/archive-common.sh"
 
 KOTO="${KOTO:-koto}"
+# koto's session store, read for the runs a stopped worker left
+# (teardown-pass.sh reads the same setting).
+KOTO_SESSIONS="${TEARDOWN_KOTO_SESSIONS:-$HOME/.koto/sessions}"
 NIWA="${NIWA:-niwa}"
 # 480: a launch, the instance's setup included, takes four to five minutes on
 # a busy machine, and one was still in setup when 300 ran out. A stop at 480,
@@ -677,6 +726,13 @@ NIWA="${NIWA:-niwa}"
 # that stops this script first leaves the row dispatching, for a re-run to
 # settle.
 DEADLINE="${DISPATCH_DEADLINE_SECS:-480}"
+# A handover also reads the old worker's questions before its launch, twice,
+# and each read of koto can take many seconds where its store is large. Its
+# launch starts within HAND_BY seconds or not at all, and gives up what was
+# spent past those 50 (hand_in_time), so it keeps 360 of its 480 or more. A
+# shorter launch would be stopped in setup, and a longer read cut by the shell.
+HAND_FREE=50
+HAND_BY=$((HAND_FREE + DEADLINE / 4))
 RE_REQ="$DC_RE_REQ"
 # The repository's one event helper, found from this script's own directory;
 # nothing in the environment names another.
@@ -725,6 +781,24 @@ ctx() { "$KOTO" context get "$SESSION" "$1"; }
 
 # --- inputs ------------------------------------------------------------------------
 
+# read_check: what else dispatch_check's detail says of this dispatch
+# (deferral-check.sh): CHECK_CHOICE, the choice it was made for;
+# CHECK_CONTINUES, the holding a redispatch continues; CHECK_HELD, the
+# Dispatch status the row of the topic it was asked for had then, which is the
+# old topic's when CHECK_WHY is set; CHECK_WHY, the reason, only when the
+# topic is a new one; and CHECK_OLD, 1 for a redispatch's detail written
+# before dispatch_check gave new topics, which has no `continues` key.
+CHECK_CHOICE="" CHECK_CONTINUES="" CHECK_HELD="" CHECK_WHY="" CHECK_OLD=0
+read_check() {
+    local got
+    got=$(jq -j '
+        [(.choice // "" | tostring), (.continues // "" | strings), (.held // "" | strings),
+         (.reason // "" | strings | if startswith("clear to dispatch under the new topic ") then . else "" end),
+         (if .choice == "redispatch" and (has("continues") | not) then "1" else "0" end), "."] | join("\u001f")' \
+        "$WORK/dispatch_check.json" 2>/dev/null) || return 0
+    IFS=$'\037' read -r -d '' CHECK_CHOICE CHECK_CONTINUES CHECK_HELD CHECK_WHY CHECK_OLD _ <<<"$got" || :
+}
+
 # read_inputs: the brief input, the topic and the address every brief gives.
 # --releg-imported renders no brief, so it reads none of them.
 read_inputs() {
@@ -759,7 +833,13 @@ read_inputs() {
         [ -n "$TOPIC" ] || die 2 "coord/dispatch_check.json records no passed topic: dispatch_check did not pass this dispatch"
     fi
     dc_valid_topic "$TOPIC" || die 2 "the topic in context isn't a valid topic: $TOPIC"
-    [ "$IN_TOPIC" = "$TOPIC" ] || die 2 "brief_input.json names topic [$IN_TOPIC], not [$TOPIC]"
+    if [ "$REBRIEF" = 0 ] && [ "$RELEG" = 0 ]; then read_check; fi
+    [ "$IN_TOPIC" = "$TOPIC" ] || die 2 "brief_input.json names topic [$IN_TOPIC], not [$TOPIC]${CHECK_WHY:+: $CHECK_WHY}"
+    if [ -n "$CHECK_CONTINUES" ]; then
+        jq -e --arg c "$CHECK_CONTINUES" '(.continues // "") | . == "" or . == $c' "$INPUT" >/dev/null ||
+            die 1 "refused: brief_input.json's continues isn't [$CHECK_CONTINUES], the holding dispatch_check passed this redispatch to continue; name that one, or leave continues out"
+        jq --arg c "$CHECK_CONTINUES" '.continues = $c' "$INPUT" >"$WORK/in.json" && mv "$WORK/in.json" "$INPUT" || die 2 "jq failed"
+    fi
 
     # The address the brief tells the worker to report to is the record's:
     # its Run section's `coordinator`, the address messages to this
@@ -780,10 +860,11 @@ read_inputs() {
     # or once a carried or imported run has taken over, it names the run that
     # rendered the new brief, whatever an older input said. A new leg's
     # --requested-by is read from the same field, so it names this run too.
-    # answered_question, fix_round and reasons_unpassed are this script's
-    # alone (rebrief_waiting, from koto, the /work-on re-leg, and
-    # resolve_reasons), so an input's own are deleted.
-    jq --arg a "$ADDRESS" --arg s "$SESSION" '.reports_to = $a | .dispatcher_session = $s | del(.answered_question, .fix_round, .reasons_unpassed)' "$INPUT" >"$WORK/in.json" \
+    # answered_question, open_questions, answered_questions, fix_round and reasons_unpassed are
+    # this script's alone (rebrief_waiting, from koto, a stopped worker's
+    # handover, the /work-on re-leg, and resolve_reasons), so an input's own
+    # are deleted.
+    jq --arg a "$ADDRESS" --arg s "$SESSION" '.reports_to = $a | .dispatcher_session = $s | del(.answered_question, .open_questions, .answered_questions, .fix_round, .reasons_unpassed)' "$INPUT" >"$WORK/in.json" \
         && mv "$WORK/in.json" "$INPUT" || die 2 "jq failed"
     input_role
 }
@@ -2879,6 +2960,375 @@ owed_paid() {
         printf '%s: could not mark the dispatch of %s as done\n' "$PROG" "$TOPIC" >&2
 }
 
+# record_entry <text>: an entry in the record that says what this run didn't
+# do, written once for the same text. A failure is reported, never fatal: the
+# message on stderr says the same.
+record_entry() {
+    printf '%s\n' "$1" >"$WORK/entry.txt"
+    if bash "$HERE/state-entry.sh" --session "$SESSION" --list 2>/dev/null |
+        jq -e --arg t "$1" 'any(.[]; (.text // "" | rtrimstr("\n")) == $t)' >/dev/null 2>&1; then
+        return 0
+    fi
+    bash "$HERE/state-entry.sh" --session "$SESSION" --text-file "$WORK/entry.txt" >/dev/null 2>"$WORK/entry.err" ||
+        printf '%s: the record got no entry for this: %s\n' "$PROG" "$(head -1 "$WORK/entry.err")" >&2
+}
+
+# stood_before: whether $TOPIC's worker was launched before this redispatch,
+# which only a holding on the message path is: any other gets a new topic.
+stood_before() { [ -z "$CHECK_WHY" ] && [ "$CHECK_CHOICE" = redispatch ] && [ "$CHECK_HELD" = dispatched ]; }
+
+# say_stood: that worker stands, and this run launched nobody.
+say_stood() {
+    local text="nobody was launched: $TOPIC was dispatched before this redispatch and reports by message, so its worker stands as it was"
+    record_entry "$text"
+    printf '%s: %s. Submit dispatched: paused. When that worker is gone, mark it with state-holding.sh --session %s --topic %s --strand and choose redispatch again\n' \
+        "$PROG" "$text" "$SESSION" "$TOPIC" >&2
+}
+
+# already_dispatched: why this run launched nobody, with the answer to submit.
+already_dispatched() {
+    local RP SST
+    RP=$(dc_rp_from_row "$(printf '%s' "$ROW" | jq -r '.return_path // "" | strings')")
+    if [ "$CHECK_OLD" = 1 ] && [ "$RP" != message ] && [ -n "$RP" ]; then
+        # The check that passed this redispatch kept the old topic.
+        # Its worker may be one this visit launched, so only one that
+        # stopped with no success to take in is handed on.
+        SST=$(leg_end "${RP%%:*}" "${RP#*:}") || exit 2
+        wj_open "$WORK" "$ROOT" || :
+        case "$SST" in succeeded | missing) ;; *)
+            if wj_jobs_finished "$(wj_holding_of "$TOPIC" "$(dc_record_list "$SESSION")")"; then
+                record_entry "nobody was launched: the worker of $TOPIC stopped, and its topic isn't dispatched twice, so the unit goes out under a new topic"
+                die 3 "nobody was launched: the worker of $TOPIC stopped, and a topic is never dispatched twice. Submit dispatched: failed, then choose redispatch for $TOPIC again: the check gives the unit a new topic, and its message names it"
+            fi ;;
+        esac
+    fi
+    if [ -n "$CHECK_WHY" ]; then
+        # The check gave this topic because nothing had it yet, so the
+        # worker it has now was launched since, in this visit. `held`
+        # is the status of the topic it replaced.
+        printf '%s: %s was launched by an earlier run in this same visit, and this run launched nobody: submit dispatched: sent\n' "$PROG" "$TOPIC" >&2
+    elif stood_before; then
+        say_stood
+    else
+        printf '%s: %s is dispatched already, and this run launched nobody: submit dispatched: sent only when an earlier run in this same visit launched it, else dispatched: paused\n' "$PROG" "$TOPIC" >&2
+    fi
+}
+
+# --- the handover of a stopped worker's unit (step 4a) ------------------------------
+#
+# The holding `continues` names is still `dispatched` on a request leg. Its
+# worker is replaced only when it's known to have stopped, and nothing of it
+# is lost or left able to answer:
+#
+#   handover_check   reads only, before anything is written: the leg holds no
+#                    success the wait hasn't taken in, its request is no other
+#                    holding's, the unit's pull request isn't merged, the
+#                    worker's job on this machine is finished, and its koto
+#                    runs left no question this run can't carry
+#   handover_make    just before the new leg opens: the job is read again,
+#                    the open questions are carried to this run, the old
+#                    request is abandoned as superseded and the old row is
+#                    stranded. A run cut anywhere in it finds each finished
+#                    step done and goes on
+#
+# From there the old row is a stranded one like any other. The old branch and
+# instance aren't touched, nor the old koto runs beyond their questions: one
+# may get this run as its dispatcher, when koto carries none without it.
+
+# hand_refused <why>: the handover stops, exit 10, with nothing launched.
+hand_refused() {
+    # The entry leaves the new topic out: each redispatch gets another one, and
+    # the same reason is entered once.
+    record_entry "nobody was launched: unit [$UNIT_IN] was to be taken over from $CONTINUES, but $1"
+    die 10 "nobody was launched: $TOPIC was to take over unit [$UNIT_IN] from $CONTINUES, but $1; submit dispatched: paused"
+}
+
+# hand_stopped: the old worker's job on this machine has finished. A holding
+# that pairs with no job here is no proof: a worker on another machine, or
+# one whose row doesn't say where it runs, reads the same.
+hand_stopped() {
+    wj_jobs_finished "$HAND_HOLDING"
+    case "$?" in
+        0) return 0 ;;
+        1) [ "$WJ_JOBS_SEEN" = 0 ] ||
+               hand_refused "the session of $CONTINUES still runs on this machine, or two sessions could be it. One that ended its turn and sits idle counts as running: stop it with niwa stop <its session name>, or let it finish, then choose redispatch again"
+           # The redispatch of a stranded holding doesn't look for these.
+           HAND_STANDS=""
+           if hand_sessions; then hand_questions --check || :; hand_standing; fi
+           hand_refused "no session of $CONTINUES is found on this machine, and it may still run on another one. Stop it there first. Once you know that it's stopped, $([ "$HAND_TAKEN" = 1 ] || printf 'end its leg with koto request abandon-request %s --rationale superseded, ' "${HAND_RP%%:*}")mark the holding with state-holding.sh --session $SESSION --topic $CONTINUES --strand, and choose redispatch again${HAND_STANDS:+. Before that, a new worker can't open the work while these of the old one stand:$HAND_STANDS Ending a run you didn't open is for your reviewer to decide}" ;;
+        *) hand_refused "whether the session of $CONTINUES still runs can't be read on this machine. Choose redispatch again once claude agents --json --all answers" ;;
+    esac
+}
+
+# hand_unwritten <list>: always 1. A line missing from a list here would hide
+# a run, and with it a question.
+hand_unwritten() { HAND_WHY="dispatch-worker.sh can't write its list $1"; return 1; }
+
+# hand_sessions: the koto runs the old worker left, one name per line in
+# $WORK/hand.sessions: the one koto bound to its leg, and those that ran in
+# its instance, and with them the runs of the workers before it
+# (hand_inherited), which are all that's read for a holding on the message
+# path. A run the store doesn't hold is left out, since koto lists no
+# question for it; stderr says so when it is the leg's or an earlier worker's.
+hand_sessions() {
+    local d root iname
+    : >"$WORK/hand.sessions" || hand_unwritten hand.sessions || return 1
+    HAND_CHILD=""
+    hand_inherited || return 1
+    case "$HAND_RP" in message | '') return 0 ;; esac
+    if request_view "${HAND_RP%%:*}"; then
+        # A re-briefed worker that stopped before it took its new leg is bound
+        # to none; the request names its run (open_leg).
+        HAND_CHILD=$(jq -r --arg l "${HAND_RP#*:}" '(.request // .) | .legs[$l].bound_child // .inputs.owner_run // "" | strings' <<<"$VIEW") || HAND_CHILD=""
+    fi
+    if [ -n "$HAND_CHILD" ]; then
+        if [ -d "$KOTO_SESSIONS/$HAND_CHILD" ]; then
+            printf '%s\n' "$HAND_CHILD" >>"$WORK/hand.sessions" || hand_unwritten hand.sessions || return 1
+        else
+            printf "%s: koto's store on this machine doesn't hold %s, the run of %s, so no question of it is looked for\n" "$PROG" "$HAND_CHILD" "$CONTINUES" >&2
+        fi
+    fi
+    set --
+    while IFS= read -r d; do [ -z "$d" ] || set -- ${1+"$@"} "$d"; done < <(wj_instance_dirs "$HAND_HOLDING")
+    if [ $# -eq 0 ]; then
+        # The instance is gone from the disk; its kept path still says which
+        # runs were its own.
+        root=$(jq -r '.identity.workspace_root // "" | strings' <<<"$HAND_HOLDING") || root=""
+        iname=$(jq -r '.identity.instance_name // "" | strings' <<<"$HAND_HOLDING") || iname=""
+        case "$iname" in */* | '' | . | ..) ;; *) [ -z "$root" ] || set -- "$root/$iname" ;; esac
+    fi
+    [ -d "$KOTO_SESSIONS" ] || return 0
+    [ -r "$KOTO_SESSIONS" ] && [ -x "$KOTO_SESSIONS" ] || return 1
+    # A run ac_koto_find can't read is skipped without a word, and may be the
+    # old worker's.
+    HAND_WHY=$(ac_koto_unread "$WORK" "$KOTO_SESSIONS")
+    [ -z "$HAND_WHY" ] || return 1
+    [ $# -gt 0 ] || return 0
+    ac_koto_find "$WORK" "$KOTO_SESSIONS" "$@" || hand_unwritten koto.dirs || return 1
+    while IFS= read -r d; do
+        [ -z "$d" ] || printf '%s\n' "${d##*/}" >>"$WORK/hand.sessions" || hand_unwritten hand.sessions || return 1
+    done <"$WORK/koto.dirs"
+    sort -u -o "$WORK/hand.sessions" "$WORK/hand.sessions" || hand_unwritten hand.sessions
+}
+
+# hand_inherited: the runs of the workers $CONTINUES itself took over from,
+# added to $WORK/hand.sessions. hand_keep wrote their names when $CONTINUES was
+# dispatched, in this session or in one it carries, which a carry doesn't copy
+# them from, so the sessions before this one are looked through too.
+hand_inherited() {
+    local s todo seen=" " key="coord/handover/$CONTINUES.json" more
+    todo=$SESSION
+    while [ -n "$todo" ]; do
+        s=${todo%%[[:space:]]*}
+        case "$todo" in *[[:space:]]*) todo=${todo#*[[:space:]]} ;; *) todo="" ;; esac
+        case "$seen" in *" $s "*) continue ;; esac
+        [ -n "$s" ] || continue
+        seen="$seen$s "
+        if "$KOTO" context get "$s" "$key" </dev/null >"$WORK/inherited.json" 2>/dev/null; then
+            jq -r '.sessions[] | strings | select(test("^[A-Za-z0-9][A-Za-z0-9._-]*$"))' "$WORK/inherited.json" >"$WORK/inherited" 2>/dev/null || return 1
+            while IFS= read -r s; do
+                if [ -d "$KOTO_SESSIONS/$s" ]; then
+                    printf '%s\n' "$s" >>"$WORK/hand.sessions" || hand_unwritten hand.sessions || return 1
+                else
+                    printf "%s: koto's store on this machine doesn't hold %s, the run of a worker before %s, so no question of it is looked for\n" "$PROG" "$s" "$CONTINUES" >&2
+                fi
+            done <"$WORK/inherited"
+            return 0
+        fi
+        ! "$KOTO" context exists "$s" "$key" </dev/null >/dev/null 2>&1 || return 1
+        # A run the store no longer holds reads as continuing none.
+        more=$(bash "$HERE/state-read.sh" --predecessors --session "$s" 2>"$WORK/pred.err" </dev/null) || {
+            HAND_WHY="the runs that $s continues can't be read ($(head -c 300 "$WORK/pred.err" | tr '\n' ' ' | sed 's/ *$//'))"
+            return 1
+        }
+        todo="$todo $(tr '\n' ' ' <<<"$more")"
+    done
+}
+
+# hand_keep: the names of the runs read for this handover, kept for the next
+# one, before the row that says $TOPIC took over.
+hand_keep() {
+    [ -s "$WORK/hand.sessions" ] || return 0
+    jq -Rnc --arg c "$CONTINUES" '{continues: $c, sessions: [inputs | select(. != "")]}' "$WORK/hand.sessions" >"$WORK/handover.json" &&
+        "$KOTO" context add "$SESSION" "coord/handover/$TOPIC.json" --from-file "$WORK/handover.json" </dev/null >/dev/null ||
+        die 2 "the runs of the workers before $TOPIC couldn't be kept, so nothing was launched; run this again"
+}
+
+# hand_questions [--check]: the open questions of those runs, carried to this
+# run by the code the teardown uses (teardown-questions.sh), or, with
+# --check, only read. One that waits on a person stops it either way. 1 when
+# it refused, with its lines in HAND_WHY, or didn't end with its last line, so
+# that some may be missing. Its reads get the time left before the launch.
+hand_questions() {
+    local rc left last=done
+    [ -s "$WORK/hand.sessions" ] || return 0
+    HAND_READ=1
+    left=$((HAND_BY - SECONDS))
+    [ "$left" -ge 1 ] || { HAND_WHY=$HAND_LATE; return 1; }
+    [ "$left" -le 540 ] || left=540
+    [ $# -eq 0 ] || last=check
+    sort -u -o "$WORK/hand.sessions" "$WORK/hand.sessions" || hand_unwritten hand.sessions || return 1
+    : >"$WORK/questions.out" || hand_unwritten questions.out || return 1
+    # shellcheck disable=SC2046 # one session name per line, checked by the script
+    KOTO="$KOTO" TEARDOWN_READS_SECS="$left" bash "$HERE/teardown-questions.sh" ${1+"$1"} --no-person --to "$SESSION" \
+        --reason "the worker $CONTINUES stopped and $TOPIC takes over its unit, so the question moves to $SESSION, which dispatched it" \
+        $(cat "$WORK/hand.sessions") >"$WORK/questions.out" 2>"$WORK/questions.err" </dev/null
+    rc=$?
+    case "$rc $(tail -n 1 "$WORK/questions.out")" in
+        "0 teardown-questions: $last "*) return 0 ;;
+        "0 "*) HAND_WHY="teardown-questions.sh ended without its last line, so some may be missing"; return 1 ;;
+        "74 "*) HAND_WHY="teardown-questions.sh can't write its list questions.out"; return 1 ;;
+    esac
+    HAND_WHY=$(grep '^left ' "$WORK/questions.out" | tr '\n' ' ')
+    HAND_WHY="$HAND_WHY$(sed -n 's/^teardown-questions: refused: //p' "$WORK/questions.out" | tail -1)"
+    ! grep -q '^left [^ ]* waiting on person:' "$WORK/questions.out" ||
+        HAND_WHY="$HAND_WHY. Once they have answered, or the question is closed, choose redispatch again: the new brief then names the answer"
+    [ -n "$HAND_WHY" ] || HAND_WHY="teardown-questions.sh failed: $(head -c 300 "$WORK/questions.err" | tr '\n' ' ')"
+    case "$HAND_WHY" in
+        # The seconds it names differ from run to run, and an entry is made once.
+        *" seconds for all of koto's reads were over"*)
+            printf '%s: %s\n' "$PROG" "$HAND_WHY" >&2
+            HAND_WHY=$HAND_LATE ;;
+        *" seconds and was stopped"*) HAND_WHY="$HAND_WHY. Running this again is safe" ;;
+    esac
+    return 1
+}
+# hand_in_time: right before the launch of a dispatch that read those
+# questions. Its limit is cut by what went past HAND_FREE.
+HAND_READ=0
+HAND_LATE="the $HAND_BY seconds a handover has before its launch were over. Nothing is lost, and running this again is safe"
+hand_in_time() {
+    [ "$HAND_READ" = 1 ] || return 0
+    [ "$SECONDS" -lt "$HAND_BY" ] || hand_refused "$HAND_LATE"
+    [ "$SECONDS" -le "$HAND_FREE" ] || DEADLINE=$((DEADLINE + HAND_FREE - SECONDS))
+}
+
+# hand_names: whether the new worker can open its runs, read after
+# hand_questions --check and before anything is written. koto keys a run on its
+# name alone, and /deliver, /execute and the other topic-named skills open the
+# old worker's names again: koto refuses a live run to another instance
+# (origin_mismatch), and one that ended while a question it raised is open
+# (holds_question). Which names the new worker's skills will open isn't known
+# here, so every live run and every open question counts, one koto might not
+# refuse included. Ending a run this session didn't open isn't this session's
+# to do, so the refusal sends that to its reviewer. A new /work-on worker is
+# told in its brief to name its run `<the old run>_2` when the name is taken
+# (the line added with the stranded branch, below), and /coordinate's opener
+# takes its run over, so neither is held here. A holding stranded before this
+# doesn't come through here and is dispatched as it always was. hand_standing
+# names what stands, in HAND_STANDS, and itself refuses only when koto can't
+# say whether a run has ended.
+hand_standing() {
+    local s v log live="" open
+    HAND_STANDS=""
+    case "$(jq -r '.entry_point // "" | strings | ltrimstr("/shirabe:")' "$INPUT")" in work-on | coordinate) return 0 ;; esac
+    while IFS= read -r s; do
+        [ -n "$s" ] || continue
+        # An anchor stands for the harness session; no skill opens it by name.
+        for log in "$KOTO_SESSIONS/$s"/koto-*.state.jsonl; do
+            [ "$(head -1 "$log" 2>/dev/null | jq -r '.kind // ""' 2>/dev/null)" != anchor ] || continue 2
+        done
+        v=$("$KOTO" status "$s" </dev/null 2>/dev/null | jq -r 'if (.is_terminal | type) == "boolean" then .is_terminal else empty end' 2>/dev/null)
+        case "$v" in
+            true) ;;
+            # koto status reads a cancelled run as not finished; its log says.
+            false) jq -e 'select(.type == "workflow_cancelled")' "$log" >/dev/null 2>&1 || live="$live${live:+, }$s" ;;
+            *) hand_refused "koto can't read its worker's run $s, so whether a new worker could open the work can't be told. Run this again once koto status $s answers" ;;
+        esac
+    done <"$WORK/hand.sessions"
+    open=$(sed -n -e 's/^open \([^ ]*\) waiting on .*/\1/p' -e 's/^left \([^ ]*\) waiting on .*/\1/p' "$WORK/questions.out" 2>/dev/null | sort -u | tr '\n' ' ')
+    open=${open% }
+    HAND_STANDS="${live:+ its live runs: $live.}${open:+ its open questions: $open.}"
+}
+hand_names() {
+    hand_standing
+    [ -n "$HAND_STANDS" ] || return 0
+    hand_refused "a new worker can't open the work while these of the old one stand:$HAND_STANDS Ending a run you didn't open is for your reviewer to decide: put that need to them, naming each, and run this again, or choose redispatch again, once none stands${HAND_WHY:+. About the questions: $HAND_WHY}"
+}
+
+# hand_set: the holding CONTINUES names, as the reads below take it.
+hand_set() {
+    HAND_HOLDING=$(wj_holding_of "$CONTINUES" "$ALL_ROWS")
+    HAND_RP=$(dc_rp_from_row "$(jq -r --arg c "$CONTINUES" '[.[] | select(.worker == $c)][0].return_path // "" | strings' <<<"$ALL_ROWS")")
+}
+
+# leg_end <request> <leg>: leg_state's word, with a promoted success read as
+# `succeeded`; a promoted result that says otherwise stays `promoted`.
+leg_end() {
+    local st
+    st=$(leg_state "$1" "$2") || exit 2
+    if [ "$st" = promoted ]; then
+        request_view "$1" || die 2 "cannot read request $1"
+        [ "$(jq -r --arg l "$2" '(.request // .) | .legs[$l].result.status // ""' <<<"$VIEW")" != success ] || st=succeeded
+    fi
+    printf '%s\n' "$st"
+}
+
+# hand_taken: the wait took the leg's result in already, so it's never
+# offered again (wait-target.sh's taken_legs).
+hand_taken() {
+    if "$KOTO" context get "$SESSION" taken_legs </dev/null >"$WORK/taken" 2>/dev/null; then
+        grep -Fqx -- "$HAND_RP" "$WORK/taken"
+        return
+    fi
+    ! "$KOTO" context exists "$SESSION" taken_legs </dev/null >/dev/null 2>&1 ||
+        hand_refused "whether the result on its leg $HAND_RP was taken in can't be read. Run this again"
+    return 1
+}
+
+# hand_merged: a unit whose pull request is merged has landed, so nobody is
+# sent to do it again. The read runs in a subshell, since board-lib.sh and
+# this script share names.
+hand_merged() {
+    local row why
+    row=$(jq -c --arg c "$CONTINUES" '[.[] | select(.worker == $c)][0]' <<<"$ALL_ROWS") || die 2 "the holdings are not JSON"
+    why=$(. "$HERE/board-lib.sh"; . "$HERE/unit-prs.sh"; up_merged_now "$row"; rc=$?; printf '%s' "$UP_WHY"; exit "$rc")
+    case $? in
+        0) hand_refused "its pull request $why is merged, so there's nothing left to hand on. At wait, submit event off-path for unit $CONTINUES: that settles the holding from what GitHub says" ;;
+        1) ;;
+        *) hand_refused "whether its pull request is merged can't be told: $why. Choose redispatch again once GitHub answers" ;;
+    esac
+}
+
+HAND_TAKEN=0
+handover_check() {
+    local st req=${HAND_RP%%:*} leg=${HAND_RP#*:} live why=""
+    st=$(leg_end "$req" "$leg") || exit 2
+    case "$st" in
+        succeeded)
+            # A success taken in and then judged not done (a failed check, a
+            # conflict) leaves work that a stopped worker won't do.
+            hand_taken || hand_refused "its leg $HAND_RP holds a success: its worker's work is done, and the wait takes that result in"
+            HAND_TAKEN=1 ;;
+        missing) hand_refused "koto on this machine doesn't hold its leg $HAND_RP, so whether its worker answered can't be told. Hand the unit on from the machine that does" ;;
+    esac
+    live=$(jq -r --arg r "$req" --arg c "$CONTINUES" '[.[] | select(.dispatch_status != "stranded" and .worker != $c)
+        | select((.return_path // "" | strings | ltrimstr("leg ") | split(":")[0]) == $r) | .worker // "" | strings] | join(" ")' <<<"$ALL_ROWS") ||
+        die 2 "the holdings are not JSON"
+    [ -z "$live" ] || hand_refused "its leg $HAND_RP is on a request the live holding $live also names, and closing it would end that holding's leg"
+    wj_open "$WORK" "$ROOT" || :
+    hand_merged
+    hand_stopped
+    hand_sessions || hand_refused "${HAND_WHY:-koto's session store $KOTO_SESSIONS can't be read}, so whether its worker left an open question can't be told. Run this again once it can be read"
+    hand_questions --check || why=$HAND_WHY
+    hand_names
+    [ -z "$why" ] || hand_refused "a question its worker left can't move here: $why"
+}
+
+handover_make() {
+    hand_stopped
+    hand_questions || hand_refused "a question its worker left can't move here: $HAND_WHY"
+    abandon_stranded_legs
+    [ "$HAND_TAKEN" = 1 ] || mark_leg "$HAND_RP" spent
+    bash "$DC_RECORD_HOLDING" --session "$SESSION" --topic "$CONTINUES" --strand >/dev/null 2>"$WORK/strand.err"
+    case "$?" in
+        0) ;;
+        10) die 8 "the record refused the write for $CONTINUES (no open record, or a directed transition in the run log)" ;;
+        *) die 2 "$CONTINUES couldn't be marked stranded, so nothing was launched: $(head -1 "$WORK/strand.err"). Run this again" ;;
+    esac
+    ALL_ROWS=$(dc_record_list "$SESSION") || die 2 "reading the holdings failed after $CONTINUES was stranded; run this again"
+}
+
 # grant_ok: ends a run whose grant was refused (grant_refused) where there is
 # no launched worker left to finish.
 grant_ok() { [ "$GRANT_REFUSED" = 0 ] || exit 1; }
@@ -2921,15 +3371,16 @@ case "$STATUS" in
             grant_finishes
         else
             grant_ok
+            already_dispatched
             printf 'already-dispatched\n'
             exit 0
         fi
         ;;
     dispatch-failed)
-        die 3 "the dispatch of $TOPIC already failed; dispatch the unit under a new topic"
+        die 3 "the dispatch of $TOPIC already failed; dispatch the unit under a new topic: submit dispatched: failed, then redispatch, and the check gives one"
         ;;
     stranded)
-        die 3 "$TOPIC is stranded; dispatch the unit under a new topic"
+        die 3 "$TOPIC is stranded; dispatch the unit under a new topic: submit dispatched: failed, then redispatch, and the check gives one"
         ;;
 esac
 
@@ -3174,10 +3625,15 @@ EOF
 # stranded, which nothing dispatches or watches, until it is removed with the
 # command the report names.
 retire_stranded() {
-    local old
+    local old first
     [ -n "${STRANDED:-}" ] && [ "$STRANDED" != '[]' ] || return 0
     while IFS= read -r old; do
         [ -n "$old" ] || continue
+        # A dispatch of $old cut before it got here left the row it replaced.
+        first=$("$KOTO" context get "$SESSION" "coord/given/$old.json" </dev/null 2>/dev/null | jq -r '.continues // "" | strings' 2>/dev/null) || first=""
+        [ -z "$first" ] || ! jq -e --arg f "$first" 'any(.[]; .worker == $f and .dispatch_status == "stranded")' <<<"${ALL_ROWS:-[]}" >/dev/null 2>&1 ||
+            bash "$DC_RECORD_HOLDING" --session "$SESSION" --topic "$first" --retire >/dev/null 2>&1 ||
+            printf '%s: the stranded row %s stands; remove it with state-holding.sh --session %s --topic %s --retire\n' "$PROG" "$first" "$SESSION" "$first" >&2
         bash "$DC_RECORD_HOLDING" --session "$SESSION" --topic "$old" --retire >/dev/null 2>"$WORK/retire.err" ||
             printf '%s: %s is dispatched, but the stranded row %s stands (%s); remove it with state-holding.sh --session %s --topic %s --retire\n' \
                 "$PROG" "$TOPIC" "$old" "$(head -1 "$WORK/retire.err")" "$SESSION" "$old" >&2
@@ -3207,6 +3663,35 @@ names_scope() {
     read -r first _ <<<"$1"
     [ "$first" = /shirabe:scope ] || [ "$first" = /scope ]
 }
+# unit_rule: sets UNIT_HOST and UNIT_DEFS, what pick-facts.sh pairs a Unit
+# cell with a unit by. The host is coord/pick.json's, as read for the gate, or
+# read here on a resumed dispatch, which skips the gate. UNIT_DEFS starts a jq
+# program: tag_key is state-common.sh's JQ_TAG_KEY, taken in a subshell, since
+# sourcing that file here would reset this script's KOTO from KOTO_BIN;
+# unit_key($h) is a cell's key. A cell may be the tag alone or `<tag>:
+# <title>`, an issue `#12` or `<host>#12`, and `Feature 2` is a renamed
+# roadmap's `Milestone 2` (dc_unit_forms and pick-facts.sh's header), so two
+# cells are compared by unit_key and never as text. UNIT_UNREAD is 1 when the
+# key can't be read, unless koto says it isn't there (exit 1): with no host the
+# two spellings of an issue read as two units, so nothing is launched on it
+# (pick_read).
+unit_rule() {
+    local pick rc
+    UNIT_UNREAD=0
+    if [ -s "$WORK/pick.json" ]; then pick=$(cat "$WORK/pick.json")
+    elif ! pick=$(ctx coord/pick.json 2>/dev/null </dev/null); then
+        pick='{}' rc=0
+        "$KOTO" context exists "$SESSION" coord/pick.json </dev/null >/dev/null 2>&1 || rc=$?
+        [ "$rc" = 1 ] || UNIT_UNREAD=1
+    fi
+    UNIT_HOST=$(printf '%s' "$pick" | jq -er 'objects | .host // "" | strings' 2>/dev/null) || { UNIT_HOST="" UNIT_UNREAD=1; }
+    UNIT_DEFS=$(PROG=$PROG; . "$HERE/state-common.sh" >/dev/null 2>&1; printf '%s' "$JQ_TAG_KEY")'
+        def unit_key($h): (split(": ")[0] // "") | (if $h != "" and startswith($h + "#") then .[($h | length):] else . end) | tag_key;'
+}
+pick_read() {
+    [ "$UNIT_UNREAD" = 0 ] ||
+        die 2 "nobody was launched: coord/pick.json, the units pick_facts listed, can't be read, so whether another holding has unit [$UNIT_IN] can't be told. Run this again once koto context get $SESSION coord/pick.json answers"
+}
 # clear_follow_up <unit cell>: a unit whose landed explore recommended /scope
 # carries a follow-up row naming /scope. A holding's Work row at phase
 # scoping doesn't take that row (state-stored-set.sh), so a /scope dispatch
@@ -3218,18 +3703,12 @@ names_scope() {
 # The row is found the way pick-facts.sh found the follow_up the gate let
 # through: by tag_key, or by the pick's host prefixed to either side (an
 # issue unit `#12` and its row `acme/widgets#12`). A narrower match would
-# admit the dispatch and then leave the row standing. The host is
-# coord/pick.json's, as read for the gate, or read here on a resumed
-# dispatch, which skips the gate. tag_key is state-common.sh's JQ_TAG_KEY,
-# taken in a subshell: sourcing that file here would reset this script's
-# KOTO from KOTO_BIN.
+# admit the dispatch and then leave the row standing.
 clear_follow_up() {
-    local row item host pick tag_key
+    local row item
     [ "$ENTRY" = scope ] || return 0
-    if [ -s "$WORK/pick.json" ]; then pick=$(cat "$WORK/pick.json"); else pick=$(ctx coord/pick.json 2>/dev/null) || pick=""; fi
-    host=$(printf '%s' "$pick" | jq -r '.host // "" | strings') || host=""
-    tag_key=$(PROG=$PROG; . "$HERE/state-common.sh" >/dev/null 2>&1; printf '%s' "$JQ_TAG_KEY")
-    row=$(jq -c --arg u "$1" --arg h "$host" "$tag_key"'
+    unit_rule
+    row=$(jq -c --arg u "$1" --arg h "$UNIT_HOST" "$UNIT_DEFS"'
         ($u | split(": ")[0]) as $tag
         | [(.work // [])[] | select(.kind == "follow-up") | .item as $x
            | select(($x | tag_key) == ($tag | tag_key) or ($h != "" and (($h + $x) == $tag or $x == ($h + $tag))))][0] // empty' \
@@ -3265,10 +3744,22 @@ CONTINUES_BAD=""
 jq -e '(.continues // "") | type == "string"' "$INPUT" >/dev/null || CONTINUES_BAD=1
 CONTINUES=$(jq -r '.continues // "" | strings' "$INPUT")
 STRANDED='[]'
+[ -n "$UNIT_IN" ] || [ -n "$STATUS" ] || die 1 "refused: brief_input.json names no unit; give it the unit pick_facts listed"
+unit_rule
+[ -n "$STATUS" ] || pick_read
 if [ -n "$CONTINUES" ]; then
-    STRANDED=$(jq -c --arg u "$UNIT_IN" --arg c "$CONTINUES" \
-        '[.[] | select(.dispatch_status == "stranded" and .unit == $u and .worker == $c)]' <<<"$ALL_ROWS") ||
+    STRANDED=$(jq -c --arg u "$UNIT_IN" --arg c "$CONTINUES" --arg h "$UNIT_HOST" "$UNIT_DEFS"'
+        [.[] | select(.dispatch_status == "stranded" and (.unit | unit_key($h)) == ($u | unit_key($h)) and .worker == $c)]' <<<"$ALL_ROWS") ||
         die 2 "the holdings are not JSON"
+fi
+# The holding of a worker on a leg that stopped, taken over by this dispatch
+# (step 4a); it joins STRANDED here, and is stranded before the leg opens.
+HANDOVER=0
+if [ -z "$STATUS" ] && [ -n "$CONTINUES" ] && [ "$CONTINUES" != "$TOPIC" ] && [ "$STRANDED" = '[]' ]; then
+    STRANDED=$(jq -c --arg u "$UNIT_IN" --arg c "$CONTINUES" --arg h "$UNIT_HOST" "$UNIT_DEFS"'
+        [.[] | select(.dispatch_status == "dispatched" and (.unit | unit_key($h)) == ($u | unit_key($h)) and .worker == $c
+            and (.return_path // "" | strings | startswith("leg ")))]' <<<"$ALL_ROWS") || die 2 "the holdings are not JSON"
+    [ "$STRANDED" = '[]' ] || HANDOVER=1
 fi
 if [ -z "$STATUS" ]; then
     [ -z "$CONTINUES_BAD" ] ||
@@ -3279,23 +3770,100 @@ if [ -z "$STATUS" ]; then
         [ "$CONTINUES" != "$TOPIC" ] ||
             die 1 "refused: continues [$CONTINUES] is this dispatch's own topic; a dispatch continues the stranded holding of another topic on unit [$UNIT_IN]"
         [ "$STRANDED" != '[]' ] ||
-            die 1 "refused: continues [$CONTINUES] names no stranded holding of unit [$UNIT_IN]; name a topic the record shows stranded on that unit, or leave continues out"
+            die 1 "refused: continues [$CONTINUES] names no stranded holding of unit [$UNIT_IN], nor one dispatched on a request leg$(jq -r --arg c "$CONTINUES" --arg u "$UNIT_IN" --arg h "$UNIT_HOST" \
+                "$UNIT_DEFS"'[.[] | select(.worker == $c)][0] // empty | if (.unit | unit_key($h)) != ($u | unit_key($h)) then " (its unit is [\(.unit)])" else " (it is \(.dispatch_status) on \(.return_path))" end' <<<"$ALL_ROWS"); name a topic the record shows so on that unit, or leave continues out"
+    fi
+fi
+# unit_held: a redispatch launches nobody while another holding of the unit
+# may have a worker, whatever topic it named and whichever steps were cut
+# before. It reads the holdings themselves, as this run just read them, and
+# comes before the first write. Not counted: the holding taken over, a
+# stranded one, and one whose dispatch failed, which never had a worker. A
+# redispatch that takes over nothing doesn't pass a stranded one either: its
+# branch would be left behind. The stranded one can always be redispatched
+# itself, whether its branch is there, is gone or was never recorded, and a
+# redispatch whose input names it in `continues` isn't held. A first dispatch
+# isn't held here either.
+unit_held() {
+    local held other st who branch
+    [ "$CHECK_CHOICE" = redispatch ] || [ -n "$CONTINUES" ] || return 0
+    pick_read
+    held=$(jq -r --arg u "$UNIT_IN" --arg t "$TOPIC" --arg c "$CONTINUES" --arg h "$UNIT_HOST" "$UNIT_DEFS"'
+        [.[] | select(.worker != $t and .worker != $c and (.unit | unit_key($h)) == ($u | unit_key($h)) and .dispatch_status != "dispatch-failed")]
+        | ([.[] | select(.dispatch_status != "stranded")] + (if $c == "" then . else [] end))[0] // empty
+        | "\(.worker) \(.dispatch_status)"' <<<"$ALL_ROWS") || die 2 "the holdings are not JSON"
+    [ -n "$held" ] || return 0
+    other=${held%% *} st=${held#* }
+    who=$(wj_holding_of "$other" "$ALL_ROWS" | jq -r '.identity.session_name // "" | strings') || who=""
+    record_entry "nobody was launched: unit [$UNIT_IN] is held by $other"
+    if [ "$st" = stranded ]; then
+        branch=$(jq -r --arg o "$other" '[.[] | select(.worker == $o) | .branch // "" | strings][0] // ""' <<<"$ALL_ROWS") || branch=""
+        [ -n "$branch" ] && branch="its branch $branch" || branch="what it left, since the record holds no branch of it"
+        die 10 "nobody was launched: unit [$UNIT_IN] was held by $other, which is stranded, and this redispatch doesn't take it over. Submit dispatched: paused, then choose redispatch for $other: its new worker is told to go on from $branch"
+    fi
+    die 10 "nobody was launched: unit [$UNIT_IN] is held by $other ($st), whose worker is ${who:-not named in the record}. Submit dispatched: paused; if that worker is the one to replace, choose redispatch for $other then"
+}
+# unit_same: a run that resumes a dispatch launches only on the unit of the row
+# it wrote. The brief is written again for each run, and the worker would do
+# what it names while the row holds another unit. A row that names no unit
+# holds none, and is dispatched as before.
+unit_same() {
+    local unit
+    unit=$(jq -r '.unit // "" | strings' <<<"$ROW") || die 2 "the holding of $TOPIC is not JSON"
+    [ -n "$unit" ] || return 0
+    pick_read
+    jq -ne --arg r "$unit" --arg u "$UNIT_IN" --arg h "$UNIT_HOST" "$UNIT_DEFS"'($r | unit_key($h)) == ($u | unit_key($h))' >/dev/null ||
+        die 1 "refused: $TOPIC was to be dispatched for unit [$unit], and brief_input.json now names unit [$UNIT_IN]. Correct the unit in brief_input.json and run this again"
+}
+# A resumed dispatch is held only where it would launch, below: its own worker
+# may be there already.
+[ -n "$STATUS" ] || unit_held
+
+# The runs and questions of a worker on a leg, and of the workers before it. A
+# stranded one's are read too: an earlier run may have been cut after it
+# stranded the row. A run that resumes a dispatch says what it can't read, and
+# stops only where it would launch (HAND_UNREAD), since a worker already
+# launched has its brief.
+HAND_RP=message HAND_CHILD="" HAND_WHY="" HAND_QUESTIONS="" HAND_ANSWERED="" HAND_UNREAD=""
+if [ "$STRANDED" != '[]' ]; then
+    hand_set
+    if [ "$HANDOVER" = 1 ]; then
+        handover_check
+    else
+        : >"$WORK/questions.out"
+        if ! hand_sessions || ! hand_questions --check; then
+            [ -n "$HAND_WHY" ] || HAND_WHY="the session store of koto can't be read"
+            HAND_UNREAD="a question its worker left can't be read or moved here: $HAND_WHY"
+            [ -n "$STATUS" ] || hand_refused "$HAND_UNREAD"
+            printf '%s: the open questions of %s could not be read: %s\n' "$PROG" "$CONTINUES" "$HAND_WHY" >&2
+        fi
+    fi
+    if [ -s "$WORK/questions.out" ]; then
+        HAND_QUESTIONS=$(sed -n 's/^open \([^ ]*\) waiting on .*/\1/p' "$WORK/questions.out" | tr '\n' ' ')
+        HAND_QUESTIONS=${HAND_QUESTIONS% }
+        HAND_ANSWERED=$(sed -n 's/^answered \([^ ]*\) by .*/\1/p' "$WORK/questions.out" | tr '\n' ' ')
+        HAND_ANSWERED=${HAND_ANSWERED% }
+        [ -z "$HAND_ANSWERED" ] ||
+            printf '%s: a person answered what the worker %s asked and no run has used the answer, so the brief names it: %s\n' "$PROG" "$CONTINUES" "$HAND_ANSWERED" >&2
     fi
 fi
 if [ "$STRANDED" != '[]' ]; then
-    jq --argjson s "$STRANDED" '.decisions = ((.decisions // []) + [$s[]
+    jq --argjson s "$STRANDED" --arg run "$HAND_CHILD" --arg qs "$HAND_QUESTIONS" --arg as "$HAND_ANSWERED" '(if $qs != "" then .open_questions = $qs else . end)
+        | (if $as != "" then .answered_questions = $as else . end) | .decisions = ((.decisions // []) + [$s[]
         | ((.pushed_head // "") | if . == "" then null else . end) as $p
         | ((.verified_head // "") | if . == "" then null else . end) as $v
         | {decision: ("This unit was held by worker " + .worker + ", which was stranded: continue from its branch "
             + (if (.branch // "") == "" then "(it recorded none)" else "`" + .branch + "`" end)
             + (if ($p // $v) != null then ", last pushed head `" + ($p // $v) + "`" else ", with no pushed head recorded" end)
-            + ", rather than starting over."),
+            + ", rather than starting over."
+            + (if $run != "" then " Its koto run `" + $run + "` isn\u0027t yours: don\u0027t attach to it, resume it or remove it by hand. Where your skill lets you name your own run and that name is taken, use `" + $run + "_2`; where it doesn\u0027t, open yours as your skill says, and if koto refuses the name, stop and report the refusal." else "" end)),
            by: "the coordinator'"'"'s record"}])' "$INPUT" >"$WORK/in.json" && mv "$WORK/in.json" "$INPUT" ||
         die 2 "cannot add the stranded worker's branch to the brief input"
 fi
 
 if [ "$FINISH" = 1 ]; then
     after_dispatched "$OWED_NAME"
+    already_dispatched
     printf 'already-dispatched\n'
     exit 0
 fi
@@ -3340,6 +3908,11 @@ if [ "$STATUS" = dispatching ]; then
             esac
             grant_ok
             [ ! -s "$WORK/left.json" ] || die 6 "an earlier run left $TOPIC dispatching and $(unsettled "$WORK/left.json")"
+            unit_same
+            unit_held
+            [ -z "$HAND_UNREAD" ] || hand_refused "$HAND_UNREAD"
+            # One raised since the cut moves here too, before the launch.
+            hand_questions || hand_refused "a question its worker left can't move here: $HAND_WHY"
             ;;
         4) die 6 "an earlier run left $TOPIC dispatching and niwa is still making an instance for it; run this again once it's done" ;;
         3) die 6 "an earlier run left $TOPIC dispatching and two or more listed sessions pair with it (ambiguous), so it can't be settled; run this again once niwa list shows only its worker" ;;
@@ -3454,10 +4027,13 @@ abandon_stranded_legs() {
         case "$rp" in message | '') continue ;; esac
         req=${rp%%:*}
         grep -Eq "$RE_REQ" <<<"$req" || continue
-        # A request a live holding (any holding not stranded) also names is
+        # A request a live holding (any holding not stranded, but for the one
+        # taken over here) also names is
         # that holding's too: closing it would end a leg still answering.
-        # Nothing has been written yet, so the dispatch is refused.
-        live=$(jq -r --arg r "$req" '[.[] | select(.dispatch_status != "stranded")
+        # No leg is open yet and nobody is launched, so the dispatch is
+        # refused; a question carried before this stays carried, and a rerun
+        # finds it so.
+        live=$(jq -r --arg r "$req" --arg c "$CONTINUES" '[.[] | select(.dispatch_status != "stranded" and .worker != $c)
             | select((.return_path // "" | strings | ltrimstr("leg ") | split(":")[0]) == $r) | .worker // "" | strings] | join(" ")' <<<"$ALL_ROWS") ||
             die 2 "the holdings are not JSON"
         [ -z "$live" ] ||
@@ -3474,7 +4050,13 @@ EOF
 
 # The leg, opened once: a resumed run reuses the recorded return path.
 if [ -z "$RETURN_PATH" ]; then
-    [ "$STRANDED" = '[]' ] || abandon_stranded_legs
+    if [ "$HANDOVER" = 1 ]; then
+        handover_make
+    elif [ "$STRANDED" != '[]' ]; then
+        hand_questions || hand_refused "a question its worker left can't move here: $HAND_WHY"
+        abandon_stranded_legs
+    fi
+    [ "$STRANDED" = '[]' ] || hand_keep
     open_leg "$ENTRY" "$(jq -r '.entry_args[0]' "$INPUT")" "left by an interrupted dispatch of $TOPIC"
 fi
 
@@ -3574,6 +4156,7 @@ esac
 
 # Launch (launch_niwa), asking for niwa's document when it can print one.
 help_lists --json && JSON_ARGS=(--json)
+hand_in_time
 launch_niwa "$PROMPT" "$TOPIC" ${LINEAGE[@]+"${LINEAGE[@]}"}
 if [ "$RC" -eq 0 ]; then
     NAME=$LAUNCH_NAME

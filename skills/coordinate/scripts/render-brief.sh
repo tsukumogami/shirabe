@@ -56,7 +56,12 @@
 #                                 in from the record (shirabe#610)
 #   decisions           optional  [{decision, by}]
 #   read_first          optional  pointers: a repository-relative path, #n,
-#                                 owner/repo#n, or an https:// URL
+#                                 owner/repo#n, or an https:// URL; or the one
+#                                 command that prints the handoff brief of a
+#                                 worker that stopped, exactly
+#                                 "${CLAUDE_PLUGIN_ROOT}/scripts/handoff-brief.sh" read --session <koto session>
+#                                 with its quotes (handoff-brief.sh prints it).
+#                                 No other shell text is taken
 #   out_of_scope        optional  strings, beyond the standing exclusions
 #   surfaces            optional  [{surface, coordinator}], one line each
 #   standing_rules      optional  the workspace's own rules for workers,
@@ -190,6 +195,18 @@
 #                                 dispatch-worker.sh turns each into its
 #                                 niwa dispatch flag; the brief doesn't
 #                                 change.
+#   open_questions      written by dispatch-worker.sh and never by hand:
+#                                 the identities of the questions the
+#                                 stopped worker of `continues` left open,
+#                                 separated by single spaces. Rendered as
+#                                 one Goal line, after the invocation,
+#                                 saying they wait on the dispatcher now
+#                                 and how the new worker reads them.
+#   answered_questions  written by dispatch-worker.sh and never by hand:
+#                                 as open_questions, but those a person
+#                                 answered and no run has used yet; the Goal
+#                                 line tells the new worker to follow the
+#                                 answers.
 #   answered_question   written by dispatch-worker.sh --rebrief and never by
 #                                 hand: the identity (<raiser session
 #                                 id>/<decision id>) of each question a
@@ -246,7 +263,7 @@
 # brief; a session name, which the worker needs to reach its coordinator, is
 # not an id. A question's identity is the one exception: it starts with the
 # raising session's id, and it is how koto and shirabe question name the
-# question, so answered_question and each unseen_answers identity and answer
+# question, so answered_question, open_questions, answered_questions and each unseen_answers identity and answer
 # are left out of that check, and checked against their own grammar instead.
 # An answer's text is not exempt.
 #
@@ -411,8 +428,9 @@ def uuid: test("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9
 ( if (.read_first | type) == "array" then
     ( .read_first[] | select(type == "string")
       | select( (test("^#[0-9]+$") or test("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+$") or test("^https://[^\\s]+$")
-                 or (test("^[A-Za-z0-9._][A-Za-z0-9._/-]*$") and (test("(^|/)\\.\\.(/|$)") | not))) | not )
-      | "read_first: not a repository path, issue or pull request reference, or https URL: \(.)" )
+                 or (test("^[A-Za-z0-9._][A-Za-z0-9._/-]*$") and (test("(^|/)\\.\\.(/|$)") | not))
+                 or test("^\"\\$\\{CLAUDE_PLUGIN_ROOT\\}/scripts/handoff-brief\\.sh\" read --session [A-Za-z0-9_][A-Za-z0-9._-]{0,254}\\z")) | not )
+      | "read_first: not a repository path, issue or pull request reference, https URL, or the handoff-brief.sh read command of one session: \(.)" )
   else empty end ),
 ( if has("review_level") then
     ( .review_level as $r | ["light","standard","full"] as $lv
@@ -486,6 +504,12 @@ def uuid: test("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9
 ( if has("answered_question") and ((.answered_question | type) != "string"
        or (.answered_question | test("^" + ($re_identity | ltrimstr("^") | rtrimstr("$")) + "( " + ($re_identity | ltrimstr("^") | rtrimstr("$")) + ")*$") | not))
   then "answered_question: question identities, <raiser session id>/<decision id>, separated by single spaces, not \(shown(.answered_question))" else empty end ),
+( if has("answered_questions") and ((.answered_questions | type) != "string"
+       or (.answered_questions | test("^" + ($re_identity | ltrimstr("^") | rtrimstr("$")) + "( " + ($re_identity | ltrimstr("^") | rtrimstr("$")) + ")*$") | not))
+  then "answered_questions: question identities, <raiser session id>/<decision id>, separated by single spaces, not \(shown(.answered_questions))" else empty end ),
+( if has("open_questions") and ((.open_questions | type) != "string"
+       or (.open_questions | test("^" + ($re_identity | ltrimstr("^") | rtrimstr("$")) + "( " + ($re_identity | ltrimstr("^") | rtrimstr("$")) + ")*$") | not))
+  then "open_questions: question identities, <raiser session id>/<decision id>, separated by single spaces, not \(shown(.open_questions))" else empty end ),
 ( if has("fix_round") and .fix_round != true
   then "fix_round: true or absent, never \(shown(.fix_round))"
   elif has("fix_round") and (.entry_point // "" | tostring | ltrimstr("/shirabe:")) != "work-on"
@@ -512,7 +536,7 @@ def uuid: test("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9
             end )
       end )
   else empty end ),
-( if ([del(.answered_question) | (if (.unseen_answers | type) == "array" then del(.unseen_answers[] | objects | .identity, .answer) else . end) | .. | strings | select(uuid)] | length) > 0
+( if ([del(.answered_question, .open_questions, .answered_questions) | (if (.unseen_answers | type) == "array" then del(.unseen_answers[] | objects | .identity, .answer) else . end) | .. | strings | select(uuid)] | length) > 0
   then "input: a value carries a UUID-shaped token; a session id never goes in a brief" else empty end )
 )
 '
@@ -791,6 +815,14 @@ def bullets($a; $none): if ($a | length) > 0 then ($a | map("- " + .) | join("\n
         else
           "This invocation continues your waiting run: questions \($aq | map("`" + . + "`") | join(", ")), which you raised, have been answered. Your session'"'"'s next `koto next` reports the answers, and `koto decisions history <identity>` reads each; go on from there rather than starting over."
         end,
+      ""
+    else empty end ),
+  ( if (.open_questions | type) == "string" then
+      "The worker before you left open questions, which wait on the dispatcher now: \(.open_questions | split(" ") | map("`" + . + "`") | join(", ")). Read each with `koto decisions history <identity>` before you settle the same matter.",
+      ""
+    else empty end ),
+  ( if (.answered_questions | type) == "string" then
+      "A person has answered what the worker before you asked, and no run has used the answer yet: \(.answered_questions | split(" ") | map("`" + . + "`") | join(", ")). Read each with `koto decisions history <identity>` and follow the answer; don'"'"'t ask it again.",
       ""
     else empty end ),
   ( if .fix_round == true and ($message | not) then

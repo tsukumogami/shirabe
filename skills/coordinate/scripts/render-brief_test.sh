@@ -611,6 +611,26 @@ refused "absolute pointer"      "$(variant abs '.read_first = ["/etc/passwd"]')"
 refused "traversal pointer"     "$(variant dotdot '.read_first = ["docs/../../x"]')"        "read_first: not a repository path"
 refused "http pointer"          "$(variant http '.read_first = ["http://example.com"]')"    "read_first: not a repository path"
 refused "prose pointer"         "$(variant prose '.read_first = ["see the PRD"]')"          "read_first: not a repository path"
+# The one command read_first takes: the handoff brief of a stopped worker
+# (shirabe#3259). Its shape is the whole test, so nothing can ride on it.
+HB='"${CLAUDE_PLUGIN_ROOT}/scripts/handoff-brief.sh" read --session'
+shell_first() { jq --arg v "$2" '.read_first = [$v]' "$BASE" >"$T/$1.json"; printf '%s' "$T/$1.json"; }
+E=$(bash "$S" --input "$(shell_first hb "$HB acme_widgets_issue_101")" --stdout 2>"$T/ep.err")
+eq  "read_first: the handoff-brief read command renders" 0 "$?"
+has "  ... as given" "$E" "- $HB acme_widgets_issue_101"
+refused "handoff pointer: another subcommand" "$(shell_first hb1 '"${CLAUDE_PLUGIN_ROOT}/scripts/handoff-brief.sh" write --session x')" "read_first: not a repository path"
+refused "handoff pointer: another script"     "$(shell_first hb2 '"${CLAUDE_PLUGIN_ROOT}/scripts/other.sh" read --session x')" "read_first: not a repository path"
+refused "handoff pointer: a line after it"        "$(shell_first hb6 "$HB x
+")" "read_first: not a repository path"
+refused "handoff pointer: another root"       "$(shell_first hb3 '"/tmp/x/scripts/handoff-brief.sh" read --session x')" "read_first: not a repository path"
+refused "handoff pointer: no quotes"          "$(shell_first hb4 '${CLAUDE_PLUGIN_ROOT}/scripts/handoff-brief.sh read --session x')" "read_first: not a repository path"
+refused "handoff pointer: a second command"   "$(shell_first hb5 "$HB x; rm y")" "read_first: not a repository path"
+refused "handoff pointer: a substitution"     "$(shell_first hb6 "$HB \$(id)")" "read_first: not a repository path"
+refused "handoff pointer: another flag"       "$(shell_first hb7 "$HB x --note")" "read_first: not a repository path"
+refused "handoff pointer: a flag as the name" "$(shell_first hb8 "$HB --note")" "read_first: not a repository path"
+refused "handoff pointer: a second line"      "$(shell_first hb9 "$HB x
+rm y")" "read_first: not a repository path"
+refused "handoff pointer: no session"         "$(shell_first hb10 "$HB")" "read_first: not a repository path"
 refused "flag not allowed"      "$(variant badflag '.entry_args += ["--merge"]')"           "entry_args: deliver doesn't allow --merge"
 refused "koto-leg not allowed"  "$(variant kl '.entry_args += ["--koto-leg=r:deliver"]')"   "doesn't allow --koto-leg"
 refused "run_mode not allowed"  "$(variant rm '.run_mode = "--auto --yolo"')"               "run_mode: deliver doesn't allow --yolo"
@@ -1078,6 +1098,16 @@ refused "answered: a value that isn't an identity" "$(variant answered-bad '.ans
     'answered_question: question identities, <raiser session id>/<decision id>, separated by single spaces'
 AQ2=$(bash "$S" --input "$(variant answered-two '.answered_question = "'"$QID"' w2/3"')" --stdout)
 has "answered: two questions are both named" "$AQ2" "This invocation continues your waiting run: questions \`$QID\`, \`w2/3\`, which you raised, have been answered."
+# The questions a stopped worker left open (shirabe#3259).
+OQ=$(bash "$S" --input "$(variant left-open '.open_questions = "'"$QID"' w2/3"')" --return-path req_2:deliver --stdout)
+has "left open: the Goal names each question and how to read it" "$OQ" "left open questions, which wait on the dispatcher now: \`$QID\`, \`w2/3\`. Read each with \`koto decisions history <identity>\`"
+refused "left open: a value that isn't an identity" "$(variant left-open-bad '.open_questions = "q1"')" \
+    'open_questions: question identities, <raiser session id>/<decision id>, separated by single spaces'
+# ... and those a person answered that no run has used.
+OA=$(bash "$S" --input "$(variant answered-left '.answered_questions = "'"$QID"' w2/3"')" --return-path req_2:deliver --stdout)
+has "answered before: the Goal names each question and says to follow the answer" "$OA" "A person has answered what the worker before you asked, and no run has used the answer yet: \`$QID\`, \`w2/3\`. Read each with \`koto decisions history <identity>\` and follow the answer"
+refused "answered before: a value that isn't an identity" "$(variant answered-left-bad '.answered_questions = "q1"')" \
+    'answered_questions: question identities, <raiser session id>/<decision id>, separated by single spaces'
 refused "answered: a UUID elsewhere is still refused" "$(variant answered-uuid '.answered_question = "'"$QID"'" | .goal = "see '"$QID"'"')" \
     'input: a value carries a UUID-shaped token'
 # A re-legged /work-on worker's brief names the fix round that binds the new

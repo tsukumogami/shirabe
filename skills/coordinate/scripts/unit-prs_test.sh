@@ -355,6 +355,23 @@ printf '#!/usr/bin/env bash\ncase "$1" in evidence) exit 1 ;; *) exit 2 ;; esac\
 ( HERE=$T/stub; OFF_PATH_PROVENANCE=$T/stub/prov.sh; up_decision dir-1 000000000004 feat-1 coordinate-demo-x "$T/dec.json" )
 eq "no dispatch evidence and a run start that can't be read returns 2" 2 $?
 
+echo "== a dispatch that launched nobody isn't when the holding was dispatched (shirabe#3259) =="
+# The log holds a sent dispatch at 08:00 and a later paused one at 10:00, the
+# answer after a redispatch that launched nobody; the decision is from 09:00.
+cat > "$T/stub/coord-log.sh" <<'EOF'
+#!/usr/bin/env bash
+[ "$1" = evidence ] || exit 2
+case " $* " in *" --where topic=feat-1 "*) ;; *) exit 1 ;; esac
+case " $* " in *" --where dispatched=sent "*) t=08 ;; *) t=10 ;; esac
+printf '{"timestamp":"2026-10-01T%s:00:00Z"}\n' "$t"
+EOF
+cat > "$T/stub/prov.sh" <<'EOF'
+#!/usr/bin/env bash
+echo '{"status":"in-effect","kind":"judgment","outcome":"settled","decider":{"kind":"person","surface":"app"},"quoted":{"handle":"owner","subject":{"pointer":"unit:feat-1"},"reason":"r"},"time":"2026-10-01T09:00:00Z","session":"dir-1","id":"000000000004","reading":"x"}'
+EOF
+( HERE=$T/stub; OFF_PATH_PROVENANCE=$T/stub/prov.sh; up_decision dir-1 000000000004 feat-1 coordinate-demo-x "$T/dec.json" || { echo "$UP_WHY"; exit 1; } ) > "$T/why"
+eq "a decision after the dispatch that was sent is accepted" "0 " "$? $(cat "$T/why")"
+
 echo "== a branch with no cell: the list alone =="
 fresh "" "[$(pr 21 CLOSED)]"
 read_all feat/x ''; eq "a row with a branch and no pull request cell reads" 0 $?

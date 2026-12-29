@@ -743,7 +743,7 @@ states:
         type: enum
         values: [sent, failed, paused]
         required: true
-        description: sent once dispatch-worker.sh dispatched the worker and wrote its holding; failed when the dispatch did not start; paused when it exited 10 because a pause holds the unit or a decision parks it, or refused the dispatch because its fresh authority read failed, with nothing written either way.
+        description: sent once dispatch-worker.sh dispatched the worker and wrote its holding; failed when the dispatch did not start; paused when nobody was launched and the dispatch didn't fail, which is when it exited 10 (a pause holds the unit, a decision parks it, or a stopped worker's unit can't be handed on yet), when its fresh authority read failed, or when it printed already-dispatched for a redispatch and said that nobody was launched.
       topic:
         type: string
         required: true
@@ -4513,6 +4513,12 @@ worker's session name is machine-wide, so a second live worker on the same topic
 collides with the first. The check sends you back to pick; pick another unit, or
 send the holding its next step.
 
+A redispatch from `failure` isn't a duplicate. When its topic can't go out
+again (its worker stopped on a leg, is stranded, or never started), the check
+passes a new one, `<topic>-2` or the next free number, and its detail
+(`coord/dispatch_check.json`) says so in `reason`, with the holding the new
+worker takes over from in `continues`.
+
 A deferral is disposed of when its Disposition reads `filed #<n>` (an issue that
 exists), `closed: <reason>`, or `carried <time>: <reason>` with a time at or
 after this run's start. A carry may name a decide-by, `carried <time> until
@@ -4594,9 +4600,11 @@ Put the brief input in context (`koto context add {{SESSION_NAME}}
 brief_input.json --from-file <file>`, then delete the file), run
 `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/dispatch-worker.sh" --session
 "{{SESSION_NAME}}"`, and submit `dispatched: sent`, or `dispatched: failed`
-when it exits 3 or 4, or `dispatched: paused` when it exits 10 because a pause
-holds the unit or a decision parks it (nothing was written), with the `topic` each way. The topic is the one
-`dispatch_check` passed (`topic` in its detail, `coord/dispatch_check.json`);
+when it exits 3 or 4, or `dispatched: paused` when it exits 10 or says that
+nobody was launched beside `already-dispatched` (its message says why, and
+what to do), with the `topic` each way. The topic is the one
+`dispatch_check` passed (`topic` in its detail, `coord/dispatch_check.json`),
+a new name on most redispatches;
 the record step refuses a dispatch under any other. The input names the entry
 point: `/shirabe:deliver` for a roadmap feature to be built, `/shirabe:scope`
 for one scoped ahead, with its execution sent later, or scoped alone (phase
@@ -4623,7 +4631,7 @@ Name the discipline coordinators for each surface the work touches when you
 know them.
 
 `brief_input.json` is one JSON object; `render-brief.sh`'s header lists every
-field. Its `topic` must be the `dispatch_topic` pick chose. It carries the
+field. Its `topic` must be the one `dispatch_check` passed. It carries the
 unit, the repository, the entry point with its positional argument and flags
 as a token array, the run mode (`--auto` unless the human's decisions say
 otherwise), the phase (`scoping`, `scoping-ahead` or `executing`), the authority sentence
@@ -4709,7 +4717,8 @@ prints the worker's session name, which you use to message it and never
 record. Ask your shell tool for the longest timeout it allows (600 seconds)
 when you run it: a launch can take most of that on a busy machine. It is safe
 to run again: a dispatched topic prints
-`already-dispatched`, and while you are still in this state for the topic,
+`already-dispatched` and launches nobody, so `sent` is true there only when an
+earlier run in this same visit launched the worker, and while you are still in this state for the topic,
 running it again settles a `dispatching` row it left, from `niwa list` and the
 row's leg. It launches again only when niwa lists nothing for the topic and no
 leg shows that a worker started. At exit 6 nothing more was launched: stderr
@@ -4727,7 +4736,12 @@ stderr says), 3
 dispatch-failed (submit `failed`; the unit is dispatched again under a new
 topic, but after the script's exit 11 never with a wider grant), 2 the record
 couldn't be read. The script's own exit codes are in its
-header; 5 means a live session already uses the topic, niwa is still making
+header; 10 with `nobody was launched` means the stopped worker's unit can't
+be handed on yet: another holding has the unit, the worker's session still
+runs or can't be seen from this machine, its leg holds a success `wait` hasn't
+taken in, its pull request is merged or can't be read, it left a question a
+person has to answer, a new worker can't open the runs it left, or reading
+its questions took too long for the launch to fit. The message names which, and the record keeps it as an entry; 5 means a live session already uses the topic, niwa is still making
 an instance for it (wait and run the script again), niwa lists a half-removed
 instance for it (use another topic), or niwa lists something for
 it that can't be told apart (stderr says which), 8 the record refused the
@@ -4842,7 +4856,7 @@ the milestone's tag as `unit`, when a person or you find that a milestone
 reading Done on a milestone roadmap no longer meets a clause of its Evidence
 (a failed dispatch is never this: that is `redispatch`); `retire` to finish with a worker; `resume` when a pause has ended
 or its condition may be met, or, after `pick_unread`, once no report waits, so
-pick reads again; `redispatch`, with the unit, to resume a re-dispatch a pause held; `end` when the
+pick reads again; `redispatch`, `unit` the topic, for a stopped worker or a held one; `end` when the
 rotation or the scope ends; `moved` when the check above exits 3 (the opener
 prints `tick=moved` for an import), so a full reconcile
 runs before anything acts; `director-hold` for your director's message.
@@ -5727,8 +5741,8 @@ runs the unit's entry point again on a new leg, renders the brief with
 and, when it finds the worker, `session=`. While every question it waits on is still open it exits 9 and
 writes nothing: send no message and submit `sent: refused`, which goes back to
 `wait` with nothing recorded; `wait-target.sh` holds the leg as waiting until
-a question closes. A worker that's gone goes back through pick, dispatched under a new topic with
-what it pushed as what was learned.
+a question closes. The unit of a worker that's gone goes back through `pick`;
+`redispatch` from `wait` gives it a new topic.
 
 The new brief names this coordinator's address, so a delivered re-brief tells
 the worker that address: `rebrief_record` records it told. A refused message
@@ -7054,9 +7068,21 @@ its brief from `references/brief-template.md`.
 
 A worker that reported `cant_continue` (`references/loop.md`, "Handing
 over") hasn't failed its unit; it stopped at a handover. Redispatch the
-unit, with `"{{PLUGIN_ROOT}}/scripts/handoff-brief.sh" read --session <the
-worker's koto session>` in the new brief input's `read_first`, so the next
-worker starts from the stopped one's brief.
+unit, with one command in the new brief input's `read_first`, exactly as here,
+quotes and variable included:
+`"${CLAUDE_PLUGIN_ROOT}/scripts/handoff-brief.sh" read --session <the worker's koto session>`,
+so the next worker starts from the stopped one's brief.
+
+A leg-bound worker whose session is stopped needs nothing before
+`redispatch`, unless its entry point is neither `/work-on` nor `/coordinate`
+and it left a live run or an open question: `dispatch-worker.sh` names those,
+and your reviewer decides on ending them first. The check gives the unit a new topic, and `dispatch-worker.sh`
+does the rest before it launches the new worker: it makes sure that the old
+session has finished, carries the old run's open questions here, ends the old
+leg, strands the old row and puts the old branch and last pushed head in the
+new brief. It launches nobody while the old session still runs, or when this
+machine can't show that it stopped. Tick `redispatch` with the worker's topic
+as `unit`; the unit's tag or issue is taken too while one holding has it.
 
 Checks run in your own environment: koto runs every action and gate with the
 environment of the `koto next` call that triggered it (koto#261), so a `PATH`
@@ -7068,9 +7094,10 @@ A worker on the message path that went quiet (a second silence, or a worker
 that moved to message after an import and never answered) is stranded when
 you redispatch its unit: mark it with
 `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/state-holding.sh" --session {{SESSION_NAME}} --topic <its topic> --strand`
-before you submit `redispatch`, and dispatch the unit under a new topic. The
-script refuses a leg-bound worker, whose end still arrives on its leg. Name
-the stranded topic in the new brief input's `continues`: only that holding's
+before you submit `redispatch`; the check then gives the unit a new topic. The
+script refuses a leg-bound worker whose leg can still bring its end. The
+stranded topic is the new brief input's `continues`, which
+`dispatch-worker.sh` fills in: only that holding's
 branch and last pushed head go in the new worker's brief, and only its row
 is retired once the new worker is dispatched; a report that later comes from
 the old topic matches no holding and is refused. A dispatch without

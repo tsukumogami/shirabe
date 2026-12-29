@@ -178,6 +178,42 @@ up_mark_default() {
     rm -rf "$d"
 }
 
+# up_merged_now <row-json>: whether the pull request of that Holdings row is
+# merged: the one its cell links, else the one it kept when it merged, else
+# those from its branch, none of which may still be open. The branch's are
+# read too when the linked one was closed without a merge, since a later one
+# may have replaced it. 0 merged, named in UP_WHY; 1 not merged, or the row
+# names none; 2 it can't be told, with the reason in UP_WHY.
+up_merged_now() {
+    local repo branch cell kept d st
+    UP_WHY=
+    repo=$(jq -r '.repo // "" | strings' <<<"$1") && branch=$(jq -r '.branch // "" | strings' <<<"$1") \
+        && cell=$(jq -r '.pull_request // "" | strings' <<<"$1") && kept=$(jq -r '.merged_pull_request // "" | strings' <<<"$1") \
+        || { UP_WHY="the holding is not JSON"; return 2; }
+    if [ -z "$cell" ] && [ -n "$kept" ]; then UP_WHY=$kept; return 0; fi
+    [ -n "$cell$branch" ] || return 1
+    d=$(mktemp -d "${TMPDIR:-/tmp}/unit-prs.XXXXXX") || { UP_WHY="cannot make a temporary directory"; return 2; }
+    if [ -n "$cell" ]; then
+        if ! lib_pr_link "$cell" || ! bl_pr_ok "$LINK_NUM"; then
+            UP_WHY="the holding's Pull request cell [${cell:0:120}] is not a pull request link"; rm -rf "$d"; return 2
+        fi
+        bl_gh "$d/pr" pr view "$LINK_NUM" --repo "$LINK_REPO" --json number,state \
+            && st=$(jq -r '.state | select(IN("OPEN", "MERGED", "CLOSED"))' "$d/pr") && [ -n "$st" ] \
+            || { UP_WHY="$LINK_REPO#$LINK_NUM could not be read"; rm -rf "$d"; return 2; }
+        if [ "$st" != CLOSED ] || [ -z "$branch" ]; then
+            rm -rf "$d"
+            [ "$st" = MERGED ] || return 1
+            UP_WHY="$LINK_REPO#$LINK_NUM"
+            return 0
+        fi
+    fi
+    up_unit_prs "$repo" "$branch" "" "$d/prs" || { rm -rf "$d"; return 2; }
+    UP_WHY=$(jq -r 'if any(.[]; .state == "OPEN") then "" else [.[] | select(.state == "MERGED") | "\(.repo)#\(.number)"] | join(", ") end' "$d/prs") \
+        || { UP_WHY="cannot read the pull requests read"; rm -rf "$d"; return 2; }
+    rm -rf "$d"
+    [ -n "$UP_WHY" ]
+}
+
 # up_read <repo> <branch> <pr-cell> <out>: up_unit_prs, then up_mark_default.
 up_read() { up_unit_prs "$@" && up_mark_default "$4"; }
 
@@ -263,7 +299,8 @@ up_branch_ahead() {
 # decided it that is the manager's own or one of its run (self-decided).
 #
 # The dispatch time is the latest `dispatch` evidence naming <unit> in the
-# manager's log; a holding with none there was carried in from an earlier
+# manager's log with `dispatched: sent`, since a `paused` or `failed` one
+# launched nobody and would move the bound past a decision already made; a holding with none there was carried in from an earlier
 # run, dispatched before this one started, so the run's own start stands in
 # for it, a later and so stricter bound. Nothing the manager writes in the
 # record decides it.
@@ -279,7 +316,7 @@ up_decision() {
     UP_WHY= UP_DEC_SLUG=
     p=${OFF_PATH_PROVENANCE:-$HERE/standing-provenance.sh}
     d=$(mktemp -d "${TMPDIR:-/tmp}/unit-prs.XXXXXX") || { UP_WHY="cannot make a temporary directory"; return 2; }
-    floor=$(bash "$HERE/coord-log.sh" evidence --session "$mgr" --state dispatch --where "topic=$unit" 2>/dev/null)
+    floor=$(bash "$HERE/coord-log.sh" evidence --session "$mgr" --state dispatch --where "topic=$unit" --where "dispatched=sent" 2>/dev/null)
     case $? in
         0) floor=$(printf '%s' "$floor" | jq -r '.timestamp // ""') ;;
         1) floor=$(bash "$HERE/coord-log.sh" run-start --session "$mgr" 2>/dev/null) || floor= ;;

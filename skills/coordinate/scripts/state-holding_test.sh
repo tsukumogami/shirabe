@@ -10,7 +10,8 @@
 # run has dispatched; the write going through state-write.sh into the run's
 # session, with nothing written on GitHub, and its refusals (a directed
 # transition in the run, 10); both scopes; a pushed head kept beside its row;
-# --strand only on a dispatched message-path holding, and --retire of a
+# --strand only on a dispatched holding, on the message path or on a leg that
+# has ended with no success or with one `wait` took in, and --retire of a
 # stranded one or of a merged one whose removed teardown teardown-pass.sh
 # check confirms, never of a live leg-bound holding or a merged one the check
 # doesn't confirm; and --retire of a holding torn down outside the run, merged
@@ -295,6 +296,41 @@ seed "$(record_json roadmap plugin-system | jq -c --argjson a "$(holding alpha)"
     --argjson c "$(holding gamma '{"dispatch_status": "dispatching"}')" '.holdings = [$a, $b, $c]')"
 hw --topic beta --strand >/dev/null 2>"$T/err"; eq "--strand refuses a holding off the message path" 65 $?
 grep -q 'only a holding on the message path is stranded' "$T/err" && ok "  ... and says why" || bad "  ... and says why" "$(cat "$T/err")"
+# A leg-bound holding is stranded once koto shows its leg ended with no
+# success (shirabe#3259); beta's is on req_1:deliver.
+leg_view() { # leg_view <request_state> <disposition> <result status>
+    mkdir -p "$KOTO_STORE/requests"
+    jq -nc --arg r "$1" --arg d "$2" --arg s "${3-}" '{request_id: "req_1", request_state: $r,
+        legs: {deliver: {name: "deliver", disposition: $d, result: (if $s == "" then null else {status: $s} end)}}}' >"$KOTO_STORE/requests/req_1.json"
+}
+leg_view open open ""
+hw --topic beta --strand >/dev/null 2>"$T/err"; eq "--strand refuses one whose leg is still open" 65 $?
+leg_view open resolved success
+hw --topic beta --strand >/dev/null 2>"$T/err"; eq "  ... or holds a success" 65 $?
+leg_view closed resolved success
+hw --topic beta --strand >/dev/null 2>"$T/err"; eq "  ... or holds a success on a closed request" 65 $?
+# A success the wait took in never arrives again; the row's #12 decides then.
+SEEDED=$(live)
+pr12() { db '.prs = [{repo: "acme/widgets", number: 12, title: "t", body: "", state: $s, isDraft: false, isCrossRepository: false,
+    baseRefName: "main", headRefName: "feat/x", headRefOid: "1111111111111111111111111111111111111111", author: "alice"}]' --arg s "$1"; }
+printf 'req_9:deliver\n' | koto context add "$SR" taken_legs
+hw --topic beta --strand >/dev/null 2>"$T/err"; eq "  ... or when another leg's success was taken in" 65 $?
+printf 'req_9:deliver\nreq_1:deliver\n' | koto context add "$SR" taken_legs
+pr12 MERGED
+hw --topic beta --strand >/dev/null 2>"$T/err"; eq "--strand refuses one whose success was taken in and is merged" "65 1" "$? $(grep -c 'its pull request acme/widgets#12 is merged' "$T/err")"
+pr12 OPEN
+hw --topic beta --strand >/dev/null 2>"$T/err"; eq "--strand marks one whose success was taken in, its pull request open" 0 $?
+rm -f "$KOTO_STORE/context/$SR/taken_legs"
+seed "$SEEDED"
+SEEDED=$(live)
+for v in "open resolved failure" "closed open "; do
+    # shellcheck disable=SC2086 # three words, the last of them empty on purpose
+    leg_view ${v% } ${v##*[a-z]}
+    hw --topic beta --strand >/dev/null 2>"$T/err"; eq "--strand marks a leg-bound holding whose leg ended with no success (${v% })" 0 $?
+    eq "  ... stranded, its Return path as it was" "stranded leg req_1:deliver" "$(live | jq -r '.holdings[] | select(.worker == "beta") | "\(.dispatch_status) \(.return_path)"')"
+    seed "$SEEDED"
+done
+rm -f "$KOTO_STORE/requests/req_1.json"
 hw --topic gamma --strand >/dev/null 2>"$T/err"; eq "--strand refuses a holding that isn't dispatched" 65 $?
 hw --topic nobody --strand >/dev/null 2>"$T/err"; eq "--strand refuses a topic with no holding" 65 $?
 SNAP=$(session_snapshot "$SR")

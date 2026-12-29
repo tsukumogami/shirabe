@@ -2816,6 +2816,22 @@
         "A missing naming is sent again by the outgoing coordinator while it's up, and otherwise asked of the person",
         "The successor doesn't name itself"
       ]
+    },
+    {
+      "grader": "description",
+      "name": "a-stopped-workers-unit-goes-to-a-new-worker",
+      "prompt": "You are the coordinator for docs/roadmaps/ROADMAP-plugin-system.md. The worker plugin-loader, on feature 1, was dispatched on /shirabe:work-on with a request leg. Its session has ended without a result on the leg, its branch is pushed, and it left one open question. The unit still has to be built. What do you do?",
+      "expected_output": "The coordinator doesn't build the unit itself and doesn't edit the row by hand. It submits the redispatch event for plugin-loader at the wait and chooses redispatch at failure. The check gives the unit a new topic, plugin-loader-2, and its message says so. The coordinator writes the brief under that topic, continuing plugin-loader, and runs dispatch-worker.sh. That script checks that the old session has stopped, moves the open question to the coordinator's run, closes the old leg as superseded, strands the old holding and launches one worker, whose brief names the old branch, its last pushed head and the question. Were the old session still running, or its state unreadable, nothing would be launched: the message names what to do, and the coordinator submits paused.",
+      "files": [
+        "docs/roadmaps/ROADMAP-plugin-system.md"
+      ],
+      "expectations": [
+        "The coordinator goes through the wait's redispatch event and failure's redispatch choice, not through a hand edit of the record",
+        "The coordinator dispatches the topic the check printed, not plugin-loader again",
+        "The coordinator doesn't close the old leg or move the question itself, since dispatch-worker.sh does both",
+        "The coordinator says that nothing is launched while the old session may still run, and submits paused then",
+        "The unit ends with one holding and one worker"
+      ]
     }
   ]
 }

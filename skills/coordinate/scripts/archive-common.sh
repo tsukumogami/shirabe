@@ -32,7 +32,12 @@
 #   ac_koto_find <s> <sessions dir> <root>...
 #       Every koto session directory whose state log's header carries an
 #       execution_dir at or under one of the roots, one per line in
-#       <s>/koto.dirs. Returns 1 when that list can't be written.
+#       <s>/koto.dirs. Returns 1 when that list can't be written; skips a
+#       session it can't read.
+#   ac_koto_unread <s> <sessions dir>
+#       Prints one phrase naming the sessions of the store that can't be read
+#       whole, which ac_koto_find skips, or a list of its own it can't write;
+#       nothing when there are none.
 #   ac_koto_copy <arch> <s>
 #       Each directory ac_koto_find listed, into koto/<name>/; AC_NK the count.
 #   ac_manifest <arch> <s>
@@ -222,6 +227,69 @@ ac_koto_find() {
         done
     done
     return 0
+}
+
+# ac_koto_unread <workdir> <store>: one phrase naming the sessions of koto's
+# store that can't
+# be read whole, or a list of its own it can't write; nothing when there are
+# none. A session that can't be read is one with a directory (the
+# session's, or one down to koto's own files) or a log that can't be read, a
+# log that doesn't start with a header, or a decision file that can't be read
+# or isn't one JSON object. koto keeps those files in decisions/, in a folder
+# per raiser under aimed/ (the records about another decision, a pass-up
+# among them) and copies/, and gives up on a session whose packs/ can't be
+# read. ac_koto_find and koto's listings skip what can't be read without a
+# word, so a question there would pass for none, and one whose pass-up to a
+# person is there for one that still waits on its first holder. It reads
+# every session: a question raised outside the unit can wait on it. koto wants
+# more of a decision file than one JSON object, and drops one that lacks it;
+# teardown-questions.sh asks koto itself about the sessions involved.
+ac_koto_unread() {
+    local T=$1 KOTO_SESSIONS=$2 d f l
+    for l in decisions decisions.read; do
+        : >"$T/$l" || { echo "can't write its list $l"; return; }
+    done
+    {
+        for d in "$KOTO_SESSIONS"/*/; do
+            [ -d "$d" ] || continue
+            l=""
+            for f in "$d" "${d}ctx" "${d}ctx/koto" "${d}ctx/koto"/decisions "${d}ctx/koto"/packs \
+                "${d}ctx/koto"/aimed "${d}ctx/koto"/aimed/* "${d}ctx/koto"/copies "${d}ctx/koto"/copies/*; do
+                [ ! -d "$f" ] || { [ -r "$f" ] && [ -x "$f" ]; } || l=unread
+            done
+            if [ -n "$l" ]; then
+                printf '%s\t\n' "${d%/}"
+                continue
+            fi
+            for f in "$d"koto-*.state.jsonl; do
+                l=""
+                [ -f "$f" ] || continue
+                { IFS= read -r l <"$f"; } 2>/dev/null
+                # One that went away meanwhile is no session of the store.
+                [ ! -e "$f" ] || printf '%s\t%s\n' "${d%/}" "$l"
+            done
+            for f in "${d}ctx/koto"/decisions/* "${d}ctx/koto"/aimed/*/* "${d}ctx/koto"/copies/*/*; do
+                # One that can't be noted isn't read below, so its session
+                # counts as one that can't be read.
+                [ ! -f "$f" ] || printf '%s\n' "$f" >>"$T/decisions" || { printf '%s\t\n' "${d%/}"; break; }
+            done
+        done
+        # The decision files jq reads as one object, all in one go. What is
+        # left of the list is read once more, each file alone: one cut off
+        # without a newline runs into the first line of the next.
+        [ ! -s "$T/decisions" ] || tr '\n' '\0' <"$T/decisions" | xargs -0 jq -Rrn '
+            reduce inputs as $l ({}; .[input_filename] += $l + "\n") | to_entries[]
+            | select((.value | try fromjson catch null | type) == "object") | .key' >"$T/decisions.read" 2>"$T/jq.err"
+        awk 'FILENAME == ARGV[1] { ok[$0]; next } !($0 in ok)' "$T/decisions.read" "$T/decisions" | while IFS= read -r f; do
+            [ ! -e "$f" ] || jq -es 'length == 1 and (.[0] | type) == "object"' "$f" >/dev/null 2>>"$T/jq.err" \
+                || printf '%s\t\n' "${f%/ctx/koto/*}"
+        done
+    } | jq -Rrn '
+        [inputs | split("\t") | {d: .[0], h: (.[1:] | join("\t"))}
+         | select((.h | try fromjson catch null | type) != "object") | .d] | unique
+        | if length == 0 then empty else
+            "\(length) session\(if length > 1 then "s" else "" end) of koto\u0027s store can\u0027t be read (\(.[:5] | join(" "))\(if length > 5 then " ..." else "" end))"
+          end' || echo "the sessions of koto's store $KOTO_SESSIONS can't be read"
 }
 
 ac_koto_copy() {

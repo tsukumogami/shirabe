@@ -132,6 +132,9 @@ command -v jq >/dev/null 2>&1 || suite_skip "jq not on PATH"
 T=$(mktemp -d "${TMPDIR:-/tmp}/dispatch-worker-test.XXXXXX") || exit 1
 T=$(cd -P "$T" && pwd -P) || exit 1
 ktg_on_exit 'case "$T" in */dispatch-worker-test.*) rm -rf "$T" ;; esac'
+# dispatch-worker.sh reads koto's sessions and Claude's jobs under the home
+# when a row's worker stopped; none of this host's is this suite's.
+export HOME="$T/home"; mkdir -p "$HOME"
 
 # The scripts run from a copy of the skill under $T/plugin, laid out as the
 # repository is, so the dispatched event reaches the stand-in helper at
@@ -199,11 +202,16 @@ export ST="$T/state"
 cat >"$BIN/koto" <<'EOF'
 #!/usr/bin/env bash
 case "$1 $2" in
+    # KOTO_GET_FAIL_KEY's first read fails, or every one with KOTO_GET_FAIL_ALL=1.
     "context get")
         [ -f "$ST/ctx/$4" ] || exit 1
+        if [ -n "${KOTO_GET_FAIL_KEY:-}" ] && [ "$4" = "$KOTO_GET_FAIL_KEY" ]; then
+            [ "${KOTO_GET_FAIL_ALL:-}" != 1 ] && [ -e "$ST/get_failed" ] || { : >"$ST/get_failed"; exit 1; }
+        fi
         cat "$ST/ctx/$4"
         ;;
     "context exists")
+        [ "${KOTO_EXISTS_FAIL_KEY:-}" != "$4" ] || exit 3
         [ -f "$ST/ctx/$4" ] || exit 1
         ;;
     "context add")
@@ -3452,6 +3460,139 @@ has "  ... naming it" "$(cat "$T/st4.err")" "no-such-topic"
 eq  "  ... and launches nothing" 0 "$(grep -c '^niwa dispatch' "$ST/calls.log")"
 [ -f "$ST/rows/relaunch.json" ] && bad "  ... and writes no row" "$(cat "$ST/rows/relaunch.json")" || ok "  ... and writes no row"
 [ -f "$ST/rows/plugin-api.json" ] && ok "  ... and retires nothing" || bad "  ... and retires nothing" ""
+fi
+
+# --- a redispatch dispatch_check gave a new topic, and one it left alone (shirabe#3259) ------------------------
+
+if section "deliver" "what dispatch_check says of a redispatch"; then
+# checked <topic> <continues> <held>: dispatch_check's detail for a redispatch.
+checked() {
+    jq -nc --arg t "$1" --arg c "$2" --arg h "$3" '{verdict: "ok", open_deferrals: [], active: 0, parked: 0, cap: 3, parked_bound: 2,
+        choice: "redispatch", topic: $t, continues: (if $c == "" then null else $c end), held: (if $h == "" then null else $h end),
+        reason: (if $c == "" then "clear to dispatch" else "clear to dispatch under the new topic \($t), not \($c): its worker was launched" end)}' \
+        >"$ST/ctx/coord/dispatch_check.json"
+}
+old_row() { # old_row <Dispatch status>: the holding of plugin-api, on the message path
+    jq -nc --arg s "$1" '{unit: "Feature 2: the plugin API", entry_point: "deliver", mode: "--auto --no-merge", phase: "executing",
+        dispatch_status: $s, return_path: "message", worker: "plugin-api", repo: "acme/widgets", branch: "feat/plugin-api",
+        verified_head: "", dispatched: "2026-10-01", pull_request: "", pushed_head: ""}' >"$ST/rows/plugin-api.json"
+}
+nothing_out() { eq "  ... and launches nothing" 0 "$(grep -c '^niwa dispatch' "$ST/calls.log")"; }
+
+reset "$INPUT_DELIVER"
+old_row dispatched
+checked plugin-api "" dispatched
+OUT=$(run 2>"$T/rd.err"); RC=$?
+eq  "redispatch of a worker that stands: already-dispatched, exit 0" "0 already-dispatched" "$RC $OUT"
+has "  ... saying nobody was launched" "$(cat "$T/rd.err")" "nobody was launched: plugin-api was dispatched before this redispatch"
+has "  ... and what to submit" "$(cat "$T/rd.err")" "Submit dispatched: paused."
+nothing_out
+sealed plugin-api
+OUT=$(run 2>"$T/rd.err"); RC=$?
+eq  "the same on a visit no redispatch made: already-dispatched, exit 0" "0 already-dispatched" "$RC $OUT"
+has "  ... sent only for a launch of this visit" "$(cat "$T/rd.err")" "submit dispatched: sent only when an earlier run in this same visit launched it, else dispatched: paused"
+
+reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.topic = "relaunch"')" relaunch
+old_row stranded
+checked relaunch plugin-api stranded
+export NIWA_NAME=relaunch-1a2b3c4d
+OUT=$(run 2>"$T/rd.err"); RC=$?
+eq  "a brief that leaves continues out: dispatched" "0 session=relaunch-1a2b3c4d" "$RC $OUT"
+has "  ... continuing the holding dispatch_check named" "$(cat "$W/.niwa/dispatch-briefs/relaunch.md")" "This unit was held by worker plugin-api"
+
+reset "$(printf '%s' "$INPUT_DELIVER" | jq -c '.topic = "relaunch" | .continues = "plugin-docs"')" relaunch
+old_row stranded
+checked relaunch plugin-api stranded
+run >/dev/null 2>"$T/rd.err"
+eq  "a brief that continues another holding than dispatch_check named is exit 1" 1 "$?"
+has "  ... naming the one to continue" "$(cat "$T/rd.err")" "continues isn't [plugin-api]"
+nothing_out
+
+reset "$INPUT_DELIVER"
+old_row stranded
+checked relaunch plugin-api stranded
+run >/dev/null 2>"$T/rd.err"
+eq  "a brief under the old topic is exit 2" 2 "$?"
+has "  ... with the new topic and why" "$(cat "$T/rd.err")" \
+    "names topic [plugin-api], not [relaunch]: clear to dispatch under the new topic relaunch, not plugin-api: its worker was launched"
+nothing_out
+
+# One unit under its two spellings, pick's rule: an issue with and without the
+# host, and a roadmap's `Feature 2` it now heads `Milestone 2`. The row is
+# written under the first, the brief under the second.
+PICK_ISSUE='{"scope":"discipline","name":"ci-health","host":"acme/widgets","units":[{"unit":"#12","number":12,"title":"flaky upload"},{"unit":"#120","number":120,"title":"another"}]}'
+PICK_RENAMED='{"scope":"roadmap","name":"plugin-system","host":"acme/widgets","units":[{"unit":"Milestone 2","title":"the plugin API","issue":"acme/widgets#12"}]}'
+two_spellings() { # two_spellings <topic given> <continues> <status> <the row's unit> <the brief's unit>
+    reset "$(printf '%s' "$INPUT_DELIVER" | jq -c --arg u "$5" '.topic = "relaunch" | .unit = $u')" relaunch
+    old_row "$3"
+    jq -c --arg u "$4" '.unit = $u' "$ST/rows/plugin-api.json" >"$T/row.json" && cp "$T/row.json" "$ST/rows/plugin-api.json"
+    case "$5" in Milestone*) printf '%s' "$PICK_RENAMED" ;; *) printf '%s' "$PICK_ISSUE" ;; esac >"$ST/ctx/coord/pick.json"
+    checked "$1" "$2" "$3"
+    export NIWA_NAME=relaunch-1a2b3c4d
+    OUT=$(run 2>"$T/rd.err"); RC=$?
+}
+for pair in "#12|acme/widgets#12" "acme/widgets#12|#12" "Feature 2: the plugin API|Milestone 2"; do
+    two_spellings relaunch "" dispatched "${pair%%|*}" "${pair#*|}"
+    eq  "held as ${pair%%|*}, redispatched as ${pair#*|}: exit 10" 10 "$RC"
+    has "  ... naming the holding" "$(cat "$T/rd.err")" "is held by plugin-api (dispatched)"
+    nothing_out
+    two_spellings relaunch plugin-api stranded "${pair%%|*}" "${pair#*|}"
+    eq  "stranded as ${pair%%|*}, taken over as ${pair#*|}: dispatched" "0 session=relaunch-1a2b3c4d" "$RC $OUT"
+done
+two_spellings relaunch "" dispatched "#12" "#120"
+eq  "another issue whose number starts the same isn't held" "0 session=relaunch-1a2b3c4d" "$RC $OUT"
+
+# The host the spellings differ by is the picker's: one failed read of its
+# file, or a file that isn't its JSON, isn't an empty host.
+rm -f "$ST/get_failed"; export KOTO_GET_FAIL_KEY=coord/pick.json
+two_spellings relaunch "" dispatched "#12" "acme/widgets#12"
+unset KOTO_GET_FAIL_KEY
+eq  "the picker's file can't be read: exit 2" 2 "$RC"
+has "  ... naming the file" "$(cat "$T/rd.err")" "nobody was launched: coord/pick.json, the units pick_facts listed, can't be read"
+nothing_out
+rm -f "$ST/get_failed"; export KOTO_GET_FAIL_KEY=coord/pick.json KOTO_EXISTS_FAIL_KEY=coord/pick.json
+two_spellings relaunch "" dispatched "#12" "acme/widgets#12"
+unset KOTO_GET_FAIL_KEY KOTO_EXISTS_FAIL_KEY
+eq  "  ... nor when koto can't tell whether it's there" 2 "$RC"
+nothing_out
+# A dispatch cut before its launch, run again: the gate's read of the file is skipped.
+resumed() { # resumed <status>: the row of relaunch itself, beside the holding of plugin-api
+    jq -c --arg s "$1" '.worker = "relaunch" | .unit = "acme/widgets#12" | .dispatch_status = $s' "$ST/rows/plugin-api.json" >"$ST/rows/relaunch.json"
+    rm -f "$ST/get_failed"; OUT=$(KOTO_GET_FAIL_KEY=coord/pick.json KOTO_GET_FAIL_ALL=1 run 2>"$T/rd.err"); RC=$?
+}
+two_spellings relaunch "" dispatched "#12" "acme/widgets#12"
+resumed dispatching
+eq  "  ... nor on a rerun that would launch" 2 "$RC"
+has "  ... which names it too" "$(cat "$T/rd.err")" "nobody was launched: coord/pick.json"
+nothing_out
+resumed dispatched
+eq  "  ... and a worker already launched stands" "0 already-dispatched" "$RC $OUT"
+
+# The same rerun, whose brief names another unit than the row it wrote: the
+# worker would be launched on the wrong one. Two spellings are one unit.
+rerun_as() { # rerun_as <the row's unit> <the brief's unit>
+    two_spellings relaunch "" dispatch-failed "$1" "$2"
+    jq -c --arg u "$1" '.worker = "relaunch" | .unit = $u | .dispatch_status = "dispatching"' "$ST/rows/plugin-api.json" >"$ST/rows/relaunch.json"
+    : >"$ST/calls.log"
+    printf '[]\n' >"$ST/sessions.json" # that run launched one
+    OUT=$(run 2>"$T/rd.err"); RC=$?
+}
+rerun_as "#12" "#120"
+eq  "a rerun whose brief names another unit than its row: exit 1" 1 "$RC"
+has "  ... naming both, and what to do" "$(cat "$T/rd.err")" \
+    "relaunch was to be dispatched for unit [#12], and brief_input.json now names unit [#120]. Correct the unit in brief_input.json and run this again"
+nothing_out
+eq  "  ... and its row stands" "#12 dispatching" "$(jq -r '"\(.unit) \(.dispatch_status)"' "$ST/rows/relaunch.json")"
+for pair in "#12|acme/widgets#12" "Feature 2: the plugin API|Milestone 2"; do
+    rerun_as "${pair%%|*}" "${pair#*|}"
+    eq  "a rerun for ${pair%%|*} whose brief says ${pair#*|}: launched" "0 session=relaunch-1a2b3c4d 1" "$RC $OUT $(grep -c '^niwa dispatch' "$ST/calls.log")"
+done
+
+# A brief with no unit is refused for that, not for the record.
+two_spellings relaunch "" dispatched "#12" ""
+eq  "a brief with no unit is exit 1" 1 "$RC"
+has "  ... for that reason" "$(cat "$T/rd.err")" "refused: brief_input.json names no unit"
+nothing_out
 fi
 
 # --- --releg-imported: a worker that moved here with the session (PRD R15) ------------------------------------

@@ -113,10 +113,10 @@ def() { # def <disposition> [raised]
     jq -nc --arg d "$1" --arg r "${2:-2026-09-25T10:00Z}" --arg t "d-$RANDOM" '{deferral: $t, reason: "r", raised: $r, disposition: $d}'
 }
 with_deferrals() { record_json roadmap plugin-system | jq -c --argjson d "[$(IFS=,; echo "$*")]" '.deferrals = $d'; }
-N=0
+N=0 SEC=00
 session() { # session <vars-json> [choice] [unit]: a run at dispatch_check after a pick, holding the seeded record
     N=$((N + 1))
-    S="coordinate-roadmap-plugin-system-20260926T08$(printf %02d "$N")00Z"
+    S="coordinate-roadmap-plugin-system-20260926T08$(printf %02d "$N")${SEC}Z"
     found_session "$S" "$1"
     seed_session "$S" "$REC"
     log_to "$S" reconcile pick_facts; log_to "$S" pick_facts pick
@@ -377,7 +377,7 @@ log_capture "$S" WAIT_REQ req-1; log_to "$S" leg_pick wait_leg
 log_capture "$S" WAIT_LEG execute; log_to "$S" wait_leg take_report
 log_to "$S" take_report failure
 log_evidence "$S" failure '{"move":"redispatch"}'; log_to "$S" failure dispatch_check
-eq "a redispatch after a leg arrival checks the holding the leg names" "ok theta" "$(check)"
+eq "a redispatch after a leg arrival checks the holding the leg names, and passes its new topic" "ok theta-2" "$(check)"
 seed "$(record_json roadmap plugin-system | jq -c --argjson h "$(holding theta '{"return_path": "leg req-9:execute"}')" '.holdings = [$h]')"
 OUT=$(bash "$DC" --session "$S" 2>/dev/null)
 eq "a leg no holding carries resolves to no unit, and is refused rather than sealed ok -" "unresolved-topic" "${OUT% sealed:*}"
@@ -390,6 +390,134 @@ eq "a redispatch whose Worker isn't a dispatch topic is refused too" "unresolved
 jq -e '.reason | test("resolves to the Worker \\[Theta.v2\\]")' "$KOTO_STORE/context/$S/coord/dispatch_check.json" >/dev/null \
     && ok "that refusal names the Worker" || bad "that refusal names the Worker" "$(cat "$KOTO_STORE/context/$S/coord/dispatch_check.json")"
 
+echo "== check mode: the new topic a redispatch gets (shirabe#3259) =="
+# This section's runs are numbered on their own, by another second, so that the
+# minute in a run's name stays under 60.
+MAIN_N=$N N=0 SEC=30
+# again <unit> <holdings-json>: a redispatch of <unit> from wait, over a record
+# holding those rows. said <jq>: that value of the detail the check wrote.
+again() {
+    seed "$(record_json roadmap plugin-system | jq -c --argjson h "$2" '.holdings = $h')"
+    session "$(roadmap_vars plugin-system)" dispatch gamma
+    log_to "$S" dispatch_check dispatch; log_to "$S" dispatch record; log_to "$S" record wait
+    log_evidence "$S" wait "$(jq -nc --arg u "$1" '{event: "redispatch", unit: $u}')"; log_to "$S" wait failure
+    log_evidence "$S" failure '{"move":"redispatch"}'; log_to "$S" failure dispatch_check
+}
+said() { jq -r "$1" "$KOTO_STORE/context/$S/coord/dispatch_check.json"; }
+# further <unit> <holdings-json>: another redispatch later in the same run,
+# which keeps what its earlier checks wrote.
+further() {
+    seed "$(record_json roadmap plugin-system | jq -c --argjson h "$2" '.holdings = $h')"
+    log_to "$S" dispatch_check dispatch; log_to "$S" dispatch record; log_to "$S" record wait
+    log_evidence "$S" wait "$(jq -nc --arg u "$1" '{event: "redispatch", unit: $u}')"; log_to "$S" wait failure
+    log_evidence "$S" failure '{"move":"redispatch"}'; log_to "$S" failure dispatch_check
+}
+# given <topic> <continues> [<unit>]: what an earlier check gave that topic out for.
+given() { jq -nc --arg c "$2" --arg u "${3:-Feature 2}" '{continues: $c, unit: $u}' | koto context add "$S" "coord/given/$1.json"; }
+LEG='{"return_path": "leg req-1:work-on", "pull_request": ""}'
+again beta "[$(holding beta "$LEG")]"
+eq "a dispatched holding on a leg goes out under the next name" "ok beta-2" "$(check)"
+eq "  ... the detail names the holding it continues and its status" "beta-2 beta dispatched" "$(said '"\(.topic) \(.continues) \(.held)"')"
+eq "  ... and says what the topic is now, and why" \
+    "clear to dispatch under the new topic beta-2, not beta: its worker was launched and reports on leg req-1:work-on, and a topic is never dispatched twice. Give the brief input the topic beta-2; dispatch-worker.sh fills in continues beta, the holding the new worker takes over from" "$(said .reason)"
+again beta "[$(holding beta '{"dispatch_status": "stranded", "pull_request": ""}')]"
+eq "so does a stranded one" "ok beta-2 beta stranded" "$(check) $(said '"\(.continues) \(.held)"')"
+again beta "[$(holding beta '{"dispatch_status": "dispatch-failed", "pull_request": ""}')]"
+eq "a failed dispatch goes out under a new name too, continuing nothing" "ok beta-2 null dispatch-failed" "$(check) $(said '"\(.continues) \(.held)"')"
+again beta "[$(holding beta '{"pull_request": ""}')]"
+eq "a dispatched holding on the message path keeps its topic" "ok beta null dispatched" "$(check) $(said '"\(.continues) \(.held)"')"
+again beta "[$(holding beta '{"dispatch_status": "dispatching", "return_path": "leg req-1:work-on", "pull_request": ""}')]"
+eq "a dispatching one, which a rerun settles, keeps its topic" "ok beta null dispatching" "$(check) $(said '"\(.continues) \(.held)"')"
+
+# A replacement whose own launch failed still continues the first worker.
+FAILED2="[$(holding beta "$LEG"),$(holding beta-2 '{"dispatch_status": "dispatch-failed", "pull_request": ""}')]"
+again beta-2 "$FAILED2"
+given beta-2 beta
+eq "a failed replacement continues the holding it was to take over from" "ok beta-3 beta dispatch-failed" "$(check) $(said '"\(.continues) \(.held)"')"
+again beta "[$(holding beta "$LEG" | jq -c '.unit = "Feature 2: the title"')]"
+check > /dev/null
+S1=$S
+again beta-2 "$FAILED2"
+printf '%s' "$S1" | koto context add "$S" coord/predecessor
+eq "  ... also when the run it continues gave the topic out" "ok beta-3 beta" "$(check) $(said .continues)"
+# That run's own predecessors can't be read: whether it was given out isn't known.
+koto context remove "$S1" coord/given/beta-2.json
+echo '[]' | koto context add "$S1" record/rotation
+eq "  ... when the runs before that one can't be read, nothing is cleared" "" "$(check)"
+grep -q "cannot read the runs that $S1 continues" "$T/err" && ok "  ... and the check names the run" || bad "  ... and the check names the run" "$(cat "$T/err")"
+koto context remove "$S1" record/rotation
+eq "  ... and with none before it, the check goes on" "ok beta-2-2 null" "$(check) $(said .continues)"
+# Two units handed over in turn: each new topic keeps its own old worker.
+seven() { jq -c '.unit = "Feature 7"'; }
+FAILROW='{"dispatch_status": "dispatch-failed", "pull_request": ""}'
+TWO="$(holding beta "$LEG"),$(holding delta "$LEG" | seven)"
+again beta "[$TWO]"
+eq "two units in turn: the first gets its topic" "ok beta-2 beta" "$(check) $(said .continues)"
+further delta "[$TWO]"
+eq "  ... and the second its own" "ok delta-2 delta" "$(check) $(said .continues)"
+further beta-2 "[$TWO]"
+eq "  ... the first, refused and with no row, still takes over from its own old worker" "ok beta-3 beta" "$(check) $(said .continues)"
+BOTH="[$TWO,$(holding beta-3 "$FAILROW"),$(holding delta-2 "$FAILROW" | seven)]"
+further delta-2 "$BOTH"
+eq "  ... so does the second once its launch failed" "ok delta-3 delta" "$(check) $(said .continues)"
+further beta-3 "$BOTH"
+eq "  ... and the first after that" "ok beta-4 beta" "$(check) $(said .continues)"
+# The first worker's row stands stranded beside its replacement's: a dispatch
+# was cut there. The check passes the topic; dispatch-worker.sh refuses it
+# while the replacement has the unit.
+STRANDED="$(holding beta '{"dispatch_status": "stranded", "return_path": "leg req-1:work-on", "pull_request": ""}')"
+again beta "[$(holding beta "$LEG")]"; check > /dev/null
+further beta "[$STRANDED,$(holding beta-2 "$LEG")]"
+eq "a stranded holding goes out under a new topic, whoever has the unit by now" "ok beta-3 beta" "$(check) $(said .continues)"
+# The same unit handed over twice: what the first handover kept doesn't count.
+again beta "[$(holding beta "$LEG")]"; check > /dev/null
+further beta-2 "[$(holding beta-2 "$LEG")]"
+eq "a second handover of a unit continues the second worker" "ok beta-2-2 beta-2" "$(check) $(said .continues)"
+further beta-2-2 "[$(holding beta-2 "$LEG"),$(holding beta-2-2 "$FAILROW")]"
+eq "  ... also once its launch failed" "ok beta-2-3 beta-2" "$(check) $(said .continues)"
+further beta-2 "[$(holding beta-2-3 "$LEG" | jq -c '.unit = "Feature 2: the title"')]"
+eq "  ... and the second worker's topic, replaced by now, isn't given out again: a new one, continuing nothing" "ok beta-2-4 null" "$(check) $(said .continues)"
+jq -nc '{owed: false, row: {worker: "beta", unit: "Feature 2"}}' | koto context add "$S" coord/retired/beta.json
+further beta "[$(holding beta-2-3 "$LEG")]"
+eq "  ... nor the first worker's, whose row was retired" "ok beta-3 null" "$(check) $(said .continues)"
+# One whose dispatch was cut before its launch keeps its topic, and that holding.
+CUT2="[$(holding beta '{"dispatch_status": "stranded", "return_path": "leg req-1:work-on", "pull_request": ""}'),$(holding beta-2 '{"dispatch_status": "dispatching", "return_path": "leg req-2:work-on", "pull_request": ""}')]"
+again beta-2 "$CUT2"
+given beta-2 beta
+eq "a replacement left dispatching keeps its topic and the holding it takes over" "ok beta-2 beta dispatching" "$(check) $(said '"\(.continues) \(.held)"')"
+eq "  ... and the reason says so" \
+    "clear to dispatch: a rerun of dispatch-worker.sh settles beta-2, which an earlier one left dispatching, and it fills in continues beta, the holding the new worker takes over from" "$(said .reason)"
+# One with no row: what became of it isn't known.
+again beta-2 "[$(holding beta "$LEG")]"
+given beta-2 beta
+eq "a replacement no row names gets another topic, and the reason doesn't say that it failed" \
+    "ok beta-3 beta 1" "$(check) $(said .continues) $(said .reason | grep -c 'not beta-2: it was given out before and no row says what became of it, and a topic is never dispatched twice')"
+again beta-2 "[$(holding beta "$LEG" | jq -c '.unit = "Feature 7"'),$(holding beta-2 '{"dispatch_status": "dispatch-failed", "pull_request": ""}')]"
+eq "  ... but not a holding of another unit with a like name" "ok beta-2-2 null" "$(check) $(said .continues)"
+
+# The free name: no holding, no text of this run's session and no koto run on
+# this machine has it.
+again beta "[$(holding beta "$LEG"),$(holding beta-2 "$LEG" | jq -c '.unit = "Feature 7"')]"
+log_capture "$S" DISPATCH_CHECK "ok beta-3 sealed:0"
+mkdir -p "$KOTO_STORE/sessions/acme_widgets_beta-4" "$KOTO_STORE/sessions/beta_5-0a1b2c3d" "$KOTO_STORE/sessions/beta-60"
+eq "the free name skips a holding's, a sealed topic's and a koto run's" "ok beta-6" "$(check)"
+rm -rf "${KOTO_STORE:?}/sessions/acme_widgets_beta-4" "${KOTO_STORE:?}/sessions/beta_5-0a1b2c3d" "${KOTO_STORE:?}/sessions/beta-60"
+LONG=a123456789-b12345678-c12345678-d12345678
+again "$LONG" "[$(holding "$LONG" "$LEG")]"
+eq "a topic at niwa's length limit is cut so that the number stays" "ok a123456789-b12345678-c12345678-d123456-2" "$(check)"
+further a123456789-b12345678-c12345678-d123456-2 "[$(holding "$LONG" "$LEG"),$(holding a123456789-b12345678-c12345678-d123456-2 "$FAILROW")]"
+eq "  ... and still continues the uncut one when it fails" "$LONG" "$(check > /dev/null; said .continues)"
+
+# `unit` in the forms a coordinator writes it.
+again "Feature 2" "[$(holding beta "$LEG")]"
+eq "the unit's tag is taken for the one holding that has it" "ok beta-2 beta" "$(check) $(said .continues)"
+again "#101" "[$(holding beta "$LEG")]"
+jq -nc '{units: [{unit: "Feature 2", issue: "#101"}, {unit: "Feature 3", issue: "#102"}]}' | koto context add "$S" coord/pick.json
+eq "so is its issue" "ok beta-2 beta" "$(check) $(said .continues)"
+again "Feature 2" "[$(holding beta "$LEG"),$(holding delta "$LEG")]"
+eq "a tag two holdings have resolves to neither" "unresolved-topic" "$(check)"
+
+N=$MAIN_N SEC=00
 echo "== check mode: pick's unit must be a dispatch topic =="
 # A unit's tag from coord/pick.json in place of its topic (shirabe#492): refused
 # before any read, so nothing reaches dispatch, and nothing is written.
@@ -537,6 +665,13 @@ job e2e2e2e2 s2-0000eee2 working
 job e3e3e3e3 s3-0000eee3 working
 session "$(roadmap_vars plugin-system)"
 eq "the same holdings with live workers are at-cap" "at-cap 5/5 0/3" "$(check)"
+# A stopped worker's successor takes the slot it gave up (shirabe#3259).
+FULL=$(for w in v1 v2 v3 v4 v5; do holding "$w" '{"pull_request": ""}' | jq -c --arg w "$w" '.unit = "Feature 1" + $w'; done | jq -sc .)
+job b1b1b1b1 beta-0000bbb1 stopped
+again beta "$(jq -c --argjson s "$(holding beta "$LEG")" '. + [$s]' <<<"$FULL")"
+eq "a stopped worker's redispatch waits for a slot at the cap" "at-cap 5/5 0/3" "$(check)"
+again beta "$(jq -c --argjson s "$(holding beta "$LEG")" '.[1:] + [$s]' <<<"$FULL")"
+eq "  ... and goes out once one is free" "ok beta-2" "$(check)"
 export DC_CLAUDE_HOME="$EMPTY_CLAUDE_HOME"
 # A holding whose worker a good niwa listing no longer shows is gone and holds
 # no slot; a listing that can't be read leaves every worker unknown, holding
