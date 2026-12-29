@@ -1468,8 +1468,11 @@ for card in closed no-answers other-only; do
     R2=$?
     q pending --in solo >"$T/c3.out" 2>>"$T/stderr.log"
     # shirabe reads the card itself and refuses it before it calls koto.
-    check=unanswered
-    [ "$card" != closed ] || check=denied
+    case "$card" in
+        closed) check=denied ;;
+        no-answers) check=unreadable ;;
+        *) check=unanswered ;;
+    esac
     if [ "$R1" -eq 1 ] && [ "$(jq -r '.error | "\(.code) \(.field) \(.check) \(.kept)"' "$T/c1.out")" = "refused card $check null" ] \
         && [ ! -e "$(kept_file "$QC")" ] \
         && [ "$R2" -eq 1 ] && [ "$(jq -r .error.field "$T/c2.out")" = kept ] \

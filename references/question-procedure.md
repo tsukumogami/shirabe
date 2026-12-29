@@ -527,8 +527,9 @@ by question identity, and says so in the refusal's `kept`, naming the
 `pending` and `render --person owner` list it under `kept` and never prompt
 it, and a second `answer`, `render <identity>` or `render --need` for it
 is refused. When a command names the question under `kept_not_read` instead,
-the record behind the kept answer can't be read or doesn't show what became of
-the prompt: the answer isn't used, and you put the question to the owner again. The root closes a kept one by quoting the
+the record behind the kept answer doesn't show that the owner gave it, or can't
+be read: the answer isn't used, its file stays, and you put the question to the
+owner like any other. The root closes a kept one by quoting the
 kept reply:
 
 ```bash
@@ -550,7 +551,8 @@ question as it was asked: `same_text`, `other_question`, `other_wording` or
 A question that got no reply in the prompt stays open: nothing is kept, and it
 is asked again. `answer` says so with exit 1 and `field` `card`, whose `check`
 names the case: `denied`, `unanswered`, `source` (the result doesn't
-name the person as who accepted the prompt), `no-decision` (nothing says who did) or `no-result`. At `no-result` the
+show that the person accepted the prompt), `unreadable` (the result or its
+replies can't be read), `no-decision` (nothing says who did) or `no-result`. At `no-result` the
 result may not be written yet, so run the command once more first. Exit 4 with
 koto's `prompt_unanswered` means the same as `unanswered`. If the owner types
 their reply instead, record it with `--typed` (below). Two questions with the same wording are asked one at a time,

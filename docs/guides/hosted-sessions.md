@@ -107,8 +107,9 @@ results. The full list is in [question-commands.md](question-commands.md).
 |---|---|---|
 | `field` `card`, `check` `denied` | The prompt was closed or refused. | Nothing. The question stays open. |
 | `card`, `unanswered` | The prompt came back without an answer to this question. | Nothing, if the person left it out. Otherwise check that the answer is under the question's exact text. |
-| `card`, `source` | The prompt was accepted by something other than the person. | If the person did answer, send `user_temporary`. |
+| `card`, `source` | The prompt was accepted by something other than the person, or the result doesn't show that they accepted it. | If the person did answer, send `user_temporary`. |
 | `card`, `no-result` | The record has no result for the prompt, after a crash for example. | Answer or deny every prompt you get. The agent can try again or ask again. |
+| `card`, `unreadable` | The question or its reply can't be read in the record of the prompt. | Send the result as an object, with `answers` as an object keyed by the question's text. |
 | `card`, `no-call` | The record doesn't hold the prompt that a kept answer came from. | Nothing. The question can be asked again. |
 | `card`, `no-decision` | The result doesn't say who answered, and the variable names this session. | Send `decisionClassification`. |
 | `code` `no_person_turn` | Nothing shows a person there, or for `--typed`, that they sent the latest message. | Check that the variable equals the session's id, that the message had `origin`, and that `CLAUDE_CONFIG_DIR` is unset. |
@@ -119,8 +120,8 @@ results. The full list is in [question-commands.md](question-commands.md).
 
 After a `card` or `prompt_unanswered` refusal nothing new is recorded or kept,
 and the person can still be asked again or type their reply. An answer kept
-earlier stays when the session's record doesn't show whether the person gave it.
-The commands then name it in `kept_not_read` and don't use it.
+earlier isn't used while the session's record doesn't show that the person gave
+it: the commands name it in `kept_not_read`, and its file stays.
 
 ## Trust
 

@@ -3858,8 +3858,8 @@ fn set_note(element: &mut Map<String, Value>, note: Value) {
 }
 
 /// Run `cmd` and add to its output or its refusal the kept answers it passed
-/// over because their record can't be read or doesn't show whether the owner
-/// answered ([`kept::blocking`]). With none, what it prints is unchanged.
+/// over because their record doesn't show the owner's answer
+/// ([`kept::blocking`]). With none, what it prints is unchanged.
 fn naming_unread_kept(
     cmd: impl FnOnce(&mut Vec<Value>) -> Result<Value, Failure>,
 ) -> Result<Value, Failure> {
@@ -6059,6 +6059,8 @@ fn answer_reads(
             answer::Card::Not(answer::NoAnswer::NoCall) => None,
             answer::Card::Not(why) => Some(why),
             answer::Card::NoDecision if hosted => Some(answer::NoAnswer::NoDecision),
+            // Nor does this know better than koto what is wrong there.
+            answer::Card::Unclear => None,
             answer::Card::NoDecision | answer::Card::Answered => None,
         })
     {
@@ -6530,24 +6532,13 @@ fn answer_relayed(a: &AnswerArgs, kept_not_read: &mut Vec<Value>) -> Result<Valu
     };
     let source = k.reply().map(|_| kept::source(&k));
     match source {
-        Some(kept::Source::NotAnAnswer(_) | kept::Source::NotRead(_)) if !h.open() => {
-            return Err(nothing_to_relay())
-        }
-        Some(kept::Source::NotAnAnswer(why)) => {
-            let mut f = Failure::refused(
-                "card",
-                format!("what was kept for {} isn't an answer of the owner's: {}. It is removed, nothing was written, and the question is open again: put it to the owner with /shirabe:pending.", a.identity, why.words()),
-            )
-            .with("identity", json!(a.identity));
-            f.check = Some(why.check().to_string());
-            return Err(f);
-        }
-        Some(kept::Source::NotRead(lacks)) => {
+        Some(kept::Source::NotShown(_)) if !h.open() => return Err(nothing_to_relay()),
+        Some(kept::Source::NotShown(lacks)) => {
             kept_not_read.push(kept::unread_entry(&a.identity, lacks));
             if let Some(why) = lacks {
                 let mut f = Failure::refused(
                     "card",
-                    format!("whether the owner gave the answer kept for {} can't be told: {}. It isn't relayed and stays kept, nothing was written, and the question is still open: put it to the owner again with /shirabe:pending.", a.identity, why.words()),
+                    format!("the answer kept for {} isn't relayed: {}. It stays kept, nothing was written, and the question is still open: put it to the owner again with /shirabe:pending.", a.identity, why.words()),
                 )
                 .with("identity", json!(a.identity));
                 f.check = Some(why.check().to_string());
@@ -6567,6 +6558,17 @@ fn answer_relayed(a: &AnswerArgs, kept_not_read: &mut Vec<Value>) -> Result<Valu
             return Err(f.with("identity", json!(a.identity)));
         }
     };
+    // `not_its_own` reads the record again. One that came back since then is
+    // for the next run to judge.
+    let doubt = doubt.or_else(|| {
+        matches!(source, Some(kept::Source::NotShown(_))).then(|| {
+            let f = Failure::refused(
+                "unsure_reply",
+                format!("the record of the prompt the answer kept for {} came from couldn't be read, so it isn't relayed; nothing was written, and the question is still open. Run the same command again, or put the question to the owner with /shirabe:pending.", a.identity),
+            );
+            ("unsure_reply", f.with("identity", json!(a.identity)))
+        })
+    });
     let reply = k.reply().filter(|_| doubt.is_none());
     let Some(reply) = reply else {
         if !h.open() {
@@ -6575,9 +6577,11 @@ fn answer_relayed(a: &AnswerArgs, kept_not_read: &mut Vec<Value>) -> Result<Valu
         if let Some((why, mut f)) = doubt {
             // One whose record can't be read blocks nothing without the mark,
             // and counts again once the record can be read.
-            if source == Some(kept::Source::Answer) {
-                f.message.push_str(put_back(&k, why));
-            }
+            f.message.push_str(match source {
+                Some(kept::Source::Answer) => put_back(&k, why),
+                _ if f.message.contains("stays kept") => "",
+                _ => " The answer stays kept.",
+            });
             return Err(f);
         }
         return Err(Failure::refused(
