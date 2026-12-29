@@ -505,7 +505,7 @@ entries() { koto decisions list "$1" --format v1 2>/dev/null | cksum; }
 # (each one carries ZQX-MARKER) in anything printed. The call id is the
 # pointer's own part, which the command is given, so it may be named.
 refused_ok() {
-    local what=$1 check=$2 q=$3 before=$4 open=${5:-1} want="4 prompt_unverified null" by=koto
+    local what=$1 check=$2 q=$3 before=$4 open=${5:-1} want="4 prompt_unverified prompt" by=koto
     # shirabe itself refuses a prompt something other than the person accepted,
     # before it calls koto and before it keeps anything.
     if [ "$check" = source ]; then want="1 refused card" by=shirabe; fi
