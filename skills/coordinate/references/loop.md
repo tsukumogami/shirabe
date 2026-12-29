@@ -464,6 +464,9 @@ what you tried in the context, and what stays paused and what keeps moving in
 the problem. What else waits on the recipient is the progress table's
 "Blocked on you" rows, not a list in the question.
 
+When a person answers a need, do what the chosen option's `What happens next`
+says, the report it names included. Those words are what they decided on.
+
 ## Questions Addressed to This Run
 
 A question a worker addresses to you gets a decision entry before the run
@@ -684,7 +687,8 @@ seen (`state-handover.sh`'s `unseen`) go into the successor's input as
 
 A rule the owner types to you becomes a standing rule only through a
 question: record your undecided attempt, raise it with `shirabe question
-raise --to person:owner`, marked standing (`standing: true`), its option
+raise --to person:owner`, marked standing (`standing: true`), each option with its
+`reason` and its `next` (what happens once it is chosen), the option
 that adopts the rule carrying the owner's wording and scope as its `rule`,
 and present it in that turn. Once `shirabe question answer` exits 0 with
 that option chosen, write the row with `state-stored-set.sh --standing rule

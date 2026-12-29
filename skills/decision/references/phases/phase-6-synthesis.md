@@ -127,6 +127,9 @@ here, so write it for a person who has read nothing else:
   again, and no two options share one.
 - `next` is one line saying what happens once that option is chosen: who does
   what, and what is then done or undone.
+- The two fit in 1,024 bytes together, the recommended option's a little less,
+  and neither holds the words `What happens next:`, which `raise` writes
+  itself.
 
 ```json
 {"label": "SQLite", "reason": "One file on disk, no server to run.", "next": "I set it up today and move the cache to it."}

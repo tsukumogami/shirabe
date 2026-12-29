@@ -78,6 +78,11 @@ KEY=$(need_key "$NEED")
 # Each option is three lines: its label, why to choose it, what happens next.
 # No part of a need holds a line break (need-lib.sh), so none can move a line.
 option() { printf '%s\n%s\n%s' "$1" "$2" "$3"; }
+# fits <bytes> <text> <instead>: the text, or what to use instead when it is
+# over the bytes `raise` takes there. The names a need holds can be longer.
+fits() {
+    if [ "$(printf '%s' "$2" | wc -c)" -le "$1" ]; then printf '%s' "$2"; else printf '%s' "$3"; fi
+}
 O3=$(option "Do it another way" "Neither way above fits, and you know a better one." \
     "You say how in your own words, and the coordinator follows that instead.")
 case "$NK" in
@@ -86,7 +91,7 @@ case "$NK" in
         PROBLEM="The coordinator never handles a secret, so the work waits until you put $NARG where the worker reads it, outside this prompt."
         QUESTION="Will you supply $NARG?"
         O1=$(option "I supplied it" "The work goes on, and the secret stays out of this prompt." \
-            "You put $NARG where the worker reads it; the coordinator tells the worker to go on.")
+            "The coordinator tells the worker to go on with $NARG.")
         O2=$(option "I won't supply it" "You would rather keep $NARG to yourself than have this work done." \
             "The work that needs $NARG stops, and the coordinator reports its unit as blocked.") ;;
     access)
@@ -121,9 +126,9 @@ case "$NK" in
                 CONTEXT="Coordinated work is held: the run $NTARGET can't go on, since its workflow refuses every next step it offers at $NSKIP."
                 PROBLEM="The way forward moves $NTARGET past $NSKIP, so that step is skipped and never done for this run. Skipping a step is not the coordinator's own call."
                 QUESTION="Should $NTARGET go on past $NSKIP, skipping that step, or stop?"
-                O1=$(option "Go on past $NSKIP" "The run can finish, at the cost of never doing that step." \
+                O1=$(option "$(fits 64 "Go on past $NSKIP" "Go on past that step")" "The run can finish, at the cost of never doing that step." \
                     "The coordinator passes your answer to the session that owns $NTARGET, which moves its run past $NSKIP; the report records that the step was skipped and on whose word.")
-                O2=$(option "Stop $NTARGET" "The step matters more than finishing this run." \
+                O2=$(option "$(fits 64 "Stop $NTARGET" "Stop the run")" "The step matters more than finishing this run." \
                     "$NTARGET stays where it is, and the coordinator reports it as stopped by your direction.") ;;
             host)
                 CONTEXT="Coordinated work is held: worker teardown refused to go past a change on the host path $NTARGET."
@@ -162,7 +167,7 @@ fi
 T=$(mktemp -d "${TMPDIR:-/tmp}/need-raise.XXXXXX") || { echo "$PROG: cannot make a temporary directory" >&2; exit 2; }
 trap 'rm -rf "$T"' EXIT
 jq -n --arg context "$CONTEXT" --arg problem "$PROBLEM" --arg question "$QUESTION" \
-    --arg kind "$NEED_KIND" --arg needed "$CELL" --arg label "$NEED" --arg waiting "$WAITING" \
+    --arg kind "$NEED_KIND" --arg needed "$CELL" --arg label "$(fits 128 "$NEED" "$NK${NSTEP:+ $NSTEP}, its full name in the question")" --arg waiting "$WAITING" \
     --arg ground "$GROUND" --arg o1 "$O1" --arg o2 "$O2" --arg o3 "$O3" '
     def opt: split("\n") | {label: .[0], reason: .[1], next: .[2]};
     {context: $context, problem: $problem, question: $question,

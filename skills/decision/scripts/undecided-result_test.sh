@@ -535,6 +535,16 @@ edited "an option that does not say what happens next" "question: an option in w
     'jq "del(.options[1].next)" "$E/question.json" > "$E/q" && mv "$E/q" "$E/question.json"'
 edited "an option whose next is two lines" "question: an option's next in work/decision-1/question.json is more than one line" \
     'jq ".options[1].next = \"I add it.\\nThen I publish.\"" "$E/question.json" > "$E/q" && mv "$E/q" "$E/question.json"'
+edited "an option whose next holds a tab" "question: an option's next in work/decision-1/question.json is more than one line, or holds a control character" \
+    'jq ".options[1].next = \"I add it.\\tThen I publish.\"" "$E/question.json" > "$E/q" && mv "$E/q" "$E/question.json"'
+edited "an option whose next holds a line separator" "question: an option's next in work/decision-1/question.json is more than one line, or holds a control character" \
+    'jq ".options[1].next = \"I add it.\\u2028Then I publish.\"" "$E/question.json" > "$E/q" && mv "$E/q" "$E/question.json"'
+edited "an option that writes the lead of its next itself" "question: an option in work/decision-1/question.json holds \"What happens next:\", which raise writes itself" \
+    'jq ".options[1].reason += \" what happens next: I add it.\"" "$E/question.json" > "$E/q" && mv "$E/q" "$E/question.json"'
+edited "an option too long for its description" "question: an option's reason and next in work/decision-1/question.json are over 1,024 bytes together" \
+    'jq ".options[1].next = (\"n\" * 1000)" "$E/question.json" > "$E/q" && mv "$E/q" "$E/question.json"'
+edited "two options with one reason" "question: two options in work/decision-1/question.json give the same reason" \
+    'jq ".options[1].reason = .options[0].reason" "$E/question.json" > "$E/q" && mv "$E/q" "$E/question.json"'
 edited "a reason of four words" "question: an option's reason in work/decision-1/question.json is under five words" \
     'jq ".options[1].reason = \"Adds a - patent grant.\"" "$E/question.json" > "$E/q" && mv "$E/q" "$E/question.json"'
 edited "a context of nine words" "question: the context in work/decision-1/question.json is under ten words" \

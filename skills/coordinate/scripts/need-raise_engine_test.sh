@@ -100,14 +100,18 @@ jq -e '.prompts[0].questions[0].question | contains("held at the teardown") and 
 # `raise` refuses content that says too little, so each kind's own words go
 # through it here, and no option leaves out what happens next.
 koto init kinds --template "$T/two.md" > /dev/null 2> "$T/init.err" || bad "koto init kinds" "$(cat "$T/init.err")"
+LONG_RUN=$(printf 'manager-%0100d' 7)
+LONG_STATE=$(printf 'review_%057d' 7)
+KINDS=0
 while IFS= read -r need; do
+    KINDS=$((KINDS + 1))
     RK=$(bash "$NR" --session kinds --need "$need" 2> "$T/raise.err"); RC=$?
-    "$SHIRABE" question render --need "${RK#raised }" > "$T/kind.json" 2>> "$T/raise.err"
+    "$SHIRABE" question render --need "${RK#raised }" > "$T/kind.json" 2>> "$T/raise.err" < /dev/null
     [ "$RC" = 0 ] && jq -e '.prompts[0].questions[0].options | length == 3
             and all(.[]; .description | test("[^ ] \nWhat happens next: [^ ]"))' "$T/kind.json" > /dev/null \
         && ok "raised, with what happens next for each option: $need" \
         || bad "raised, with what happens next for each option: $need" "exit $RC $RK: $(cat "$T/raise.err" "$T/kind.json")"
-done << 'EOF'
+done << EOF
 credential NPM_TOKEN
 access acme/widgets
 reserved-step merge https://github.com/acme/widgets/pull/21
@@ -116,7 +120,25 @@ reserved-step close https://github.com/acme/widgets/issues/22
 reserved-step teardown https://github.com/acme/widgets/pull/23
 reserved-step transition manager-k review
 reserved-step host /srv/ws/instance-9
+reserved-step transition $LONG_RUN $LONG_STATE
 EOF
+eq "every kind was tried, and names too long for a label" 9 "$KINDS"
+eq "  ... where the options say it without the name" '["Go on past that step","Stop the run","Do it another way"]' \
+    "$(jq -c '[.prompts[0].questions[0].options[].label]' "$T/kind.json" 2> /dev/null)"
+jq -e --arg r "$LONG_RUN" --arg s "$LONG_STATE" '.prompts[0].questions[0].question | contains($r) and contains($s)' "$T/kind.json" > /dev/null \
+    && ok "  ... and the question still gives it in full" || bad "  ... and the question still gives it in full" "$(cat "$T/kind.json")"
+
+# --- the hold on an unconfirmed origin -------------------------------------
+# origin-hold.sh only writes the content, and the coordinator raises it: what
+# it writes has to be content `raise` takes.
+jq -n '{status: "not_confirmed", topic: "alpha", session: "worker-alpha", reason: "promoted by another session"}' > "$T/hold.json"
+jq '. + {request: "req-hold", leg: "work-on", phrase: "not confirmed as the delegate'"'"'s"}' "$T/hold.json" > "$T/hold.full.json"
+koto context add coord origin_hold --from-file "$T/hold.full.json" > /dev/null 2> "$T/hold.err" || bad "koto context add origin_hold" "$(cat "$T/hold.err")"
+bash "$HERE/origin-hold.sh" content --session coord --out "$T/hold.content.json" 2> "$T/hold.err"; RC=$?
+HOLDA=$("$SHIRABE" question attempt --in coord --what "whether to land the held result" --result undecided --ground reserved-step 2>> "$T/hold.err" < /dev/null | jq -r '.id // empty')
+HOLDQ=$("$SHIRABE" question raise --in coord --content "$T/hold.content.json" --key alpha/origin-hold --attempt "$HOLDA" 2>> "$T/hold.err" < /dev/null | jq -r '.identity // empty')
+[ "$RC" = 0 ] && [ -n "$HOLDQ" ] \
+    && ok "raise takes the content origin-hold.sh writes" || bad "raise takes the content origin-hold.sh writes" "exit $RC: $(cat "$T/hold.err" "$T/hold.content.json")"
 
 # --- a stable key -------------------------------------------------------------
 R2=$(raise --need "reserved-step   teardown  https://github.com/acme/widgets/pull/12"); RC=$?

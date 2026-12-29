@@ -232,7 +232,12 @@ qcheck 'all(.options[]; (.label | type) == "string" and (.label | test("\\S")))'
 qcheck 'all(.options[]; (.reason | type) == "string" and (.reason | test("\\S")))' "an option in $qkey has no reason"
 qcheck "$WORDS all(.options[]; (.reason | words) >= 5)" "an option's reason in $qkey is under five words"
 qcheck 'all(.options[]; (.next | type) == "string" and (.next | test("\\S")))' "an option in $qkey has no next, what happens once it is chosen"
-qcheck 'all(.options[]; .next | test("[\\n\\r]") | not)' "an option's next in $qkey is more than one line"
+qcheck 'all(.options[]; .next | test("[\\p{Cc}\\x{2028}\\x{2029}]") | not)' "an option's next in $qkey is more than one line, or holds a control character"
+qcheck 'all(.options[]; (.reason, .next) | test("what happens next:"; "i") | not)' "an option in $qkey holds \"What happens next:\", which raise writes itself"
+# What `raise` stores for an option, with the phrase the first one opens with.
+qcheck '[.options | to_entries[] | (if .key == 0 then "Recommended. " else "" end) + .value.reason + " \nWhat happens next: " + .value.next | utf8bytelength <= 1024] | all' \
+    "an option's reason and next in $qkey are over 1,024 bytes together"
+qcheck '[.options[].reason | ascii_downcase | gsub("\\s+"; " ") | sub("^ "; "") | sub("[ .]+$"; "")] | (unique | length) == length' "two options in $qkey give the same reason"
 qcheck '(.ground | type) == "string"' "$qkey has no ground"
 qcheck '(.waiting | type) == "array"' "$qkey has no waiting list"
 # The recommendation first: the report's **Recommendation: <Name>** is the
