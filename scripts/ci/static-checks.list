@@ -82,7 +82,11 @@ test-check-evals-exist | pr | scripts/check-evals-exist.sh,scripts/check-evals-e
 # jq and no network. No workflow ran it before this entry (shirabe#2358), so
 # the record has no row for it; the paths are what the suite and the reader
 # load.
-misbehavior | pr | scripts/misbehavior.sh,scripts/misbehavior_test.sh,scripts/lib/misbehavior.jq,scripts/lib/misbehavior-graphql-stub.sh,scripts/fixtures/app-answer/**,scripts/lib/koto-test-guard.sh,scripts/lib/suite-skip.sh,skills/coordinate/scripts/state-stored-set.sh,.claude-plugin/plugin.json | - | bash scripts/misbehavior_test.sh
+misbehavior | pr | scripts/misbehavior.sh,scripts/misbehavior_test.sh,scripts/lib/misbehavior.jq,scripts/lib/misbehavior-graphql-stub.sh,scripts/fixtures/app-answer/**,scripts/fixtures/question-history/**,scripts/lib/koto-test-guard.sh,scripts/lib/suite-skip.sh,scripts/lib/claim-state.sh,skills/coordinate/scripts/state-common.sh,skills/coordinate/scripts/state-read.sh,skills/coordinate/scripts/state-stored-set.sh,.claude-plugin/plugin.json | - | bash scripts/misbehavior_test.sh
+# A person's answer to a finding, and what the run that recorded a finding may
+# settle itself. koto, shirabe and gh are stand-ins, so both need only jq.
+misbehavior-answer | pr | scripts/misbehavior.sh,scripts/misbehavior-answer_test.sh,scripts/fixtures/question-history/**,scripts/lib/misbehavior.jq,scripts/lib/misbehavior-testlib.sh,scripts/lib/misbehavior-graphql-stub.sh,scripts/lib/koto-test-guard.sh,scripts/lib/suite-skip.sh,scripts/lib/claim-state.sh,skills/coordinate/scripts/state-common.sh,skills/coordinate/scripts/state-read.sh,skills/coordinate/scripts/state-stored-set.sh,.claude-plugin/plugin.json | - | bash scripts/misbehavior-answer_test.sh
+misbehavior-manager | pr | scripts/misbehavior.sh,scripts/misbehavior-manager_test.sh,scripts/fixtures/question-history/**,scripts/lib/misbehavior.jq,scripts/lib/misbehavior-testlib.sh,scripts/lib/misbehavior-graphql-stub.sh,scripts/lib/koto-test-guard.sh,scripts/lib/suite-skip.sh,scripts/lib/claim-state.sh,skills/coordinate/scripts/state-common.sh,skills/coordinate/scripts/state-read.sh,skills/coordinate/scripts/state-stored-set.sh,.claude-plugin/plugin.json | - | bash scripts/misbehavior-manager_test.sh
 # Which findings the owed read fetches, over the finding suites' stubbed gh and
 # through /coordinate's bounded read. It needs jq and no network. A suite newer
 # than the record, so it has no row there; the paths are what it loads.

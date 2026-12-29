@@ -676,6 +676,10 @@ cat >"$T/fakekoto/koto" <<'EOF'
 #!/bin/sh
 # Stand-in koto for misbehavior_test.sh: `decisions history [--] <raiser>/<id>`
 # and `decisions show <session> <id>` from $KOTO_FX, every call logged.
+# The one session it lists is the raiser, whose id here is its own name, and
+# which continues no other. Neither read is logged.
+if [ "$1 $2" = "session list" ]; then echo '[{"id":"coord-owed","session_id":"coord-owed"}]'; exit 0; fi
+if [ "$1 $2" = "context list" ]; then echo '[]'; exit 0; fi
 printf '%s\n' "$*" >>"$KOTO_FX/.log"
 f=
 if [ "$1" = decisions ] && [ "$2" = history ]; then
@@ -687,20 +691,17 @@ elif [ "$1" = decisions ] && [ "$2" = show ]; then
 fi
 if [ -n "$f" ] && [ -f "$f.fail" ]; then cat "$f.fail" >&2; exit 2; fi
 if [ -n "$f" ] && [ -f "$f" ]; then cat "$f"; exit 0; fi
-echo '{"error":{"code":"decision_not_found"}}' >&2
+echo '{"code":"decision_not_found","command":"stand-in","error":"none here"}'
 exit 2
 EOF
 chmod +x "$T/fakekoto/koto" || exit 2
 KOTO_FX=$KFX
 export KOTO_FX
-# history <question id> <answer id, or "" while the question is open>
+# history <question id> <answer id, or "" while the question is open>, as koto prints each
 history_fx() {
-    if [ -z "$2" ]; then
-        jq -n '{open: true, answer: null}' >"$KFX/history.$S_OWED.$1.json"
-    else
-        jq -n --arg a "$2" '{open: false, answer: {session: "anchor-owner", id: $a, outcome: "answered"}}' \
-            >"$KFX/history.$S_OWED.$1.json"
-    fi
+    jq --arg a "$2" 'if $a == "" then .open
+        else .person | (.answer, .entries[-1]) |= (.session = "anchor-owner" | .id = $a) end' \
+        "$HERE/fixtures/question-history/ways.json" >"$KFX/history.$S_OWED.$1.json"
 }
 # show <answer id> <decider kind> <choice> <question it answers> <time>
 show_fx() {

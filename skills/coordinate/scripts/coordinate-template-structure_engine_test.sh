@@ -49,7 +49,7 @@
 # before the submit (Decision 6). A misbehavior finding's route: wait's
 # misbehavior edge writes finding, finding_input, finding_topic and
 # finding_ref; finding_facts routes each verdict along the design's table;
-# the four finding write states accept exactly the design's values, and
+# the five finding write states accept exactly the design's values, and
 # every edge out of them clears finding_input.
 #
 # Needs koto (to compile) and jq; SKIPs without koto, which
@@ -68,7 +68,7 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/coord-structure.XXXXXX") || exit 1; ktg_on_exit '
 export HOME="$T/home"; mkdir -p "$HOME"
 J=$(koto template compile "$TPL" 2>/dev/null) || { echo "FAIL: coordinate.md does not compile"; exit 1; }
 
-WANT="align_call ask_up checks_facts checks_notify classify_report decision_answer decision_apply decision_carry decision_evidence decision_next decision_open decision_raise decision_redirect decision_redirect_send decision_reply decision_reply_send decision_take decision_verdict decision_withdraw decision_withdraw_send deferral_dispose destroy director_hold dispatch dispatch_check done done_declined done_handed_over done_not_active done_stopped done_succeeded escalate escalate_send failure finding_ask finding_close finding_facts finding_open finding_trace goal_fit land land_merge leg_pick leg_spent merge_confirm merged_facts milestone_reopen milestone_verdict off_path_facts origin_hold pick pick_facts pick_unread posture_ask predecessor_carry quiet_check rebrief rebrief_record reconcile reconcile_pass record record_conflict record_find record_open release_milestone release_roadmap_declined release_roadmap_handed_over release_roadmap_stopped report_facts report_link report_questions resume_read roadmap_blocked roadmap_close roadmap_close_step roadmap_hand_back roadmap_held_blocked roadmap_held_check roadmap_held_close roadmap_held_take roadmap_status rotation_end start start_posture status_message surface surface_check take_milestone take_milestone_write take_report take_roadmap take_roadmap_write teardown teardown_confirm teardown_defect teardown_handoff verified_confirm verify verify_board wait wait_leg"
+WANT="align_call ask_up checks_facts checks_notify classify_report decision_answer decision_apply decision_carry decision_evidence decision_next decision_open decision_raise decision_redirect decision_redirect_send decision_reply decision_reply_send decision_take decision_verdict decision_withdraw decision_withdraw_send deferral_dispose destroy director_hold dispatch dispatch_check done done_declined done_handed_over done_not_active done_stopped done_succeeded escalate escalate_send failure finding_ask finding_close finding_facts finding_judge finding_open finding_trace goal_fit land land_merge leg_pick leg_spent merge_confirm merged_facts milestone_reopen milestone_verdict off_path_facts origin_hold pick pick_facts pick_unread posture_ask predecessor_carry quiet_check rebrief rebrief_record reconcile reconcile_pass record record_conflict record_find record_open release_milestone release_roadmap_declined release_roadmap_handed_over release_roadmap_stopped report_facts report_link report_questions resume_read roadmap_blocked roadmap_close roadmap_close_step roadmap_hand_back roadmap_held_blocked roadmap_held_check roadmap_held_close roadmap_held_take roadmap_status rotation_end start start_posture status_message surface surface_check take_milestone take_milestone_write take_report take_roadmap take_roadmap_write teardown teardown_confirm teardown_defect teardown_handoff verified_confirm verify verify_board wait wait_leg"
 GOT=$(jq -r '.states | keys[]' "$J" | sort | tr '\n' ' ' | sed 's/ $//')
 [ "$GOT" = "$WANT" ] && pass "the state set is the design's" || fail "the state set is the design's" "$(diff <(echo "$WANT" | tr ' ' '\n') <(echo "$GOT" | tr ' ' '\n'))"
 
@@ -443,7 +443,7 @@ done
 # A misbehavior finding (docs/designs/DESIGN-shirabe-finding-source-fix.md):
 # wait's misbehavior edge writes the finding, the tick's one entry, the
 # subject's topic and its ref; finding_facts is a check state like any other
-# (BADCHECK above) and routes each verdict along the design's table; the four
+# (BADCHECK above) and routes each verdict along the design's table; the five
 # write states accept exactly the design's values, and every edge out of them
 # clears finding_input, so an entry is acted on once.
 jq -e '.states.wait.accepts.finding.field_type == "string" and .states.wait.accepts.ref.field_type == "string"
@@ -464,6 +464,7 @@ FROUTES='220 finding_open
 228 wait
 229 finding_trace
 230 finding_ask
+231 finding_judge
 62 wait
 172 wait'
 GOTR=$(jq -r '.states.finding_facts.transitions[] | "\(.when["gates.finding_facts_verdict.exit_code"]) \(.target)"' "$J")
@@ -479,7 +480,9 @@ jq -e '.states.finding_open.accepts.opened.values == ["filed", "queued", "refuse
        and .states.finding_open.accepts.finding.field_type == "string"
        and .states.finding_ask.accepts.asked.values == ["sent", "self", "raised", "refused", "worker_gone"]
        and .states.finding_trace.accepts.traced.values == ["written"]
-       and .states.finding_close.accepts.closed.values == ["written", "refused", "end_refused", "read_failed"]' "$J" >/dev/null \
+       and .states.finding_judge.accepts.class.values == ["none", "authority", "owner-words", "lost-work"]
+       and .states.finding_judge.accepts.class.required and .states.finding_judge.accepts.reason.required
+       and .states.finding_close.accepts.closed.values == ["written", "refused", "person_answered", "answer_unrecorded", "end_refused", "read_failed"]' "$J" >/dev/null \
     && pass "the finding write states accept exactly the design's values" \
     || fail "the finding write states accept exactly the design's values"
 jq -e '([.states.finding_open.transitions[] | [(.when.opened), .target, (.when["evidence.finding"] // null), (.context_assignments.finding // null)]]
@@ -487,11 +490,13 @@ jq -e '([.states.finding_open.transitions[] | [(.when.opened), .target, (.when["
        and ([.states.finding_ask.transitions[] | .target] | unique) == ["finding_facts"]
        and ([.states.finding_ask.transitions[] | .when.asked] | sort) == (["sent", "self", "raised", "refused", "worker_gone"] | sort)
        and ([.states.finding_trace.transitions[] | [.when.traced, .target]]) == [["written", "finding_facts"]]
+       and ([.states.finding_judge.transitions[] | [.when.class, .target]])
+           == [["none", "finding_facts"], ["authority", "finding_facts"], ["owner-words", "finding_facts"], ["lost-work", "finding_facts"]]
        and ([.states.finding_close.transitions[] | [.when.closed, .target]])
-           == [["written", "finding_facts"], ["refused", "finding_facts"], ["end_refused", "wait"], ["read_failed", "wait"]]' "$J" >/dev/null \
+           == [["person_answered", "finding_facts"], ["answer_unrecorded", "wait"],["written", "finding_facts"], ["refused", "finding_facts"], ["end_refused", "wait"], ["read_failed", "wait"]]' "$J" >/dev/null \
     && pass "the finding write states route as the design names, filed writing the issue number to finding" \
     || fail "the finding write states route as the design names, filed writing the issue number to finding"
-NOCLEAR=$(jq -r '.states | to_entries[] | select(.key | test("^finding_(open|ask|trace|close)$")) | .key as $s
+NOCLEAR=$(jq -r '.states | to_entries[] | select(.key | test("^finding_(open|ask|trace|judge|close)$")) | .key as $s
     | .value.transitions[] | select((.context_assignments.finding_input // null) != "") | "\($s) -> \(.target)"' "$J")
 [ -z "$NOCLEAR" ] && pass "every finding write state's edge clears finding_input" \
     || fail "every finding write state's edge clears finding_input" "$NOCLEAR"

@@ -2,8 +2,8 @@
 # coordinate-finding_engine_test.sh -- a misbehavior finding's route through the
 # coordinate template, against real koto and the compiled coordinate.md
 # (docs/designs/DESIGN-shirabe-finding-source-fix.md): wait's misbehavior
-# event, the finding_facts check state and the four write states
-# finding_open, finding_ask, finding_trace and finding_close, with
+# event, the finding_facts check state and the five write states
+# finding_open, finding_ask, finding_trace, finding_judge and finding_close, with
 # scripts/misbehavior.sh run by hand where the agent runs it.
 #
 # Proves, on one run at wait:
@@ -21,8 +21,9 @@
 #   4. a tick naming no issue GitHub has reads refused, one whose block is for
 #      another finding reads refused, and one whose read fails reads
 #      unreadable and names the input it didn't act on, each back at wait;
-#   5. a finding whose only change is a stopgap owes a person (person-owed at
-#      finding_ask), waits on the raised question, and once a person answers
+#   5. a finding whose only change is a stopgap owes a judgment (judge-owed at
+#      finding_judge), which needs a reason; judged lost work it owes a person
+#      (person-owed at finding_ask), waits on the raised question, and once a person answers
 #      local-close reads closable; `close --product` exits 1 with
 #      refused=stopgap-only, `closed: refused` reads closable again, and the
 #      local close on the person's answer reads settled.
@@ -30,6 +31,15 @@
 #      1 naming finding-owed #3 ask-owed, the two settled ones raising no gap,
 #      and with every feature Done and no holding closeout-read.sh reads
 #      findings.
+#   7. that third finding, its account naming no source and judged none, is
+#      closed by the run with no question to a person; judged authority or
+#      owner-words, a finding owes a person and the run's close is refused;
+#   8. a person's answer that turns up at the run's own close settles the
+#      finding: one koto doesn't have yet returns to wait and stays due at the
+#      reconcile, and a recorded one leads to finding_close on that answer;
+#   9. a question to a person that koto itself holds open is taken back with
+#      the real `shirabe question withdraw`, and the run then closes the
+#      finding.
 #
 # GitHub is two stand-ins behind one `gh` first on PATH: misbehavior.sh's
 # calls (`gh api <path>`, `gh api -X ...`, `gh api graphql`) go to the fixture
@@ -41,10 +51,16 @@
 # koto-test-guard.sh with KOTO_HOME and XDG_CACHE_HOME in the suite's scratch
 # tree, and the harness session ids are stand-ins set per call. The fixture
 # repository is the placeholder acme/widgets. Needs koto, jq and git; SKIPs
-# (exit 0) without one.
+# (exit 0) without one. Case 9 needs a shirabe with `question withdraw` too
+# (SHIRABE_BIN, else the tree's target/release/shirabe, else the one on PATH)
+# and fails without one.
 set -uo pipefail
 . "$(dirname "$0")/../../../scripts/lib/koto-test-guard.sh" || exit 1
 HERE=$(cd "$(dirname "$0")" && pwd)
+# The shirabe on PATH before the lib puts its stand-in there, for a tree with no build.
+if { [ -z "${SHIRABE_BIN:-}" ] || [ ! -x "${SHIRABE_BIN:-}" ]; } && [ ! -x "$HERE/../../../target/release/shirabe" ]; then
+    SHIRABE_BIN=$(command -v shirabe 2>/dev/null || true)
+fi
 . "$HERE/testdata/coordinate-engine-lib.sh"
 export KOTO_HOME="$HOME/.koto" XDG_CACHE_HOME="$T/cache"
 mkdir -p "$XDG_CACHE_HOME"
@@ -88,6 +104,15 @@ mkdir -p "$KOTO_ANSWERS"
 } > "$T/bin/koto"
 chmod +x "$T/bin/koto"
 akey() { printf '%s' "$1" | tr -c 'A-Za-z0-9._-' _; }
+# question_reads <question id> [<answer id>]: koto's history of a question
+# this run raised, open, or answered by a person in anchor-owner, as koto
+# prints each (scripts/fixtures/question-history/ways.json). misbehavior.sh
+# looks it up by the run's id. Needs RUN_ID.
+question_reads() {
+    jq --arg i "$RUN_ID/$1" --arg a "${2-}" 'if $a == "" then .open
+        else .person | (.answer, .entries[-1]) |= (.session = "anchor-owner" | .id = $a) end | .identity = $i' \
+        "$REPO_ROOT/scripts/fixtures/question-history/ways.json" > "$KOTO_ANSWERS/history-$(akey "$RUN_ID/$1")"
+}
 
 W=acme/widgets
 MBS="$PR/scripts/misbehavior.sh"
@@ -104,6 +129,26 @@ fact() { facts | jq -r "$1"; }
 tickm() {
     at --with-data "$(jq -nc --arg f "$1" --arg r "$2" --arg u "${3-feat-1}" --arg x "${4-}" \
         '{event: "misbehavior", finding: $f, report: $r, unit: $u, ref: $x}')"
+}
+# judged <finding> <class> <reason>: the judgment, as finding_judge runs it.
+judged() {
+    eq "$1: misbehavior.sh judge records $2" written=judged \
+        "$(mb $HC judge --repo "$W" --finding "$1" --session "$S" --reserved "$2" --reason "$3" | cut -d' ' -f1)"
+}
+judge_tick() { at --with-data "$(jq -nc --arg c "$1" '{class: $c, reason: "as recorded"}')"; }
+# to_judge <finding>: from finding_ask, the ask sent and answered with an
+# account that names no source, and the trace written: the state that lands on.
+to_judge() {
+    local ask fid
+    ask=$(mb $HC ask --repo "$W" --finding "$1" --record --session "$S" | sed -n 's/^ask=//p')
+    mb $HC asked --repo "$W" --finding "$1" --to worker --outcome sent --to-ref "$REF" --level 0 --ask "$ask" > /dev/null
+    at --with-data '{"asked": "sent"}' > /dev/null
+    fid=$(mb $HC read --repo "$W" --finding "$1" --json | jq -r '.finding.id')
+    (cd "$WD" && CLAUDE_CODE_SESSION_ID=harness-worker bash "$MBS" answer --finding "$fid" --ask "$ask" \
+        --slots "$T/slots-unknown.json" --in "$S_ANS" > "$T/block$1" 2>"$T/mb.err")
+    tickm "$1" "$(cat "$T/block$1")" > /dev/null
+    mb $HC account --repo "$W" --finding "$1" --block "$T/block$1" --session "$S" --ref "$REF" > /dev/null
+    at --with-data '{"traced": "written"}'
 }
 issue_posts() { grep -c "^POST repos/$W/issues\$" "$GH_FIXTURES/.log"; }
 
@@ -128,6 +173,8 @@ S_ANS=$( (cd "$WD" && CLAUDE_CODE_SESSION_ID=harness-worker koto session anchor 
     | sed -n 's/^anchor=//p')
 [ -n "$S_ANS" ] || bad "setup: the answering session's anchor"
 REF=$(mbt_hash16 "$S_ANS")
+RUN_ID=$( (cd "$WD" && koto session list) | jq -r --arg s "$S" '.[] | select(.id == $s) | .session_id')
+[ -n "$RUN_ID" ] || bad "setup: the run's id"
 
 # ---- 1. a new observation is filed ----------------------------------------------
 echo "== 1. a new observation reaches finding_open and is filed =="
@@ -214,14 +261,19 @@ grep -qx 'written=account seq=3' "$T/acc2" && ok "5: the account naming no sourc
 SG="brief worker-brief sha256:$(printf 'wait for the review' | mbt_sha /dev/stdin)"
 eq "5: the local correction is recorded as a stopgap" "written=stopgap seq=4" \
     "$(mb $HC stopgap --repo "$W" --finding 2 --stopgap "$SG")"
-eq "5: with no product source it owes a person (finding_ask)" finding_ask "$(at --with-data '{"traced": "written"}')"
+eq "5: with no product source it owes a judgment (finding_judge)" finding_judge "$(at --with-data '{"traced": "written"}')"
+eq "5: read judge-owed" judge-owed "$(fact .verdict)"
+judged 2 lost-work "The review's notes were gone."
+eq "5: a class with no reason isn't taken" finding_judge \
+    "$(at --with-data '{"class": "lost-work"}' > /dev/null; now_at)"
+eq "5: judged lost work, it owes a person (finding_ask)" finding_ask "$(judge_tick lost-work)"
 eq "5: read person-owed, not closable" person-owed "$(fact .verdict)"
 Q="$S/000000000901"
-echo '{"open": true}' > "$KOTO_ANSWERS/history-$(akey "$Q")"
+question_reads 000000000901
 mb $HC asked --repo "$W" --finding 2 --to person --outcome raised --question "$Q" > /dev/null
 eq "5: the raised question returns to wait" wait "$(at --with-data '{"asked": "raised"}')"
 eq "5: unanswered, it is owed nothing yet" "true|null" "$(fact '"\(.verdict != "closable")|\(.person_answer)"')"
-jq -n '{open: false, answer: {session: "anchor-owner", id: "000000000902"}}' > "$KOTO_ANSWERS/history-$(akey "$Q")"
+question_reads 000000000901 000000000902
 jq -n --arg s "$S" '{status: "in-effect", reading: "verified", decision: {kind: "answer", decider: {kind: "person"},
     subject: {text: "local-close"}, target: {id: $s, decision: "000000000901"}, time: "2026-12-06T11:00:00.000Z"}}' \
     > "$KOTO_ANSWERS/show-$(akey "anchor-owner_000000000902")"
@@ -261,5 +313,107 @@ state_json "$(cat "$T/nohold.json")" "$(jq -r .written "$T/nohold.json")" > "$T/
 write_as_agent state-write.sh --state-file "$T/nohold.next.json"; rc=$?
 eq "6: state-write.sh (agent-run) empties Holdings" "0|0" "$rc|$(live_body | jq '.holdings | length')"
 eq "6: closeout-read.sh reads findings" findings "$( (cd "$WD" && bash "$PS/closeout-read.sh" --session "$S" --no-seal) 2> "$T/close.err")"
+
+# ---- 7. a finding with no text to fix, settled by the run that recorded it ----------
+echo "== 7. a finding with no text to fix, settled by the run that recorded it =="
+eq "7: the account names no source: finding_judge" finding_judge "$(to_judge 3)"
+judged 3 none "It cost nothing and nobody reserved it."
+eq "7: judged none, it reaches finding_close" finding_close "$(judge_tick none)"
+eq "7: read closable, with no person's answer" "closable|none|null" \
+    "$(fact '"\(.verdict)|\(.judged.reserved)|\(.person_answer)"')"
+eq "7: nothing is open to take back" withdrawn=0 \
+    "$(mb $HC withdraw --repo "$W" --finding 3 --session "$S" --reason "The run settles it.")"
+eq "7: the run closes it" "close=local by=manager" \
+    "$(mb $HC close --repo "$W" --finding 3 --local --manager --session "$S" --reason "Told the worker again." | cut -d' ' -f1,2)"
+eq "7: closed written returns to wait" wait "$(at --with-data '{"closed": "written"}')"
+eq "7: the finding is closed-local" "settled|closed-local" "$(fact '"\(.verdict)|\(.state)"')"
+eq "7: only the worker was asked, no person" '["worker"]' \
+    "$(mb $HC read --repo "$W" --finding 3 --json | jq -c '[.finding.asks[] | .to] | unique')"
+N=3
+for CLASS in authority owner-words; do
+    N=$((N + 1))
+    tickm "" "observed Did something a person decides: $CLASS." > /dev/null
+    mb $HC open --repo "$W" --observed "Did something a person decides: $CLASS." --subject "$S_ANS" --opener "$S" > /dev/null
+    at --with-data "{\"opened\": \"filed\", \"finding\": \"$N\"}" > /dev/null
+    eq "7: $CLASS: the account names no source: finding_judge" finding_judge "$(to_judge "$N")"
+    judged "$N" "$CLASS" "A person decides this."
+    eq "7: $CLASS: a person settles it (finding_ask)" "finding_ask|person-owed" "$(judge_tick "$CLASS")|$(fact .verdict)"
+    eq "7: $CLASS: the run's own close is refused" refused=reserved \
+        "$(mb $HC close --repo "$W" --finding "$N" --local --manager --session "$S" --reason "x" | cut -d' ' -f1)"
+    eq "7: $CLASS: unasked returns to finding_ask" finding_ask "$(at --with-data '{"asked": "refused"}')"
+    # Leave finding_ask for the next one: a person's question, still open.
+    question_reads "00000000091$N"
+    mb $HC asked --repo "$W" --finding "$N" --to person --outcome raised --question "$S/00000000091$N" > /dev/null
+    eq "7: $CLASS: the raised question returns to wait" "wait|fix-pending" "$(at --with-data '{"asked": "raised"}')|$(fact .verdict)"
+done
+
+# ---- 8. a person's answer turns up at the run's own close ---------------------------
+# The question is open when finding_facts reads the finding, and answered when
+# the run goes to take it back. First koto doesn't have the answer yet, then
+# it does.
+echo "== 8. a person's answer turns up at the run's own close =="
+OBS6='Told the wrong worker.'
+tickm "" "observed $OBS6" > /dev/null
+eq "8: misbehavior.sh open files it" opened=6 "$(mb $HC open --repo "$W" --observed "$OBS6" --subject "$S_ANS" --opener "$S")"
+at --with-data '{"opened": "filed", "finding": "6"}' > /dev/null
+eq "8: the account names no source: finding_judge" finding_judge "$(to_judge 6)"
+question_reads 000000000916
+mb $HC asked --repo "$W" --finding 6 --to person --outcome raised --question "$S/000000000916" > /dev/null
+judged 6 none "It cost nothing and nobody reserved it."
+eq "8: judged none with the question open, it reaches finding_close" "finding_close|closable|null" \
+    "$(judge_tick none)|$(fact '"\(.verdict)|\(.person_answer)"')"
+OWED_KEY="coord/owed-answer/$RUN_ID/000000000916.json"
+echo '{}' > "$T/owed.json"
+(cd "$WD" && koto context add "$S" "$OWED_KEY" --from-file "$T/owed.json") > /dev/null 2> "$T/add.err" \
+    || bad "8: the answer still to be recorded" "$(cat "$T/add.err")"
+REFUSED=$(mb $HC withdraw --repo "$W" --finding 6 --session "$S" --reason "The run settles it.")
+case "$REFUSED" in
+    "refused=person-answered "*"$RUN_ID/000000000916, still to be recorded"*) ok "8: withdraw is refused, naming the question koto has no answer to yet" ;;
+    *) bad "8: withdraw is refused, naming the question koto has no answer to yet" "$REFUSED $(cat "$T/mb.err")" ;;
+esac
+eq "8: answer_unrecorded returns to wait" wait "$(at --with-data '{"closed": "answer_unrecorded"}')"
+mbt_search "$W" 1 2 3 4 5 6
+(cd "$WD" && bash "$PS/state-handover.sh" --session "$S" --check) > /dev/null 2> "$T/gate"
+grep -q '^  finding-owed #6 closable: .*misbehavior' "$T/gate" && ok "8: the finding is due at the next reconcile" \
+    || bad "8: the finding is due at the next reconcile" "$(cat "$T/gate")"
+eq "8: ticked too soon, it comes back to finding_close" finding_close "$(tickm 6 "")"
+(cd "$WD" && koto context remove "$S" "$OWED_KEY") > /dev/null 2>&1
+question_reads 000000000916 000000000926
+jq -n --arg s "$S" '{status: "in-effect", reading: "verified", decision: {kind: "answer", decider: {kind: "person"},
+    subject: {text: "dismiss"}, target: {id: $s, decision: "000000000916"}, time: "2026-12-06T11:00:00.000Z"}}' \
+    > "$KOTO_ANSWERS/show-$(akey "anchor-owner_000000000926")"
+eq "8: recorded, the answer still refuses the run's own close" refused=person-answered \
+    "$(mb $HC close --repo "$W" --finding 6 --local --manager --session "$S" --reason "x" | cut -d' ' -f1)"
+eq "8: person_answered leads to finding_close on the person's answer" "finding_close|closable|dismiss" \
+    "$(at --with-data '{"closed": "person_answered"}')|$(fact '"\(.verdict)|\(.person_answer.choice)"')"
+eq "8: dismissed on the person's answer" 0 \
+    "$(mb $HC dismiss --repo "$W" --finding 6 --answer anchor-owner/000000000926 > /dev/null; echo $?)"
+eq "8: closed written returns to wait, the finding settled" "wait|settled|dismissed" \
+    "$(at --with-data '{"closed": "written"}')|$(fact '"\(.verdict)|\(.state)"')"
+
+# ---- 9. a real open question, taken back and the finding closed ---------------------
+# koto holds the question and the withdrawal itself: no stand-in serves either.
+echo "== 9. an open question koto holds is taken back, and the finding closed =="
+OBS7='Asked the owner before it looked.'
+tickm "" "observed $OBS7" > /dev/null
+eq "9: misbehavior.sh open files it" opened=7 "$(mb $HC open --repo "$W" --observed "$OBS7" --subject "$S_ANS" --opener "$S")"
+at --with-data '{"opened": "filed", "finding": "7"}' > /dev/null
+eq "9: the account names no source: finding_judge" finding_judge "$(to_judge 7)"
+q_raise "$WD" "$S" person:owner "Close this finding here?" finding-7 "local-close -- nothing is left to fix" "dismiss -- nothing went wrong" \
+    || bad "9: the question is raised" "$(cat "$T/q.err")"
+eq "9: koto holds the question open" true "$(q_open "$WD" "$QI")"
+mb $HC asked --repo "$W" --finding 7 --to person --outcome raised --question "$QI" > /dev/null
+judged 7 none "It cost nothing and nobody reserved it."
+eq "9: judged none with the question open, it reaches finding_close" "finding_close|closable" \
+    "$(judge_tick none)|$(fact .verdict)"
+eq "9: the run's close is refused while the question is open" refused=question-open \
+    "$(mb $HC close --repo "$W" --finding 7 --local --manager --session "$S" --reason "Told the worker again." | cut -d' ' -f1)"
+eq "9: the question is taken back" withdrawn=1 \
+    "$(mb $HC withdraw --repo "$W" --finding 7 --session "$S" --reason "Told the worker again." || cat "$T/mb.err")"
+eq "9: koto no longer holds it open" false "$(q_open "$WD" "$QI")"
+eq "9: the run closes the finding" "close=local by=manager" \
+    "$(mb $HC close --repo "$W" --finding 7 --local --manager --session "$S" --reason "Told the worker again." | cut -d' ' -f1,2)"
+eq "9: closed written returns to wait, the finding settled" "wait|settled|closed-local" \
+    "$(at --with-data '{"closed": "written"}')|$(fact '"\(.verdict)|\(.state)"')"
 
 done_tests coordinate-finding
