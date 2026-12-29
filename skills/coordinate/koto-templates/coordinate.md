@@ -6577,7 +6577,12 @@ target and records who answers. For a worker's run, message the worker to
 raise it; for your own run, raise it yourself. The raise is `shirabe question
 raise --in <the wedged run>` with no `--to`
 (`references/question-procedure.md`), with the options `go on to <target
-state>` and `stop the run`. A worker's question reaches you: a step reserved
+state>` and `stop the run`, each with its `reason` and its `next`, what
+happens once it is chosen. The first one's `next` says that the session that
+opened the run moves it to `<target state>`, and names the state it is stuck
+at, whose step is then skipped and never done; the second one's says that the
+run stays where it is and who ends it. When you message a worker to raise it,
+put that in the message. A worker's question reaches you: a step reserved
 past you isn't yours to answer, so pass it up with `shirabe question pass-up
 <identity> --in {{SESSION_NAME}} --ground reserved-step`, adding `--to
 person:owner` when the need reads for a person. Once koto shows the answer
