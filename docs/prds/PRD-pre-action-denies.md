@@ -394,10 +394,18 @@ These terms mean the same thing everywhere below.
       or after `>` or `>>`; or, before a push, it runs `git` with any
       subcommand other than `status`, `log`, `diff`, `show`, `add`,
       `rev-parse`, `describe`, `ls-files`, `grep`, `blame` or `fetch`,
+      or `ls-remote` in the one form that only lists,
       runs `gh pr checkout` (or `gh pr co`), or its head is one a
       wrapped guarded command can have. A segment inside a command
       substitution, at any depth, that starts before the guarded segment
-      ends counts as earlier, since the shell runs it first;
+      ends counts as earlier, since the shell runs it first. The form of
+      `ls-remote` that only lists has no assignment in front, no `-c` and
+      no unlisted option before the subcommand, and after it only
+      `--branches`, `--heads`, `-b`, `--tags`, `-t`, `--refs`, `--quiet`,
+      `-q`, `--exit-code` or `--symref`, spelled as here, then the remote
+      as one plain name (letters, digits, `.`, `_` and `-`, not starting
+      with `.` or `-`), then any ref patterns, none starting with `-`.
+      Any other form can be run as a command of its own;
   12. the hook input is larger than 4 MiB while its raw text names a
       guarded action.
 

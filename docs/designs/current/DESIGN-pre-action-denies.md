@@ -529,7 +529,11 @@ or after `>` or `>>`, is a fail-closed case. Before a push it is an
 allowlist, not a denylist: an earlier `git` segment is acceptable only
 with `status`, `log`, `diff`, `show`, `add`, `rev-parse`, `describe`,
 `ls-files`, `grep`, `blame` or `fetch` (none of which changes what the
-push would send, except `fetch`, which can only shrink it), so `git
+push would send, except `fetch`, which can only shrink it), or with
+`ls-remote` in the form PRD R7 case 11 gives. That form is an allowlist
+too, of options and of the remote's spelling: `--upload-pack` and
+`--exec` name a program to run, git takes any unambiguous shortening of
+either, and an `ext::` URL runs one as well. So `git
 checkout other && git push` or `git commit ... && git push` fail closed,
 and so does any earlier segment with a wrapper head or a `gh pr
 checkout`. The segments inside a command substitution, at any depth and
