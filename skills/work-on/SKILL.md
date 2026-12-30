@@ -730,7 +730,8 @@ from the tokens (below), and makes one `koto init` of `work-on.md` through the s
 koto's refusal when the name is already in use, which the **Resume** guard keeps
 from happening. It removes the tokens file on every path. `session=<WF>` means the
 session is open: go on with the entry evidence. `error=usage` (exit 64) is one of
-the script's own refusals, below, made before any `koto init`; `refused=<code>` (exit
+the script's own refusals, below, made before any `koto init`. A dispatcher name koto
+doesn't find is one too; the script's header says which names. `refused=<code>` (exit
 2, or koto's own code) is koto's refusal of the init; `failed=<kind>` (exit 127 for
 a missing koto or jq, or koto's own code) means no session was opened. Report any
 of them and stop.
