@@ -557,10 +557,11 @@ eq "dc_tree, a start that fails: an older job is left alone" alive "$OLDER"
 dc_with_deadline 60 no_fork dc_tree true 2>"$T/tree.err"; eq "dc_tree, a start that fails under a deadline: 123" 123 "$?"
 # The same with bash's own failed fork, under a limit on processes. bash 5
 # retries for about 14 seconds, so the second, which gets a TERM meanwhile,
-# runs beside the first. root has no such limit.
+# runs beside the first. Its older job sleeps longer than the first call can
+# take, so that it isn't gone by itself. root has no such limit.
 if [ "$(id -u)" -ne 0 ]; then
     limited() { ulimit -Su 1; dc_tree touch "$T/limited.ran"; }
-    ( "$SLEEP" 60 </dev/null >/dev/null 2>&1 & echo "$!" >"$T/older.term"; limited ) >/dev/null 2>&1 &
+    ( "$SLEEP" 180 </dev/null >/dev/null 2>&1 & echo "$!" >"$T/older.term"; limited ) >/dev/null 2>&1 &
     TERMED=$!
     ( "$SLEEP" 1; kill -TERM "$TERMED" ) 2>/dev/null &
     START=$SECONDS
@@ -577,6 +578,8 @@ if [ "$(id -u)" -ne 0 ]; then
         123|143) ok "dc_tree, a TERM while bash retries the fork: it ends" ;;
         *) bad "dc_tree, a TERM while bash retries the fork: it ends" "status $RC" ;;
     esac
+    # Only bash 3.2 gets as far as dc_tree's EXIT trap here, so only there
+    # would this see the trap stop the older job.
     read -r OLDER <"$T/older.term"
     older_left "$OLDER"
     eq "dc_tree, a TERM while bash retries the fork: an older job is left alone" alive "$OLDER"

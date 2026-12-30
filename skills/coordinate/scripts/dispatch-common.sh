@@ -1290,9 +1290,10 @@ dc_with_deadline() {
 # can say that it failed. An EXIT trap set for the start alone does. By then
 # this function's locals are gone, so the trap's text holds their values, and
 # bash 5.2 has given the shell an outer stderr back, so the trap points it away
-# again. A TERM that lands during the start runs the trap too, but not on
-# bash 3.2: there the shell ends at once, and a command that had just started
-# goes on.
+# again. A TERM that lands once the command has started runs the trap too, but
+# not on bash 3.2: there the shell ends at once, and the command goes on. One
+# that lands while bash 5 retries a failed fork ends the shell without the
+# trap, with nothing started.
 # shellcheck disable=SC2329 # run through dc_with_deadline's "$@"
 dc_tree() {
     local p dc_tree_err=3 dc_tree_old=${!-}
