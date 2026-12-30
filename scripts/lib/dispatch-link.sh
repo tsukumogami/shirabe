@@ -21,8 +21,7 @@
 #   as a dispatcher, before the caller opens or links anything. koto links a
 #   run to any name, known or not, and a run linked to a name koto can't find
 #   can't pass its questions up to the session that dispatched it. The call is
-#   dl_status's: `<koto> status <name>` on the local store, which never asks
-#   the bucket, so it changes nothing about another session's run. Not found
+#   dl_status's: `<koto> status <name>` on the local store only. Not found
 #   therefore means not known on this machine, never that the run has ended or
 #   doesn't exist. Sets DL_SAID, empty or one line for the caller to print on
 #   stderr after its own prefix, and returns:

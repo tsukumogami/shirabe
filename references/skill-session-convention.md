@@ -262,8 +262,7 @@ it is the name the caller passed, refused when it names the session itself
 and checked against koto's own session-name rule before any koto call, so a
 name koto would refuse fails early with the same refusal; koto, not this
 document, defines that rule. `open` then asks koto for a session of that name,
-before it opens anything. It asks this machine's store only, never the bucket,
-so the question changes nothing about another session's run, and "not found"
+before it opens anything. It asks this machine's store only, so "not found"
 means not known on this machine. koto writes a link to any name, and a
 session linked to a name koto can't find can't pass its questions up to
 the session that dispatched it. So a name koto plainly doesn't find, such as a
