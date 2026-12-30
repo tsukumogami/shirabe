@@ -323,6 +323,14 @@ if grep -qF 'koto session link' "$T/gate"; then
 else
     ok "  ... and the fix doesn't offer to link the run to the address"
 fi
+# coordinate.md's directives give the same advice.
+if grep -qF 'reports-to-unsourced' "$HERE/../koto-templates/coordinate.md" \
+    && ! grep -qF 'koto session link' "$HERE/../koto-templates/coordinate.md"; then
+    ok "  ... and the coordinate template doesn't offer the link either"
+else
+    bad "  ... and the coordinate template doesn't offer the link either" \
+        "$(grep -nF 'koto session link' "$HERE/../koto-templates/coordinate.md")"
+fi
 printf '{}' | koto context add "$SR" koto/links/dispatched-by/coord-lead
 gate; eq "  ... a dispatched-by link to the address clears it" "0 " "$G"
 koto context remove "$SR" koto/links/dispatched-by/coord-lead
