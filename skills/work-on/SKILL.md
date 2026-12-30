@@ -1342,7 +1342,9 @@ text and run `note` once more. If that's refused too, or `note` fails any
 other way, carry on without a note and say so in your next report.
 `scripts/compaction-note_test.sh` pins this paragraph.
 
-**Errors:** exit 1 = gate failed (fix and retry), exit 2 = bad evidence (check `expects`).
+**Errors:** exit 1 = gate failed (fix and retry), exit 2 = koto refused the call; read
+`error.code`. For bad evidence, check `expects`. For `visit_ended`, nothing was recorded and
+the run has moved on: don't rewrite the answer, run `koto next <WF> --no-cleanup` first.
 Use `koto rewind <WF>` to step back. A rewind doesn't reopen a round at `done`;
 see **A Fix Round After Done**.
 

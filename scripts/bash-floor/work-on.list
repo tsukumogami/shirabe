@@ -252,8 +252,12 @@ skills/work-on/scripts/after-a-stop_test.sh
 # here, however long they take on Linux, so take a new suite's cost from macOS.
 # checks-newest isn't in either run: its cost was measured outside CI, on
 # macOS. Replace it once a hosted macOS run has timed the suite.
+# The three late-test-rounds costs are estimates: their seconds in a bash 3.2
+# container on Linux times about 2.9, the ratio of like suites, and 1 for
+# late-test-rounds-routes, which skips without koto. Replace them too.
 cost: skills/work-on/scripts/run-verification_test.sh 1196
 cost: skills/work-on/scripts/late-test-edit-git-fails_test.sh 939
+cost: skills/work-on/scripts/late-test-rounds_test.sh 740
 cost: skills/work-on/scripts/verification-changed_test.sh 681
 cost: skills/work-on/scripts/late-test-edit-undone_test.sh 681
 cost: skills/work-on/scripts/review-level_test.sh 505
@@ -269,6 +273,7 @@ cost: skills/work-on/scripts/panel-scope-findings_test.sh 110
 cost: skills/work-on/scripts/step-detail-check_test.sh 109
 cost: skills/work-on/scripts/checks-newest_test.sh 107
 cost: skills/work-on/scripts/late-test-edit-head_test.sh 103
+cost: skills/work-on/scripts/late-test-rounds-merge_test.sh 87
 cost: skills/work-on/scripts/late-test-edit-doubts_test.sh 80
 cost: skills/work-on/scripts/probe_test.sh 79
 cost: skills/work-on/scripts/offload-canary_test.sh 52
@@ -330,3 +335,4 @@ cost: skills/work-on/scripts/fix-round_test.sh 1
 cost: skills/work-on/scripts/setup-plan-backed-baseline_test.sh 1
 cost: skills/work-on/scripts/compaction-note_test.sh 1
 cost: skills/work-on/scripts/after-a-stop_test.sh 1
+cost: skills/work-on/scripts/late-test-rounds-routes_test.sh 1
