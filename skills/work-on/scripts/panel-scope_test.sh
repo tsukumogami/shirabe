@@ -1550,10 +1550,13 @@ echo "--- script: a recorded round's findings, with ids and records"
 fixture ledger
 run --plan scrutiny "$SESSION"
 HEAD_SHA=$(cd "$FX/repo" && git rev-parse HEAD)
-record scrutiny '[{"seat":"completeness","run":"scrutiny-r1-completeness","findings":[{"severity":"blocking","summary":"line 42 is   wrong","path":"src/a.sh","lines":"42"}]},
-                  {"seat":"justification","run":"scrutiny-r1-justification","findings":[{"severity":"advisory","summary":"b.sh could say more","path":"src/b.sh"}]},
+record scrutiny '[{"seat":"completeness","run":"scrutiny-r1-completeness","agent":"agent0001","findings":[{"severity":"blocking","summary":"line 42 is   wrong","path":"src/a.sh","lines":"42"}]},
+                  {"seat":"justification","run":"scrutiny-r1-justification","agent":"no id","findings":[{"severity":"advisory","summary":"b.sh could say more","path":"src/b.sh"}]},
                   {"seat":"intent","run":"scrutiny-r1-intent","findings":[{"severity":"blocking","summary":"the change misses the design","rule_id":"rs-007"}]}]'
 [ "$(led '.findings | length')" = 3 ] && pass "every finding of the round is in the ledger" || fail "findings: $(led -c '.findings')"
+led -e '.runs | .["scrutiny-r1-completeness"].agent == "agent0001" and (.["scrutiny-r1-justification"] | has("agent") | not)
+    and (.["scrutiny-r1-intent"] | has("agent") | not)' >/dev/null \
+    && pass "a run keeps the agent id its entry names, and none that isn't one" || fail "runs $(led -c '.runs')"
 F1=$(led -r '[.findings[] | select(.raiser.name == "completeness")][0].id')
 F2=$(led -r '[.findings[] | select(.raiser.name == "justification")][0].id')
 F3=$(led -r '[.findings[] | select(.raiser.name == "intent")][0].id')

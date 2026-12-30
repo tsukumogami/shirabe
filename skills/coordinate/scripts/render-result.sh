@@ -138,8 +138,15 @@ ROUND=""
 case $? in
     0) VALUE=$("$KOTO" context get "$SESSION" review_round.json </dev/null) \
            || { printf '%s: could not read review_round.json from %s\n' "$PROG" "$SESSION" >&2; exit 2; }
-       # jq's own parse error, if any, goes to stderr beside this script's.
-       ROUND=$(printf '%s' "$VALUE" | jq -c .) && [ -n "$ROUND" ] && [ "$(printf '%s\n' "$ROUND" | wc -l | tr -d ' ')" = 1 ] \
+       # A report can be read outside this machine, so the round goes into it
+       # without the name of the machine and the agent session its seats were
+       # checked in, and without the free text of `elsewhere`. jq's own parse
+       # error, if any, goes to stderr beside this script's.
+       ROUND=$(printf '%s' "$VALUE" | jq -c 'if type == "object" and (.seats | type) == "array" then
+               .seats |= map(if type != "object" then . else del(.elsewhere)
+                   | if (.check | type) != "object" then . else .check |= (del(.host, .session)
+                       | if (.why | type) == "string" and (.why | startswith("elsewhere")) then .why = "ran elsewhere, by the worker\u0027s word" else . end) end end)
+               else . end') && [ -n "$ROUND" ] && [ "$(printf '%s\n' "$ROUND" | wc -l | tr -d ' ')" = 1 ] \
            || { printf '%s: review_round.json in %s is not one JSON value\n' "$PROG" "$SESSION" >&2; exit 2; } ;;
     1) ;;
     *) printf '%s: could not read review_round.json from %s\n' "$PROG" "$SESSION" >&2; exit 2 ;;

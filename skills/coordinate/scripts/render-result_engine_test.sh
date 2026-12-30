@@ -128,6 +128,8 @@ ROUND=$(jq -nc --arg h "$H" '{reviewed_head: $h, seats: [
 printf '%s\n' "$ROUND" | jq . > "$T/round.json"
 bash "$HERE/review-round.sh" record --session task_w1 "$T/round.json" > /dev/null 2>&1
 eq "review-round.sh records the round in the worker's session" 0 $?
+# The block carries the stored round without the machine and the agent session.
+ROUND=$(koto context get task_w1 review_round.json 2>/dev/null | jq -c 'del(.seats[].check.host, .seats[].check.session)')
 result --session task_w1 --pr https://github.com/acme/widgets/pull/7
 eq "a result carries the recorded round on one line" "=== RESULT ===
 session=task_w1
@@ -146,6 +148,21 @@ LINE=$(printf '%s\n' "$OUT" | sed -n 's/^review_round=//p')
 printf '%s' "$LINE" > "$T/carried.json"
 eq "  ... and the carried round is one the land step reads as ok" ok \
     "$(bash "$HERE/panel-evidence.sh" --round "$T/carried.json" | jq -r .status)"
+# A round whose reviewers were looked up: the store keeps the machine, the
+# agent session and why a reviewer ran elsewhere, and the block, which can be
+# read outside the machine, has none of the three.
+worker task_w6
+printf '%s' "$ROUND" | jq '.seats[0] += {agent: "agent01", check: {result: "seen", model: "claude-sonnet-5-6", session: "session-one", host: "machine-one",
+        first: "t1", last: "t2", bytes: 9, sha256: ("a" * 64), names_head: true, checked_at: "t3"}}
+    | .seats[1] += {agent: "agent02", elsewhere: "ran on machine-two", check: {result: "unchecked", why: "elsewhere: ran on machine-two", host: "machine-one", checked_at: "t3"}}' > "$T/seen.json"
+koto context add task_w6 review_round.json --from-file "$T/seen.json" > /dev/null 2>&1
+result --session task_w6
+LINE=$(printf '%s\n' "$OUT" | sed -n 's/^review_round=//p')
+eq "a checked round's block keeps the seat's agent, model and digest" "agent01 seen claude-sonnet-5-6 64" \
+    "$(printf '%s' "$LINE" | jq -r '.seats[0] | "\(.agent) \(.check.result) \(.check.model) \(.check.sha256 | length)"')"
+eq "  ... says of the other that it ran elsewhere, and no more" "{\"result\":\"unchecked\",\"why\":\"ran elsewhere, by the worker's word\",\"checked_at\":\"t3\"} false" \
+    "$(printf '%s' "$LINE" | jq -r '.seats[1] | "\(.check | tojson) \(has("elsewhere"))"')"
+case "$OUT" in *machine-one*|*machine-two*|*session-one*) fail "  ... and names no machine and no agent session" "$OUT" ;; *) pass "  ... and names no machine and no agent session" ;; esac
 # The source accounts the session recorded (as misbehavior.sh answer records
 # them): one source_account= line each, oldest first, with the digest of the
 # recorded account, after any warning; a source ask, another judgment and a

@@ -47,6 +47,26 @@
 #    file named in the detail's `level_mismatch`; a read that fails or can't
 #    settle a file exits 2. The detail's `evidence.source` says which round
 #    was read (`session`, `report` or `none`), and `evidence.level` its level.
+# 4a. Who sat on the round's seats, from the checks review-round.sh stored with
+#    it (panel-evidence.sh --seats; no reviewer's log is read here), and the
+#    model review seats have to run on, when a rule names one
+#    (scripts/review-seat-model.sh): the workspace's found here, else the
+#    workspace's the round was recorded under, else the one in the
+#    repository's CLAUDE.md at the base branch, else the repository's the
+#    round was recorded under. `unready <pr> <sha>` when a seat's agent has
+#    no evidence in the round, or with a rule a seat has only a label
+#    (`seat-unproven:<seat>`); when the model a reviewer ran on isn't the one
+#    written down, or isn't the rule's (`seat-model:<seat>`); and, with a rule
+#    only, when a seat's reviewer wasn't checked (`seat-unchecked:<seat>`).
+#    That last one is answered only after step 8, when nothing else stands in
+#    the way: whoever looks the seat up may then land the pull request by hand,
+#    so stderr says that the other checks passed and what the posture is.
+#    Without a rule an unchecked seat lands. The detail's `seat_evidence` lists every such
+#    seat with its words, the unchecked ones, the rule used, whether it was
+#    found here or comes from the round (`rule_source`: `landing` or `round`),
+#    and the one the round was recorded under. A round recorded without checks
+#    carries a `notice` there, also on stderr, that nobody checked who sat on
+#    its seats.
 # 5. The reviewed head against <sha> (board-lib.sh's bl_reviewed_fresh): a
 #    head further from it than merge-ins of the base branch is `unready`.
 # 6. The body's mechanical checks (shirabe validate --pr-body, with the
@@ -91,9 +111,12 @@
 # detail goes to context key coord/land.json as data: the verdict and the
 # pull request it is about; the pauses as read (pause-read.sh's JSON, with
 # the unit and the pause that holds it); for `unready`, the reason (no-evidence,
-# other-unit:<which>, unit-unknown, malformed:<rule>, too-few-seats, not-unanimous, level-mismatch, stale:<why>,
+# other-unit:<which>, unit-unknown, malformed:<rule>, too-few-seats, not-unanimous,
+# seat-unproven:<seat>, seat-model:<seat>, seat-unchecked:<seat>, level-mismatch, stale:<why>,
 # role-unreadable,
-# body-checks or message); the changed files, the evidence as parsed, the freshness result, the body checks' findings, the
+# body-checks or message); the changed files, the evidence as parsed, who sat
+# on its seats and the model they had to run on (`seat_evidence`), the
+# freshness result, the body checks' findings, the
 # built message and the holds with their states, as far as the check got;
 # and from step 9, `milestone` ({tag, evidence}) when the milestone's
 # Evidence was read, or `milestone_error` (why it couldn't be) when it wasn't.
@@ -340,6 +363,56 @@ case "$LEVEL" in
 esac
 [ "$(printf '%s' "$EV" | jq .count)" -ge "$MIN" ] || unready too-few-seats
 [ "$(printf '%s' "$EV" | jq '.passes == .count')" = true ] || unready not-unanimous
+
+# seat_rule: the model review seats have to run on here, as
+# review-seat-model.sh prints it. The repository's CLAUDE.md is read only when
+# the workspace names no model; one that isn't there names none.
+seat_rule() {
+    local reader="$HERE/../../../scripts/review-seat-model.sh" rule
+    rule=$(bash "$reader" --workspace) || return 1
+    if [ "$rule" != none ]; then printf '%s\n' "$rule"; return 0; fi
+    if ! bl_gh "$MS.claude" api --method GET "repos/$REPO/contents/CLAUDE.md?ref=$BASE"; then
+        [ "$(cat "$MS.claude.fail")" = notfound ] && { echo none; return 0; }
+        echo "$PROG: $REPO's CLAUDE.md couldn't be read on $BASE" >&2
+        return 1
+    fi
+    # A link that leads to no file of the repository comes without content and
+    # names no model. A file that has a size and no content wasn't sent whole.
+    if jq -e '.type == "file" and (.size // 0) > 0 and (.content // "") == ""' "$MS.claude" >/dev/null; then
+        echo "$PROG: GitHub sent $REPO's CLAUDE.md on $BASE without its content" >&2
+        return 1
+    fi
+    jq -r '.content // empty' "$MS.claude" > "$MS.claude.b64" && lib_b64d "$MS.claude.b64" "$MS.claude.md" \
+        || { echo "$PROG: $REPO's CLAUDE.md on $BASE couldn't be decoded" >&2; return 1; }
+    bash "$reader" --text "$MS.claude.md"
+}
+RULE=$(seat_rule) || { echo "$PROG: the rule for the review seats' model couldn't be read" >&2; exit 2; }
+RECORDED=$(printf '%s' "$EV" | jq -r '.seat_model // {} | if .model then "\(.model) \(.from)" else "none" end') || exit 2
+# A workspace's rule wins over a repository's, also when only the round holds
+# it: this session may run where the workspace's CLAUDE.md isn't.
+USED=$RULE SOURCE=landing
+case "$RULE:$RECORDED" in
+    *" workspace:"*|none:none) ;;
+    none:*|*" workspace") USED=$RECORDED SOURCE=round ;;
+esac
+SEATS=$(printf '%s' "$EV" | bash "$HERE/panel-evidence.sh" --seats - --rule "${USED/ /:}") || exit 2
+detail '.seat_evidence = ($s + {rule: $u, recorded_rule: $r} + (if $u == "none" then {} else {rule_source: $o} end)
+    + (if $s.recorded_with_checks then {} else {notice: "Nobody checked who sat on these seats: this round was recorded without seat evidence. Its ids and models are only what the worker wrote."} end))' \
+    --argjson s "$SEATS" --arg u "$USED" --arg r "$RECORDED" --arg o "$SOURCE"
+printf '%s' "$DETAIL" | jq -r '.seat_evidence.notice // empty' >&2
+# Two rules that differ are said, whatever the seats: the round was reviewed
+# under one, and another is found here.
+if [ "$RULE" != "$RECORDED" ] && [ "$(printf '%s' "$SEATS" | jq -r .recorded_with_checks)" = true ]; then
+    DIFFER=$(jq -nr --arg l "$RULE" --arg r "$RECORDED" --arg o "$SOURCE" 'def say: if . == "none" then "no model" else split(" ") | "\(.[0]), set in the \(.[1])\u0027s CLAUDE.md" end;
+        "the rule for the review seats\u0027 model isn\u0027t the one the round was recorded under: then \($r | say); now \($l | say)" + (if $o == "round" then ". The recorded one is used" else ". The one now is used" end)')
+    echo "$PROG: $DIFFER" >&2
+    detail '.seat_evidence.rules_differ = $d' --arg d "$DIFFER"
+fi
+printf '%s' "$SEATS" | jq -r --arg p "$PROG" '.faults[] | "\($p): \(.why)"' >&2
+FAULT=$(printf '%s' "$SEATS" | jq -r '[.faults[] | select(.reason != "seat-unchecked")][0] // empty | "\(.reason):\(.seat)"') || exit 2
+[ -z "$FAULT" ] || unready "$FAULT"
+# An unchecked seat waits until everything else is read (after step 8).
+UNCHECKED=$(printf '%s' "$SEATS" | jq -r '.faults[0] // empty | "\(.reason):\(.seat)"') || exit 2
 [ -z "$JURY" ] || jury_documents "$(printf '%s' "$JURY" | jq -r .documents)"
 
 REVIEWED=$(printf '%s' "$EV" | jq -r .reviewed_head)
@@ -453,6 +526,17 @@ case "$P" in
                     | {why, source}' "$MS.posture" 2>/dev/null)
         [ -z "$PM" ] || detail '.posture = $p' --argjson p "$PM" ;;
 esac
+
+# Step 4a's unchecked seat. Nothing else stands in the way here: what does has
+# been answered above.
+if [ -n "$UNCHECKED" ]; then
+    case "$P" in
+        permit) echo "$PROG: every other check of this pull request passed. If you look the seat up and it holds, and the pull request does what its brief asks, you can land the pull request by hand, at this head and with the message in coord/land.json" >&2 ;;
+        confirm) echo "$PROG: every other check of this pull request passed, but its merge needs a yes. If you look the seat up and it holds, ask whoever the merge waits for" >&2 ;;
+        *) echo "$PROG: every other check of this pull request passed, but the merge isn't yours to make. If you look the seat up and it holds, hand it to whoever merges here" >&2 ;;
+    esac
+    unready "$UNCHECKED"
+fi
 
 # milestone_evidence: step 9. Prints the milestone detail as JSON, nothing
 # when there is none to add; returns 1 with the reason on stdout when the

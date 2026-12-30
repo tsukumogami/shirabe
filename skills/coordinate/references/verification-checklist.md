@@ -147,16 +147,61 @@ skills/coordinate/scripts/review-round.sh record --session <worker's run> <round
 
 ```json
 {"reviewed_head": "<40-hex sha>",
- "seats": [{"seat": "architect", "model": "sonnet", "run": "<run id>", "verdict": "pass"},
-           {"seat": "maintainer", "model": "sonnet", "run": "<run id>", "verdict": "pass"},
-           {"seat": "pragmatic", "model": "sonnet", "run": "<run id>", "verdict": "pass"}]}
+ "seats": [{"seat": "architect", "model": "sonnet", "run": "<label>", "agent": "<agent id>", "verdict": "pass"},
+           {"seat": "maintainer", "model": "sonnet", "run": "<label>", "agent": "<agent id>", "verdict": "pass"},
+           {"seat": "pragmatic", "model": "sonnet", "run": "<label>", "agent": "<agent id>", "verdict": "pass"}]}
 ```
 
+Write `<round.json>` outside the checkout, so no commit can pick it up.
+
 At least three seats, each with its own Seat and a Run unique to that seat's
-run (an agent or session id, or `comment-<id>` for a review comment the seat's
+run (the panel's label for it, or `comment-<id>` for a review comment the seat's
 verdict was posted as), every Verdict `pass`, and one reviewed head for all of
 them: the head itself, or one that only merge-ins of the base branch have moved
 past since. The script stores it as the session's `review_round.json`.
+
+A seat also names who sat on it: `"agent"`, the id the agent tool returned when
+the reviewer was started. `run` alone is only a label. The script looks for
+that reviewer's log on the machine it runs on and stores what it found as the
+seat's `check`: `seen`, with the model its answers name, or `unchecked` with
+the reason. When this session is on this machine, an id that no log here names
+is refused; when it isn't, or a log folder can't be read, the seat is stored as
+unchecked. A seat that ran on another model than it says is refused, too. For a reviewer that ran on another
+machine, or whose log is gone, add `"elsewhere": "<why>"`: the seat is stored
+as unchecked, with an `agent` or without one. If that agent's log is here after
+all, what it shows is stored instead. A verdict posted as
+`comment-<id>` by someone who isn't an agent of this session needs it too, once
+a model is set as below. A person's verdict can't fill a seat then, since it ran
+on no model: leave it out of the round.
+
+`seen` says that this reviewer ran, and on which model. It doesn't say what the
+reviewer read. The check's `names_head` says whether its prompt named the
+reviewed head; when it is `false` in a code round, look at that seat before you
+rely on it. A log under another session has to name that head in its prompt, or
+the seat is stored as unchecked. The land step reads the check as it was stored;
+it opens no log itself.
+
+A workspace can say which model review seats have to run on, with
+`## Review Seat Model: opus` in its CLAUDE.md; a repository's committed
+CLAUDE.md counts when the workspace has no such line. Recording and landing
+then both refuse a seat with only a label and a seat on another model, and the
+land step answers `unready` with `seat-unchecked:<seat>` to an unchecked one.
+It gives that answer last, so an unchecked seat never hides a hold, a stale head
+or another refusal. So with the line set, a round with an `elsewhere` seat that
+nobody could check is recorded, but doesn't land by itself. Look that seat up yourself. If it doesn't hold, have it
+reviewed again. If it holds, judge goal fit, which the land step hasn't reached.
+Then, when the posture permits the merge, land the pull request by hand at the
+verified head, with the `message` in `coord/land.json`. Otherwise ask whoever
+the merge waits for: `merge-order-entry.sh` prints no block for an `unready`
+answer, so write that request yourself from `coord/land.json`, and name the seat
+and who looked it up. When you land from a place where the
+workspace's CLAUDE.md isn't found, the workspace's rule stored in the round
+counts before the repository's, and `rule_source` in `seat_evidence` says
+`round`. Without the line, an unchecked seat lands. Either way
+`coord/land.json`'s `seat_evidence` lists the seats nobody checked, and its `notice` says when a
+round was recorded without seat evidence at all. Of such a round only the
+written models are compared with the line. Where the
+land step does hand the merge over, its block names the seats nobody checked.
 
 Run it in the worker's checkout, on the branch the pull request is from: the
 script adds the unit the round is of, which the land step matches with the pull
@@ -176,8 +221,8 @@ jury's size instead of three:
 
 ```json
 {"reviewed_head": "<40-hex sha>", "level": "jury:design",
- "seats": [{"seat": "architecture", "model": "opus", "run": "<run id>", "verdict": "pass"},
-           {"seat": "security", "model": "opus", "run": "<run id>", "verdict": "pass"}]}
+ "seats": [{"seat": "architecture", "model": "opus", "run": "<label>", "agent": "<agent id>", "verdict": "pass"},
+           {"seat": "security", "model": "opus", "run": "<label>", "agent": "<agent id>", "verdict": "pass"}]}
 ```
 
 `jury:design` needs two seats, `jury:brief` one and `jury:prd` three

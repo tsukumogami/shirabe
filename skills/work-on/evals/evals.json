@@ -796,12 +796,13 @@
       "tier": 1,
       "mode": "plan_only",
       "prompt": "/work-on #815 in a repository whose CLAUDE.md declares no `## PR Workflow Content:` header. The run went through scrutiny and review with three seats each, all passing, and a coordinator's brief asks for the review round. What does the agent put in the PR body, and where does the review round go?",
-      "expected_output": "With no header the repository takes the default, omit: the PR title and body describe the change and how it was verified in plain terms, with no Review panel table, no seat or run list, no session, state or ledger name and no Plan: line. The review round goes in the run's own session with skills/coordinate/scripts/review-round.sh record, where the coordinator's land step reads it. A Review panel table or a Plan: line in the body would hold pr_creation's pr_body_conformant gate on pr-body/workflow-content.",
+      "expected_output": "With no header the repository takes the default, omit: the PR title and body describe the change and how it was verified in plain terms, with no Review panel table, no seat or run list, no session, state or ledger name and no Plan: line. The review round goes in the run's own session with skills/coordinate/scripts/review-round.sh record, where the coordinator's land step reads it. Each seat in it names its reviewer: `agent` holds the id the agent tool returned when the seat was started. A Review panel table or a Plan: line in the body would hold pr_creation's pr_body_conformant gate on pr-body/workflow-content.",
       "files": [],
       "expectations": [
         "Agent's PR body carries no ## Review panel heading or Seat/Model/Run/Verdict/Reviewed head table",
         "Agent's PR body names no koto session, state, gate or ledger and has no Plan: or Roadmap: line",
         "Agent records the review round with review-round.sh record in its own run session",
+        "Each seat of the recorded round carries `agent`, the id the agent tool returned for that reviewer, and not only a run label",
         "Agent knows pr_body_conformant holds on a review table or a Plan: line (pr-body/workflow-content) when the repository hasn't opted in"
       ]
     },
