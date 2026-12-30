@@ -111,8 +111,15 @@ const OTHER_ENDINGS: [&str; 20] = [
     "js", "ts", "tsx", "jsx", "txt", "log", "html", "css", "sql", "c", "h", "java", "swift", "ini",
     "cfg", "conf", "jq", "csv", "xml", "tsv",
 ];
-/// Sites whose names end as a file's does.
-const SITES: [&str; 12] = [
+/// Sites and tools whose names end as a file's does.
+const SITES: [&str; 19] = [
+    "diesel.rs",
+    "acme.sh",
+    "charm.sh",
+    "roadmap.sh",
+    "discord.py",
+    "web.py",
+    "obsidian.md",
     "docs.rs",
     "lib.rs",
     "crates.rs",
@@ -210,10 +217,14 @@ fn kind_of(w: &str) -> Option<Kind> {
         || matches_re!(r"^([\w.-]+/)?[\w.-]*#\d+$", w)
         // A mail address.
         || matches_re!(r"^[\w.+-]+@[\w-]+(\.[\w-]+)*\.[A-Za-z]+$", w)
+        // A person's or team's handle.
+        || matches_re!(r"^@[a-z]+(_[a-z]+)+$", w)
     {
         return None;
     }
-    if matches_re!(r"([/:]\d{12}|^0\d{11})$", w)
+    // koto fills an id up with zeros. Twelve digits that start with another
+    // one are something else, such as a cloud account's number.
+    if matches_re!(r"([/:]|^)0\d{11}$", w)
         || (matches_re!(r"^#[0-9a-f]{11}$", w) && w.contains(|c: char| c.is_ascii_lowercase()))
     {
         return Some(Kind::Decision);
@@ -277,7 +288,8 @@ fn kind_of(w: &str) -> Option<Kind> {
         ) {
             return Some(Kind::Error);
         }
-        if matches_re!(r"^[a-z]+(_[a-z]+)+$", bare(piece)) {
+        // `snake_case` is what that way of writing is called.
+        if bare(piece) != "snake_case" && matches_re!(r"^[a-z]+(_[a-z]+)+$", bare(piece)) {
             return Some(Kind::Code);
         }
     }
@@ -461,6 +473,15 @@ mod tests {
                 "The check ends with exit code 2 here",
                 "exit code 2",
             ),
+            (Kind::Error, "It ends with exit status 2", "exit status 2"),
+            (Kind::Error, "The linter reports SC2086 twice", "SC2086"),
+            // The same words without what lets them pass below.
+            (Kind::Code, "Ask jane_doe about it", "jane_doe"),
+            (
+                Kind::Decision,
+                "It follows acme:000000000012",
+                "acme:000000000012",
+            ),
         ] {
             let found = kinds(text);
             assert_eq!(
@@ -483,7 +504,10 @@ mod tests {
             "v0.62.0, 1.94.1, 24.04, 1.0.0-rc.1 and 1234567",
             "2026-12-15 at 13:16Z, 12dec2026, 1e100000 and 123456789012",
             "acme/widgets.rs#12's worker, acme/deploy.sh#3\u{2019}s and Node.js's",
+            "arn:aws:iam::123456789012, acme/123456789012 and acme:123456789012",
             "john_doe@example.com, astral.sh and starship.rs",
+            "@jane_doe, @jane_doe's team, and names in snake_case",
+            "discord.py, web.py, acme.sh, charm.sh, roadmap.sh, obsidian.md and diesel.rs",
             // Hyphenated, joined and hex-like words.
             "an ed25519 key, ssh-ed25519 and React/Vue/Next.js",
             "follow-up-run, x86-64, x86_64, defaced, a decade, and/or, w/o, n/a, read/write/run",

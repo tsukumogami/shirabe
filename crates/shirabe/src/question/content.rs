@@ -491,9 +491,13 @@ fn check_words(c: &Content, carries: bool) -> Result<(), Refusal> {
         ("question".to_string(), c.ask.as_str()),
     ];
     let options = c.prompt_options();
+    let labels: Vec<&str> = options.iter().map(|o| o.label.as_str()).collect();
+    let let_off = words::released::state_label(&labels);
     for (i, o) in options.iter().enumerate() {
         let (reason, next) = o.parts();
-        parts.push((format!("options[{i}].label"), o.label.as_str()));
+        if let_off != Some(i) {
+            parts.push((format!("options[{i}].label"), o.label.as_str()));
+        }
         parts.push((format!("options[{i}].reason"), reason));
         if let Some(next) = next {
             parts.push((format!("options[{i}].next"), next));

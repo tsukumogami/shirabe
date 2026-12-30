@@ -3,7 +3,8 @@
 //! older. A session keeps the plugin it started with while an upgrade replaces
 //! the `shirabe` it calls, and a need refused for its words would never reach
 //! the owner. These texts skip the word check, and those from before an option
-//! had a `next` may lack it. Nothing else is let off.
+//! had a `next` may lack it. Nothing else is let off, but for the one label
+//! of a stuck run's question ([`state_label`]).
 //!
 //! A content is one of them only when its context, problem, question, options
 //! and ground are that script's sentences word for word, around the names they
@@ -122,6 +123,23 @@ pub fn released(v: &Value) -> Option<Released> {
     Some(Released {
         without_next: options.iter().all(|o| o["next"].is_null()),
     })
+}
+
+/// The one of `labels` that names a state exactly, when they are the two
+/// options plugin 0.85.0 and older tell a session to offer for a stuck run:
+/// `go on to <state>` and `stop the run`. Those plugins count only an answer
+/// that holds the state's name as it is, so another wording would leave the
+/// run stuck. Only that label is let off, never the texts beside it. A newer
+/// plugin writes the name with spaces.
+pub fn state_label(labels: &[&str]) -> Option<usize> {
+    static STATE: OnceLock<Regex> = OnceLock::new();
+    let state = STATE
+        .get_or_init(|| Regex::new(r"^go on to [a-z][a-z0-9_]*$").expect("the pattern compiles"));
+    match labels {
+        [first, "stop the run"] if state.is_match(first) => Some(0),
+        ["stop the run", second] if state.is_match(second) => Some(1),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

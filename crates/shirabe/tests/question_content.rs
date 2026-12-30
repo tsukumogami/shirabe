@@ -1187,6 +1187,99 @@ fn a_word_the_person_cannot_look_up_is_refused_with_its_part_and_advice() {
     }
 }
 
+/// A stuck run's question with these labels, its other texts in plain words.
+fn stuck_run(labels: &[&str]) -> Value {
+    let mut v = good();
+    v["options"] = labels
+        .iter()
+        .zip(["first", "second", "third"])
+        .map(|(l, nth)| {
+            json!({"label": l, "reason": format!("It is the {nth} way out of here."),
+                "next": format!("The session that opened the run takes the {nth} way.")})
+        })
+        .collect();
+    v
+}
+
+/// What the coordinate template advises: the state's name with spaces.
+#[test]
+fn a_stuck_runs_question_with_the_states_name_in_spaces_is_raised() {
+    let v = stuck_run(&["go on to record find", "stop the run"]);
+    let (code, out, _) = raised_to_owner(&v);
+    assert_eq!(code, Some(0), "{out}");
+}
+
+/// What plugin 0.85.0 and older advise, whose scripts count only that answer.
+#[test]
+fn an_older_plugins_stuck_run_question_may_name_the_state_in_its_label_alone() {
+    let (go, stop) = ("go on to record_find", "stop the run");
+    for labels in [[go, stop], [stop, go]] {
+        let (code, out, _) = raised_to_owner(&stuck_run(&labels));
+        assert_eq!(code, Some(0), "{labels:?} gave {out}");
+    }
+    let refused = |v: &Value, part: &str| {
+        let (code, out, writes) = raised_to_owner(v);
+        assert_eq!(code, Some(1), "{v} gave {out}");
+        assert!(writes.is_empty(), "koto wrote: {writes:?}");
+        assert_eq!(
+            out["error"]["words"],
+            json!([{"part": part, "word": "record_find", "kind": "code-name"}])
+        );
+    };
+    for labels in [
+        &[go, stop, "ask me again later"][..],
+        &[go, "leave the run"][..],
+        &[go, "Stop the run"][..],
+        &[go, "stop the run now"][..],
+        &["go on to record_find now", stop][..],
+    ] {
+        refused(&stuck_run(labels), "options[0].label");
+    }
+    let text = "The run is moved to record_find and does not come back here.";
+    for i in [0, 1] {
+        for part in ["reason", "next"] {
+            let mut v = stuck_run(&[go, stop]);
+            v["options"][i][part] = json!(text);
+            refused(&v, &format!("options[{i}].{part}"));
+        }
+    }
+    for part in ["context", "problem", "question"] {
+        let mut v = stuck_run(&[go, stop]);
+        v[part] = json!(format!("{text} Is that what you want for it?"));
+        refused(&v, part);
+    }
+}
+
+/// What owed-answer.sh tells a session to say when an answer has to be given
+/// again, taken from the script's own text.
+#[test]
+fn the_words_for_an_answer_asked_again_are_raised() {
+    let script = include_str!("../../../skills/coordinate/scripts/owed-answer.sh");
+    let mut said = Vec::new();
+    for line in script.lines().filter(|l| l.contains("asked in place of")) {
+        let quoted = line.split('"').nth(1).expect("the words are quoted");
+        let quoted = if quoted.contains("You chose") {
+            quoted.replacen("%s", "Postgres", 1)
+        } else {
+            quoted.to_string()
+        };
+        said.push(quoted.replacen("%s", " on 2026-09-20", 1));
+    }
+    assert_eq!(
+        said,
+        [
+            "You typed a reply on 2026-09-20 before, and that could not be recorded.",
+            "You chose Postgres on 2026-09-20 before, and that could not be recorded.",
+        ]
+    );
+    for text in said {
+        let mut v = good();
+        v["context"] = json!(text);
+        let (code, out, _) = raised_to_owner(&v);
+        assert_eq!(code, Some(0), "{text} gave {out}");
+    }
+}
+
 #[test]
 fn a_command_and_what_is_needed_may_hold_exact_names() {
     let mut v = good();

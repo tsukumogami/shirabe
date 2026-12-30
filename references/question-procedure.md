@@ -654,9 +654,9 @@ with `already_recorded: true`. Otherwise it exits 1 with field `answered` and
 prints the entry in `closed_by`: read it, and if the owner may want something
 else now, take the step the message ends in. That is a new prompt with the same
 header, text and options, answered in its own turn, or, for a question raised
-with options of its own, a new question whose text names the old one. A pick from the latest turn is refused
-the same way only when it can't be shown to be newer than what the owner
-answered elsewhere.
+with options of its own, a new question that says in plain words what was asked
+and what was answered. A pick from the latest turn is refused the same way only
+when it can't be shown to be newer than what the owner answered elsewhere.
 
 A pick from an earlier turn is stored only when koto reports no part of the
 question's records that it couldn't read. Older versions of koto don't report

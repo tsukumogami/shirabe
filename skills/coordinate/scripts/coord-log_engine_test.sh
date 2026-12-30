@@ -105,15 +105,20 @@ states:
     accepts:
       go:
         type: enum
-        values: [again, finish]
+        values: [again, note, finish]
         required: true
     transitions:
       - target: record_find
         when:
           go: again
+      - target: record
+        when:
+          go: note
       - target: done
         when:
           go: finish
+  record:
+    terminal: true
   done:
     terminal: true
 ---
@@ -125,6 +130,10 @@ Find.
 ## hold
 
 Hold.
+
+## record
+
+Record.
 
 ## done
 
@@ -239,15 +248,15 @@ judge() { # judge <session> <target> <harness> [question id]: the transition dec
         --by session --reason "the escalation target answered: go on to $2" ${4:+--basis "$1:$4"} >/dev/null 2>&1
 }
 cited() { bash "$CL" directed-since --session "$1" --from 0 --cited >/dev/null 2>&1; }
-# wedged <session> <answer text> <answering harness> <judging harness>: the whole
-# way forward, then the --to.
+# wedged <session> <answer text> <answering harness> <judging harness> [<target>]:
+# the whole way forward, then the --to, to done by default.
 wedged() {
-    local q
+    local q to=${5:-done}
     opened "$1" || return 1
     q=$(ask "$1" "$H_OPEN") && [ -n "$q" ] || return 1
     [ -z "$2" ] || answer "$1" "$q" "$2" "$3" || return 1
-    judge "$1" done "$4" "$q"
-    koto next "$1" --to done --no-cleanup >/dev/null 2>&1
+    judge "$1" "$to" "$4" "$q"
+    koto next "$1" --to "$to" --no-cleanup >/dev/null 2>&1
 }
 SC=coordinate-cited-20260101T000010Z
 wedged "$SC" "go on to done" "$H_BOSS" "$H_OPEN" || fail "the cited run is set up"
@@ -300,6 +309,28 @@ cited "$SG"; eq "a sibling anchor's answer doesn't cite the --to" 1 $?
 SY=coordinate-hyphenanswer-20260101T000027Z
 wedged "$SY" "go on to done-now" "$H_BOSS" "$H_OPEN" || fail "the hyphen-answer run is set up"
 cited "$SY"; eq "an answer naming a longer, hyphenated state doesn't cite the --to" 1 $?
+# A state's name can be given with spaces for its underscores, the form a
+# question's option has to take. Words after a name never count, since they can
+# be the rest of a longer one: `record find` is record_find and never record.
+n=0
+said() { # said <state> <answer> <want: 0 cited, 1 not>
+    n=$((n + 1))
+    local s=coordinate-said$n-20260101T000030Z
+    wedged "$s" "$2" "$H_BOSS" "$H_OPEN" "$1" || fail "the run answered \"$2\" is set up"
+    eq "  ... which moved to $1" "hold->$1" "$(bash "$CL" directed-since --session "$s" --from 0 | cut -d' ' -f2)"
+    cited "$s"; eq "the answer \"$2\" for a move to $1" "$3" $?
+}
+said record_find "go on to record find" 0
+said record_find "Go on to record_find" 0
+said record "go on to record" 0
+said record "go on to record find" 1
+said record "go on to record find now" 1
+said record_find "go on to record find now" 1
+said record_find "go on to record_find now" 1
+said record_find "go on to record find, now" 0
+said done "go on to done, now" 0
+said done "go on to done (skips hold)" 0
+said done "go on to done now" 1
 # A person as the escalation target: the run raises its question to the owner
 # with shirabe question raise, and the owner's answer, picked from the rendered
 # prompt of a recorded harness session, is a verified person's answer.
@@ -312,11 +343,11 @@ elif ! q_records; then
 else
     ktg_on_exit 'case "$T" in */coord-log-engine.*) rm -rf "$T" ;; esac; [ -z "$Q_RECORDS" ] || rm -rf "$Q_RECORDS"'
     if opened "$SP" && q_session "$T/work" owner-desk \
-        && CLAUDE_CODE_SESSION_ID=$H_OPEN q_raise "$T/work" "$SP" person:owner "Run $SP is wedged at hold. Go on to done, or stop the run?" \
-            wedged "go on to done -- skips hold" "stop the run -- leaves it at hold" \
-        && q_answer "$T/work" "$QI" "go on to done" owner-desk; then
-        judge "$SP" done "$H_OPEN" "${QI##*/}"
-        koto next "$SP" --to done --no-cleanup >/dev/null 2>&1
+        && CLAUDE_CODE_SESSION_ID=$H_OPEN q_raise "$T/work" "$SP" person:owner "The run is stuck. Should it go on without that step, or stop?" \
+            wedged "go on to record find -- skips the step it is stuck at" "stop the run -- leaves it where it is" \
+        && q_answer "$T/work" "$QI" "go on to record find" owner-desk; then
+        judge "$SP" record_find "$H_OPEN" "${QI##*/}"
+        koto next "$SP" --to record_find --no-cleanup >/dev/null 2>&1
         cited "$SP"; eq "a --to the opener decided on a person's verified answer is accepted" 0 $?
     else
         fail "the person's answer is set up" "$(cat "$T/q.err")"

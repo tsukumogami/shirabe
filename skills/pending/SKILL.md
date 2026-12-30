@@ -573,8 +573,9 @@ any doubt, leave the flag alone and put the question to them again. With no
 field `answered`, the question has an answer or a close already, printed in
 `closed_by`, and it is never replaced: tell the person what is recorded. When
 they may want something else now, take the step the message ends in: a new prompt
-with the same header, text and options, or a new question that names this one. An
-exit 0 with `already_recorded` means the pick was the answer already.
+with the same header, text and options, or a new question that says in plain
+words what was asked and what was answered. An exit 0 with `already_recorded`
+means the pick was the answer already.
 
 With field `records`, koto holds something else for the question, printed in
 `entries`, or can't say it read everything, with what it named in `unread`.

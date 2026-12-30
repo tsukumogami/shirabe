@@ -41,7 +41,8 @@
 #       whose observed harness is one koto recorded for the anchor holding S
 #       (its koto/links/held-by/ link), and whose basis names a question S
 #       raised, by that harness, on the visit the move leaves, that its
-#       escalation target answered `go on to <to>` before the move: a
+#       escalation target answered `go on to <to>` before the move, the
+#       state's name as it is or with spaces for its underscores: a
 #       person whose answer counts on this machine, or an anchor above S's
 #       holder along koto's dispatched-by links (or a session such an anchor
 #       holds), answered by a harness behind that anchor (target_said). The harness checks catch
@@ -537,8 +538,12 @@ escalation_chain() {
 # holder, so never the opener's own anchor or a sibling's), or a session held
 # by an anchor in it, and the answer's observed harness one behind that
 # anchor. The answer, in effect, reads `go on to <to>`, case and outer spaces
-# aside, optionally followed by a character that can't continue a state name
-# (a space or punctuation other than `-`, `.`, `~` and `_`). The answer's text
+# aside, with the state's name as it is or with spaces for its underscores,
+# the form a question's option gives it in, since `shirabe question raise`
+# refuses a name with underscores. A character that can't continue a state
+# name may follow (a space or punctuation other than `-`, `.`, `~` and `_`),
+# but not a space and then a letter or digit: `go on to record find` names
+# `record_find` and never `record`. The answer's text
 # is the only text read; the citing decision's text is never read. The
 # question was raised on the visit the move leaves (its log_seq at or after
 # <entered>, the last entry into the from-state, and before <move seq>), and
@@ -553,7 +558,7 @@ escalation_chain() {
 # the target. It keeps a run from moving on its own say-so, a sibling's, or
 # a stale or missing answer, so the move rests on the answer it was meant to.
 target_said() {
-    local s=$1 q=$2 openers=$3 to=$4 chain=$5 entered=$6 mseq=$7 mtime=$8 raise ident hist kind name as aid shown want text held atime
+    local s=$1 q=$2 openers=$3 to=$4 chain=$5 entered=$6 mseq=$7 mtime=$8 raise ident hist kind name as aid shown want text held atime said
     local re_time='^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$'
     case "$q" in '' | *[!0-9]*) return 1 ;; esac
     case "$entered$mseq" in '' | *[!0-9]*) return 1 ;; esac
@@ -605,10 +610,12 @@ target_said() {
         *) return 1 ;;
     esac
     text=$(printf '%s' "$text" | tr '[:upper:]' '[:lower:]' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
-    case "$text" in
-        "go on to $to") return 0 ;;
-        "go on to $to"[!a-z0-9_.~-]*) return 0 ;;
-    esac
+    for said in "go on to $to" "go on to ${to//_/ }"; do
+        case "$text" in
+            "$said") return 0 ;;
+            "$said"[!a-z0-9_.~-]*) [[ ${text#"$said"} =~ ^[[:space:]]+[[:alnum:]] ]] || return 0 ;;
+        esac
+    done
     return 1
 }
 

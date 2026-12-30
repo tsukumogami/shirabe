@@ -6331,8 +6331,9 @@ the sha256 of its name.
 
 On `person-owed`, raise a question to a person with one option for a local
 close and one for a dismissal, each with its `label`, its `reason` and its
-`next` (one line on what happens once it is chosen), and say in it what
-`judged` in `coord/finding.json` holds, when it isn't null: `shirabe question raise
+`next` (one line on what happens once it is chosen), and say in it, in plain
+words, whether the finding was judged reserved and why, when `judged` in
+`coord/finding.json` isn't null: `shirabe question raise
 --in {{SESSION_NAME}} --content <file> --attempt <your undecided attempt>
 --about https://github.com/{{HOST_REPO}}/issues/<number>`,
 then `shirabe question pass-up <identity> --in {{SESSION_NAME}} --ground
@@ -6577,16 +6578,17 @@ target and records who answers. For a worker's run, message the worker to
 raise it; for your own run, raise it yourself. The raise is `shirabe question
 raise --in <the wedged run>` with no `--to`
 (`references/question-procedure.md`), with the options `go on to <target
-state>` and `stop the run`, each with its `reason` and its `next`, what
-happens once it is chosen. The first one's `next` says that the session that
-opened the run moves it to `<target state>`, and names the state it is stuck
-at, whose step is then skipped and never done; the second one's says that the
+state>`, the state's name written with spaces instead of underscores (`go on
+to record find`), and `stop the run`, each with its `reason` and its `next`,
+what happens once it is chosen. The first one's `next` says in plain words
+which step is skipped and never done, and that the session that opened the
+run moves it on; the second one's says that the
 run stays where it is and who ends it. When you message a worker to raise it,
 put that in the message. A worker's question reaches you: a step reserved
 past you isn't yours to answer, so pass it up with `shirabe question pass-up
 <identity> --in {{SESSION_NAME}} --ground reserved-step`, adding `--to
-person:owner` when the need reads for a person. Once koto shows the answer
-`go on to <target state>`, the session that opened the run takes the move as
+person:owner` when the need reads for a person. Once koto shows that answer,
+the session that opened the run takes the move as
 its own step; for a worker's run, message the worker to take it. While the
 run is still at the state it is stuck at, that session records a decision
 entry in the run, `koto decisions record <its run> --kind judgment --outcome

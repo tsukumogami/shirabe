@@ -261,7 +261,7 @@ eq "the row has the owner's day, the option and the command's own message" \
     "answer it again: your earlier choice (yes, 2026-09-20) could not be recorded: A new prompt changes nothing. Tell the person running this session" "$(next_of "$QA")"
 out=$(CLAUDE_CODE_SESSION_ID=h-owner bash "$OA" --session "$SR" --retry 2>&1)
 eq "the agent is told to say it wasn't recorded, and to offer that option first" 1 \
-    "$(grep -cF "The new question names $QA and says: \"You chose yes on 2026-09-20 before, and that could not be recorded.\" Offer yes first, and never say or suggest that the first choice counts already." <<<"$out")"
+    "$(grep -cF "The question asked in place of $QA says: \"You chose yes on 2026-09-20 before, and that could not be recorded.\" Offer yes first, and never say or suggest that the first choice counts already." <<<"$out")"
 eq "  ... and nothing it prints says that the choice counts" 0 "$(grep -v 'never say or suggest' <<<"$out" | grep -ciE 'counts|stands|is recorded|already')"
 owe 'del(.picked_at)'
 bash "$OA" --session "$SR" --ask-again "$QA" > /dev/null 2>&1

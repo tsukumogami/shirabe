@@ -630,10 +630,11 @@ holds one of these in its `context`, `problem` or `question`, or in an option's
 | `code-name` | `retry_limit`, `ready_to_merge` | "the retry limit", `GITHUB_TOKEN` |
 
 A link passes whatever it holds, and so do version numbers and hyphenated words.
-Names of tools pass, unless they're written in lowercase with underscores: those
-are refused as a name from the code. The refusal names up to ten words, each with
-its part and its kind, and says how to put it. The error's `words` lists all of
-them, as `{"part","word","kind"}`:
+Names of tools pass, with two exceptions: one written in lowercase with
+underscores is refused as a name from the code, and one that ends like a file's or
+script's name is refused unless the check knows it, as it knows `brew.sh`. The
+refusal names up to ten words, each with its part and its kind, and says how to
+put it. The error's `words` lists all of them, as `{"part","word","kind"}`:
 
 ```text
 The person sees only the prompt and can't look these up: `9f3c2ab` in `context` (a hash), `run-all.sh` in `options[0].reason` (a script's name). Say what each thing is, not its code: for a hash, what the change does; for a script's name, what the script does. A link to a pull request or an issue, `#123` and `owner/repo#123` are fine, and a command to run goes in `command`. A question that was already asked can be raised again as it stands: name it with `--carries`.
@@ -654,7 +655,10 @@ Four things aren't held to it:
   themselves, so a text that is theirs word for word is taken as it is. Those of
   0.84.0 and older give no option a `next`. Their needs, and their question about
   a result whose writer isn't confirmed, are taken without one, and the prompt
-  says that what happens next isn't recorded.
+  says that what happens next isn't recorded. The same coordinators have to offer
+  a stuck run's next state by its exact name, so the label `go on to <state>` is
+  taken when the only other option is `stop the run`. Everything else in that
+  question is checked.
 
 `--key <unit>/<decision>` names the decision, and `raise` refuses a key already
 open in the raiser's tree unless `--links-to` names that question. The check
@@ -1411,7 +1415,7 @@ question, decide the rest:
   made; `render` refuses a closed question, so copy the prompt the pick was made
   in. A question raised with options of its own takes no other pick once it has
   an answer: what is recorded stands, and a different wish is a new question
-  whose text names the old one.
+  that says in plain words what was asked and what was answered.
 - **koto holds something else for the question, or can't say it read
   everything:** refused with `field: records`, flag or not. See
   [what koto holds besides the answer](#what-koto-holds-besides-the-answer).

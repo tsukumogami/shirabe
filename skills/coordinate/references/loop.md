@@ -767,9 +767,10 @@ other direction waits for the naming. Then:
 2. Ask the person once, as a question raised to `person:owner` the way A Rule
    the Owner Types says. Do this only when the Parent line gives your parent's
    address: with none, there's nobody to name a successor for, so go on as the
-   Parent line says and leave this step and the next out. The question names
-   the parent, the session that replaced it and the sessions waiting for the
-   answer. Its first option, recommended, is `Yes, it directs them now`, with
+   Parent line says and leave this step and the next out. The question says in
+   plain words what the parent leads, that another session replaced it, and
+   what waits for the answer; the exact names stand only in the `rule`. Its
+   first option, recommended, is `Yes, it directs them now`, with
    `standing: true` and this `rule`, both addresses as niwa shows them:
    `<successor> directs in the place of <parent>.` Its second is `No`, with no
    rule. Each says why to choose it and, as its `next`, what you do then: on a

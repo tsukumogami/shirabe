@@ -6339,7 +6339,7 @@ fn against_close(
         ""
     };
     let next = if settled {
-        format!("The question has options of its own, so what is recorded stands, and koto takes no other pick on it. If the owner wants something else now, raise a new question whose text names {identity} (`shirabe question raise`), and put that one to them")
+        "The question has options of its own, so what is recorded stands, and koto takes no other pick on it. If the owner wants something else now, raise a new question that says in plain words what was asked and what was answered (`shirabe question raise`), and put that one to them".to_string()
     } else {
         "If the owner may want something else now, put the question to them again in a new prompt with the header, text and options of the one this pick was made in (`render` refuses a closed question), and run this command in the turn they answer, without --call and --position".to_string()
     };

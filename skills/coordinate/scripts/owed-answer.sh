@@ -798,16 +798,18 @@ attempt() {
     unlock; fact unconfirmed "${H_WHY:-koto does not show it answered yet}"
 }
 
-# asking <identity> <label>: what the question asked in its place says.
+# asking <identity> <label>: what the question asked in its place says. The
+# identity stays outside the quoted words, since `shirabe question raise`
+# refuses a question that holds one.
 asking() {
     local when
     when=$(picked_on)
     if jq -e '.owed.retry | index("--words") != null' "$T/key.json" > /dev/null 2>&1; then
-        printf '  The new question names %s and says: "You typed a reply%s before, and that could not be recorded." Ask the owner to give it again, and never say or suggest that the first reply counts already.\n' "$1" "${when:+ on $when}"
+        printf '  The question asked in place of %s says: "You typed a reply%s before, and that could not be recorded." Ask the owner to give it again, and never say or suggest that the first reply counts already.\n' "$1" "${when:+ on $when}"
         return
     fi
     [ -n "$2" ] || return 0
-    printf '  The new question names %s and says: "You chose %s%s before, and that could not be recorded." Offer %s first, and never say or suggest that the first choice counts already.\n' \
+    printf '  The question asked in place of %s says: "You chose %s%s before, and that could not be recorded." Offer %s first, and never say or suggest that the first choice counts already.\n' \
         "$1" "$2" "${when:+ on $when}" "$2"
 }
 
