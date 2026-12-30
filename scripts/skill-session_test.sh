@@ -656,13 +656,13 @@ AWAY=coordinate-roadmap-x-20261024T000000Z
 run_link open brief lk15 --dispatched-by "$AWAY"
 link_goes_on "a coordinator run koto doesn't hold here" lk15
 assert_eq "a coordinator run koto doesn't hold here: the notice" \
-    "skill-session: koto finds no coordinator run named $AWAY here; it may be on another machine. The start goes on and the link is written. To check the name, run \`koto status $AWAY\` where that coordinator runs. If the name is wrong, questions this session passes up may not reach its dispatcher." "$(said)"
+    "skill-session: koto finds no coordinator run named $AWAY here; it may be on another machine. This doesn't stop the start. To check the name, run \`koto status $AWAY\` where that coordinator runs. If the name is wrong, questions this session passes up may not reach its dispatcher." "$(said)"
 
 link_fresh
 run_link open brief lk16 --dispatched-by anchor-0a1b2c3d
 link_goes_on "an anchor that isn't open yet" lk16
 assert_eq "an anchor that isn't open yet: the notice" \
-    "skill-session: koto finds no anchor named anchor-0a1b2c3d here. The start goes on and the link is written; it works once that anchor is opened." "$(said)"
+    "skill-session: koto finds no anchor named anchor-0a1b2c3d here. This doesn't stop the start. A link to it works once that anchor is opened. If the name is wrong, questions this session passes up may not reach its dispatcher." "$(said)"
 
 # Answers that don't settle it. Each says koto's own words, and none says that
 # the session doesn't exist.
@@ -670,7 +670,7 @@ unsettled() { # unsettled <what> <topic> <koto's words in the notice>
     run_link open brief "$2" --dispatched-by "deliver-$2"
     link_goes_on "$1" "$2"
     assert_eq "$1: the notice" \
-        "skill-session: koto couldn't say whether it holds deliver-$2: $3. The start goes on and the link is written unchecked." "$(said)"
+        "skill-session: koto couldn't say whether it holds deliver-$2: $3. This doesn't stop the start." "$(said)"
 }
 link_fresh
 link_answer deliver-lk17 2 '{"command":"status","code":"some_code","error":"workflow '"'"'deliver-lk17'"'"' not found"}'
@@ -694,7 +694,7 @@ link_answer "$AWAY" 1 '{"command":"status","error":"failed to open state file"}'
 run_link open brief lk22 --dispatched-by "$AWAY"
 link_goes_on "a coordinator run koto can't read" lk22
 assert_eq "a coordinator run koto can't read: the notice" \
-    "skill-session: koto couldn't say whether it holds $AWAY: failed to open state file. The start goes on and the link is written unchecked." "$(said)"
+    "skill-session: koto couldn't say whether it holds $AWAY: failed to open state file. This doesn't stop the start." "$(said)"
 
 # A name koto plainly doesn't hold is refused before anything is opened, also
 # when it only resembles a coordinator run's.
@@ -704,7 +704,7 @@ for name in lead-1a2b3c4d coordinate-roadmap-x coordinate-20261024T000000Z; do
     assert_eq "--dispatched-by $name, which koto doesn't hold, exits 64" "64" "$RC"
     assert_contains "--dispatched-by $name: error=usage" "error=usage" "$STDOUT"
     assert_contains "--dispatched-by $name: the refusal says what to give instead" \
-        "skill-session: --dispatched-by takes the name of a koto session, not of a Claude session, and koto finds no session named $name on this machine. Give the dispatcher's koto session (a coordinator's is its run, coordinate-<scope>-<time>), or leave the option out: koto then records the dispatcher itself when it knows it. Nothing was opened or linked." "$STDERR"
+        "skill-session: --dispatched-by takes the name of a koto session, not of a Claude session, and koto finds no session named $name on this machine. Give the dispatcher's koto session (a coordinator's is its run, coordinate-<scope>-<time>, or its anchor, anchor-<id>), or leave the option out: koto then records the dispatcher itself when it knows it. Nothing was opened or linked." "$STDERR"
     assert_eq "--dispatched-by $name: nothing is opened, written or linked" "" \
         "$(grep -E '^(init|next|session link|context add|context remove) ?' "$STUB_LOG")"
 done

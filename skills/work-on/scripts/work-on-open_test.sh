@@ -817,24 +817,30 @@ eq "--dispatched-by a coordinator run koto doesn't hold here: the open goes on" 
 session=issue_7" "$RC $OUT"
 eq "--dispatched-by a coordinator run koto doesn't hold here: linked" "session link issue_7 --dispatched-by $AWAY" "$LINKS"
 eq "--dispatched-by a coordinator run koto doesn't hold here: the notice" \
-    "work-on-open: koto finds no coordinator run named $AWAY here; it may be on another machine. The start goes on and the link is written. To check the name, run \`koto status $AWAY\` where that coordinator runs. If the name is wrong, questions this session passes up may not reach its dispatcher." "$(said)"
+    "work-on-open: koto finds no coordinator run named $AWAY here; it may be on another machine. This doesn't stop the start. To check the name, run \`koto status $AWAY\` where that coordinator runs. If the name is wrong, questions this session passes up may not reach its dispatcher." "$(said)"
 link_open 0 --dispatched-by anchor-0a1b2c3d
 eq "--dispatched-by an anchor that isn't open yet: linked" "0 session link issue_7 --dispatched-by anchor-0a1b2c3d" "$RC $LINKS"
 eq "--dispatched-by an anchor that isn't open yet: the notice" \
-    "work-on-open: koto finds no anchor named anchor-0a1b2c3d here. The start goes on and the link is written; it works once that anchor is opened." "$(said)"
+    "work-on-open: koto finds no anchor named anchor-0a1b2c3d here. This doesn't stop the start. A link to it works once that anchor is opened. If the name is wrong, questions this session passes up may not reach its dispatcher." "$(said)"
 link_open 0 --dispatched-by lookup-down
 eq "--dispatched-by a name whose lookup failed: linked" "0 session link issue_7 --dispatched-by lookup-down" "$RC $LINKS"
 eq "--dispatched-by a name whose lookup failed: the notice" \
-    "work-on-open: koto couldn't say whether it holds lookup-down: failed to open state file. The start goes on and the link is written unchecked." "$(said)"
+    "work-on-open: koto couldn't say whether it holds lookup-down: failed to open state file. This doesn't stop the start." "$(said)"
 
 link_open 0 --dispatched-by lead-1a2b3c4d
 eq "--dispatched-by a name koto doesn't hold: refused, exit 64" "64 error=usage" "$RC $OUT"
 eq "--dispatched-by a name koto doesn't hold: nothing opened, linked or written" "" \
     "$(grep -E '^(init|next|session link|context add|context remove) ' "$WORK/stub.log")"
 eq "--dispatched-by a name koto doesn't hold: the refusal says what to give instead" \
-    "work-on-open: --dispatched-by takes the name of a koto session, not of a Claude session, and koto finds no session named lead-1a2b3c4d on this machine. Give the dispatcher's koto session (a coordinator's is its run, coordinate-<scope>-<time>), or leave the option out: koto then records the dispatcher itself when it knows it. Nothing was opened or linked." "$(said)"
+    "work-on-open: --dispatched-by takes the name of a koto session, not of a Claude session, and koto finds no session named lead-1a2b3c4d on this machine. Give the dispatcher's koto session (a coordinator's is its run, coordinate-<scope>-<time>, or its anchor, anchor-<id>), or leave the option out: koto then records the dispatcher itself when it knows it. Nothing was opened or linked." "$(said)"
 [ ! -e "$(dirname "$TOKENS")" ] && pass "--dispatched-by a name koto doesn't hold: the tokens file and its directory are removed" \
     || fail "--dispatched-by a name koto doesn't hold: $(dirname "$TOKENS") is left"
+# The look is a continuation's only koto call when it refuses the name: the
+# waiting session isn't read, rewound or succeeded.
+link_open 0 --dispatched-by lead-1a2b3c4d --continue-waiting
+eq "--continue-waiting --dispatched-by a name koto doesn't hold: refused, exit 64" "64 error=usage" "$RC $OUT"
+eq "--continue-waiting --dispatched-by a name koto doesn't hold: only the look is made" \
+    "status lead-1a2b3c4d" "$(cat "$WORK/stub.log")"
 
 # A refused open links nothing.
 cat > "$WORK/refuse-bin-koto" <<'STUB'

@@ -1054,7 +1054,7 @@ up "$RUNB"
 KOTO_ANCHOR=$A_WORK start early
 bash "$HERE/link-dispatcher.sh" early --dispatched-by anchor-harness-late > "$T/early.out" 2> "$T/early.err"
 RC=$?
-W="link-dispatcher: koto finds no anchor named anchor-harness-late here. The link is written; it works once that anchor is opened."
+W="link-dispatcher: koto finds no anchor named anchor-harness-late here. This doesn't stop the link. A link to it works once that anchor is opened. If the name is wrong, questions this session passes up may not reach its dispatcher."
 [ "$RC" -eq 0 ] && [ "$(cat "$T/early.out" "$T/early.err")" = "$W" ] \
     && pass "a link to an anchor that isn't open yet is written, with one notice" \
     || fail "the link to anchor-harness-late exited $RC: $(cat "$T/early.out" "$T/early.err")"

@@ -41,7 +41,8 @@
 # Exit codes: 0 linked, or warned and recorded; 2 no such session here; 64
 # usage; 127 koto missing.
 #
-# Requires: bash 3.2+, koto, jq (without it the look settles nothing). KOTO_BIN overrides the binary.
+# Requires: bash 3.2+, koto, jq (without it the look settles nothing). KOTO_BIN
+# overrides the binary.
 set -uo pipefail
 
 PROG=link-dispatcher

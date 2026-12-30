@@ -256,7 +256,7 @@ LIVE=$(sessions | tr ' ' '\n' | grep '^coordinate-roadmap-milestones-2' | tail -
 LIVE_BEFORE=$(koto status "$LIVE" | jq -r '"\(.current_state) \(.is_terminal)"')
 case "$LIVE_BEFORE" in *" false") ;; *) fail "the scope has a live run for the refusal to leave alone" "[$LIVE] [$LIVE_BEFORE]" ;; esac
 OUT=$(open_by 0 lead-1a2b3c4d "$RMV2"); eq "a dispatcher koto doesn't hold is refused, exit 64" "64 " "$? $OUT"
-eq "  ... saying what to give instead" "coordinate-open: --dispatched-by takes the name of a koto session, not of a Claude session, and koto finds no session named lead-1a2b3c4d on this machine. Give the dispatcher's koto session (a coordinator's is its run, coordinate-<scope>-<time>), or leave the option out: koto then records the dispatcher itself when it knows it. Nothing was opened or linked." "$(said)"
+eq "  ... saying what to give instead" "coordinate-open: --dispatched-by takes the name of a koto session, not of a Claude session, and koto finds no session named lead-1a2b3c4d on this machine. Give the dispatcher's koto session (a coordinator's is its run, coordinate-<scope>-<time>, or its anchor, anchor-<id>), or leave the option out: koto then records the dispatcher itself when it knows it. Nothing was opened or linked." "$(said)"
 eq "  ... nothing opened" "$BEFORE" "$(sessions)"
 eq "  ... nothing linked" "" "$(cat "$T/links")"
 eq "  ... the scope's earlier run as it was" "$LIVE_BEFORE" "$(koto status "$LIVE" | jq -r '"\(.current_state) \(.is_terminal)"')"
@@ -265,7 +265,7 @@ AWAY=coordinate-roadmap-away-20261024T000000Z
 OUT=$(open_by 0 "$AWAY" "$RMV2"); eq "a coordinator run koto doesn't hold here: the run opens" 0 $?
 SL=$(printf '%s\n' "$OUT" | sed -n 's/^session=//p')
 eq "  ... and is linked to it" "koto/links/dispatched-by/$AWAY " "$(links "$SL")"
-eq "  ... with a notice" "coordinate-open: koto finds no coordinator run named $AWAY here; it may be on another machine. The start goes on and the link is written. To check the name, run \`koto status $AWAY\` where that coordinator runs. If the name is wrong, questions this session passes up may not reach its dispatcher." "$(said)"
+eq "  ... with a notice" "coordinate-open: koto finds no coordinator run named $AWAY here; it may be on another machine. This doesn't stop the start. To check the name, run \`koto status $AWAY\` where that coordinator runs. If the name is wrong, questions this session passes up may not reach its dispatcher." "$(said)"
 sleep 1
 OUT=$(open_by 0 coord-parent "$RMV2"); eq "a run opened with --dispatched-by opens" 0 $?
 eq "  ... with nothing said about a dispatcher koto holds" "" "$(said)"

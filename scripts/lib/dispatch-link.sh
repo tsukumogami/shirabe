@@ -16,16 +16,16 @@
 #   koto/links/dispatched-by/<name> stays inside koto's key length cap. The
 #   caller refuses anything else before any koto call.
 #
-# dl_look <koto> <name> [start|join|link]
+# dl_look <koto> <name> [start|link]
 #   asks koto, once, whether this machine knows the session a caller was given
 #   as a dispatcher, before the caller opens or links anything. koto links a
 #   run to any name, known or not, and the link replaces the dispatcher koto
 #   records itself, so a wrong name can keep the run's questions from the
-#   session that dispatched it. The call is
-#   dl_status's: `<koto> status <name>` on the local store only. Not found
-#   therefore means not known on this machine, never that the run has ended or
-#   doesn't exist. Sets DL_SAID, empty or one line for the caller to print on
-#   stderr after its own prefix, and returns:
+#   session that dispatched it. The call is dl_status's: `<koto> status <name>`
+#   on the local store only. Not found therefore means not known on this
+#   machine, never that the run has ended or doesn't exist. Sets DL_SAID, empty
+#   or one line for the caller to print on stderr after its own prefix, and
+#   returns:
 #     0, DL_SAID empty  koto finds <name>.
 #     0, DL_SAID set    a notice: the caller goes on. Either koto finds no
 #                       <name> here and it has the form of a coordinator's run
@@ -38,9 +38,8 @@
 #                       missing.
 #     1                 koto plainly finds no <name> here, and it has neither
 #                       form. DL_SAID is the refusal; the caller stops there.
-#   The last argument picks the words for what the caller does with the name:
-#   start (the default) opens a session and links it, join opens a run that
-#   continues <name>, link only links a session that is open already. The
+#   The last argument picks the words for what the caller does: start (the
+#   default) opens a session, link only links one that is open already. The
 #   caller has checked the name's form and that koto is there; without jq the
 #   answer can't be read, which is a notice.
 #
@@ -98,36 +97,34 @@ dl_answer() {
 }
 
 dl_look() {
-    local koto="$1" name="$2" use="${3:-start}" out rc=0 answer why goes instead nothing
+    local koto="$1" name="$2" use="${3:-start}" out rc=0 answer why instead nothing
+    local wrong="If the name is wrong, questions this session passes up may not reach its dispatcher."
     DL_SAID=""
     out=$(dl_status "$koto" "$name") || rc=$?
     [ "$rc" -ne 0 ] || return 0
     answer=$(printf '%s\n' "$out" | dl_answer "$name" "$rc") || answer=""
-    goes="The start goes on and the link is written"
     instead="or leave the option out: koto then records the dispatcher itself when it knows it"
     nothing="Nothing was opened or linked"
-    case "$use" in
-        join) goes="The start goes on and the run is joined to it" ;;
-        link) goes="The link is written"
-              instead="or don't run this script: koto records the dispatcher itself when it knows it"
-              nothing="Nothing was linked" ;;
-    esac
+    if [ "$use" = link ]; then
+        instead="or don't run this script: koto records the dispatcher itself when it knows it"
+        nothing="Nothing was linked"
+    fi
     if [ "$answer" != none ]; then
         why="its answer (exit $rc) can't be read"
         case "$answer" in unknown$'\n'*) why=${answer#*$'\n'} ;; esac
-        DL_SAID="koto couldn't say whether it holds $name: $why. $goes unchecked."
+        DL_SAID="koto couldn't say whether it holds $name: $why. This doesn't stop the $use."
         return 0
     fi
     if [[ "$name" =~ $DL_RE_COORDINATOR ]]; then
-        DL_SAID="koto finds no coordinator run named $name here; it may be on another machine. $goes. To check the name, run \`koto status $name\` where that coordinator runs. If the name is wrong, questions this session passes up may not reach its dispatcher."
+        DL_SAID="koto finds no coordinator run named $name here; it may be on another machine. This doesn't stop the $use. To check the name, run \`koto status $name\` where that coordinator runs. $wrong"
         return 0
     fi
     case "$name" in
         anchor-*)
-            DL_SAID="koto finds no anchor named $name here. $goes; it works once that anchor is opened."
+            DL_SAID="koto finds no anchor named $name here. This doesn't stop the $use. A link to it works once that anchor is opened. $wrong"
             return 0 ;;
     esac
-    DL_SAID="--dispatched-by takes the name of a koto session, not of a Claude session, and koto finds no session named $name on this machine. Give the dispatcher's koto session (a coordinator's is its run, coordinate-<scope>-<time>), $instead. $nothing."
+    DL_SAID="--dispatched-by takes the name of a koto session, not of a Claude session, and koto finds no session named $name on this machine. Give the dispatcher's koto session (a coordinator's is its run, coordinate-<scope>-<time>, or its anchor, anchor-<id>), $instead. $nothing."
     return 1
 }
 

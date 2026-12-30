@@ -289,8 +289,8 @@
 # a Claude session's say, is a usage refusal (exit 64), and every run stays as
 # it was; without the flag the same start goes on. A coordinator run's name or
 # an anchor's that koto doesn't find, and an answer that settles nothing, are a
-# notice on stderr, and the start goes on. Once the run is open, carried, resumed or imported, the
-# opener runs
+# notice on stderr, and the start goes on. Once the run is open, carried,
+# resumed or imported, the opener runs
 # `koto session link <run> --dispatched-by <name>`, which writes the link into
 # the run's own session, so koto keeps the run while its dispatcher's
 # hierarchy is alive. That link is the run's route, the session a question it
@@ -1038,10 +1038,9 @@ SESSION="coordinate-$SLUG-$(date -u +%Y%m%dT%H%M%SZ)"
 TEMPLATE="$PLUGIN_ROOT/skills/coordinate/koto-templates/coordinate.md"
 
 # The dispatcher is looked up before any run is opened, joined, resumed or
-# linked (see the header). A run of this scope is joined, not linked.
+# linked (see the header).
 if [ "$HAVE_DISPATCHER" -eq 1 ] && command -v "$KOTO" > /dev/null 2>&1; then
-    if own_run "$DISPATCHER"; then LOOK_USE=join; else LOOK_USE=start; fi
-    dl_look "$KOTO" "$DISPATCHER" "$LOOK_USE" || usage "$DL_SAID"
+    dl_look "$KOTO" "$DISPATCHER" || usage "$DL_SAID"
     [ -z "$DL_SAID" ] || echo "coordinate-open: $DL_SAID" >&2
 fi
 
