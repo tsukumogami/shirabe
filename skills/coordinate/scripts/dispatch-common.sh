@@ -398,7 +398,8 @@
 #       A TERM in the instant of the start can end this shell alone, and the
 #       command goes on: on bash 3.2, macOS's own, always, on bash 5 rarely.
 #       Input for the command goes to a shell around the call, as in
-#       `( dc_tree cat ) <file`: redirected onto the call itself, it's lost.
+#       `( dc_tree cat ) <file`: redirected onto the call itself, it's lost,
+#       and on bash 3.2 a pipe's is lost either way.
 #       What bash prints itself before the command has its own stderr, such as
 #       a line about its job control or a failed fork, goes nowhere; only when
 #       no descriptor is free does its line about that come through. What the
@@ -1299,9 +1300,18 @@ dc_with_deadline() {
 # dc_with_deadline's, without the trap and with nothing started.
 # shellcheck disable=SC2329 # run through dc_with_deadline's "$@"
 dc_tree() {
-    local p dc_tree_err=3 dc_tree_old=${!-}
+    local p dc_tree_err=3 dc_tree_old
+    # Before a shell's first job, `set -u` makes even ${!-} an error on
+    # bash 3.2. A subshell would need a fork, so it's turned off and on again.
+    case $- in
+        *u*) set +u; dc_tree_old=$!; set -u ;;
+        *) dc_tree_old=$! ;;
+    esac
     # The start needs descriptors: opening one file tells whether any is left.
-    if ! true </dev/null; then dc_tree_no_descriptor; fi
+    # It's opened as 12 because bash keeps a redirected stream at 10 or above
+    # until the command is over, two of them below. bash 3.2 goes on without a
+    # word in its status when it can't, and the stream is lost.
+    if ! true 12</dev/null; then dc_tree_no_descriptor; fi
     # `true`, not `:`, whose failed redirection ends a shell in POSIX mode.
     if true >&2; then
         # shellcheck disable=SC2261 # the second one is stdout's
@@ -1341,7 +1351,8 @@ dc_tree() {
 dc_tree_unstarted() {
     disown -a
     [ "$BASH_SUBSHELL" = "$3" ] || exit 143
-    if [ "${!-}" != "$2" ]; then
+    set +u # as in dc_tree, for $!
+    if [ "$!" != "$2" ]; then
         kill -TERM -- "-$!"
         kill -TERM "$!"
         exit 143

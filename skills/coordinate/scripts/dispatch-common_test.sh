@@ -593,6 +593,24 @@ fi
 eq "dc_tree, no free descriptor: 123" 123 "$?"
 if grep -qF "bash could not start the command, so it never ran: no free file descriptor" "$T/tree.err"; then ok "dc_tree, no free descriptor: a sentence of its own"; else bad "dc_tree, no free descriptor: a sentence of its own" "$(cat "$T/tree.err")"; fi
 [ ! -e "$T/unstarted.ran" ] && ok "dc_tree, no free descriptor: the command didn't run" || bad "dc_tree, no free descriptor: the command didn't run" "it ran"
+# Too few descriptors for bash to keep a stream it redirects: bash 3.2 says so
+# in no status, and what the command prints would be lost.
+for n in 4 8; do
+    ( ulimit -n "$n"; dc_tree echo ran ) >"$T/tree.out" 2>"$T/tree.err"
+    eq "dc_tree, a limit of $n descriptors: 123" 123 "$?"
+    if grep -qF "bash could not start the command, so it never ran: no free file descriptor" "$T/tree.err"; then ok "dc_tree, a limit of $n descriptors: a sentence of its own"; else bad "dc_tree, a limit of $n descriptors: a sentence of its own" "$(cat "$T/tree.err")"; fi
+    eq "dc_tree, a limit of $n descriptors: the command didn't run" "" "$(cat "$T/tree.out")"
+done
+# As its callers use it: the first job of a new shell under `set -u`, where
+# bash 3.2 takes $! for an unbound variable.
+fresh() { # fresh <shell text>: runs it in such a shell, with the file sourced
+    "$BASH" -c 'set -u; . "$1"; eval "$2"' _ "$HERE/dispatch-common.sh" "$1" 2>&1
+}
+eq "dc_tree, a new shell under set -u: the command runs" "ran 3" "$(fresh 'dc_with_deadline 60 dc_tree sh -c "printf \"ran \"; exit 3"; echo "$?"')"
+eq "dc_tree, a new shell under set -u: a start that fails" "$UNSTARTED
+123" "$(fresh "$(declare -f no_fork)"'
+dc_with_deadline 60 no_fork dc_tree true; echo "$?"')"
+eq "dc_tree, a new shell under set -u: a function runs under it too" yes "$(fresh 'f() { case $- in *u*) echo yes ;; *) echo no ;; esac; }; dc_with_deadline 60 dc_tree f')"
 # A TERM once the command has started, before dc_tree knows its number: the
 # `set` below sends it at `set +m`, still inside the start.
 cat >"$T/stays.sh" <<EOF
