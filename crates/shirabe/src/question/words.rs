@@ -1,10 +1,12 @@
 //! Which words of a new question a person can't look up from the prompt: ids,
-//! hashes, file paths, names of files and scripts, and error codes.
+//! hashes, file paths, names of files and scripts, error codes, and names from
+//! the code such as `retry_limit`.
 //! `raise` refuses them ([`check`]).
 //!
 //! A check that refuses ordinary words gets worked around, so a word that
 //! could be ordinary passes: a link, `#123`, `owner/repo#123`, a version
-//! number, a tool's name, a hyphenated word, `and/or`, a branch-like phrase.
+//! number, a hyphenated word, `and/or`, a branch-like phrase, a tool's name
+//! unless it's in lowercase with underscores.
 
 use regex::Regex;
 use serde_json::{json, Value};
@@ -25,10 +27,11 @@ pub enum Kind {
     File,
     Script,
     Error,
+    Code,
 }
 
 /// Every kind, in the order the advice is given.
-const KINDS: [Kind; 7] = [
+const KINDS: [Kind; 8] = [
     Kind::Run,
     Kind::Decision,
     Kind::Hash,
@@ -36,6 +39,7 @@ const KINDS: [Kind; 7] = [
     Kind::File,
     Kind::Script,
     Kind::Error,
+    Kind::Code,
 ];
 
 impl Kind {
@@ -49,6 +53,7 @@ impl Kind {
             Kind::File => "file-name",
             Kind::Script => "script-name",
             Kind::Error => "error-code",
+            Kind::Code => "code-name",
         }
     }
 
@@ -62,6 +67,7 @@ impl Kind {
             Kind::File => "a file's name",
             Kind::Script => "a script's name",
             Kind::Error => "an error code",
+            Kind::Code => "a name from the code",
         }
     }
 
@@ -74,6 +80,7 @@ impl Kind {
             Kind::Path | Kind::File => "what the file holds",
             Kind::Script => "what the script does",
             Kind::Error => "what went wrong",
+            Kind::Code => "what it stands for",
         }
     }
 }
@@ -246,10 +253,13 @@ fn kind_of(w: &str) -> Option<Kind> {
             return Some(Kind::Hash);
         }
         if matches_re!(
-            r"^([a-z]+(_[a-z]+)+|ERR_\w+|E\d{4}|SC\d{4}|E(CONNREFUSED|CONNRESET|NOENT|ACCES|PERM|EXIST|TIMEDOUT|PIPE|INVAL))$",
+            r"^(ERR_\w+|E\d{4}|SC\d{4}|E(CONNREFUSED|CONNRESET|NOENT|ACCES|PERM|EXIST|TIMEDOUT|PIPE|INVAL))$",
             bare(piece)
         ) {
             return Some(Kind::Error);
+        }
+        if matches_re!(r"^[a-z]+(_[a-z]+)+$", bare(piece)) {
+            return Some(Kind::Code);
         }
     }
     None
@@ -402,15 +412,13 @@ mod tests {
             (Kind::File, "Cargo.lock moved", "Cargo.lock"),
             (Kind::Script, "The suite run-all.sh fails", "run-all.sh"),
             (Kind::Script, "Both (a.sh,scripts/b.py) fail", "a.sh"),
+            (Kind::Code, "Raise the retry_limit first", "retry_limit"),
+            (Kind::Code, "It is marked ready_to_merge.", "ready_to_merge"),
+            (Kind::Code, "Install acme_linter too", "acme_linter"),
             (
-                Kind::Error,
-                "It says origin_mismatch now",
-                "origin_mismatch",
-            ),
-            (
-                Kind::Error,
-                "It says reason=origin_mismatch",
-                "reason=origin_mismatch",
+                Kind::Code,
+                "It says state=ready_to_merge",
+                "state=ready_to_merge",
             ),
             (Kind::Error, "The build stops at E0432", "E0432"),
             (Kind::Error, "The server says ECONNREFUSED", "ECONNREFUSED"),
@@ -447,6 +455,8 @@ mod tests {
             "2026-12-15 at 13:16Z, 12dec2026, 1e100000 and 123456789012",
             // Hyphenated, joined and hex-like words.
             "follow-up-run, x86-64, x86_64, defaced, a decade, and/or, w/o, n/a, read/write/run",
+            // The same words as a person writes them.
+            "the retry limit is reached, and it is ready to merge",
             // Tools, endings and commands' names.
             "Node.js, vercel/next.js, socket.io, docs.rs, brew.sh, .deb and .md files",
             "GITHUB_TOKEN, NPM_TOKEN, HTTP 404, the /work-on skill and --auto",
@@ -485,6 +495,20 @@ mod tests {
             message(&found),
             "The person sees only the prompt and can't look these up: `9f3c2ab` in `context` (a hash), `run-all.sh` in `options[0].reason` (a script's name). Say what each thing is, not its code: for a hash, what the change does; for a script's name, what the script does. A link to a pull request or an issue, `#123` and `owner/repo#123` are fine, and a command to run goes in `command`."
         );
+    }
+
+    #[test]
+    fn an_error_code_and_a_name_from_the_code_each_get_their_own_advice() {
+        let found = check([(
+            "problem".to_string(),
+            "The retry_limit is too low, so the check stops with exit code 2.",
+        )]);
+        assert_eq!(
+            message(&found),
+            "The person sees only the prompt and can't look these up: `retry_limit` in `problem` (a name from the code), `exit code 2` in `problem` (an error code). Say what each thing is, not its code: for an error code, what went wrong; for a name from the code, what it stands for. A link to a pull request or an issue, `#123` and `owner/repo#123` are fine, and a command to run goes in `command`."
+        );
+        let kinds: Vec<_> = found.iter().map(|f| f.to_json()["kind"].clone()).collect();
+        assert_eq!(kinds, [json!("code-name"), json!("error-code")]);
     }
 
     #[test]
