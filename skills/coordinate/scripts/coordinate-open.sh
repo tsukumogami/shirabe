@@ -347,8 +347,8 @@
 #   takeover             outcome=continued
 #   takeover-refused     outcome=refused from a takeover
 #   takeover-unfinished  failed=takeover_unfinished
-#   import               every --import, before anything else it prints on
-#                        stdout
+#   import               every --import that gets as far as the import,
+#                        before anything else it prints on stdout
 #   import-template      refused=import_template_unavailable, the refusal
 #                        that names --trust-template
 #   import-legs          imported=
@@ -1137,8 +1137,9 @@ case "$HELP" in *--prefix*) ;; *) MISSING="context list --prefix" ;; esac
 [ -z "$MISSING" ] || refuse_import store-unsupported "this koto lacks $MISSING, which the coordinator's session store needs; install a koto that has it"
 
 # The dispatcher is looked up before any run is opened, joined, resumed or
-# linked (see the header).
-if [ "$HAVE_DISPATCHER" -eq 1 ] && command -v "$KOTO" > /dev/null 2>&1; then
+# linked (see the header). It follows the store check, so a koto without the
+# store's features is refused for that first.
+if [ "$HAVE_DISPATCHER" -eq 1 ]; then
     dl_look "$KOTO" "$DISPATCHER" || usage "$DL_SAID"
     [ -z "$DL_SAID" ] || echo "coordinate-open: $DL_SAID" >&2
 fi

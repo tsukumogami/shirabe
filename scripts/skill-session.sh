@@ -318,8 +318,8 @@
 #   7    has-work: koto refused the status or session/branch read; its reply
 #        line is on stdout
 #   64   usage error, a --koto-leg the skill doesn't answer among them; no
-#        koto call was made, except the look at an open's --dispatched-by;
-#        nothing was opened
+#        koto call was made, except an open's floor check and its look at
+#        --dispatched-by; nothing was opened
 #   69   failed=koto_below_floor: koto is older than shirabe's floor;
 #        import: failed=koto_no_import, the installed koto has no
 #        `session import`
