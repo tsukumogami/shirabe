@@ -429,39 +429,48 @@ is printed.
 ### A session with only its anchor
 
 A harness session that drives no workflow has one place to record, its
-anchor. A question it raises is recorded there, and so would the answer be if
-the owner picks an option in that same session. koto refuses that answer, so
-the question stays open although the owner has replied. The same happens to a
+anchor. A question it raises is recorded there, and the owner answers it there
+like any other: `/shirabe:pending` shows it, they pick, and
+`shirabe question answer <identity>` takes the pick. The same goes for a
 question raised in the anchor of a session that drives several workflows.
 
-Don't put such a question to the owner in the session that raised it, in a
-prompt or in chat: a typed reply is refused the same way. Give the owner its
-identity, and have them answer it from another session on this machine:
+koto up to 0.65.0 records no owner's answer in the session that asked
+([koto#1282](https://github.com/tsukumogami/koto/issues/1282)). `answer` doesn't
+ask which koto it has. It tries the write, and when koto refuses it for that
+reason, the pick is kept on this machine and one of these follows:
 
-1. `shirabe question render <identity>` prints the prompt; for a need,
-   `shirabe question render --need <identity>` does.
-2. The owner picks an option in that prompt.
-3. `shirabe question answer <identity>` records it, in that session's own
-   place.
+- **This session is the root of the question's tree**, as a session nothing
+  dispatched is. The command closes the question at once with the kept pick, the
+  way [`answer --relayed`](#--relayed-closing-a-question-with-a-kept-answer)
+  does, and exits 0. The output is that of the close, `outcome`
+  `settled-on-intent`, with `relayed` true, the `prompt`, the `text` they chose
+  and a `note`. It has no `reading`, since this isn't an answer koto checked: it's
+  the session's word for what the owner said, and an answer the owner gives later
+  replaces it.
+- **Another session on this machine is the root.** The command exits 4 with
+  `kept`, `root` and the `relay_command` that session runs to close it. The
+  question stays open, and nobody is asked again.
+- **The root is on another machine.** The same, with no `relay_command`: a kept
+  answer can't be relayed from another machine, and the message says so.
 
-Name the identity: `pending` in the other session lists only that session's
-tree, so it may not show the question.
+Only that one refusal closes anything. The command recognizes it by its code,
+its field and by holding nothing else, and never by its message. At any other
+refusal, one from a newer koto with a field this version doesn't know included,
+the question stays open. When koto says that it doesn't know the agent session
+(`agent_session_unknown`), or refuses with a field this version doesn't know, the
+pick is kept too, and the error gives no `relay_command`: report the refusal, and
+`pending` lists the kept answer. The refusal closes nothing by itself, and it
+doesn't rule the pick out: `pending` prints the `relay_command`, and the root of
+the question's tree can still close the question with it later, on the owner's
+intent as always.
 
-When the owner has already picked in the session that asked, `answer` exits 4
-with koto's refusal. Its message says the answer was not recorded and the
-question is still open, and `next` holds the steps above. The pick isn't kept
-for `--relayed`. A session that drives exactly one workflow doesn't meet this:
-a question raised in the workflow is answered in the anchor, and one the anchor
-raised earlier is answered in the workflow.
-
-koto will accept the owner's answer in the session that asked when that session
-is an anchor ([koto#1282](https://github.com/tsukumogami/koto/issues/1282),
-planned for a later koto release). Until then, use the steps above.
+A reply typed in chat (`--typed`) isn't kept, so in the session that asked koto's
+refusal leaves the question open: put it to the owner in a prompt.
 
 ## `shirabe question raise`
 
 ```text
-shirabe question raise --in <session> --content <file|-> [--to <recipient>] [--attempt <id>] [--state <state>:<visit>] [--about <url>]
+shirabe question raise --in <session> --content <file|-> [--to <recipient>] [--attempt <id>] [--state <state>:<visit>] [--about <url>] [--carries <identity>]
 ```
 
 - `--in`: the koto session raising the question.
@@ -557,6 +566,23 @@ An older shirabe can't present an ask that has one (see
 [The stored content](#the-stored-content)), so until every machine has this
 version, put the command in the ask's text instead.
 
+Every option says two things, each for a reader who sees only the prompt:
+`reason`, why someone would choose it, and `next`, what happens once they have.
+A question or need for a person needs `next` on every option, and one for a
+session or an anchor may leave it out. The two are stored in the option's reason,
+`next` on its own line after `What happens next:`, and the prompt shows them in
+the option's description. Nothing is cut from them: a reason and a `next` that
+don't fit one description together are refused.
+
+`--carries <identity>` raises a stored question again in another session, as
+`/execute` does when it retires a stalled run. When the content is what that
+question stores, unchanged in every part, it is taken as it is, however little it
+says, and the output names the options without a `next` in `without_next`. A need
+stored before needs had options gets `Done`, `Can't do it` and `Do it another way`,
+since koto takes no answer to one without any. The
+flag is for carrying a question over, not a way around the rules: with any part
+changed, the content is held to them like any other.
+
 A question raised only as test data starts its text with "TEST FIXTURE, don't
 answer". Every tool that lists the owner's questions shows it, and without that
 start it looks like a real one.
@@ -564,11 +590,16 @@ start it looks like a real one.
 Output fields: `identity` (`<raiser session id>/<decision id>`), `session`,
 `id`, `recipient`, `unlinked`, `need`, `label`, `packet` (`sha256:<hex>` of the
 stored bytes), `bytes`, `prompt_header`, and `state`, `attempt`,
-`depends_on` and `about` when given.
+`depends_on`, `about` and `carries` when given. `without_next` lists the labels
+of the options that don't say what happens next, when there are any.
 
 What's refused with exit 1, before koto is called to write: a missing or empty
-part; fewer than two or more than four options; an option without a `label` or
-`reason`; an unknown key; a file that isn't JSON; stored content over 16 KiB
+part; fewer than two or more than four options, on a need as on a question; an
+option without a `label` or `reason`, or, for a person, without a `next`; a
+`context` or `problem` under ten words or a `reason` under five (words with
+spaces between them, so a language written without spaces can't meet this);
+`context`, `problem` and `question` that repeat each other; a `reason` that only
+says its label again or equals another option's; an unknown key; a file that isn't JSON; stored content over 16 KiB
 (16,384 bytes); a label over 128 bytes; a control character in the context,
 the problem, the question or an option label; anything over the prompt limits
 in `references/decision-presentation.md`; a standing mark on content that
@@ -806,7 +837,7 @@ read isn't kept. Both folders can be removed at any time.
 
 `render --person owner` puts the same `about` on each entry of `listed`, and
 `render --need` beside its prompt. `render <identity>` has none, since it
-prints the same bytes whenever it runs.
+prints the same bytes whenever a session runs it.
 
 ### When a read fails
 
@@ -966,10 +997,11 @@ held or settled on intent: `identity`, `raised_by`, `raised_by_now`, `machine`,
 text fields made safe to print as `pending` makes them and named in
 `untrusted`. A question raised on another machine whose record this machine
 can't read is listed under `incomplete` with its `machine` and the reason.
-Each prompt's `text`, and each request's `text` and `needed`, is the
-question made safe to print: every part its raiser wrote (the context, the
+Each prompt's `message` and `text`, and each request's `text` and `needed`, is
+the question made safe to print: every part its raiser wrote (the context, the
 problem, the question, each option's label and reason, the ground, what
-waits on it) is escaped and cut at 500 characters with ` [truncated]`, while
+waits on it) is escaped and, except in `message`, cut at 500 characters with
+` [truncated]`, while
 the heading and the option phrases around them stay as written. A command is
 neither escaped nor cut: the code block under `Command:` holds it as stored.
 The prompt's
@@ -1021,8 +1053,9 @@ stop.
 `--need` renders one open need addressed to the owner as a prompt of one
 question: the stored question text (context, problem and question) with the
 need's stored options, each description saying what happens next, the first
-opening with `Recommended.`. A need raised with no options was stored with
-`Done`, `Can't do it` and `Do it another way`. A need stored before needs
+opening with `Recommended.`. An older version stored a
+need raised with no options with `Done`, `Can't do it` and `Do it another way`;
+one is still shown, and its `message` names what it lacks. A need stored before needs
 carried options has none stored, so koto would refuse any pick on its
 `content` check: it is never put to the person. `--need` prints no prompt
 for it and exits 5 (`need_without_options`), its plain `text` says why in
@@ -1032,15 +1065,24 @@ withdraws it and raises it again with options (`need-raise.sh` does this
 itself when it meets one under its key). The question tool adds a free-text
 answer beside the options. The plain `text` lists the options as
 `Recommended:` and `Alternative:` lines after the `Needed` line. The same
-need renders the same bytes every time. A decision
+need renders the same bytes every time in the session that raised it. In another
+agent session, `message` and `text` are made safe to print, as `--person owner`
+makes them, and `untrusted` names them. A decision
 question, or a need addressed to anyone but the owner, is refused (exit 1).
 
 Output: `prompts`, `requests` and `held`. Each prompt holds `questions`, the
-question tool's input as it stands, `identities`, and `text`, a plain rendering
+question tool's input as it stands, `identities`, `message` and `text`.
+`message` is what a person reads before the prompt opens: the subject, what waits
+on the answer, why no session settles it, what a need asks for, the command, the
+names of unknown keys, a reason too long for the prompt in full, and a
+`Not recorded:` line for each part the raiser didn't give. `render <identity>`
+marks another session's `message` and `text` in `untrusted`, as `--need` does. The context, the problem, the question and the options are in the prompt
+and aren't said twice. `text` is a plain rendering of the whole
 for a session that can't open a prompt. In `questions`, `header` is koto's
 `prompt_header`, `question` is the stored composed text (context, problem and
 question as three paragraphs), and the option labels are the stored labels in
-stored order. Each `description` carries the option's reason, the first opening
+stored order. Each `description` carries the option's reason and what happens
+next, the first opening
 with `Recommended.` and every marked option with `This answer sets a standing
 rule.`, or, on a question whose options carry rule texts, with `This answer
 sets the standing rule "<rule>".` for an option with one and `This answer sets
@@ -1113,7 +1155,8 @@ answer in this harness session's anchor instead and prints
 `redirected_from` with the raiser's name. That is how a person in a worker
 answers the worker's own question, wherever it waits now. Left off, `--in`
 resolves as described above. When the question was raised in the anchor
-itself, koto refuses the answer, and `next` says where the owner can give it
+itself, a koto that takes no answer there refuses it, and the pick is kept and
+closes the question when it can
 ([A session with only its anchor](#a-session-with-only-its-anchor)).
 Output: `identity`, `session`, `id`, `prompt`, `reading` (as koto prints it)
 and `text`, with `recorded_in` and `resolved` when `--in` was left off or
@@ -1682,7 +1725,11 @@ anchor: a question merely outside the brief is a coordinator's, not the
 owner's. The ground goes into the entry's reason.
 
 Output: `identity`, `session`, `id` (the `readdress` entry), `to`, `ground`,
-`need`, `attempt` (`<session>:<id>`, null for a need) and `addressee`.
+`need`, `attempt` (`<session>:<id>`, null for a need) and `addressee`. Toward
+`person:owner` it adds `without_next`, the options that don't say what happens
+next, when there are any: a stored question isn't refused for that, and the
+owner's prompt says that it isn't recorded. When the stored content couldn't be
+read, `content_unread` says why instead. The pass-up is made either way.
 
 Refusals:
 
@@ -2169,20 +2216,73 @@ doesn't carry). It lists the provisional decisions an unattended run
 recorded at and below the session, most recent last, and with
 `--awaiting-review` only those no person has reviewed yet.
 
+When a decision has a review question, two more `koto decisions list
+--kind=escalate` reads look for others, however many decisions there are (below).
+
 Output: `at`, `awaiting_review`, `decisions` and `unreadable`. Each decision
 carries `entry` (`<session>:<id>`), `session` (the session that decided it),
 `id`, `identity`, `what`, `chosen` and `undo_reason` (read from the recorded
 reason, null when it isn't in the layout `attempt` writes), `reason`, `time`,
 `age_seconds`, `below`, `review_state` and `review` as koto prints them, except
-that an app's name in `review` is made safe to print, and `overturned`.
+that an app's name in `review` is made safe to print, and `outcome`,
+`overturned`, `owner_said` and `next`.
 
 koto moves a review from `awaiting` to `reviewed` when the owner answers the
-review question, whatever the answer says, so `overturned` is read from the
-answer: it is true when the answer is anything but `Confirm` (`Overturn`, or
-the owner's own words), and when koto shows the review `reversed`. koto sends
-no message to the session whose decision was overturned, since that session
-raised no question; the listing names it in `session`, and whoever runs the
-listing tells it. The judgment itself still reads `provisional` in koto.
+review question, whatever the answer says, so the outcome is read from the
+answer. `owner_said` is what they chose or wrote, word for word, and null while
+the review waits. `outcome` is null then too, else one of:
+
+- `stands`: they chose `Confirm`. Nothing is redone, and `next` is null.
+- `overturned`: they chose `Overturn`, or koto shows the review `reversed`.
+  `overturned` is true, and `next` says which session has to undo the decision.
+- `answered in the owner's words`: they wrote something else. `overturned` is
+  false, since only the words tell. `next` says to read them first: if they
+  confirm the decision, nothing changes; if they ask something, it gets an
+  answer, and is asked again if needed; otherwise the decision changes.
+- `can't be told`: the owner gave two answers that differ, and nothing shows
+  which came last. `overturned` is false, `owner_said` is null, `review_state` is
+  `answered twice, order unknown`, and `answers` holds both. `next` names them
+  with their sessions: the decision stays as it is until the owner says in the
+  session that decided which one holds.
+
+koto sends no message to the session that made the decision, since that session
+raised no question. The listing names it in `session`, and whoever runs the
+listing tells it what `next` says. The judgment itself still reads `provisional`
+in koto.
+
+**A review answered in the session that asked it.** koto up to 0.65.0 takes no
+answer there, so `answer` closes the review question on the owner's intent
+([A session with only its anchor](#a-session-with-only-its-anchor)). koto ends a
+review only on an answer it checked, and its own listing (`koto decisions
+attempts --awaiting-review`) goes on showing this one as awaiting. shirabe
+doesn't ask the owner twice: `review_state` is `reviewed on the owner's intent`,
+`--awaiting-review` and `pending` leave the decision out, and `--review` of it is
+refused. `review` still holds what koto prints.
+
+What ends such a review is a mark that `answer` puts on the close, with
+`--relayed` too. The mark says which command recorded the close. It isn't proof
+of who answered; only an answer koto has checked is that. A close without the
+mark, such as one made with `settle --on-intent` or by an older shirabe, ends no
+review, whatever words it quotes. A review
+question whose history can't be read counts as awaiting.
+
+**A decision with more than one review question.** A review question closed
+without the owner's answer leaves the decision awaiting, and the next `--review`
+raises another. koto names one of them: the earliest still open, else the
+earliest. So the listing and `--review` also look at the other questions that
+cite the decision, raised in the session `--in` names, below it, or in the
+session that raised the one koto names. A review question raised in any other
+session isn't found. The owner's own answer, one koto checked or a close with the
+mark, counts before a close on their quoted intent, whichever is newer. Of
+several own answers in one session's log the last counts. When the owner answered
+one review question and another is still open, the answer counts, and
+`still_open` names the open one. Two in different logs
+that say the same are one answer; two that differ are `can't be told`, since
+clocks on different machines don't give an order.
+
+A read that fails is never taken for no answer. `unreadable` names it with the
+`decision` it was for. `next` then says that a later answer can't be ruled out,
+or, when no answer was found, that whether the owner answered isn't known.
 
 `--review <session>:<id>` raises the review question to `person:owner` from
 the session `--in` names, which must hold the decision at or below it. The
@@ -2202,14 +2302,19 @@ names it as `attempt`. While the review question
 is open, a second `--review` raises nothing, records no attempt and prints
 the same `identity` with `raised: false`. It is refused (exit 1, nothing
 written) when the entry isn't recorded, isn't a provisional judgment, isn't
-at or below the session, or is already reviewed. koto refuses it (exit 4)
-when the run already holds twenty open needs waiting on a person.
+at or below the session, is already reviewed, or has an answer of the owner's on
+any of its review questions; with two answers whose order can't be told, the
+refusal names both. When a review question couldn't be read and none is known to
+be open, it exits 4 with `unread` naming what failed, and nothing is raised. koto
+refuses it (exit 4) when the run already holds twenty open needs waiting on a
+person.
 
 Only a person reviews a decision, and koto enforces it: the review question
 waits on `person:owner`, and koto refuses a session's answer or settle of a
 question waiting on a person. A session can withdraw the review question;
 the decision then stays awaiting review, and the next `--review` raises a
-fresh question, which koto takes as the review's.
+fresh question. koto names that one while it is open, and the withdrawn one again
+once both are closed.
 
 ## Which `/work-on` choices reach the ladder
 
@@ -2317,9 +2422,10 @@ both list the question under `incomplete`, each with a `withdraw` command.
 Don't run that command: nothing is wrong with the question. Answer it from a
 release that reads the keys.
 
-A need's `options` are the raiser's, or `Done`, `Can't do it` and `Do it
-another way` when it gave none, filled in at raise so koto can check the
-owner's pick against them. A need stored before needs carried options has no
+A need's `options` are the raiser's, and koto checks the owner's pick against
+them. `raise` refuses a need without any. An older version filled in `Done`,
+`Can't do it` and `Do it another way` instead, so a stored need may hold those
+three; now only `--carries` of a need stored without options does that. A need stored before needs carried options has no
 `options` key and reads back as stored; it is listed as `unanswerable` and
 never rendered as a prompt.
 

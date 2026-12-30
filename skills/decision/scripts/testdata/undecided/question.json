@@ -3,8 +3,8 @@
   "problem": "Nothing in the repository names a licence, and the evidence does not separate MIT from Apache-2.0; a published version's licence cannot be taken back.",
   "question": "Which licence should the package be published under?",
   "options": [
-    {"label": "MIT", "reason": "Matches the licence of the two libraries the package wraps, so users read one licence across the stack."},
-    {"label": "Apache-2.0", "reason": "Adds a patent grant that protects users, which the wrapped libraries do not offer."}
+    {"label": "MIT", "reason": "Matches the licence of the two libraries the package wraps, so users read one licence across the stack.", "next": "I add the MIT licence file and publish the first version."},
+    {"label": "Apache-2.0", "reason": "Adds a patent grant that protects users, which the wrapped libraries do not offer.", "next": "I add the Apache-2.0 licence file, keep the MIT notices of the two libraries, and publish the first version."}
   ],
   "ground": "Publishing under a licence is outward-facing and cannot be undone for a released version.",
   "waiting": [],

@@ -33,7 +33,8 @@
 #   the hand-off as /design and /explore are told to make it: the check, then
 #     `koto context get <session> <question_key>` into `shirabe question raise
 #     --content - --attempt <id>`; the stored question holds the decider's
-#     context, problem, question and options unchanged, and the research keys
+#     context, problem, question and options, each option's `next` on a line
+#     of its own after its reason, and the research keys
 #     are still readable after it
 #   every consumer that branches on a decision's status names the third one,
 #     and no other file under skills/ or references/ names the settled status
@@ -445,12 +446,12 @@ fi
 # --- raise rests only on an undecided attempt ---------------------------------
 
 jq -n '{
-    context: "The build cache is lost on every runner restart.",
+    context: "The build cache is lost on every runner restart, so each run fills it again.",
     problem: "Two stores fit, and they differ in what an operator has to run.",
     question: "Which store should the build cache use?",
     options: [
-        {label: "SQLite", reason: "One file beside the runner, no server to run."},
-        {label: "Postgres", reason: "Shared across runners, but a server to keep up."}
+        {label: "SQLite", reason: "One file beside the runner, no server to run.", next: "I move the cache to a file today."},
+        {label: "Postgres", reason: "Shared across runners, but a server to keep up.", next: "I set up the server and move the cache to it."}
     ],
     ground: "Picking a server changes what the team operates.",
     waiting: [],
@@ -530,6 +531,30 @@ edited "a question with one option" "question" \
     'jq ".options = [.options[0]]" "$E/question.json" > "$E/q" && mv "$E/q" "$E/question.json"'
 edited "an option with no reason" "question" \
     'jq ".options[1].reason = \"\"" "$E/question.json" > "$E/q" && mv "$E/q" "$E/question.json"'
+edited "an option that does not say what happens next" "question: an option in work/decision-1/question.json has no next" \
+    'jq "del(.options[1].next)" "$E/question.json" > "$E/q" && mv "$E/q" "$E/question.json"'
+edited "an option whose next is two lines" "question: an option's next in work/decision-1/question.json is more than one line" \
+    'jq ".options[1].next = \"I add it.\\nThen I publish.\"" "$E/question.json" > "$E/q" && mv "$E/q" "$E/question.json"'
+edited "an option whose next holds a tab" "question: an option's next in work/decision-1/question.json is more than one line, or holds a control character" \
+    'jq ".options[1].next = \"I add it.\\tThen I publish.\"" "$E/question.json" > "$E/q" && mv "$E/q" "$E/question.json"'
+edited "an option whose next holds a line separator" "question: an option's next in work/decision-1/question.json is more than one line, or holds a control character" \
+    'jq ".options[1].next = \"I add it.\\u2028Then I publish.\"" "$E/question.json" > "$E/q" && mv "$E/q" "$E/question.json"'
+edited "an option that writes the lead of its next itself" "question: an option in work/decision-1/question.json holds \"What happens next:\", which raise writes itself" \
+    'jq ".options[1].reason += \" what happens next: I add it.\"" "$E/question.json" > "$E/q" && mv "$E/q" "$E/question.json"'
+edited "an option too long for its description" "question: an option's reason and next in work/decision-1/question.json are over 1,024 bytes together" \
+    'jq ".options[1].next = (\"n\" * 1000)" "$E/question.json" > "$E/q" && mv "$E/q" "$E/question.json"'
+edited "a first option too long once raise opens it with its phrase" "question: an option's reason and next in work/decision-1/question.json are over 1,024 bytes together" \
+    'jq ".options[0] |= (.next = (\"n\" * (1024 - (.reason + \" \\nWhat happens next: \" | utf8bytelength))))" "$E/question.json" > "$E/q" && mv "$E/q" "$E/question.json"'
+edited "two options whose reasons differ in case, spaces and the full stop" "question: two options in work/decision-1/question.json give the same reason" \
+    'jq ".options[1].reason = (.options[0].reason | ascii_upcase | gsub(\" \"; \"  \") | rtrimstr(\".\"))" "$E/question.json" > "$E/q" && mv "$E/q" "$E/question.json"'
+edited "two options with one reason" "question: two options in work/decision-1/question.json give the same reason" \
+    'jq ".options[1].reason = .options[0].reason" "$E/question.json" > "$E/q" && mv "$E/q" "$E/question.json"'
+edited "a reason of four words" "question: an option's reason in work/decision-1/question.json is under five words" \
+    'jq ".options[1].reason = \"Adds a - patent grant.\"" "$E/question.json" > "$E/q" && mv "$E/q" "$E/question.json"'
+edited "a context of nine words" "question: the context in work/decision-1/question.json is under ten words" \
+    'jq ".context = \"The package is about to be published - this week.\"" "$E/question.json" > "$E/q" && mv "$E/q" "$E/question.json"'
+edited "a problem of three words" "question: the problem in work/decision-1/question.json is under ten words" \
+    'jq ".problem = \"No licence yet.\"" "$E/question.json" > "$E/q" && mv "$E/q" "$E/question.json"'
 edited "research removed" "research" ':'
 edited "the recommendation not first" "question" \
     'jq ".options = [.options[1], .options[0]]" "$E/question.json" > "$E/q" && mv "$E/q" "$E/question.json"'
@@ -613,7 +638,8 @@ handoff() {
     echo "hand-off from $s: stored: $(cat "$T/stored.json")"
     if jq -e --slurpfile d "$FIX/question.json" '
             .context == $d[0].context and .problem == $d[0].problem
-            and .ask == $d[0].question and .options == $d[0].options
+            and .ask == $d[0].question
+            and .options == [$d[0].options[] | {label, reason: "\(.reason) \nWhat happens next: \(.next)"}]
             and .options[0].label == "MIT"
             and all(.options[]; (.reason | length) > 0)' "$T/stored.json" >/dev/null 2>&1; then
         pass "hand-off in $s: raised to $want, the stored question holds the decider's context, problem, question and options, the recommendation first"

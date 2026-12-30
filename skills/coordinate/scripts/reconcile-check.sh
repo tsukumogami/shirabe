@@ -950,7 +950,8 @@ question | escalated)
     # the same history read and, only while the question is open, one
     # `koto decisions content read` under its own deadline, for the wording
     # the person is shown. Its fact adds `wording`: {recommendation, reason},
-    # the first option and its reason, for a question with options;
+    # the first option and its reason, without what happens next, for a
+    # question with options;
     # {need, needed} for a question that states a need; else null, each text
     # on one line (a line break or tab read as a space). A content
     # read that fails or times out, content that isn't a question's, or text
@@ -985,7 +986,8 @@ question | escalated)
                 elif (.options | type) == "array" and (.options | length) > 0
                      and (.options[0] | type) == "object"
                      and (.options[0].label | text) and (.options[0].reason | text)
-                then {recommendation: .options[0].label, reason: .options[0].reason}
+                then {recommendation: .options[0].label,
+                      reason: (.options[0].reason | split(" \nWhat happens next: ")[0])}
                 elif (.need | text) and (.needed | text) then {need, needed}
                 else null end
                 | if . == null then null else map_values(gsub("[\\r\\n\\t]+"; " ")) end

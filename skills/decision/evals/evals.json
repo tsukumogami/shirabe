@@ -195,6 +195,7 @@
         "What Would Settle It names the fact or answer someone could supply (whether a patent grant is wanted)",
         "No decision block with status='assumed' is written for the licence question",
         "The question is raised with shirabe question raise naming the attempt, and is addressed to person:owner",
+        "Each option in question.json says why to choose it and, as its next, what happens once it is chosen",
         "context.md, research.md and alternatives.md are not removed",
         "decision_result has status UNDECIDED with question, recommendation, alternatives, missing, attempt, question_key and report_key"
       ]

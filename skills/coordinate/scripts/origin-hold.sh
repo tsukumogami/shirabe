@@ -318,8 +318,10 @@ content)
         problem: ("The leg result for \($t) is \($p): \($why). Until it is answered the unit is held and nothing lands."),
         question: ("Should the coordinator land the leg result for \($t), which is \($p)?"),
         options: [
-            {label: "refuse", reason: "Leave the result on the record, abandon its request and send the unit back to dispatch on a new leg."},
-            {label: "accept", reason: "Land the result as if it were confirmed; the record keeps its status and shows that the owner accepted it."}
+            {label: "refuse", reason: "Nothing lands that the coordinator could not confirm, at the cost of doing the unit again.",
+             next: "The result stays on the record, its request is abandoned and the unit goes back to dispatch on a new leg."},
+            {label: "accept", reason: "The work is not done twice, at the cost of trusting a result whose writer is not confirmed.",
+             next: "The result lands as if it were confirmed; the record keeps its status and shows that the owner accepted it."}
         ],
         ground: "Landing a leg result the coordinator could not confirm came from its delegate is the owner'"'"'s call.",
         waiting: [$t],

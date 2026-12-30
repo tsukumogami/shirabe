@@ -304,12 +304,12 @@ RULE_YES="Merge nothing after Friday noon."
 # the question and gives Yes the rule RULE_YES; No never sets one.
 qcontent() {
     jq -n --arg l "$2" --argjson q "$3" '{
-        context: "Two lanes merged on a Friday evening last month.",
-        problem: "Nothing says when a merge may land.",
+        context: "Two lanes merged on a Friday evening last month, and both broke the build.",
+        problem: "Nothing says when a merge may land, so each lane decides for itself.",
         question: "From now on, merge nothing after Friday noon?",
         options: [
-            ({label: "Yes", reason: "Merges wait for Monday."} + (if $q then {rule: "Merge nothing after Friday noon."} else {} end)),
-            {label: "No", reason: "Merges land whenever checks pass."}
+            ({label: "Yes", reason: "Merges wait for Monday, when somebody is around to fix them.", next: "I hold every merge from Friday noon to Monday."} + (if $q then {rule: "Merge nothing after Friday noon."} else {} end)),
+            {label: "No", reason: "Merges land whenever checks pass.", next: "I go on merging as each unit turns green."}
         ],
         ground: "It binds every lane.",
         waiting: [],

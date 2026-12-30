@@ -114,10 +114,29 @@ It has no Chosen section and no assumption stands in for one.
 
 Write key `<key_dir>/question.json` in `<session>` with the question in the
 form `shirabe question raise` takes (`references/question-procedure.md`, step
-4): `context`, `problem`, `question`, two to four `options` each with a
-`label` and a `reason` (the recommendation first), `ground`, `waiting` and a
-short `label`. The caller may replace `ground` and `waiting` with its own;
-the rest it raises as written here. Then check both keys:
+4): `context`, `problem`, `question`, two to four `options` (the
+recommendation first), `ground`, `waiting` and a short `label`. The caller may
+replace `ground` and `waiting` with its own; the rest it raises as written
+here, so write it for a person who has read nothing else:
+
+- `context` says what this is about and `problem` what is undecided and why it
+  matters, in at least ten words each, and neither repeats the other or the
+  question.
+- Each option has a `label`, a `reason` and a `next`. The `reason` says why to
+  choose it, in at least five words, and what it costs; it isn't the label
+  again, and no two options share one.
+- `next` is one line saying what happens once that option is chosen: who does
+  what, and what is then done or undone.
+- The two fit in 1,024 bytes together, the recommended option's a little less,
+  and neither holds the words `What happens next:`, which `raise` writes
+  itself.
+
+```json
+{"label": "SQLite", "reason": "One file on disk, no server to run.", "next": "I set it up today and move the cache to it."}
+```
+
+`shirabe question raise` refuses content that breaks these rules. Then check
+both keys:
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/skills/decision/scripts/check-undecided.sh" <session> <report_key>

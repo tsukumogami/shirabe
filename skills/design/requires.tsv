@@ -32,7 +32,9 @@ koto	context list	--prefix	always
 # `shirabe question attempt`, and reads the answer with `koto decisions
 # history`.
 shirabe	question attempt	--in,--what,--result	always
-shirabe	question raise	--in,--content,--attempt	always
+# `--carries` stands for the option key `next`, which an older shirabe refuses:
+# the key has no flag of its own, and `--carries` came in the same release.
+shirabe	question raise	--in,--content,--attempt,--carries	always
 shirabe	question render	-	always
 shirabe	question answer	--in	always
 koto	decisions history	-	always

@@ -286,12 +286,20 @@ pub fn moot(
     }))
 }
 
+/// The agent koto records on a close `question answer` makes from the owner's
+/// pick in a prompt. The mark says which command recorded the close. It isn't
+/// proof of who answered; only an answer koto has checked is that.
+pub const PICK_MARK: &str = "shirabe-question-answer";
+
 /// The settled-on-intent writer rule: the root of the question's own tree.
+/// `picked` puts [`PICK_MARK`] on the close: `answer` alone gives it, for a
+/// pick the prompt's record shows.
 pub fn settle_on_intent(
     identity: &str,
     in_: &str,
     words: Option<&str>,
     source_link: Option<&str>,
+    picked: bool,
 ) -> Result<Value, Failure> {
     let words = words.filter(|w| !w.trim().is_empty()).ok_or_else(|| {
         Failure::refused(
@@ -321,19 +329,20 @@ pub fn settle_on_intent(
     let in_arg = format!("--in={in_}");
     let words_arg = format!("--words={words}");
     let link_arg = format!("--source-link={link}");
-    let rec = koto::write(|| {
-        koto::run(&[
-            "decisions",
-            "settle-on-intent",
-            &in_arg,
-            &words_arg,
-            &link_arg,
-            "--by=session",
-            "--",
-            &raiser,
-            &id,
-        ])
-    })?;
+    let agent_arg = format!("--agent={PICK_MARK}");
+    let mut args = vec![
+        "decisions",
+        "settle-on-intent",
+        &in_arg,
+        &words_arg,
+        &link_arg,
+        "--by=session",
+    ];
+    if picked {
+        args.push(&agent_arg);
+    }
+    args.extend(["--", &raiser, &id]);
+    let rec = koto::write(|| koto::run(&args))?;
     counted(
         &rec,
         identity,

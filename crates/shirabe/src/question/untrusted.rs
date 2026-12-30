@@ -45,6 +45,17 @@ pub fn text(s: &str) -> String {
     out
 }
 
+/// `s` escaped as [`text`] escapes it and kept whole, for a part the person
+/// has to read to the end before they answer. Only for text whose length is
+/// already bounded where it's read, as a stored question's is.
+pub fn whole(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        push_escaped(&mut out, c);
+    }
+    out
+}
+
 fn push_escaped(out: &mut String, c: char) {
     if c.is_control() || is_format(c) {
         out.push_str(&format!("\\u{{{:x}}}", c as u32));
