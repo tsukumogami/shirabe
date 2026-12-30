@@ -274,3 +274,10 @@ cost	app-answer_engine_test.sh	17
 # user plus 13 system CPU seconds in 80 of wall time, most of it waiting on the
 # background reads), rounded up.
 cost	pick-facts-owed_engine_test.sh	40
+
+# local-parts 2: a developer's host runs this skill's check in two parts, one
+# after the other (scripts/check-skill.sh --local-part), since the whole of it
+# no longer fits the hour one command of the verification map can have. The
+# map has a row for each part, check-skill and check-skill-2. Part 2 takes the
+# own-slice suite above.
+local-parts	2

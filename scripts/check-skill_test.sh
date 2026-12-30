@@ -1621,6 +1621,13 @@ RC=$?
 LISTED=$(printf '%s\n' "$OUT" | grep '^skills/' | sort | tr '\n' ' ' | sed 's/ $//')
 expect_listed "  ... and without it, the same branch diffs against the merge-base" \
     "skills/demo/scripts/caller_test.sh skills/demo/scripts/two_test.sh"
+# Part 1 of a skill that isn't split is the whole check, so it is narrowed too.
+OUT=$(cd "$WORK" && CHECK_SKILL_ROOT="$ROOT" PATH="$STUBS:$PATH" SHIRABE_VERIFY_BASE="$VBASE" \
+    "$BASH_BIN" "$CHECK_SH" --changed --list --local-part 1 demo 2>&1)
+RC=$?
+LISTED=$(printf '%s\n' "$OUT" | grep '^skills/' | sort | tr '\n' ' ' | sed 's/ $//')
+expect_listed "  ... with --local-part 1 of a skill that isn't split as well" \
+    "skills/demo/scripts/two_test.sh" "diffs against SHIRABE_VERIFY_BASE $VBASE"
 OUT=$(cd "$WORK" && CHECK_SKILL_ROOT="$ROOT" PATH="$STUBS:$PATH" SHIRABE_VERIFY_BASE=--output=x \
     "$BASH_BIN" "$CHECK_SH" --changed --list demo 2>&1)
 RC=$?
@@ -1629,6 +1636,27 @@ expect_listed "  ... and one that names no commit is ignored for the merge-base"
     "skills/demo/scripts/caller_test.sh skills/demo/scripts/two_test.sh" "is not a commit here"
 [ ! -e "$ROOT/x" ] && [ ! -e "$WORK/x" ] && pass "  ... and never reaches git as an option" \
     || fail "SHIRABE_VERIFY_BASE=--output=x wrote a file"
+# A part of a split skill isn't: the other part may have no such base, and the
+# two have to choose from the same changes.
+(cd "$ROOT" && git checkout -q main && printf 'local-parts\t2\n' >> skills/demo/check-skill.tsv \
+    && git -c user.name=t -c user.email=t@t commit -qam split && git checkout -qb parts \
+    && printf '# more\n' >> skills/demo/scripts/caller.sh && git -c user.name=t -c user.email=t@t commit -qam change) >/dev/null 2>&1
+VBASE=$(cd "$ROOT" && git rev-parse HEAD)
+(cd "$ROOT" && printf '# again\n' >> skills/demo/scripts/two_test.sh \
+    && git -c user.name=t -c user.email=t@t commit -qam round) >/dev/null 2>&1
+LISTED=""
+for i in 1 2; do
+    OUT=$(cd "$WORK" && CHECK_SKILL_ROOT="$ROOT" PATH="$STUBS:$PATH" SHIRABE_VERIFY_BASE="$VBASE" \
+        "$BASH_BIN" "$CHECK_SH" --changed --list --local-part "$i" demo 2>&1)
+    RC=$?
+    expect "part $i of a split skill says it ignores SHIRABE_VERIFY_BASE" 0 \
+        "SHIRABE_VERIFY_BASE $VBASE is not used: demo's check runs in parts"
+    LISTED="$LISTED$(printf '%s\n' "$OUT" | grep '^skills/')
+"
+done
+LISTED=$(printf '%s' "$LISTED" | sed '/^$/d' | sort | tr '\n' ' ' | sed 's/ $//')
+expect_listed "  ... and the two parts choose from the whole branch's changes" \
+    "skills/demo/scripts/caller_test.sh skills/demo/scripts/two_test.sh"
 
 # -- Script cases (check 6) -------------------------------------------------------
 # The trees new_tree builds hold no script case and no git repository, and
@@ -3626,6 +3654,114 @@ slice_tree
 printf 'own-slice\tgone_test.sh\n' >> "$ROOT/skills/demo/check-skill.tsv"
 run_part suites 1/4
 expect "own-slice: a row naming no suite exits 2" 2 "names [gone_test.sh], which is not one of"
+[ -s "$SLICE_MARKS" ] && fail "  ... but a suite ran"
+
+# -- The two parts of a split check (--local-part) --------------------------------
+# run_local <args...>: run_check with the CI variables unset.
+run_local() { run_part "" "" "$@"; }
+split_tree() {
+    slice_tree
+    printf 'own-slice\ts5_test.sh\nlocal-parts\t2\n' >> "$ROOT/skills/demo/check-skill.tsv"
+    : > "$SHIRABE_LOG"
+}
+
+split_tree
+run_local --local-part 1
+FIRST=$(ran_suites)
+expect "local part 1: about half of the suites, and it says what it left out" 0 \
+    "check-skill: 1 of 6 suites (local part 1 of 2)" \
+    "check-skill: demo passed, part 1 of 2 only. Not run: 5 other selected suites, the script cases and every other check; --local-part 2 runs them"
+if [ "$FIRST" = heavy ] && ! out_has "eval shape" && ! out_has "no case ran" && ! grep -q '^call' "$SHIRABE_LOG"; then
+    pass "  ... balanced on the cost rows, with no check outside step 4"
+else
+    fail "  ... ran [$FIRST], want heavy alone and no other check: $OUT"
+fi
+LAST=$(printf '%s\n' "$OUT" | sed -n '$p')
+case "$LAST" in
+    *"part 1 of 2 only"*) pass "  ... on its last line" ;;
+    *) fail "  ... but the last line is [$LAST]" ;;
+esac
+
+split_tree
+run_local --local-part 2
+SECOND=$(ran_suites)
+expect "local part 2: the other suites and every other check" 0 \
+    "check-skill: 5 of 6 suites (local part 2 of 2)" "ok: eval shape" "no case ran: demo:" "ok: mktemp guards" \
+    "check-skill: demo passed, part 2 of 2 only. Not run: 1 other selected suites; --local-part 1 runs them"
+if [ "$SECOND" = "s1 s2 s3 s4 s5" ] && grep -q '^call' "$SHIRABE_LOG"; then
+    pass "  ... the own-slice suite among them, beside its half and not in place of it"
+else
+    fail "  ... ran [$SECOND], want s1 to s5"
+fi
+
+# A suite nobody has listed anywhere, with no cost row, lands in one part.
+split_tree
+cp "$ROOT/skills/demo/scripts/s1_test.sh" "$ROOT/skills/demo/scripts/new_test.sh"
+BOTH=""
+for i in 1 2; do
+    run_local --list --local-part "$i"
+    [ "$RC" = 0 ] || fail "a new suite: --list --local-part $i exited $RC: $OUT"
+    BOTH="$BOTH$(printf '%s\n' "$OUT" | grep -E '^(skills/|script case: )')
+"
+done
+run_local --list
+WHOLE=$(printf '%s\n' "$OUT" | grep -E '^(skills/|script case: )' | sort)
+if [ "$(printf '%s' "$BOTH" | sort)" = "$WHOLE" ] && [ "$(printf '%s' "$BOTH" | grep -c '/new_test.sh$')" = 1 ]; then
+    pass "a new suite lands in exactly one part, and the two lists together are the undivided one"
+else
+    fail "a new suite: the parts list [$(printf '%s' "$BOTH" | tr '\n' ' ')], the whole [$(printf '%s' "$WHOLE" | tr '\n' ' ')]"
+fi
+[ -s "$SLICE_MARKS" ] && fail "  ... but --list ran a suite"
+
+# Selections with one suite, or with the own-slice suite alone: a part with
+# nothing to run passes, and the suite runs once.
+for only in s2 s5; do
+    split_tree
+    for i in 1 2; do
+        OUT=$(cd "$WORK" && unset SKILL_GATE_PART SUITE_SLICE SUITE_SLICE_COSTS \
+            && CHECK_SKILL_CHANGED="skills/demo/scripts/${only}_test.sh" CHECK_SKILL_ROOT="$ROOT" PATH="$STUBS:$PATH" \
+                "$BASH_BIN" "$CHECK_SH" --changed --local-part "$i" demo 2>&1)
+        RC=$?
+        expect "a change to $only alone, local part $i passes" 0 "part $i of 2 only"
+    done
+    if [ "$(ran_suites)" = "$only" ]; then
+        pass "  ... and the two parts run $only once"
+    else
+        fail "  ... the two parts ran [$(ran_suites)], want $only once"
+    fi
+done
+
+# A failure in a part still fails, and the last line still says it's a part.
+split_tree
+printf 'echo "FAIL: broken"; exit 1\n' > "$ROOT/skills/demo/scripts/heavy_test.sh"
+run_local --local-part 1
+expect "a failed suite fails its part" 1 "check-skill: demo failed:" "check-skill: demo failed, part 1 of 2 only."
+
+# A skill that isn't split: part 1 is the whole check, part 2 is refused.
+slice_tree
+run_local --local-part 1
+expect "no local-parts row: part 1 is the whole check" 0 "ok: eval shape" "check-skill: demo passed (the whole check: demo's isn't split into parts)"
+if [ "$(ran_suites)" = "heavy s1 s2 s3 s4 s5" ]; then pass "  ... with every suite"; else fail "  ... ran [$(ran_suites)]"; fi
+slice_tree
+run_local --local-part 2
+expect "no local-parts row: part 2 is refused" 2 "demo's check isn't split"
+[ -s "$SLICE_MARKS" ] && fail "  ... but a suite ran"
+
+for bad in 3 "2\nlocal-parts\t2"; do
+    slice_tree
+    printf "local-parts\\t$bad\\n" >> "$ROOT/skills/demo/check-skill.tsv"
+    run_local --local-part 1
+    expect "a local-parts row of [$bad] is refused" 2 "at most one local-parts row, and it says 2"
+done
+split_tree
+run_local --local-part 3
+expect "--local-part takes 1 or 2 alone, and the usage says one part isn't the check" 2 "usage:" "doesn't check the skill: run both"
+run_local --local-part
+expect "--local-part without a value is a usage error" 2 "usage:"
+run_part suites "" --local-part 1
+expect "--local-part with SKILL_GATE_PART is refused" 2 "can't be combined"
+run_part "" 1/2 --local-part 1
+expect "--local-part with SUITE_SLICE is refused" 2 "can't be combined"
 [ -s "$SLICE_MARKS" ] && fail "  ... but a suite ran"
 
 # The real coordinate skill, sliced as the skill gate slices it (the slice

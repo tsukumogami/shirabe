@@ -10,9 +10,10 @@
 #     and a second run reuses it, whether its content can be read by then or not;
 #   - no need's words are refused, a name in them that `raise` takes for a
 #     code included: the name stays in what is needed;
-#   - need-raise.sh as plugins 0.71.0, 0.83.0 and 0.85.0 shipped it, whose texts name a
-#     run or a path, still gets every kind of need into the owner's list, and
-#     so does origin-hold.sh as plugins 0.84.0 and 0.85.0 shipped it;
+#   - need-raise.sh as plugins 0.71.0, 0.83.0, 0.84.0 and 0.85.0 shipped it, whose
+#     texts name a run or a path and, up to 0.84.0, say nothing of what happens
+#     next, still gets every kind of need into the owner's list, and so does
+#     origin-hold.sh as plugins 0.84.0 and 0.85.0 shipped it;
 #   - the teardown row of #2667 and the forced `--to` and refused host
 #     change of #2633 are each raised, listed under `needs`, and the table's
 #     row names the question pending lists;
@@ -156,10 +157,11 @@ eq "a repository named like a script can stand in a reference to its pull reques
 # --- an older plugin's need-raise.sh -------------------------------------------
 # A session keeps the plugin it started with while an upgrade replaces the
 # shirabe it calls. testdata/need-raise-0.83.0.sh is that plugin's script, and
-# 0.84.0's too, need-raise-0.71.0.sh is the one of 0.68.0 to 0.71.0, whose
-# text for a held run is another, and need-raise-7e94de58d.sh is 0.85.0's: fixed copies nobody
-# updates. Each is laid beside the current need-lib.sh and phrasing-lib.sh,
-# which are the same bytes as 0.83.0's.
+# 0.84.0, the last to send a need this way, shipped the same bytes and the
+# same two libraries. need-raise-0.71.0.sh is the one of 0.68.0 to 0.71.0,
+# whose text for a held run is another, and need-raise-7e94de58d.sh is
+# 0.85.0's: fixed copies nobody updates. Each is laid beside the current
+# need-lib.sh and phrasing-lib.sh, which are the same bytes as 0.83.0's.
 lay_plugin() {
     mkdir -p "$T/plugin-$1/skills/coordinate/scripts" "$T/plugin-$1/skills/coordinate/references"
     cp "$2" "$T/plugin-$1/skills/coordinate/scripts/need-raise.sh"

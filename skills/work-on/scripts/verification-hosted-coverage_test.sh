@@ -50,17 +50,37 @@
 #      for pull requests, on every path. `check-rustfmt` is one of these: its
 #      entry is named without the `build-and-test@` prefix the others have.
 #
+# A skill whose check is split for a developer's host (a `local-parts` row of
+# its check-skill.tsv, scripts/check-skill.sh's --local-part) needs a map row
+# for each part, or the map leaves out half of its suites without a word:
+#
+#   8. The parts. For every skill, the map's rows ask for exactly the parts the
+#      skill has: part 1 alone, or 1 and 2 where it is split. coordinate's is
+#      split, since the whole of it doesn't fit the hour one command can have.
+#      For coordinate, the only split skill, on the real tree, the lists of
+#      the map's own commands put together are exactly the list of the
+#      undivided check, no suite or script case missing or twice, whatever the
+#      change: some of its suites, a new one, another skill, shared code, none.
+#      In a fix round the gate treats each part by its own record: one that
+#      passed before is offered the round's base, or is carried over without a
+#      run, and one that failed gets no base. The parts ignore the base, so
+#      where both run, no suite the round selects is in neither. Where one is
+#      carried over, the other still runs every suite it had; what a fix in
+#      another skill newly selects in the carried half doesn't run (the known
+#      limit in check-skill.sh's header).
+#
 # What such a job can still leave out is an entry signed off locally; that is
 # checked when the job is read (verification-route.sh's vr_signed_off).
 #
 # Each check is a function, and each has a negative case: an altered copy (a
 # job the workflow doesn't have, `skills/**` dropped from the pull_request
 # paths, a plan missing one skill's line, a coordinate set missing one suite, a
-# `runs` carrying --changed, a gate passing --changed) must fail it.
+# `runs` carrying --changed, a gate passing --changed, a map without the row for
+# part 2, a part that drops a suite) must fail it.
 #
-# check-skill.sh needs koto and python3 even for --list, so the cases that
-# call it (5, and the exit-2 assertion in 3) skip, saying so, where koto is
-# missing; the macOS floor leg has none.
+# Two needs differ. Case 5 and the exit-2 assertion in 3 skip, saying so, where
+# koto or python3 is missing; the macOS floor leg has no koto. Case 8 only
+# lists, and check-skill.sh --list needs python3 but no koto, so it runs there.
 #
 # Usage: verification-hosted-coverage_test.sh
 # Exit codes: 0 all pass, 1 any failed, 2 the harness could not run.
@@ -101,7 +121,8 @@ ktg_on_exit cleanup
 export XDG_STATE_HOME="$WORKDIR/state"
 export GIT_CONFIG_NOSYSTEM=1
 
-# check-skill.sh refuses to run without koto, python3 and git.
+# check-skill.sh refuses to run a check without koto, python3 and git. --list
+# needs no koto, so case 8 asks for python3 itself.
 CS_MISSING=""
 for tool in koto python3; do
     command -v "$tool" >/dev/null 2>&1 || CS_MISSING="$CS_MISSING $tool"
@@ -492,6 +513,16 @@ while IFS='|' read -r label paths <&3; do
         && pass "$label: each $ROW invocation carries the row's declaration" \
         || fail "$label: the $ROW invocations don't carry the row's declaration"
 
+    # Part 2 of a split check is selected with part 1, for that skill alone.
+    second=$(jq -r '.invocations[] | select(.id == "check-skill-2") | .argv[-1]' "$run_json" 2>/dev/null | tr '\n' ' ')
+    want=""
+    grep -Fxq coordinate <<<"$selected" && want="coordinate "
+    if [ "$second" = "$want" ]; then
+        pass "$label: the row for part 2 selects [${want% }]"
+    else
+        fail "$label: the row for part 2 selects [${second% }], not [${want% }]"
+    fi
+
     # The job's plan for the same base and head.
     plan=$(cd "$WORKDIR" && SKILL_GATE_BASE="$BASE" bash "$FIX/scripts/skill-gate.sh" --list 2>"$WORKDIR/gate.err")
     gate_rc=$?
@@ -621,6 +652,237 @@ if [ -z "$CS_MISSING" ]; then
 else
     skip "coordinate's full set against the suites on disk (check-skill.sh needs$CS_MISSING, not on PATH)"
 fi
+
+# --- 8: the parts of a split check ----------------------------------------------------
+
+# part_rows <map> <skill>: the ids of the rows that run check-skill.sh for the
+# skill on a change under it, in the map's order.
+part_rows() {
+    jq -r --arg s "$2" '. as $m
+        | [$m.entries[] | select(.paths | index("skills/**")) | .commands[]] as $ids
+        | $m.commands | to_entries[]
+        | select(.key as $k | $ids | index($k))
+        | select(.value.run[0] == "scripts/check-skill.sh")
+        | select(.value.each == "skills/*" or .value.each == "skills/" + $s) | .key' "$1"
+}
+# is_split <skill>: its check-skill.tsv has a local-parts row.
+is_split() { grep -q "^local-parts$(printf '\t')" "$ROOT/skills/$1/check-skill.tsv" 2>/dev/null; }
+# parts_asked_ok <map> <skill>: the rows ask for the parts the skill has.
+parts_asked_ok() {
+    local id asked="" want=1 secs=""
+    ! is_split "$2" || want="1 2"
+    for id in $(part_rows "$1" "$2"); do
+        asked="$asked $(jq -r --arg id "$id" '.commands[$id].run as $r | ($r | index("--local-part")) as $i
+            | if $i == null then "whole" else $r[$i + 1] end' "$1")"
+        secs=$(jq -r --arg id "$id" '.commands[$id].timeout_secs // 1800' "$1")
+    done
+    [ "$asked" = " $want" ] && return 0
+    echo "the map's rows for the $2 skill ask for [${asked# }], not [$want]"
+    # The words of shirabe#2993, whose failure this is.
+    [ "$asked$secs" != " whole3600" ] || [ "$2" != coordinate ] \
+        || echo "the coordinate skill's \`check-skill\` run has every suite in one hour (\`timeout_secs\` $secs)"
+    return 1
+}
+# The tree the lists are taken from.
+TREE=$ROOT
+# list_of <argv...>: what that check-skill.sh command would run, one suite or
+# script case a line, repeats kept.
+list_of() {
+    local out
+    out=$(cd "$TREE" && bash "$@" 2>&1) \
+        || { echo "refused: $* : $(printf '%s' "$out" | tail -n 2)"; return 1; }
+    printf '%s\n' "$out" | grep -E '^(skills/|script case: )'
+}
+# check_list <changed paths> <argv...>: the same, for a change to those paths.
+check_list() {
+    local changed="$1"
+    shift
+    (export CHECK_SKILL_CHANGED="$changed"; list_of "$@")
+}
+# parts_list <map> <skill> <changed paths>: the lists of the map's commands for
+# the skill, put together.
+parts_list() {
+    local id words
+    for id in $(part_rows "$1" "$2"); do
+        words=$(jq -r --arg id "$id" '.commands[$id].run | join(" ")' "$1")
+        # shellcheck disable=SC2086 # the row's own words
+        check_list "$3" $words --list "$2"
+    done
+}
+# same_lists <whole> <parts>: the same lines, each as often.
+same_lists() {
+    local a b
+    a=$(printf '%s\n' "$1" | LC_ALL=C sort)
+    b=$(printf '%s\n' "$2" | LC_ALL=C sort)
+    [ -n "$1" ] && [ "$a" = "$b" ] && return 0
+    echo "missing: $(LC_ALL=C comm -23 <(printf '%s\n' "$a") <(printf '%s\n' "$b") | tr '\n' ' '); repeated or extra: $(LC_ALL=C comm -13 <(printf '%s\n' "$a") <(printf '%s\n' "$b") | tr '\n' ' ')"
+    return 1
+}
+
+# all_in_either <wanted> <list> <list>: every line wanted is in one list or both.
+all_in_either() {
+    local left
+    left=$(LC_ALL=C comm -23 <(printf '%s\n' "$1" | LC_ALL=C sort -u) <(printf '%s\n%s\n' "$2" "$3" | LC_ALL=C sort -u))
+    [ -n "$1" ] && [ -z "$left" ] && return 0
+    echo "in neither: $(printf '%s\n' "$left" | grep -c .): $(printf '%s' "$left" | tr '\n' ' ')"
+    return 1
+}
+
+for dir in "$ROOT"/skills/*/; do
+    s=$(basename "$dir")
+    expect_ok "$s: the map's rows ask for every part its check has" parts_asked_ok "$MAP" "$s"
+done
+if is_split coordinate; then
+    pass "coordinate's check is split in two"
+else
+    fail "coordinate's check isn't split: no local-parts row in its check-skill.tsv"
+fi
+
+# selected_argv <map> <changed paths as a JSON array>: what the gate's own
+# selection starts for the change, one command a line, in order.
+selected_argv() {
+    # shellcheck source=/dev/null
+    (. "$SCRIPT_DIR/verification-lib.sh" && verification_map_select "$(cat "$1")" "$2") \
+        | jq -r 'if .error then "error: \(.error)" else .invocations[] | "\(.check) \(.argv | join(" "))" end'
+}
+# The row for part 2 shares its entry with check-skill, so every change under
+# skills/ names it. A change it has no directory for leaves it out of the plan
+# altogether: no command without a skill, and none for another skill.
+P1="scripts/check-skill.sh --changed --local-part 1"
+P2="scripts/check-skill.sh --changed --local-part 2"
+# <what>|<changed paths>|<the plan, its lines joined by ;>
+while IFS='|' read -r what changed want <&3; do
+    got=$(selected_argv "$MAP" "$changed" | paste -s -d ';' -)
+    if [ "$got" = "$want" ]; then
+        pass "a change to $what plans [$want]"
+    else
+        fail "a change to $what plans [$got], not [$want]"
+    fi
+done 3<<EOF
+another skill alone|["skills/execute/SKILL.md"]|check-skill:execute $P1 execute
+coordinate alone|["skills/coordinate/SKILL.md"]|check-skill:coordinate $P1 coordinate;check-skill-2:coordinate $P2 coordinate
+both|["skills/coordinate/SKILL.md","skills/execute/SKILL.md"]|check-skill:coordinate $P1 coordinate;check-skill:execute $P1 execute;check-skill-2:coordinate $P2 coordinate
+a file directly in skills/ beside another skill|["skills/notes.md","skills/execute/SKILL.md"]|check-skill:execute $P1 execute
+a file directly in skills/ alone|["skills/notes.md"]|
+EOF
+
+jq 'del(.commands["check-skill-2"]) | .entries |= map(.commands |= map(select(. != "check-skill-2")))' "$MAP" > "$WORKDIR/one-part.json"
+if ! command -v python3 >/dev/null 2>&1; then
+    skip "the parts' lists against the undivided check (check-skill.sh needs python3, not on PATH)"
+elif is_split coordinate; then
+    # A copy of the tree with one more suite in coordinate, which nothing names
+    # and which has no cost row, in a repository of its own.
+    COPY="$WORKDIR/copy"
+    NEW=skills/coordinate/scripts/zz-parts-probe_test.sh
+    HOLDING=skills/coordinate/scripts/state-holding.sh
+    mkdir "$COPY" && cp -R "$ROOT/skills" "$ROOT/scripts" "$ROOT/references" "$ROOT/koto-templates" "$COPY/" || exit 2
+    printf '#!/usr/bin/env bash\nexit 0\n' > "$COPY/$NEW"
+    commit_copy() {
+        (cd "$COPY" && git add -A && git -c user.name=t -c user.email=t@example.com commit -qm "$1") >/dev/null 2>&1 || exit 2
+    }
+    (cd "$COPY" && git init -q -b main .) >/dev/null 2>&1 || exit 2
+    commit_copy base
+
+    # <what the change selects>|<changed path>
+    while IFS='|' read -r what path <&3; do
+        TREE=$ROOT
+        [ "$path" != "$NEW" ] || TREE=$COPY
+        whole=$(check_list "$path" scripts/check-skill.sh --changed --list coordinate)
+        parts=$(parts_list "$MAP" coordinate "$path")
+        n=$(printf '%s\n' "$whole" | suite_lines coordinate | grep -c .)
+        all=$(full_set coordinate | grep -c .)
+        [ "$TREE" = "$ROOT" ] || all=$((all + 1))
+        case "$what" in
+            every) [ "$n" -eq "$all" ] ;;
+            few) [ "$n" -gt 0 ] && [ "$n" -lt 10 ] ;;
+            *) [ "$n" -gt 2 ] && [ "$n" -lt "$all" ] ;;
+        esac && pass "a change to ${path:-nothing} selects $what of coordinate's $all suites ($n)" \
+            || fail "a change to ${path:-nothing} selects $n of coordinate's $all suites, not $what"
+        [ "$path" != "$NEW" ] || case "$whole" in
+            *"$NEW"*) pass "  ... the new suite among them" ;;
+            *) fail "  ... but not the new suite" ;;
+        esac
+        expect_ok "a change to ${path:-nothing}: the two parts together are exactly the undivided check" \
+            same_lists "$whole" "$parts"
+        case "$whole" in
+            *"script case: "*) pass "  ... and the script cases are among them" ;;
+            *) fail "  ... but the undivided list has no script case" ;;
+        esac
+        expect_refused "negative: $what of its suites, a map without the row for part 2 fails" "missing: s" \
+            same_lists "$whole" "$(parts_list "$WORKDIR/one-part.json" coordinate "$path")"
+        first=$(printf '%s\n' "$parts" | sed -n 1p)
+        expect_refused "negative: $what of its suites, a part that drops a suite fails, naming it" "missing: $first" \
+            same_lists "$whole" "$(printf '%s\n' "$parts" | sed 1d)"
+        expect_refused "negative: $what of its suites, a suite in both parts fails, naming it" "repeated or extra: $first" \
+            same_lists "$whole" "$parts
+$first"
+    done 3<<EOF
+every|skills/coordinate/check-skill.tsv
+some|$HOLDING
+few|$NEW
+every|skills/execute/SKILL.md
+every|scripts/lib/suite-skip.sh
+every|
+EOF
+    TREE=$ROOT
+
+    # A fix round, one part passed before and one not. Inside coordinate both
+    # run again: the gate gives the one that passed the round's base
+    # (SHIRABE_VERIFY_BASE) and the other none. The branch changed the skill's
+    # check-skill.tsv, which selects every suite; the round changed one script.
+    (cd "$COPY" && git checkout -q -b topic && printf '# more\n' >> skills/coordinate/check-skill.tsv) >/dev/null 2>&1 || exit 2
+    commit_copy branch
+    BASE=$(git -C "$COPY" rev-parse HEAD) || exit 2
+    printf '# more\n' >> "$COPY/$HOLDING"
+    commit_copy round
+    TREE=$COPY
+    # shellcheck disable=SC2086 # P1 and P2 are the map's own words
+    {
+        wanted=$(export SHIRABE_VERIFY_BASE="$BASE"; list_of scripts/check-skill.sh --changed --list coordinate | suite_lines coordinate)
+        n=$(printf '%s\n' "$wanted" | grep -c .)
+        based1=$(export SHIRABE_VERIFY_BASE="$BASE"; list_of $P1 --list coordinate)
+        based2=$(export SHIRABE_VERIFY_BASE="$BASE"; list_of $P2 --list coordinate)
+        free1=$(list_of $P1 --list coordinate)
+        free2=$(list_of $P2 --list coordinate)
+    }
+    TREE=$ROOT
+    [ "$n" -gt 2 ] && [ "$n" -lt "$(full_set coordinate | grep -c .)" ] \
+        && pass "a fix round's own change selects some of coordinate's suites ($n)" \
+        || fail "a fix round's own change selects $n of coordinate's suites, not some"
+    expect_ok "a fix round, part 1 passed before and part 2 not: every suite the round selects is in a part" \
+        all_in_either "$wanted" "$based1" "$free2"
+    expect_ok "a fix round, part 2 passed before and part 1 not: every suite the round selects is in a part" \
+        all_in_either "$wanted" "$free1" "$based2"
+
+    # A fix in another skill alone starts neither part again, so the one that
+    # passed is carried over with the suites it had; the one that failed runs
+    # again, on a branch that now selects every suite.
+    # shellcheck disable=SC2086 # as above
+    {
+        before1=$(check_list "$HOLDING" $P1 --list coordinate)
+        before2=$(check_list "$HOLDING" $P2 --list coordinate)
+        after1=$(check_list "$HOLDING
+skills/execute/SKILL.md" $P1 --list coordinate)
+        after2=$(check_list "$HOLDING
+skills/execute/SKILL.md" $P2 --list coordinate)
+    }
+    expect_ok "a fix in another skill, part 1 failed before: it runs all the suites it had" \
+        all_in_either "$before1" "$after1" ""
+    expect_ok "a fix in another skill, part 2 failed before: it runs all the suites it had" \
+        all_in_either "$before2" "$after2" ""
+    first=$(printf '%s\n' "$before1" | sed -n 1p)
+    expect_refused "negative: a suite in neither part fails, naming it" "in neither: 1: $first" \
+        all_in_either "$before1" "$(printf '%s\n' "$before1" | sed 1d)" "$before2"
+fi
+expect_refused "negative: a map without the row for part 2 asks for too little" "ask for [1], not [1 2]" \
+    parts_asked_ok "$WORKDIR/one-part.json" coordinate
+# The map as it was before the split, one undivided row for every skill.
+jq '.commands["check-skill"].run = ["scripts/check-skill.sh", "--changed"]' "$WORKDIR/one-part.json" > "$WORKDIR/undivided.json"
+expect_refused "negative: a map with one undivided row fails, naming the hour" "has every suite in one hour" \
+    parts_asked_ok "$WORKDIR/undivided.json" coordinate
+jq '.commands["check-skill-2"].each = "skills/*"' "$MAP" > "$WORKDIR/part-too-many.json"
+expect_refused "negative: a map that asks for part 2 of a skill that isn't split fails" "ask for [1 2], not [1]" \
+    parts_asked_ok "$WORKDIR/part-too-many.json" plan
 
 printf '\n%d passed, %d failed, %d skipped\n' "$PASS_COUNT" "$FAIL_COUNT" "$SKIP_COUNT"
 [ "$FAIL_COUNT" -eq 0 ]
