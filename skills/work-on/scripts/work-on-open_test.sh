@@ -861,7 +861,7 @@ OUT=$(cd "$FIXREPO" && KOTO_STUB_LOG="$WORK/stub.log" PATH="$WORK/refuse-bin:$PA
 eq "--dispatched-by on a refused open: koto's refusal passes through" "refused=session_terminal" "$OUT"
 eq "--dispatched-by on a refused open: no link call" "" "$(grep '^session link ' "$WORK/stub.log")"
 
-# The flag's own refusals: exit 64, error=usage, no koto call.
+# The refusals of the flag's form: exit 64, error=usage, no koto call.
 dispatch_refusal() { # dispatch_refusal <label> <opener args>...
     local label="$1"
     shift

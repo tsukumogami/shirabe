@@ -1016,7 +1016,7 @@ FIX=$(gap)
 case "$FIX" in
     *"koto session link"*)
         # coord-lead did launch this run, so advice that offers the link for
-        # that case is followed as it reads.
+        # that case is followed as it reads. The shipped fix doesn't offer it.
         koto session link "$RUNB" --dispatched-by coord-lead > "$T/stored.out" 2>&1 || fail "the link the fix names: $(cat "$T/stored.out")" ;;
     'state-stored-set.sh --run reports-to "director at coord-lead" --inferred "'*'" --by <you>')
         SENTENCE=${FIX#*--inferred \"}

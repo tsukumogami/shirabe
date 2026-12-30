@@ -17,7 +17,7 @@
 # scripts/lib/dispatch-link.sh). A name koto plainly doesn't find, a Claude
 # session's say, is a usage refusal and nothing is linked. A coordinator run's
 # name or an anchor's that koto doesn't find, and an answer that settles
-# nothing, are a notice on stderr, and the link is written.
+# nothing, are a notice on stderr, and the script goes on to link.
 #
 # It runs `koto session link <session> --dispatched-by <name>` through
 # scripts/lib/dispatch-link.sh, the openers' shared code: a failed link is

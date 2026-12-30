@@ -98,10 +98,10 @@
 #                  (dl_look in scripts/lib/dispatch-link.sh). A name koto
 #                  plainly doesn't find, a Claude session's say, is a usage
 #                  refusal too (exit 64), and a run already open under <name>
-#                  stays as it was; without the flag it resumes. A coordinator
-#                  run's name or an anchor's that koto doesn't find, and an
-#                  answer that settles nothing, are a notice on stderr, and the
-#                  open goes on.
+#                  stays as it was; under --koto-leg, without the flag, it
+#                  resumes. A coordinator run's name or an anchor's that koto
+#                  doesn't find, and an answer that settles nothing, are a
+#                  notice on stderr, and the open goes on.
 #                  Once the session is opened or attached, the script runs
 #                  `koto session link <name> --dispatched-by <dispatcher>`,
 #                  which records the link in the run's own session so koto
