@@ -287,10 +287,10 @@
 # run is opened, resumed, carried or imported, the opener asks koto once
 # (dl_look in scripts/lib/dispatch-link.sh). A name koto plainly doesn't find,
 # a Claude session's say, is a usage refusal (exit 64), and every run stays as
-# it was; without the flag the same start goes on. A coordinator run's name or
-# an anchor's that koto doesn't find, and an answer that settles nothing, are a
-# notice on stderr, and the start goes on. Once the run is open, carried,
-# resumed or imported, the opener runs
+# it was; without the flag the same start isn't stopped here. A coordinator
+# run's name or an anchor's that koto doesn't find, and an answer that settles
+# nothing, are a notice on stderr, and the start goes on. Once the run is
+# open, carried, resumed or imported, the opener runs
 # `koto session link <run> --dispatched-by <name>`, which writes the link into
 # the run's own session, so koto keeps the run while its dispatcher's
 # hierarchy is alive. That link is the run's route, the session a question it
@@ -347,8 +347,8 @@
 #   takeover             outcome=continued
 #   takeover-refused     outcome=refused from a takeover
 #   takeover-unfinished  failed=takeover_unfinished
-#   import               every --import that gets as far as the import,
-#                        before anything else it prints on stdout
+#   import               every --import that isn't refused before the import
+#                        starts, before anything else it prints on stdout
 #   import-template      refused=import_template_unavailable, the refusal
 #                        that names --trust-template
 #   import-legs          imported=
