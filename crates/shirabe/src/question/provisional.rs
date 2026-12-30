@@ -778,10 +778,15 @@ pub fn review(in_: &str, target: &str) -> Result<Value, Failure> {
     match look.answers.as_slice() {
         [] => {}
         [o] => {
+            let how = if o.checked {
+                "reviewed, by the owner's answer to".to_string()
+            } else {
+                format!("{ON_INTENT}, by the pick that closed")
+            };
             return Err(refuse(format!(
-                "{target} is already {ON_INTENT}, by the pick that closed {}; nothing was raised. `shirabe question provisional` prints what they said",
+                "{target} is already {how} {}; nothing was raised. `shirabe question provisional` prints what they said",
                 o.question
-            )))
+            )));
         }
         several => {
             return Err(refuse(format!(

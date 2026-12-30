@@ -1353,3 +1353,35 @@ fn a_decision_with_one_review_question_reads_as_koto_gives_it() {
         .count();
     assert_eq!(read, 0, "{:?}", s.log());
 }
+
+/// The refusal calls the review what the listing calls it: reviewed when koto
+/// checked the owner's answer, and on their intent only when it didn't.
+#[test]
+fn the_refusal_tells_a_checked_answer_from_one_on_the_owners_intent() {
+    for (how, checked) in [
+        (Close::Checked("Overturn"), true),
+        (Close::Pick("Overturn"), false),
+    ] {
+        let s = decision_at("manager", awaiting_first());
+        both_listed(&s);
+        let t = "2026-11-27T11:00:00Z";
+        closed(
+            &s,
+            FIRST,
+            "manager",
+            "000000000010",
+            t,
+            Close::Other("withdrawn"),
+        );
+        closed(&s, SECOND, "manager", "000000000013", t, how);
+        let state = listing(&s, &[])["decisions"][0]["review_state"].clone();
+        let state = state.as_str().unwrap();
+        let message = refused_review(&s);
+        assert!(
+            message.contains(&format!("is already {state}, by ")),
+            "{message}"
+        );
+        assert!(message.contains(SECOND), "{message}");
+        assert_eq!(message.contains("intent"), !checked, "{message}");
+    }
+}
