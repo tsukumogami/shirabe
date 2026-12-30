@@ -1526,6 +1526,14 @@ for FROM in workspace repository; do
     eq "  ... a rule only the round holds, the $FROM's: unready" "unready 12 $H no-seat-evidence $FROM round" \
         "$TOK $(sev ' | "\(.rule | split(" ")[1]) \(.rule_source)"')"
 done
+# A document jury's round, which lands without a rule (the jury cases above).
+scenario "$PERMIT" "$PERMIT"
+reported "$(leveled jury:design 2 | jq -c '.seats[].model = "opus"')"
+prfiles docs/designs/DESIGN-foo.md:modified
+listing docs/designs docs/designs/DESIGN-foo.md:file
+printf '%s\n' "$RULE_OPUS" > "$T/ws/CLAUDE.md"
+eq "  ... a document jury's round: unready" "unready 12 $H" "$(token)"
+eq "  ... for the same reason" no-seat-evidence "$(reason)"
 # A report whose result block names no run.
 scenario "$PERMIT" "$PERMIT"
 bt_evidence "$S" wait "$(jq -nc --arg r "$(bt_result "$WRITTEN" | grep -v '^session=')" '{event: "report", unit: "worker-f12", report: $r}')"
@@ -1540,9 +1548,9 @@ eq "  ... from the worker's session: unready" "unready 12 $H" "$(token)"
 says "  ... with the command for that session" "review-round.sh record --session issue_12 round.json"
 eq "  ... and no word of a report" 0 "$(unsaid "sends its report again")"
 seats "$(bt_round)" "$RULE_OPUS"
-eq "  ... and it comes before a written model that isn't the rule's" "unready 12 $H no-seat-evidence" "$TOK"
+eq "a round recorded without checks: the refusal comes before a written model that isn't the rule's" "unready 12 $H no-seat-evidence" "$TOK"
 seats "$(printf '%s' "$WRITTEN" | jq -c '.seats |= [to_entries[] | .value + {agent: "agent0\(.key + 1)"}]')" "$RULE_OPUS"
-eq "  ... also when its seats name agents nobody looked up" "unready 12 $H no-seat-evidence" "$TOK"
+eq "a round recorded without checks: refused also when its seats name agents nobody looked up" "unready 12 $H no-seat-evidence" "$TOK"
 seats "$(checked "$OPUS | $ALLUNCHECKED")" "$RULE_OPUS"
 eq "a round recorded with checks, every seat unchecked, keeps its own answer" "unready 12 $H seat-unchecked:architect" "$TOK"
 # entry_seats: the line about unchecked seats in the hand-over block of the
