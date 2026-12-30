@@ -32,7 +32,8 @@ It describes koto 0.15.0 and later. shirabe's koto minimum is 0.65.0
   attach.
 - **`scripts/skill-session.sh`**: every operation the convention repeats, one
   subcommand each. Its header documents arguments, output lines and exit
-  codes. Every subcommand checks its arguments before any koto call.
+  codes. Every subcommand checks its arguments before any koto call, except
+  that `open --dispatched-by` asks koto for the name it was given.
 - **`scripts/skill-session_test.sh`**: runs every subcommand against real koto
   in a store isolated by `KOTO_SESSIONS_BASE`, including a parent and a child
   run end to end.
@@ -261,10 +262,22 @@ the fixed parent and the checked topic, never the value of a key; for `open`
 it is the name the caller passed, refused when it names the session itself
 and checked against koto's own session-name rule before any koto call, so a
 name koto would refuse fails early with the same refusal; koto, not this
-document, defines that rule. `/work-on`'s `--koto-leg` opener,
-`skills/work-on/scripts/work-on-open.sh`, takes the same `--dispatched-by` and
-does the same after its open, and a coordinated `/execute` run's step agent
-opens each `/work-on` child with `koto init --dispatched-by execute-<slug>`
+document, defines that rule. `open` then asks koto for a session of that name,
+before it opens anything. It asks this machine's store only, so "not found"
+means not known on this machine. koto writes a link to any name, and the
+link replaces the dispatcher koto records itself, so a wrong name can keep the
+session's questions from the one that dispatched it. So a name koto plainly
+doesn't find, such as a Claude session's name, is a usage error that says what
+to give instead, and nothing is opened or linked. Three cases are a notice on
+stderr, and the open goes on: a coordinator run's name koto doesn't find here,
+since the run may be on another machine; an `anchor-` name, since the anchor
+may be opened later; and an answer that doesn't settle it, such as a store
+that can't be read. `work-on-open.sh`, `coordinate-open.sh` and
+`link-dispatcher.sh` look the name up the same way. `/work-on`'s `--koto-leg`
+opener, `skills/work-on/scripts/work-on-open.sh`, takes the same
+`--dispatched-by` and does the same after its open, and a coordinated
+`/execute` run's step agent opens each `/work-on` child with
+`koto init --dispatched-by execute-<slug>`
 (`skills/execute/references/step-agent-handoff.md`). `/coordinate`'s opener,
 `coordinate-open.sh`, takes `--dispatched-by` too, and its
 `link-dispatcher.sh` links a session already open, kept for briefs already

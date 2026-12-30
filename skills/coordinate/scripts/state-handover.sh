@@ -75,8 +75,7 @@
 #                                            names no session and never
 #                                            holds it (the design's
 #                                            Decision 5). Its fix is the
-#                                            --inferred write, or a koto
-#                                            dispatched-by link for a
+#                                            --inferred write, also for a
 #                                            superior that dispatched the run
 #   no-role                                  the role row is missing
 #   brief-unread <label>                     record/host's briefs:<label>
@@ -505,7 +504,7 @@ jq -c -L "$HERE" --slurpfile cited "$WD/cited.json" --slurpfile fin "$WD/finishe
         (if .reports_to == null then {gap: "no-reports-to", fix: "state-stored-set.sh --run reports-to \"<name>[ at <address>]\" --by <who> (<name> is the --reports-to topic in a run opened with one)"} else empty end),
         (unsourced_superior($rows; [$dby[0][] | ltrimstr("koto/links/dispatched-by/")]) as $a
          | if $a == null then empty
-           else {gap: "reports-to-unsourced", fix: "state-stored-set.sh --run reports-to \"\(.reports_to)\" --inferred \"Report to \($a): worked out from <where>, not given in the brief\" --by <you>; or, when \($a) dispatched this run, koto session link <this run> --dispatched-by \($a)"} end),
+           else {gap: "reports-to-unsourced", fix: "state-stored-set.sh --run reports-to \"\(.reports_to)\" --inferred \"Report to \($a): worked out from <where>, not given in the brief\" --by <you>"} end),
         (if .role == null then {gap: "no-role", fix: "state-stored-set.sh --run role <manager|director> --by <who named it>"} else empty end),
         # A brief record/host names whose digest no Run briefs row carries;
         # the fix names how many of its lines the caps would leave out,
