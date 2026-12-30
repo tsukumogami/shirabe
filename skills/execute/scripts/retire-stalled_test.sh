@@ -604,8 +604,15 @@ eq "old questions: neither option of the snapshot's two says what happens next" 
 eq "old questions: withdrawn, each still reads as it was stored" "false false same same" \
     "$(question_open "$QA") $(question_open "$QB") $(koto decisions content read "$QA" | cmp -s - "$T/old-a.json" && echo same) $(koto decisions content read "$QB" | cmp -s - "$T/old-b.json" && echo same)"
 
-# One character changed in what the snapshot holds is another question.
+# The flag finds no stalled run any more. It refuses, and what the retire still
+# owes stays for the plain open.
 cp "$SNAP" "$T/snapshot.json"
+open '["docs/plans/PLAN-o.md","--retire-stalled"]'
+eq "old questions: the flag once more is refused, and the snapshot stays" "64 error=not-stalled same" \
+    "$RC $(grep -x 'error=not-stalled' <<<"$OUT") $(cmp -s "$SNAP" "$T/snapshot.json" && echo same)"
+eq "old questions: that refusal carried nothing" "" "$(owner_open | tr ' ' '\n' | grep '^execute-o' | tr '\n' ' ')"
+
+# One character changed in what the snapshot holds is another question.
 jq -c '.questions[].content.options[0].reason = "One file!"' "$T/snapshot.json" > "$SNAP"
 open '["docs/plans/PLAN-o.md"]'
 eq "old questions: a snapshot changed by one character carries nothing" "70 " "$RC $(owner_open | tr ' ' '\n' | grep '^execute-o' | tr '\n' ' ')"

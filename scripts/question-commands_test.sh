@@ -34,6 +34,10 @@
 #     recorded, and an answered prompt for it reads verified
 #   an answered prompt is recorded as the owner's, reads verified and is
 #     listed under answered until a decision cites it
+#   a session with only its anchor lists its own question, shows every part of
+#     it, and the owner's pick there closes it: as their answer under a koto that
+#     takes one in the session that asked, and otherwise as that session's word,
+#     at the one refusal whose code, field and set of fields are checked here
 #   each check koto makes of the prompt refuses with its own name, nothing
 #     recorded, the question still open and no text of the record printed:
 #     call, question-text, options, result, time, session, sidechain,
@@ -416,15 +420,6 @@ fi
 
 # --- answer ------------------------------------------------------------------
 
-# Every case from here to the twenty-question limit installs a harness record,
-# so it runs only where there is a home it may write records under (above).
-if [ -n "$RECORDS_HOME" ]; then
-
-# koto records an answer in the session that gives it, never in the asker's:
-# the owner answers solo's questions from manager.
-
-records_dir_make shirabe-question-commands-test || { fail "$RECORDS_WHY"; finish; }
-
 harness_id() {
     od -An -N16 -tx1 /dev/urandom | tr -d ' \n' \
         | sed 's/^\(........\)\(....\)\(....\)\(....\)\(............\)$/\1-\2-\3-\4-\5/'
@@ -461,6 +456,113 @@ record() {
            else .session_id = $h | .sessionId = $h end)' "$FIXTURE" > "$RECORDS/$2.jsonl"
 }
 
+# Where shirabe alone is a debug build, only it can read a record under the
+# stand-in home. The case below still runs: a koto that takes no answer in the
+# session that asked says so before it looks for a record.
+ASKER_HOME=$RECORDS_HOME
+if [ -z "$ASKER_HOME" ] && _records_reads_test_home "$SHIRABE"; then
+    ASKER_HOME=$KOTO_TEST_ACCOUNT_HOME
+fi
+if [ -n "$ASKER_HOME" ]; then
+RECORDS_HOME=$ASKER_HOME records_dir_make shirabe-question-commands-test || { fail "$RECORDS_WHY"; finish; }
+
+# A harness session that drives no workflow raises in its anchor, which is
+# also where it would record the answer. The person runs the pass right there:
+# the prompt shows every part of the question, and their pick closes it. A koto
+# that takes no answer in the session that asked refuses the pick, which then
+# closes the question as the session's word for it; one that takes it records
+# the owner's answer. Either is a pass, and the output says which it was.
+AH=$(harness_id)
+as_asker() { CLAUDE_CODE_SESSION_ID="$AH" "$SHIRABE" question "$@"; }
+# entries <session>: a checksum of the session's decisions, to see one added.
+entries() { koto decisions list "$1" --format v1 2>/dev/null | cksum; }
+# raise_here <file> <label> -> $Q_AO, raised in the anchor of $AH.
+raise_here() {
+    content "$1" "$2" "Which store, $2?"
+    AA=$(as_asker attempt --what "which store" --result undecided 2>"$T/ao.err" | jq -r '.id // empty')
+    as_asker raise --content "$1" --attempt "$AA" >"$T/ao-raise.out" 2>>"$T/ao.err"
+    Q_AO=$(jq -r '.identity // empty' "$T/ao-raise.out")
+}
+raise_here "$T/anchor-only.json" "case anchor only"
+if [ -n "$Q_AO" ] && [ "$(jq -r '.recorded_in' "$T/ao-raise.out")" = "anchor-$AH" ]; then
+    pass "a session that drives no workflow raises its question in its anchor"
+else
+    fail "raise with only an anchor: $(cat "$T/ao-raise.out" "$T/ao.err")"
+fi
+as_asker pending >"$T/ao.pending" 2>>"$T/ao.err"
+as_asker render --person owner >"$T/ao.render" 2>>"$T/ao.err"
+if jq -e --arg q "$Q_AO" '[.questions[] | select(.identity == $q)] | length == 1' "$T/ao.pending" >/dev/null \
+    && jq -e --arg q "$Q_AO" --slurpfile c "$T/anchor-only.json" '
+        $c[0] as $c | (.prompts | length == 1) and (.prompts[0] | .identities == [$q]
+        and (.message | contains($c.label) and contains($c.waiting[0]) and contains($c.ground)
+             and (contains("Not recorded") | not))
+        and (.questions[0].question | contains($c.context) and contains($c.problem) and contains($c.question))
+        and ([.questions[0].options[].label] == [$c.options[].label])
+        and ([.questions[0].options, $c.options] | transpose | all(.[1] as $o | .[0].description
+             | contains($o.reason) and contains("What happens next: " + $o.next))))' "$T/ao.render" >/dev/null; then
+    pass "the session that asked lists its question and shows every part of it"
+else
+    fail "pending and render in the session that asked: $(cat "$T/ao.pending" "$T/ao.render" "$T/ao.err")"
+fi
+sleep 1
+record "$T/ao.render" "$AH" "SQLite" none
+# koto's own answer first, which writes nothing when it is a refusal, to say
+# which of the two this koto gives.
+before=$(entries "anchor-$AH")
+CLAUDE_CODE_SESSION_ID="$AH" koto decisions answer "anchor-$AH" "${Q_AO##*/}" --in "anchor-$AH" \
+    --by person:owner --prompt "$AH/toolu_ZQXMARKERcall000000000001/1" >"$T/ao.koto" 2>>"$T/ao.err"
+KRC=$?
+if [ -z "$RECORDS_HOME" ] && [ "$KRC" -ne 0 ] && [ "$(jq -r .code "$T/ao.koto")" != invalid_decision ]; then
+    not_run "the owner's pick in the session that asked" "this koto goes on to the harness record, which a release build looks for under the real account home"
+elif [ "$KRC" -eq 0 ]; then
+    echo "note: this koto takes the owner's answer in the session that asked"
+    if [ "$(koto decisions history "$Q_AO" | jq -r '.open')" = false ]; then
+        pass "koto records the owner's pick in the session that asked"
+    else
+        fail "koto took the pick and the question is still open: $(cat "$T/ao.koto")"
+    fi
+    raise_here "$T/anchor-taken.json" "case anchor taken"
+    as_asker render --person owner >"$T/ao.render" 2>>"$T/ao.err"
+    sleep 1
+    record "$T/ao.render" "$AH" "SQLite" none
+    as_asker answer "$Q_AO" >"$T/ao.out" 2>>"$T/ao.err"
+    RC=$?
+    if [ "$RC" -eq 0 ] && [ "$(jq -r '"\(.reading) \(.text) \(.recorded_in)"' "$T/ao.out")" = "verified SQLite anchor-$AH" ] \
+        && [ "$(koto decisions history "$Q_AO" | jq -r '.open')" = false ]; then
+        pass "the owner's pick is recorded in the session that asked"
+    else
+        fail "answer with only an anchor exited $RC: $(cat "$T/ao.out" "$T/ao.err")"
+    fi
+else
+    echo "note: this koto refuses the owner's answer in the session that asked"
+    if [ "$(jq -c '[keys, .code, .field]' "$T/ao.koto")" = '[["code","command","error","field"],"invalid_decision","in"]' ] \
+        && [ "$(entries "anchor-$AH")" = "$before" ]; then
+        pass "koto's refusal has the code, the field and the set of fields the close goes by"
+    else
+        fail "koto's refusal in the session that asked, exit $KRC: $(cat "$T/ao.koto")"
+    fi
+    as_asker answer "$Q_AO" >"$T/ao.out" 2>>"$T/ao.err"
+    RC=$?
+    as_asker pending >"$T/ao.pending" 2>>"$T/ao.err"
+    if [ "$RC" -eq 0 ] && jq -e --arg q "$Q_AO" '.relayed == true and .outcome == "settled-on-intent"
+            and .text == "SQLite" and .identity == $q and has("reading") == false' "$T/ao.out" >/dev/null \
+        && [ "$(koto decisions history "$Q_AO" | jq -r '.open')" = false ] \
+        && jq -e --arg q "$Q_AO" '([.questions[], .kept[] | select(.identity == $q)] | length == 0)
+            and ([.settled_on_intent[] | select(.identity == $q)] | length == 1)' "$T/ao.pending" >/dev/null; then
+        pass "the owner's pick closes the question in the session that asked, as that session's word"
+    else
+        fail "answer with only an anchor exited $RC: $(cat "$T/ao.out" "$T/ao.err" "$T/ao.pending")"
+    fi
+fi
+fi
+
+# Every case from here to the twenty-question limit installs a harness record,
+# so it runs only where there is a home it may write records under (above).
+if [ -n "$RECORDS_HOME" ]; then
+
+# koto records an answer in the session that gives it, never in the asker's:
+# the owner answers solo's questions from manager.
+
 # The call must come no earlier than the question was raised.
 sleep 1
 H=$(harness_id)
@@ -492,8 +594,6 @@ if [ -n "$ANSWER_ID" ] && koto decisions record solo --kind judgment --outcome s
 else
     fail "citing the answer failed: $(cat "$T/cite.err")"
 fi
-
-entries() { koto decisions list "$1" --format v1 2>/dev/null | cksum; }
 
 # refused_ok <what> <check> <question> <manager before> [open: 1|0] -> PASS/FAIL
 # on $T/r.out, $T/r.err and $RC: koto's exit 4 (shirabe's own exit 1 for the
@@ -590,55 +690,22 @@ else
     fail "answer to a question with the keys exited $RC: $(cat "$T/a.out" "$T/a.err")"
 fi
 
-# A harness session that drives no workflow raises in its anchor, which is
-# also where it would record the answer. koto refuses that one, and the output
-# says how the owner answers from another session. A koto that takes it records
-# the owner's pick, and that passes too.
-AH=$(harness_id)
-content "$T/anchor-only.json" "case anchor only" "Which store, case anchor only?"
-AA=$(CLAUDE_CODE_SESSION_ID="$AH" "$SHIRABE" question attempt --what "which store" --result undecided 2>"$T/ao.err" | jq -r '.id // empty')
-CLAUDE_CODE_SESSION_ID="$AH" "$SHIRABE" question raise --content "$T/anchor-only.json" --attempt "$AA" >"$T/ao-raise.out" 2>>"$T/ao.err"
-Q_AO=$(jq -r '.identity // empty' "$T/ao-raise.out")
-if [ -n "$Q_AO" ] && [ "$(jq -r '.recorded_in' "$T/ao-raise.out")" = "anchor-$AH" ]; then
-    pass "a session that drives no workflow raises its question in its anchor"
-else
-    fail "raise with only an anchor: $(cat "$T/ao-raise.out" "$T/ao.err")"
-fi
-"$SHIRABE" question render "$Q_AO" >"$T/ao.render" 2>>"$T/ao.err"
+# The same kind of question answered from another harness session is recorded
+# as the owner's own answer, as before.
+raise_here "$T/anchor-other.json" "case anchor other"
+BH=$(harness_id)
+CLAUDE_CODE_SESSION_ID="$BH" "$SHIRABE" question render "$Q_AO" >"$T/ao2.render" 2>"$T/ao2.err"
 sleep 1
-record "$T/ao.render" "$AH" "SQLite" none
-before=$(entries "anchor-$AH")
-CLAUDE_CODE_SESSION_ID="$AH" "$SHIRABE" question answer "$Q_AO" >"$T/ao.out" 2>>"$T/ao.err"
+record "$T/ao2.render" "$BH" "SQLite" none
+CLAUDE_CODE_SESSION_ID="$BH" "$SHIRABE" question answer "$Q_AO" >"$T/ao2.out" 2>>"$T/ao2.err"
 RC=$?
-if [ "$RC" -eq 0 ] && [ "$(jq -r '.reading' "$T/ao.out")" = verified ] \
-    && [ "$(jq -r '.text' "$T/ao.out")" = SQLite ] \
-    && [ "$(jq -r '.recorded_in' "$T/ao.out")" = "anchor-$AH" ] \
+if [ "$RC" -eq 0 ] && [ "$(jq -r '.reading' "$T/ao2.out")" = verified ] \
+    && [ "$(jq -r '.text' "$T/ao2.out")" = SQLite ] \
+    && [ "$(jq -r '.recorded_in' "$T/ao2.out")" = "anchor-$BH" ] \
     && [ "$(koto decisions history "$Q_AO" | jq -r '.open')" = false ]; then
-    pass "the owner's pick is recorded in the session that asked"
+    pass "the owner answers that question from another session"
 else
-    if [ "$RC" -eq 4 ] && [ "$(jq -r '.error.field' "$T/ao.out")" = in ] \
-        && jq -e --arg q "$Q_AO" '.error.next | contains("`shirabe question render \($q)`") and contains("`shirabe question answer \($q)`")' "$T/ao.out" >/dev/null \
-        && [ "$(entries "anchor-$AH")" = "$before" ] \
-        && [ "$(koto decisions history "$Q_AO" | jq -r '.open')" = true ]; then
-        pass "the pick is refused in the session that asked, which says where the owner can answer"
-    else
-        fail "answer with only an anchor exited $RC: $(cat "$T/ao.out" "$T/ao.err")"
-    fi
-    # What the output names, done as named in a second harness session.
-    BH=$(harness_id)
-    CLAUDE_CODE_SESSION_ID="$BH" "$SHIRABE" question render "$Q_AO" >"$T/ao2.render" 2>"$T/ao2.err"
-    sleep 1
-    record "$T/ao2.render" "$BH" "SQLite" none
-    CLAUDE_CODE_SESSION_ID="$BH" "$SHIRABE" question answer "$Q_AO" >"$T/ao2.out" 2>>"$T/ao2.err"
-    RC=$?
-    if [ "$RC" -eq 0 ] && [ "$(jq -r '.reading' "$T/ao2.out")" = verified ] \
-        && [ "$(jq -r '.text' "$T/ao2.out")" = SQLite ] \
-        && [ "$(jq -r '.recorded_in' "$T/ao2.out")" = "anchor-$BH" ] \
-        && [ "$(koto decisions history "$Q_AO" | jq -r '.open')" = false ]; then
-        pass "the owner answers that question from another session"
-    else
-        fail "answering from another session exited $RC: $(cat "$T/ao2.out" "$T/ao2.err")"
-    fi
+    fail "answering from another session exited $RC: $(cat "$T/ao2.out" "$T/ao2.err")"
 fi
 
 # A reply typed into the prompt rather than chosen is recorded as typed.
