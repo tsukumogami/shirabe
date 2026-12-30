@@ -317,6 +317,16 @@ The script prints koto-open's result line and nothing else you need to parse:
   replace carries the finished run's review round (`review_round.json`) into
   the fresh session unchanged, and warns, naming `review-round.sh`, when it
   can't.
+- `waiting=<identity>`, one line per question, then `session=execute-<plan-slug>`
+  (exit 3): the finished run at `done_blocked`, `done_error` or `unit_ended`, or
+  with `--retire-stalled` the stalled batch, was left as it is, because it or a
+  step of it raised a question that is still open. stderr says who raised each
+  and whom it waits on. Report those lines and stop; what frees the run is
+  under **Resume**. A run at `done_waiting` prints the same lines.
+- `failed=waiting`, or `failed=retire` for the look `--retire-stalled` makes
+  (exit 70), with stderr saying that the session or its open questions couldn't
+  be read: the read failed or was incomplete, so nothing was changed. Report the
+  part stderr names and stop.
 - `refused=replace_held_live` (exit 75, with a `live=` line) or
   `refused=replace_failed` (exit 74) — the finished session is held by its
   hierarchy and couldn't be moved aside, because work under it is still
@@ -814,9 +824,25 @@ Step 2's entry (`execute-open.sh`, which calls `koto init ... --attach-live
   invocation, and the run continues where it stood;
 - a finished one (a previous run retained at `done_blocked` or
   `paused_for_review` so its record would survive) is **replaced** by a fresh
-  session. koto hands back the old session's result as `replaced_result`, and a
-  replaced session's old result may be printed (render it with `print-exit.sh`)
-  before the new run starts. A finished session is never ticked, which would
+  session, except that one that ended at a failure (`done_blocked`,
+  `done_error`, `unit_ended`) is replaced only when neither it nor a step of it
+  has a question open, whoever it waits on. While one is open the opener prints
+  `waiting=<identity>` for each and `session=execute-<plan-slug>`, exits 3 and
+  leaves the run and its questions as they are; when it can't read them all, it
+  prints `failed=waiting` and exits 70. A run of that name that only another
+  directory holds isn't looked at or replaced: a new run opens here, and stderr
+  says how to read the other one. A question that waits on the owner, or
+  on a session or anchor outside the run, has to be answered there. One that
+  waits on the ended run or a step of it is answered by nobody any more: once
+  it needs no answer, run the `shirabe question withdraw` command stderr prints
+  for it. When that line says a session was found by its name only, check first
+  that it is a step of this plan, since a withdrawal is final. Don't settle it
+  as the run itself: the run then holds the answer, and koto refuses to replace
+  it. The look covers questions waiting on the owner, a session or an anchor,
+  and shirabe itself raises none to anybody else. On a replace koto hands back
+  the old session's result as `replaced_result`, and a replaced session's old
+  result may be printed (render it with `print-exit.sh`) before the new run
+  starts. A finished session is never ticked, which would
   answer `action: "done"` and report the plan complete on the strength of work
   this run did not do;
 - a live session from another template, worktree, or store is **refused**, and
@@ -836,8 +862,14 @@ Step 2's entry (`execute-open.sh`, which calls `koto init ... --attach-live
   it is stalled. To start the remaining steps in a new batch instead, on the
   installed shirabe, run `/execute <PLAN> --retire-stalled`; that is the one
   supported way, so never drive the old batch to a terminal by hand. The
-  opener withdraws every open question to the owner that the batch or its
-  steps hold, keeping a copy of each, pins and cancels the batch, and prints
+  opener looks at the open questions of the batch and its steps first. One
+  that waits on a session outside the batch, or on an anchor, stops it with
+  the same `waiting=` lines and exit 3, before anything is changed; one that
+  waits on the batch or a step of it is named on stderr, stays with the old
+  batch and doesn't stop it. Questions it can't read are `failed=retire` (exit
+  70, nothing changed). It then withdraws every open question to the owner
+  that the batch or its steps hold, keeping a copy of each, pins and cancels
+  the batch, and prints
   `retired=execute-<plan-slug>`. The open then replaces it: koto moves it
   aside with its steps (`moved_to=execute-<plan-slug>_r<N>`), where its
   record stays readable. Only questions to the owner are carried. Each one is then raised again in the new batch
