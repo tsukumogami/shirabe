@@ -318,6 +318,19 @@ run remove "$C"
 eq "with all of that put right the copy goes, files added since included" "0 removed=$C" "$RC $OUT"
 eq "and leaves nothing" "" "$(left)"
 
+copy
+BOX=${C%/copy}
+echo x > "$BOX/helper.py"
+refused "a helper's file beside the copy" "$C" "$BOX" "something else is beside the copy"
+has "a helper's file beside the copy: names it" "$BOX/helper.py" "$OUT"
+has "a helper's file beside the copy: what to do with one's own" "if you made this file, move it out and run remove again" "$OUT"
+has "a helper's file beside the copy: what to do with somebody else's" "if you didn't, leave the folder and report the path" "$OUT"
+mv "$BOX/helper.py" "$W/helper.py"
+run remove "$C"
+eq "a helper's file, moved out: the copy goes" "0 removed=$C" "$RC $OUT"
+eq "a helper's file, moved out: nothing is left" "" "$(left)"
+eq "a helper's file, moved out: the file is kept" x "$(cat "$W/helper.py")"
+
 echo "--- remove finishes"
 copy
 BOX=${C%/copy}
