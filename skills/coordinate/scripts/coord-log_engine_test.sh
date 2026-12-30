@@ -331,6 +331,15 @@ said record_find "go on to record find, now" 0
 said done "go on to done, now" 0
 said done "go on to done (skips hold)" 0
 said done "go on to done now" 1
+said done "go on to done - skips hold" 1
+said record "go on to record _find" 1
+said record "go on to record -find" 1
+said record "go on to record .find" 1
+said record "go on to record ~find" 1
+said record $'go on to record\tfind' 1
+said record $'go on to record\nfind' 1
+said record "go on to record, please" 0
+said record "go on to record (skips hold)" 0
 # A person as the escalation target: the run raises its question to the owner
 # with shirabe question raise, and the owner's answer, picked from the rendered
 # prompt of a recorded harness session, is a verified person's answer.

@@ -480,8 +480,9 @@ pub fn parse_carried(bytes: &[u8], stored: &Content) -> Result<Given, Refusal> {
 
 /// Refuse a question or need whose shown parts hold a word the person can't
 /// look up ([`words`]). `command` and `needed` aren't read: a command is what
-/// the first holds, and the second is where a need gives an exact name.
-/// [`parse_input`] doesn't ask for this, since the review of a provisional
+/// the first holds, and the second is where a need gives an exact name. The
+/// label that names a stuck run's state isn't read either
+/// ([`words::released::state_label`]). [`parse_input`] doesn't ask for this, since the review of a provisional
 /// decision goes through it and quotes words recorded earlier. `carries` says
 /// that the caller named a stored question, whose text this one doesn't match.
 fn check_words(c: &Content, carries: bool) -> Result<(), Refusal> {
@@ -492,10 +493,14 @@ fn check_words(c: &Content, carries: bool) -> Result<(), Refusal> {
     ];
     let options = c.prompt_options();
     let labels: Vec<&str> = options.iter().map(|o| o.label.as_str()).collect();
-    let let_off = words::released::state_label(&labels);
+    // Only a question asks what a stuck run does next; a need never does.
+    let state = match c.body {
+        Body::Options(_) => words::released::state_label(&labels),
+        Body::Need { .. } => None,
+    };
     for (i, o) in options.iter().enumerate() {
         let (reason, next) = o.parts();
-        if let_off != Some(i) {
+        if state != Some(i) {
             parts.push((format!("options[{i}].label"), o.label.as_str()));
         }
         parts.push((format!("options[{i}].reason"), reason));

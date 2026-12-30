@@ -5,8 +5,10 @@
 //!
 //! A check that refuses ordinary words gets worked around, so a word that
 //! could be ordinary passes: a link, `#123`, `owner/repo#123`, a version
-//! number, a hyphenated word, `and/or`, a branch-like phrase, a tool's name
-//! unless it's in lowercase with underscores.
+//! number, a hyphenated word, `and/or`, a branch-like phrase, a tool's name.
+//! Two kinds of tool's name are refused all the same: one in lowercase with
+//! underscores, and one that ends like a script or a file and isn't in
+//! [`SITES`].
 
 use regex::Regex;
 use serde_json::{json, Value};

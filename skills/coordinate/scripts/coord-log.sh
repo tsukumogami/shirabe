@@ -542,8 +542,9 @@ escalation_chain() {
 # the form a question's option gives it in, since `shirabe question raise`
 # refuses a name with underscores. A character that can't continue a state
 # name may follow (a space or punctuation other than `-`, `.`, `~` and `_`),
-# but not a space and then a letter or digit: `go on to record find` names
-# `record_find` and never `record`. The answer's text
+# but not a space, tab or line break and then a letter, a digit or one of
+# those four: `go on to record find` names `record_find` and never `record`.
+# The answer's text
 # is the only text read; the citing decision's text is never read. The
 # question was raised on the visit the move leaves (its log_seq at or after
 # <entered>, the last entry into the from-state, and before <move seq>), and
@@ -613,7 +614,7 @@ target_said() {
     for said in "go on to $to" "go on to ${to//_/ }"; do
         case "$text" in
             "$said") return 0 ;;
-            "$said"[!a-z0-9_.~-]*) [[ ${text#"$said"} =~ ^[[:space:]]+[[:alnum:]] ]] || return 0 ;;
+            "$said"[!a-z0-9_.~-]*) [[ ${text#"$said"} =~ ^[[:space:]]+[[:alnum:]_.~-] ]] || return 0 ;;
         esac
     done
     return 1

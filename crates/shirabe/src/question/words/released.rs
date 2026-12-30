@@ -129,7 +129,8 @@ pub fn released(v: &Value) -> Option<Released> {
 /// options plugin 0.85.0 and older tell a session to offer for a stuck run:
 /// `go on to <state>` and `stop the run`. Those plugins count only an answer
 /// that holds the state's name as it is, so another wording would leave the
-/// run stuck. Only that label is let off, never the texts beside it. A newer
+/// run stuck. Only that label is let off, never the texts beside it. This
+/// checks the wording alone: it doesn't know whether the state exists. A newer
 /// plugin writes the name with spaces.
 pub fn state_label(labels: &[&str]) -> Option<usize> {
     static STATE: OnceLock<Regex> = OnceLock::new();

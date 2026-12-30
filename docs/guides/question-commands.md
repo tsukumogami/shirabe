@@ -562,9 +562,6 @@ at the start of its own line, the command on the line between, and the fence
 longer than any run of backquotes in the command, three at least. The `text`
 `render` prints already holds that block, so it is shown as it is, with no other
 fence around it. The `command` and `commands` fields hold the command alone.
-An older shirabe can't present an ask that has one (see
-[The stored content](#the-stored-content)), so until every machine has this
-version, put the command in the ask's text instead.
 
 Every option says two things, each for a reader who sees only the prompt:
 `reason`, why someone would choose it, and `next`, what happens once they have.

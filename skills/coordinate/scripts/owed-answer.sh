@@ -800,9 +800,11 @@ attempt() {
 
 # asking <identity> <label>: what the question asked in its place says. The
 # identity stays outside the quoted words, since `shirabe question raise`
-# refuses a question that holds one.
+# refuses a question that holds one. It refuses a state's name with underscores
+# too, so a label `go on to <state>` is given with spaces in their place.
 asking() {
-    local when
+    local when offer=$2 go='^go on to [a-z][a-z0-9_]*$'
+    [[ $offer =~ $go ]] && offer=${offer//_/ }
     when=$(picked_on)
     if jq -e '.owed.retry | index("--words") != null' "$T/key.json" > /dev/null 2>&1; then
         printf '  The question asked in place of %s says: "You typed a reply%s before, and that could not be recorded." Ask the owner to give it again, and never say or suggest that the first reply counts already.\n' "$1" "${when:+ on $when}"
@@ -810,7 +812,7 @@ asking() {
     fi
     [ -n "$2" ] || return 0
     printf '  The question asked in place of %s says: "You chose %s%s before, and that could not be recorded." Offer %s first, and never say or suggest that the first choice counts already.\n' \
-        "$1" "$2" "${when:+ on $when}" "$2"
+        "$1" "$offer" "${when:+ on $when}" "$offer"
 }
 
 # show <identity>: the attempt for an agent's turn, with what it does next.

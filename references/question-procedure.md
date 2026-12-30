@@ -201,10 +201,11 @@ failed is always fixed, whatever the cause. The one exception is a check that
 never started, for billing or access say: only the account's holder can clear
 it.
 
-**A worker names the unit its question is about**, in the question's
-`context`, so its manager can tell whether the answer stays in the lane. In an
-unattended run it decides a choice that is cheap to undo provisionally and
-raises nothing (step 1), unless a ground below is true of it.
+**A worker says which unit its question is about**, in the question's
+`context`, by its pull request or issue or in plain words, so its manager can
+tell whether the answer stays in the lane. In an unattended run it decides a
+choice that is cheap to undo provisionally and raises nothing (step 1), unless
+a ground below is true of it.
 
 Two grounds are narrower than they sound:
 
@@ -365,9 +366,7 @@ change to the content brings them back.
 There is one more optional part, `command`: the one command the ask is about,
 on one line of printable ASCII, for the person to read or copy. Nothing runs
 it. A session shows it alone in a fenced code block, as the render step below
-says. This version shows it, but don't raise an ask with it yet, because an older
-version can't present an ask that has it. Until every machine has this version,
-the command goes into the ask's text as now.
+says.
 
 A need (a credential, or a step reserved to the owner) gives `need` and
 `needed`, takes no attempt and always goes to `person:owner`. It is still a

@@ -1232,9 +1232,14 @@ fn an_older_plugins_stuck_run_question_may_name_the_state_in_its_label_alone() {
         &[go, "Stop the run"][..],
         &[go, "stop the run now"][..],
         &["go on to record_find now", stop][..],
+        &["Go on to record_find", stop][..],
     ] {
         refused(&stuck_run(labels), "options[0].label");
     }
+    let mut need = stuck_run(&[go, stop]);
+    need["need"] = json!("reserved-step");
+    need["needed"] = json!("Your word that the run may skip its step.");
+    refused(&need, "options[0].label");
     let text = "The run is moved to record_find and does not come back here.";
     for i in [0, 1] {
         for part in ["reason", "next"] {
@@ -1272,6 +1277,13 @@ fn the_words_for_an_answer_asked_again_are_raised() {
             "You chose Postgres on 2026-09-20 before, and that could not be recorded.",
         ]
     );
+    // A label that names a state exactly, as the script gives it: the suite
+    // holds the script to these words.
+    let state =
+        "You chose go on to record find on 2026-09-20 before, and that could not be recorded.";
+    let suite = include_str!("../../../skills/coordinate/scripts/owed-answer_test.sh");
+    assert!(suite.contains(state));
+    said.push(state.to_string());
     for text in said {
         let mut v = good();
         v["context"] = json!(text);
@@ -1284,6 +1296,8 @@ fn the_words_for_an_answer_asked_again_are_raised() {
 fn a_command_and_what_is_needed_may_hold_exact_names() {
     let mut v = good();
     v["command"] = json!("scripts/run-all.sh --at 9f3c2ab");
+    let (code, out, _) = raised_to_owner(&v);
+    assert_eq!(code, Some(0), "{out}");
     v["need"] = json!("credential");
     v["needed"] = json!("write access for deploy_token in ~/widgets/settings");
     let (code, out, _) = raised(&v, &[]);
