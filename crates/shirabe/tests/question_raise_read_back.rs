@@ -36,11 +36,15 @@ fn raise(s: &Standin) -> std::process::Output {
 
 fn need() -> Value {
     json!({
-        "context": "Coordinated work is held.",
-        "problem": "It needs a token only you hold.",
+        "context": "Coordinated work on the staging deploy is held until a token exists.",
+        "problem": "The deploy job signs in with a token that only you hold.",
         "question": "Will you supply it?",
         "need": "credential",
         "needed": "the staging token",
+        "options": [
+            {"label": "Supplied", "reason": "The token is where the job reads it.", "next": "The held work starts again."},
+            {"label": "Not now", "reason": "The staging deploy can wait for it.", "next": "The held work stays held."}
+        ],
         "ground": "A secret only its holder can supply.",
         "waiting": [],
         "label": "credential staging-token"

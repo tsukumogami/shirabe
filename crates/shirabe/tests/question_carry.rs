@@ -1,0 +1,205 @@
+//! `shirabe question raise --carries <identity>`: raising a stored question
+//! again, word for word, where the rules on a new question's parts would
+//! refuse it. Driven against the koto stand-in, whose call log shows which
+//! koto commands ran.
+
+mod question_support;
+
+use question_support::*;
+use serde_json::{json, Value};
+
+const OLD: &str = "000000000009";
+const CITED: [&str; 2] = ["--attempt", "000000000001"];
+
+/// The content `raise` takes for `stored`, as retire-batch.sh writes it: the
+/// question under its own name.
+fn taken_back(stored: &[u8]) -> Value {
+    let mut v = json(stored);
+    let o = v.as_object_mut().unwrap();
+    let ask = o.remove("ask").unwrap();
+    o.insert("question".into(), ask);
+    v
+}
+
+/// `solo` with the question `stored` in it, open or not, and its identity.
+fn holding(stored: &[u8]) -> (Standin, String) {
+    let s = Standin::new();
+    undecided_attempt(&s, "solo");
+    let identity = s.serve("old", OLD, stored, "");
+    (s, identity)
+}
+
+/// `raise --carries <carries>` of `v` to the owner: the exit code, the output
+/// and the stored bytes of what it raised.
+fn carry(s: &Standin, v: &Value, carries: &str, extra: &[&str]) -> (Option<i32>, Value, Vec<u8>) {
+    let path = s.file("content.json", serde_json::to_vec(v).unwrap());
+    let mut args = vec![
+        "raise",
+        "--in",
+        "solo",
+        "--content",
+        path.as_str(),
+        "--to",
+        "person:owner",
+        "--carries",
+        carries,
+    ];
+    args.extend_from_slice(extra);
+    let out = s.cmd(&args).assert().get_output().clone();
+    let j = json(&out.stdout);
+    let bytes = j["identity"]
+        .as_str()
+        .and_then(|i| std::fs::read(s.data.join("content").join(i.replace('/', "_"))).ok())
+        .unwrap_or_default();
+    (out.status.code(), j, bytes)
+}
+
+/// `stored`, given as good.json is with a context of three words, which a new
+/// question may not have.
+fn short_context(stored: Vec<u8>) -> Vec<u8> {
+    let long = json!(good()["context"].as_str().unwrap()).to_string();
+    let s = String::from_utf8(stored).unwrap();
+    assert!(s.contains(&long[1..long.len() - 1]));
+    s.replace(&long[1..long.len() - 1], "The build cache.")
+        .into_bytes()
+}
+
+#[test]
+fn a_question_stored_without_next_is_carried_byte_for_byte_and_named() {
+    let old = short_context(stored_without_next(&good()));
+    let (s, identity) = holding(&old);
+    let (code, out, bytes) = carry(&s, &taken_back(&old), &identity, &CITED);
+    assert_eq!(code, Some(0), "{out}");
+    assert_eq!(out["without_next"], json!(["SQLite", "Postgres", "Redis"]));
+    assert_eq!(out["carries"], json!(identity));
+    assert_eq!(bytes, old);
+}
+
+#[test]
+fn a_question_stored_with_next_is_carried_byte_for_byte() {
+    let old = stored_of(&good());
+    let (s, identity) = holding(&old);
+    let (code, out, bytes) = carry(&s, &taken_back(&old), &identity, &CITED);
+    assert_eq!(code, Some(0), "{out}");
+    assert!(out.get("without_next").is_none(), "{out}");
+    assert_eq!(bytes, old);
+}
+
+#[test]
+fn a_carry_with_one_character_changed_is_held_to_every_rule() {
+    let old = stored_without_next(&good());
+    type Change = fn(&mut Value);
+    let changes: [(&str, Change); 9] = [
+        ("context", |v| {
+            v["context"] = json!(format!("{}!", v["context"].as_str().unwrap()))
+        }),
+        ("problem", |v| {
+            v["problem"] = json!(format!("{}!", v["problem"].as_str().unwrap()))
+        }),
+        ("question", |v| {
+            v["question"] = json!("Which store should the build cache use??")
+        }),
+        ("option label", |v| {
+            v["options"][0]["label"] = json!("SQLite3")
+        }),
+        ("option reason", |v| {
+            v["options"][2]["reason"] = json!("Fastest in the benchmark, yet nothing else uses it.")
+        }),
+        ("option order", |v| {
+            v["options"].as_array_mut().unwrap().swap(0, 1)
+        }),
+        ("ground", |v| {
+            v["ground"] = json!("The owner's team operates it.")
+        }),
+        ("waiting", |v| v["waiting"] = json!(["issue-12"])),
+        ("label", |v| v["label"] = json!("build cache stores")),
+    ];
+    for (part, change) in changes {
+        let (s, identity) = holding(&old);
+        let mut v = taken_back(&old);
+        change(&mut v);
+        let (code, out, _) = carry(&s, &v, &identity, &CITED);
+        assert_eq!(code, Some(1), "{part}: {out}");
+        assert_eq!(out["error"]["field"], json!("options[0].next"), "{part}");
+        let said = out["error"]["message"].as_str().unwrap();
+        assert!(said.contains(&identity), "{part}: {said}");
+        assert!(s.writes().is_empty(), "{part}: koto wrote {:?}", s.writes());
+    }
+}
+
+/// A need from before needs had options is carried with the three every need
+/// was once given, since koto takes no answer to one without options.
+#[test]
+fn a_need_stored_without_options_is_carried_with_ones_the_person_can_pick() {
+    let mut v = good();
+    v["need"] = json!("credential");
+    v["needed"] = json!("A deploy token for the staging account.");
+    let mut old = String::from_utf8(stored_of(&v)).unwrap();
+    let from = old.find(",\"options\":[").expect("the need has options");
+    let to = from + old[from..].find(']').unwrap() + 1;
+    old.replace_range(from..to, "");
+    let old = old.into_bytes();
+    let (s, identity) = holding(&old);
+    let (code, out, bytes) = carry(&s, &taken_back(&old), &identity, &[]);
+    assert_eq!(code, Some(0), "{out}");
+    let labels = json!(["Done", "Can't do it", "Do it another way"]);
+    assert_eq!(out["without_next"], labels, "{out}");
+    let new = json(&bytes);
+    let given: Vec<&Value> = new["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| &o["label"])
+        .collect();
+    assert_eq!(json!(given), labels);
+    // Nothing else is let through with it.
+    let mut other = taken_back(&old);
+    other["ground"] = json!("Another ground than the one that is stored.");
+    let (code, out, _) = carry(&s, &other, &identity, &[]);
+    assert_eq!(code, Some(1), "{out}");
+    assert_eq!(out["error"]["field"], json!("options"), "{out}");
+}
+
+#[test]
+fn a_carry_naming_a_question_that_cant_be_read_is_refused_and_writes_nothing() {
+    let old = stored_without_next(&good());
+    // None by that identity, and one whose content koto won't print.
+    let (s, identity) = holding(&old);
+    let missing = "sid-old/000000000404";
+    s.write(
+        "not-found",
+        format!("decisions history {missing}\ndecisions history -- {missing}\n"),
+    );
+    let (code, out, _) = carry(&s, &taken_back(&old), missing, &CITED);
+    assert!(code.is_some_and(|c| c != 0), "{out}");
+    // Refused for that, and not as a new question with no `next`.
+    assert_eq!(out["error"]["code"], json!("decision_not_found"), "{out}");
+    assert!(s.writes().is_empty(), "koto wrote: {:?}", s.writes());
+    s.break_content(&identity, Broken::Refused);
+    let (code, out, _) = carry(&s, &taken_back(&old), &identity, &CITED);
+    assert_eq!(code, Some(1), "{out}");
+    assert_eq!(out["error"]["field"], json!("carries"));
+    assert!(s.writes().is_empty(), "koto wrote: {:?}", s.writes());
+    // And something that is no identity at all.
+    let (code, out, _) = carry(&s, &taken_back(&old), "solo", &CITED);
+    assert_eq!(code, Some(2), "{out}");
+    assert!(s.writes().is_empty(), "koto wrote: {:?}", s.writes());
+}
+
+#[test]
+fn a_stored_question_with_a_secret_or_over_a_size_limit_is_not_carried() {
+    let plain = String::from_utf8(stored_without_next(&good())).unwrap();
+    for (from, to) in [
+        ("build cache sits", format!("ghp_{} sits", "a".repeat(36))),
+        ("build cache store", "x".repeat(129)),
+    ] {
+        assert!(plain.contains(from));
+        let old = plain.replace(from, &to).into_bytes();
+        let (s, identity) = holding(&old);
+        let (code, out, _) = carry(&s, &taken_back(&old), &identity, &CITED);
+        assert!(code.is_some_and(|c| c != 0), "{out}");
+        // It can't be used at all, so there is nothing to compare with.
+        assert_eq!(out["error"]["field"], json!("carries"), "{out}");
+        assert!(s.writes().is_empty(), "koto wrote: {:?}", s.writes());
+    }
+}

@@ -256,6 +256,7 @@ for k in context problem question ground label; do
 done
 eq  "content: options refuse then accept" "refuse,accept" "$(jq -r '[.options[].label] | join(",")' "$T/content.json")"
 eq  "content: each option has a reason" true "$(jq '[.options[] | (.reason | length) > 0] | all' "$T/content.json")"
+eq  "content: each option says what happens next" true "$(jq '[.options[] | (.next | length) > 0] | all' "$T/content.json")"
 eq  "content: waits on the topic" '["alpha"]' "$(jq -c .waiting "$T/content.json")"
 has "content: the question names the topic and phrase" "$(jq -r .question "$T/content.json")" "alpha, which is not confirmed as the delegate's"
 clean "content"

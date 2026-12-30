@@ -42,6 +42,7 @@
 #                      `session cleanup <name>` removes it
 #   list/<session>     the JSON `decisions list <session>` prints (default:
 #                      no decisions)
+#   list-below/<session> the same with --below (default: no decisions)
 #   open-person.json   the JSON `decisions open --person owner` prints
 #   open-at.json       the JSON `decisions open --at <x>` prints
 #   open-at/<x>        the same for one position, ahead of open-at.json
@@ -515,7 +516,9 @@ case "${1:-} ${2:-}" in
             "$id" "$in" "$3" "$4" "$kind" "$counts"
         ;;
     "decisions list")
-        if [ -f "$D/list/$3" ]; then cat "$D/list/$3"; else
+        from="$D/list/$3"
+        case " $* " in *" --below "*) from="$D/list-below/$3" ;; esac
+        if [ -f "$from" ]; then cat "$from"; else
             printf '{"v":1,"session":"%s","decisions":[]}\n' "$3"
         fi
         ;;

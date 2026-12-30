@@ -215,7 +215,6 @@ fn recheck_checks_a_need_whose_content_is_found_on_the_second_read() {
     let s = Standin::new();
     let mut v = good();
     let o = v.as_object_mut().unwrap();
-    o.remove("options");
     o.insert("label".into(), json!("credential staging-token"));
     o.insert("need".into(), json!("credential"));
     o.insert("needed".into(), json!("A deploy token for staging."));
