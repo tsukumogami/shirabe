@@ -714,6 +714,34 @@ else
     fail "coordinate's check isn't split: no local-parts row in its check-skill.tsv"
 fi
 
+# selected_argv <map> <changed paths as a JSON array>: what the gate's own
+# selection starts for the change, one command a line, in order.
+selected_argv() {
+    # shellcheck source=/dev/null
+    (. "$SCRIPT_DIR/verification-lib.sh" && verification_map_select "$(cat "$1")" "$2") \
+        | jq -r 'if .error then "error: \(.error)" else .invocations[] | "\(.check) \(.argv | join(" "))" end'
+}
+# The row for part 2 shares its entry with check-skill, so every change under
+# skills/ names it. A change it has no directory for leaves it out of the plan
+# altogether: no command without a skill, and none for another skill.
+P1="scripts/check-skill.sh --changed --local-part 1"
+P2="scripts/check-skill.sh --changed --local-part 2"
+# <what>|<changed paths>|<the plan, its lines joined by ;>
+while IFS='|' read -r what changed want <&3; do
+    got=$(selected_argv "$MAP" "$changed" | paste -s -d ';' -)
+    if [ "$got" = "$want" ]; then
+        pass "a change to $what plans [$want]"
+    else
+        fail "a change to $what plans [$got], not [$want]"
+    fi
+done 3<<EOF
+another skill alone|["skills/execute/SKILL.md"]|check-skill:execute $P1 execute
+coordinate alone|["skills/coordinate/SKILL.md"]|check-skill:coordinate $P1 coordinate;check-skill-2:coordinate $P2 coordinate
+both|["skills/coordinate/SKILL.md","skills/execute/SKILL.md"]|check-skill:coordinate $P1 coordinate;check-skill:execute $P1 execute;check-skill-2:coordinate $P2 coordinate
+a file directly in skills/ beside another skill|["skills/notes.md","skills/execute/SKILL.md"]|check-skill:execute $P1 execute
+a file directly in skills/ alone|["skills/notes.md"]|
+EOF
+
 jq 'del(.commands["check-skill-2"]) | .entries |= map(.commands |= map(select(. != "check-skill-2")))' "$MAP" > "$WORKDIR/one-part.json"
 if ! command -v python3 >/dev/null 2>&1; then
     skip "the parts' lists against the undivided check (check-skill.sh needs python3, not on PATH)"
