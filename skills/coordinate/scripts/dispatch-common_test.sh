@@ -448,11 +448,12 @@ fi
 # when it can't set its process group, before it applies the command's
 # redirections. Only Linux lets a test bring that about (the case after these),
 # so here bash prints another message of its own there: its trace, with the
-# line as PS4. The `set` below
-# turns the trace on for just the time that dc_tree has `set -m` on, and marks
-# that it did. What this can't show: the shell that starts the command traces
-# too, so a line here needn't be the child's, and for a { } group bash traces
-# after the group's redirections, where the real line comes before them.
+# line as PS4. The `set` below turns the trace on for just the time that
+# dc_tree has `set -m` on, and marks that it did.
+#
+# What this can't show: the shell that starts the command traces too, so a
+# line here needn't be the child's, and for a { } group bash traces after the
+# group's redirections, where the real line comes before them.
 # teardown-questions_engine_test.sh has a copy of this `set`.
 BASH_LINE="dispatch-common.sh: child setpgid (52793 to 52793): Operation not permitted"
 traced() { # traced <command...>: runs it with bash's line in place; in a subshell

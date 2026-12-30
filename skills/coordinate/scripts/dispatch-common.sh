@@ -390,13 +390,15 @@
 #       had is lost.
 #       When bash can't start the command (a failed fork, no free
 #       descriptor), nothing runs: the caller gets a sentence that says so on
-#       its stderr, and 123, a status koto doesn't use. It isn't 125, which
-#       unit-cost.sh and worker-join.sh use for a budget that's spent. bash 5
-#       retries a failed fork for about 14 seconds first. Under a shorter
-#       deadline dc_with_deadline's 124 comes instead, and only once those
-#       retries are over.
-#       On bash 3.2, macOS's own, a TERM in the instant after the start ends
-#       this shell alone, and the command goes on.
+#       its stderr, and 123, a status no caller gives a meaning of its own.
+#       1 and 2 are answers to some callers, and 125 is a budget that's spent
+#       in unit-cost.sh and worker-join.sh. bash 5 retries a failed fork for
+#       about 14 seconds first. Under a shorter deadline dc_with_deadline's 124
+#       comes instead, and only once those retries are over.
+#       A TERM in the instant of the start can end this shell alone, and the
+#       command goes on: on bash 3.2, macOS's own, always, on bash 5 rarely.
+#       Input for the command goes to a shell around the call, as in
+#       `( dc_tree cat ) <file`: redirected onto the call itself, it's lost.
 #       What bash prints itself before the command has its own stderr, such as
 #       a line about its job control or a failed fork, goes nowhere; only when
 #       no descriptor is free does its line about that come through. What the
@@ -1318,9 +1320,10 @@ dc_tree() {
     # An unchanged number is an older job's, never this call's to wait for or
     # to stop. On bash 3.2 and 5.2 a failed fork never gets here, but another
     # bash may go on, and would then watch somebody else's job. A new process
-    # that got that very number again reads the same and goes on unwatched,
-    # which is the smaller risk.
+    # that got that very number again reads the same: it goes on unwatched, and
+    # the caller is told that it never ran. That's the smaller risk.
     [ "$p" != "$dc_tree_old" ] || exit 123
+    # The TERM trap comes first, so that one of the two is always set.
     trap 'kill -TERM -- "-$p" >/dev/null 2>&1; kill -TERM "$p" >/dev/null 2>&1; exit 143' TERM
     trap - EXIT
     [ -z "$dc_tree_err" ] || exec 2>&"$dc_tree_err"-
