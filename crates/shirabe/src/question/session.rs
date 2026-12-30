@@ -23,6 +23,8 @@
 //! directory ([`answer_record`]). `render` reads that same record in a
 //! session that reads as unattended, and otherwise the one the question
 //! guard reads (`crate::question_guard`), under the harness's own directory.
+//! A session whose host shows its prompts to a person ([`hosted`]) needs no
+//! such turn, for either command.
 
 use std::fs::File;
 use std::io::{BufRead, BufReader};
@@ -454,6 +456,18 @@ pub fn person_can_answer(
     question_guard::turn_allows_prompt(turn, mode, dispatch_mode, now_ms)
 }
 
+/// Whether `SHIRABE_QUESTION_HOST` names this harness session: the program
+/// that hosts it shows its question prompts to a person, whatever started the
+/// turn, so `render` prints one and `answer` records it in turns
+/// [`person_can_answer`] refuses. The guard lets the prompt open on the same
+/// word (`question_guard::names_session`).
+pub fn hosted() -> bool {
+    question_guard::names_session(
+        question_guard::question_host().as_deref(),
+        harness_id().as_deref(),
+    )
+}
+
 /// Why `answer` won't record a pick as a person's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotAnswered {
@@ -483,6 +497,11 @@ pub enum NotAnswered {
 /// in an unattended session, and by koto in any other, which reads the same
 /// record, names the check that failed and keeps the owner's pick where there
 /// is one (a call a subagent made).
+///
+/// In a session whose host shows its prompts (`hosted`, from [`hosted`]) the
+/// turn doesn't have to pass that rule. An unattended one still needs the
+/// record to place the call in a turn, and what the record holds after the
+/// pick counts as for any other.
 pub fn answer_verdict(
     record: Option<&Path>,
     call: &str,
@@ -490,6 +509,7 @@ pub fn answer_verdict(
     mode: RunMode,
     dispatch_mode: question_guard::DispatchMode,
     now_ms: Option<i64>,
+    hosted: bool,
 ) -> Result<Vec<late::Typed>, NotAnswered> {
     let (pick, whole) = record.map_or((None, false), |path| late::look(path, call, position));
     let pick = record.zip(pick);
@@ -498,8 +518,9 @@ pub fn answer_verdict(
         Some((path, p)) => (turn_as_of(path, &p.turn, u64::MAX), now_ms),
         None => ((question_guard::Turn::unknown(), whole), now_ms),
     };
-    if !person_can_answer(&turn, mode, dispatch_mode, now_ms) {
-        let placed = pick.as_ref().map(|(_, p)| p).filter(|p| !p.turn.is_empty());
+    let placed = pick.as_ref().map(|(_, p)| p).filter(|p| !p.turn.is_empty());
+    let shown = hosted && (mode != RunMode::Unattended || placed.is_some());
+    if !shown && !person_can_answer(&turn, mode, dispatch_mode, now_ms) {
         // Once the pick's turn ends it is judged as of the pick, so with a
         // person there at the time the same command records it then.
         let there_then = placed.is_some_and(|p| {
@@ -530,16 +551,51 @@ pub fn answer_verdict(
 /// be found): [`person_can_answer`] applied to the record's latest turn, the
 /// turn a prompt opened now would be answered in. With no record the turn is
 /// unknown, which an unattended session refuses and any other allows.
+///
+/// In a session whose host shows its prompts (`hosted`, from [`hosted`]) any
+/// turn does. An unattended one still needs a record whose latest turn has an
+/// id, without which `answer` would refuse the pick.
 pub fn render_verdict(
     record: Option<&Path>,
     mode: RunMode,
     dispatch_mode: question_guard::DispatchMode,
     now_ms: Option<i64>,
+    hosted: bool,
 ) -> bool {
+    if hosted && (mode != RunMode::Unattended || record.is_some_and(latest_turn_has_id)) {
+        return true;
+    }
     let turn = record
         .map(latest_turn_in)
         .unwrap_or_else(question_guard::Turn::unknown);
     person_can_answer(&turn, mode, dispatch_mode, now_ms)
+}
+
+/// Whether the record at `path` can be read and its latest turn has an id:
+/// after the last entry naming a turn, none starts one without.
+fn latest_turn_has_id(path: &Path) -> bool {
+    let mut has = false;
+    let read = File::open(path).ok().and_then(|f| {
+        user_entries(BufReader::with_capacity(1 << 16, f), |pid, e| {
+            if pid.is_some_and(|p| !p.is_empty()) {
+                has = true;
+            } else if question_guard::classify_entry(e).is_some() {
+                has = false;
+            }
+            false
+        })
+    });
+    read.is_some() && has
+}
+
+/// Why no person is known to be attending this session, or `None` when one is.
+///
+/// It takes no account of `SHIRABE_QUESTION_HOST`: the variable says that a
+/// question can be shown to a person, not that a person ran a command. The
+/// fault report commands ask for the second, so they keep this rule.
+/// [`require_person_turn`] asks for the first.
+pub fn no_person_turn() -> Option<&'static str> {
+    no_prompt(false)
 }
 
 /// Why no prompt may be opened here, or `None` when one may: the negation of
@@ -551,7 +607,7 @@ pub fn render_verdict(
 /// In any other session it reads the record where the guard finds it, and
 /// with none it doesn't refuse, leaving the guard as the check at the prompt
 /// itself.
-pub fn no_person_turn() -> Option<&'static str> {
+fn no_prompt(hosted: bool) -> Option<&'static str> {
     let mode = run_mode();
     let record = if mode == RunMode::Unattended {
         answer_record()
@@ -563,12 +619,14 @@ pub fn no_person_turn() -> Option<&'static str> {
         mode,
         question_guard::DispatchMode::from_process(),
         question_guard::wall_clock_ms(),
+        hosted,
     ))
     .then_some("no person has typed in this session recently enough to answer a prompt")
 }
 
-/// Whether a turn shows the owner typed it: labelled as typed and placed
-/// after the session's opening turn. The opening turn never shows it, since
+/// Whether a turn shows the owner typed it: labelled as typed, or stated by
+/// the session's host to be a person's, and placed after the session's opening
+/// turn. The opening turn never shows it, since
 /// a dispatch brief carries the same label as a typed first prompt, and
 /// neither does a turn no person typed, however recently a person typed
 /// before it, nor a turn whose origin the record doesn't establish.
@@ -612,9 +670,10 @@ const NOT_OWNER_TYPED: &str = "the latest turn of this session is not one the ow
 /// The latest turn of this session when the owner typed it: its id and the
 /// text they typed. The same test as [`no_owner_typed_turn`], applied to the
 /// record koto reads ([`typed_record`]), so shirabe never hands koto a turn
-/// from a record koto can't find; koto then checks the turn again. A run
-/// that reads unattended has no owner there to type, and koto refuses it
-/// too.
+/// from a record koto can't find; koto then checks the turn again. In a run
+/// that reads unattended only a turn its host states a person sent counts
+/// (`question_guard::Turn::stated`), and koto takes no other there either: a
+/// prompt another program delivers into such a run is labelled as typed too.
 pub struct TypedTurn {
     pub turn: String,
     pub text: String,
@@ -627,7 +686,12 @@ pub struct TypedTurn {
 /// Why this session's latest turn gives no [`TypedTurn`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoTypedTurn {
+    /// The session reads as unattended and its host doesn't state that a
+    /// person sent the latest turn, whatever else it is.
     Unattended,
+    /// The session reads as unattended, and its host states that a person sent
+    /// the latest turn, which is the session's opening one.
+    UnattendedOpening,
     NoRecord,
     /// The turn holds a message another session sent.
     Peer,
@@ -646,7 +710,10 @@ impl NoTypedTurn {
     pub fn why(self) -> &'static str {
         match self {
             NoTypedTurn::Unattended => {
-                "this session runs unattended, so no turn in it is a reply the owner typed"
+                "this session runs unattended, and nothing states that the owner sent its latest turn"
+            }
+            NoTypedTurn::UnattendedOpening => {
+                "this session runs unattended, and its latest turn is the one that opened it, or can't be told from it, which never counts as typed by the owner, whoever its host says sent it"
             }
             NoTypedTurn::NoRecord => "this session's record can't be read where koto reads it (one record for this harness session under the account's home, with CLAUDE_CONFIG_DIR unset)",
             NoTypedTurn::Peer
@@ -662,17 +729,28 @@ impl NoTypedTurn {
 
 /// [`TypedTurn`] for this session's latest turn, or why there is none.
 pub fn owner_typed_turn() -> Result<TypedTurn, NoTypedTurn> {
-    if run_mode() == RunMode::Unattended {
-        return Err(NoTypedTurn::Unattended);
-    }
+    let unattended = run_mode() == RunMode::Unattended;
     let path = typed_record().ok_or(NoTypedTurn::NoRecord)?;
     let open = || {
         File::open(&path)
             .ok()
             .map(|f| BufReader::with_capacity(1 << 16, f))
     };
-    let turn = open().and_then(latest_turn).ok_or(NoTypedTurn::Other)?;
+    let record = open().ok_or(NoTypedTurn::NoRecord)?;
+    let turn = latest_turn(record).ok_or(if unattended {
+        NoTypedTurn::Unattended
+    } else {
+        NoTypedTurn::Other
+    })?;
     let read = turn_in(&path, &turn);
+    if unattended && !(owner_typed(&read) && read.stated) {
+        let typed = read.origin == question_guard::Origin::TypedLabel;
+        return Err(if typed && read.stated {
+            NoTypedTurn::UnattendedOpening
+        } else {
+            NoTypedTurn::Unattended
+        });
+    }
     if !owner_typed(&read) {
         return Err(open().map_or(NoTypedTurn::Other, |r| not_owner_typed(r, &turn, &read)));
     }
@@ -732,7 +810,7 @@ List them with `shirabe question pending`, and present them when a person types 
 
 /// Refuse prompt input when no person can answer it now.
 pub fn require_person_turn() -> Result<(), Failure> {
-    match no_person_turn() {
+    match no_prompt(hosted()) {
         None => Ok(()),
         Some(why) => Err(no_person_failure(why, "no prompt input is printed")),
     }
@@ -809,6 +887,27 @@ mod tests {
 
     use question_guard::DispatchMode;
     use serde_json::json;
+
+    /// The two verdicts in a session whose host says nothing of its prompts.
+    fn render_verdict(
+        record: Option<&Path>,
+        mode: RunMode,
+        dispatch: DispatchMode,
+        now_ms: Option<i64>,
+    ) -> bool {
+        super::render_verdict(record, mode, dispatch, now_ms, false)
+    }
+
+    fn answer_verdict(
+        record: Option<&Path>,
+        call: &str,
+        position: usize,
+        mode: RunMode,
+        dispatch: DispatchMode,
+        now_ms: Option<i64>,
+    ) -> Result<Vec<late::Typed>, NotAnswered> {
+        super::answer_verdict(record, call, position, mode, dispatch, now_ms, false)
+    }
 
     /// When the person typed, and the clock both verdicts read: five
     /// minutes later, well inside the guard's patience.
@@ -945,6 +1044,78 @@ mod tests {
         assert_eq!(turn("call2").as_deref(), Some("P2"));
         assert_eq!(turn("call3"), None);
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// A message its host passed in without saying who sent it.
+    fn passed_in(pid: &str, index: u64) -> String {
+        entry(
+            pid,
+            index,
+            json!({"turnOrigin": "sdk", "promptSource": "sdk"}),
+        )
+    }
+
+    /// (render's verdict, answer's verdict) in an unattended session whose
+    /// host shows its prompts.
+    fn hosted_verdicts(rows: &[String], call: &str) -> (bool, bool) {
+        let path = scratch(rows);
+        let mode = RunMode::Unattended;
+        let none = DispatchMode::Unmarked;
+        let v = (
+            super::render_verdict(Some(&path), mode, none, now(), true),
+            super::answer_verdict(Some(&path), call, 1, mode, none, now(), true).is_ok(),
+        );
+        std::fs::remove_file(&path).unwrap();
+        v
+    }
+
+    #[test]
+    fn a_session_whose_host_shows_its_prompts_asks_and_records_in_any_turn() {
+        for (what, rows, turn) in [
+            ("first", vec![passed_in("P1", 1)], "P1"),
+            ("later", vec![passed_in("P1", 1), passed_in("P2", 2)], "P2"),
+            (
+                "notice",
+                vec![passed_in("P1", 1), notification("P2", 2)],
+                "P2",
+            ),
+        ] {
+            let rows = with_call(rows, turn, "c");
+            assert_eq!(hosted_verdicts(&rows, "c"), (true, true), "{what}");
+            // Nothing else about the turn lets it.
+            assert_eq!(
+                verdicts(&rows, "c", RunMode::Unattended, DispatchMode::Unmarked),
+                (false, false),
+                "{what}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_hosted_unattended_session_still_needs_a_record_that_names_the_turn() {
+        let mode = RunMode::Unattended;
+        let none = DispatchMode::Unmarked;
+        assert!(!super::render_verdict(None, mode, none, now(), true));
+        assert!(super::answer_verdict(None, "c", 1, mode, none, now(), true).is_err());
+        // The latest turn has no id, and neither has the call's result.
+        let bare = |row: String| {
+            let mut e: Value = serde_json::from_str(&row).unwrap();
+            let e = e.as_object_mut().unwrap();
+            e.remove("promptId");
+            e.remove("turnPromptId");
+            json!(e).to_string()
+        };
+        let mut rows = vec![passed_in("P1", 1), bare(passed_in("P2", 2))];
+        rows.extend(asks("P2", "c").into_iter().map(bare));
+        assert_eq!(hosted_verdicts(&rows, "c"), (false, false));
+        // A person there needs neither, as before.
+        assert!(super::render_verdict(
+            None,
+            RunMode::Attended,
+            none,
+            now(),
+            true
+        ));
     }
 
     #[test]

@@ -57,6 +57,7 @@ impl Standin {
             .env_remove("NIWA_DISPATCH_MODE")
             .env_remove("CLAUDE_CONFIG_DIR")
             .env_remove("CLAUDE_CODE_SESSION_ID")
+            .env_remove("SHIRABE_QUESTION_HOST")
             .env_remove("KOTO_ANCHOR")
             .env_remove("NIWA_SESSION_STATE_DIR")
             .env_remove("SHIRABE_KOTO_READ_TIMEOUT")
@@ -256,7 +257,7 @@ impl Standin {
 
 /// The koto version the stand-in reports for a listing test: shirabe's koto
 /// minimum, which every combined read the listings make needs.
-pub const FLEET_KOTO: &str = "0.59.1";
+pub const FLEET_KOTO: &str = "0.65.0";
 
 /// One item of the combined read: `identity` raised by `raised_by` on
 /// `machine`, waiting on `waiting_on`, open, its raiser running.

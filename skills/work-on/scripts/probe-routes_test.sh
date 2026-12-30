@@ -171,7 +171,7 @@ case "$(extract_state pr_creation | grep -A2 '^      probe_ack:$' | grep 'comman
     *) fail "probe_ack's command does not set SHIRABE_GATE_LOG" ;;
 esac
 FLOOR=$(bash "$REAL_ROOT/scripts/assert-koto-floor.sh" --print-floor 2>/dev/null)
-check "shirabe's koto minimum is 0.59.1, which has directive_rules and capture_allow_empty (koto 0.31.0 and later)" "$FLOOR" 0.59.1
+check "shirabe's koto minimum is 0.65.0, which has directive_rules and capture_allow_empty (koto 0.31.0 and later)" "$FLOOR" 0.65.0
 
 # The template sets one decider mode, scrutiny_decider's, and it is shadow, so
 # no decider's answer acts on a run. A change to that is a change to this pin,

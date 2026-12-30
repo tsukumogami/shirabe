@@ -99,12 +99,18 @@ fn result(turn: &str, id: &str, content: Value, labels: Value) -> Value {
     e
 }
 
+/// The result of prompt `call`, with the person's pick when it is the one
+/// `answer` is run for.
 fn picked(turn: &str, call: &str) -> Value {
+    let answers = match call {
+        CALL => json!({"Which one?": "Postgres"}),
+        _ => json!({}),
+    };
     result(
         turn,
         &format!("picked-{call}"),
         json!([{"type": "tool_result", "tool_use_id": call, "content": "answered"}]),
-        json!({"toolUseResult": {"questions": [], "answers": {}}}),
+        json!({"toolUseResult": {"questions": [], "answers": answers}}),
     )
 }
 
@@ -867,6 +873,25 @@ fn a_late_pick_never_replaces_an_answer() {
     }
 }
 
+/// A refusal over a close names what the owner chose, so it names nothing for
+/// a prompt they didn't answer.
+#[test]
+fn a_pick_a_program_accepted_is_never_named_as_the_owners_choice() {
+    for (source, chosen) in [
+        ("user_temporary", json!("Postgres")),
+        ("hook", Value::Null),
+        ("some_later_source", Value::Null),
+    ] {
+        let s = closed(&[], "answer", &owners("SQLite", MINUTE));
+        let mut rows = pick_rows("Postgres", &[]);
+        rows[2]["permissionDecision"] = json!({"decision": "accept", "source": source});
+        write_rows(&s, &rows);
+        let e = left_alone(&s, &answer(&s, "1", &[]));
+        assert_eq!(e["chosen"], chosen, "{source}: {e}");
+        assert_eq!(e["picked_at"].is_null(), chosen.is_null(), "{source}: {e}");
+    }
+}
+
 #[test]
 fn an_answer_given_through_an_app_is_named_by_its_text() {
     // As the koto release with koto#1286 prints it: no `meaning`, and the
@@ -1573,14 +1598,10 @@ fn a_pick_is_found_by_its_words_when_the_second_read_finds_the_content() {
     let out = s.cmd(&["render", QUESTION]).output().unwrap();
     let mut put = ask(CALL, QUESTION);
     put["message"]["content"][0]["input"] = json(&out.stdout)["prompts"][0].clone();
-    write_rows(
-        &s,
-        &[
-            typed("P2", 2, "m2", "what is pending?"),
-            put,
-            picked("P2", CALL),
-        ],
-    );
+    let text = &put["message"]["content"][0]["input"]["questions"][0]["question"];
+    let mut pick = picked("P2", CALL);
+    pick["toolUseResult"]["answers"] = json!({ text.as_str().unwrap(): "Postgres" });
+    write_rows(&s, &[typed("P2", 2, "m2", "what is pending?"), put, pick]);
     let rendered = (s.content_reads(QUESTION), header_reads(&s));
     s.content_not_found(QUESTION, Some(1));
     stored(&s, &answer_with_no_call(&s));

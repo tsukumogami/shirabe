@@ -367,7 +367,8 @@ reader of the same labels, answers another need and stays as it is.
 - Answers an older shirabe kept go through the same tests, against the record of the
   session they came from. One that fails is dropped. One whose record is gone or
   can't be read is neither relayed nor deleted: the command says so, it no longer
-  blocks its question, and the person can be asked again.
+  blocks its question, and the person can be asked again. As built, one that
+  fails isn't dropped either: it's treated like one whose record is gone.
 - `owner_typed_turn`: a host-stated turn passes in a session that reads as
   unattended. `question adopt`, which only the owner may run, reads the same labels
   and accepts such a turn too.
