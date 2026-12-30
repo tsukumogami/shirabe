@@ -4446,3 +4446,51 @@ fn adopt_refuses_unless_the_latest_turn_shows_the_owner_typed_it() {
         s.log()
     );
 }
+
+/// The root's relay closes on the same pick, so its close carries the mark a
+/// direct one does: a review answered under another root ends too. The mark is
+/// set when the kept reply matches the prompt's record.
+#[test]
+fn the_mark_is_set_when_the_kept_reply_matches_the_prompts_record() {
+    for (reply, matches) in [("Postgres", true), ("SQLite", false)] {
+        let s = Standin::new();
+        let identity = kept_pick(&s, Some(reply));
+        relay(&s, &identity).output().unwrap();
+        let writes = s.writes();
+        let marked = writes
+            .iter()
+            .any(|l| l.contains("--agent shirabe-question-answer"));
+        assert_eq!(marked, matches, "{reply}: {writes:?}");
+    }
+}
+
+/// No command on this machine closes a question whose root runs elsewhere, so
+/// the listing prints none and says so.
+#[test]
+fn a_kept_answer_under_a_root_elsewhere_is_listed_with_no_command() {
+    let s = Standin::new();
+    kept_pick(&s, Some("Postgres"));
+    s.write(
+        "origin/solo",
+        json!({"session": "solo", "via": null, "origin": {"state": "dispatched", "dispatcher": "far"}}).to_string(),
+    );
+    s.write(
+        "session-list.json",
+        json!([{"id": "solo", "kind": null, "session_id": "sid-solo"}]).to_string(),
+    );
+    let out = s
+        .cmd(&["pending", "--in", "solo"])
+        .env("CLAUDE_CODE_SESSION_ID", HID)
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let j = json(&out.stdout);
+    let k = &j["kept"][0];
+    assert_eq!(k["root"], json!("far"), "{j}");
+    assert_eq!(k["relay_command"], Value::Null, "{j}");
+    assert!(
+        k["why"].as_str().unwrap().contains("isn't on this machine"),
+        "{j}"
+    );
+}

@@ -6,8 +6,16 @@
 //! reviews it. koto lists such judgments with their review, and a question
 //! whose basis names one is its review question: when the owner answers it,
 //! koto moves the review from `awaiting` to `reviewed`, whatever the answer
-//! says. The decision is overturned when that answer is anything but
-//! `Confirm`. This module reads that state and never writes it.
+//! says. `Overturn` overturns the decision, and an answer in the owner's own
+//! words says itself what becomes of it.
+//!
+//! koto leaves the review `awaiting` when the owner picked in the session that
+//! asked and `question answer` closed the question on that pick, since koto
+//! checked no answer. This module counts such a review as reviewed on the
+//! owner's intent, by the mark that command puts on the close
+//! ([`lifecycle::PICK_MARK`]), and calls it no more than that. A close without
+//! the mark ends no review, whatever its words say. The module reads both
+//! states and never writes them.
 //!
 //! The review question is laid out from the judgment's stored fields, its
 //! session, id, `what` and recorded reason, with two constant options,
@@ -19,7 +27,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{json, Map, Value};
 
 use super::{
-    content, epoch_seconds, koto, ladder, now_seconds, record_question_with, Failure, OWNER,
+    content, epoch_seconds, kept, koto, ladder, lifecycle, now_seconds, record_question_with,
+    Failure, OWNER,
 };
 
 /// The review question's two options, in order: the label, the reason and
@@ -101,12 +110,65 @@ fn reasons_in(session: &str) -> Result<BTreeMap<String, String>, koto::Refused> 
         .collect())
 }
 
+/// The state of a review koto still calls `awaiting` that the owner's pick
+/// ended.
+const ON_INTENT: &str = "reviewed on the owner's intent";
+
+/// What an answer in the owner's own words asks of whoever reads it.
+const OWN_WORDS_NEXT: &str = "Read the owner's words in `owner_said` first. If they confirm the decision, nothing changes. If they ask something, answer it, and ask again if needed. Otherwise change the decision.";
+
+/// The question of a review koto calls `awaiting`.
+fn awaiting_question(a: &Value) -> Option<&str> {
+    let review = a.get("review")?;
+    (review.get("state").and_then(Value::as_str) == Some("awaiting"))
+        .then(|| review.get("question").and_then(Value::as_str))
+        .flatten()
+}
+
+/// The owner's reply to the review question `h`, when `question answer` closed
+/// it on that reply: the close in effect carries the mark, handed to koto by
+/// the call itself.
+fn picked(h: &koto::History) -> Option<String> {
+    let close = h.raw.get("closed_by").filter(|_| !h.open())?;
+    let e = h.entries().iter().find(|e| {
+        e["kind"] == json!("settled-on-intent")
+            && e["counted"] == json!(true)
+            && e["session"] == close["session"]
+            && e["id"] == close["id"]
+    })?;
+    let agent = e.pointer("/decider/agent")?;
+    (agent["value"] == json!(lifecycle::PICK_MARK) && agent["source"] == json!("handed"))
+        .then(|| e["words"].as_str().and_then(kept::reply_in))
+        .flatten()
+        .map(str::to_string)
+}
+
+/// The owner's replies to the review questions koto still calls awaiting, by
+/// question. One whose history can't be read has none, so its review stays
+/// awaiting: a doubt never counts as the owner's word.
+fn picks(attempts: &[&Value]) -> BTreeMap<String, String> {
+    let asked: Vec<&str> = attempts
+        .iter()
+        .filter_map(|a| awaiting_question(a))
+        .collect();
+    let read = koto::pooled(&asked, koto::READ_POOL, |q| {
+        koto::History::read(q).ok().as_ref().and_then(picked)
+    });
+    asked
+        .iter()
+        .zip(read)
+        .filter_map(|(q, reply)| Some((q.to_string(), reply?)))
+        .collect()
+}
+
 /// One listed decision, from an element of `koto decisions attempts` and the
 /// judgment's own reason: from `reasons` (`session` to id to reason) when it
-/// is there, else read with `koto decisions show`.
+/// is there, else read with `koto decisions show`. `picks` holds the replies
+/// that ended a review koto still calls awaiting.
 fn element(
     a: &Value,
     now: i64,
+    picks: &BTreeMap<String, String>,
     reasons: &BTreeMap<String, BTreeMap<String, String>>,
 ) -> Result<Option<(String, Value)>, Failure> {
     let s = |k: &str| a.get(k).and_then(Value::as_str);
@@ -146,18 +208,44 @@ fn element(
         "below".into(),
         json!(a.get("relation").and_then(Value::as_str) == Some("below")),
     );
+    // koto moves a review it checked an answer for to `reviewed` whatever the
+    // answer says, so what the owner said decides the outcome here. A
+    // `reversed` review, the judgment reversed on koto's side, overturns the
+    // decision too. koto doesn't report any of it to the session that decided
+    // (it raised no question), so the output names it.
+    let pick = awaiting_question(a).and_then(|q| picks.get(q));
+    let said = match pick {
+        Some(p) => Some(p.as_str()),
+        None if state == "reviewed" => review.pointer("/answer/text").and_then(Value::as_str),
+        None => None,
+    };
+    let [(confirm, ..), (overturn, ..)] = REVIEW_OPTIONS;
+    let (outcome, next) = match said {
+        _ if state == "reversed" => (
+            Some("overturned"),
+            Some(format!(
+                "This decision was reversed: {session} has to undo it."
+            )),
+        ),
+        Some(t) if t == confirm => (Some("stands"), None),
+        Some(t) if t == overturn => (
+            Some("overturned"),
+            Some(format!(
+                "The owner overturned this decision: {session} has to undo it."
+            )),
+        ),
+        Some(_) => (
+            Some("answered in the owner's words"),
+            Some(OWN_WORDS_NEXT.to_string()),
+        ),
+        None => (None, None),
+    };
+    let state = if pick.is_some() { ON_INTENT } else { state };
     e.insert("review_state".into(), json!(state));
-    // Whether the review overturned the decision, so the output names the
-    // session whose decision it was: koto does not report it to that
-    // session (it raised no question). koto records the owner's answer and
-    // moves the review to `reviewed` whatever the answer says, so the answer
-    // is read here: anything but the constant `Confirm` this module offered
-    // (`Overturn`, or the owner's own words) overturns it. A `reversed`
-    // review, the judgment reversed on koto's side, overturns it too.
-    let answer = review.pointer("/answer/text").and_then(Value::as_str);
-    let overturned = state == "reversed"
-        || (state == "reviewed" && answer.is_some_and(|t| t != REVIEW_OPTIONS[0].0));
-    e.insert("overturned".into(), json!(overturned));
+    e.insert("outcome".into(), json!(outcome));
+    e.insert("overturned".into(), json!(outcome == Some("overturned")));
+    e.insert("owner_said".into(), json!(said));
+    e.insert("next".into(), json!(next));
     let mut review = review;
     super::untrusted::programs(&mut review);
     e.insert("review".into(), review);
@@ -189,6 +277,12 @@ pub fn list(at: &str, awaiting: bool) -> Result<Value, Failure> {
         .iter()
         .filter(|a| a.get("result").and_then(Value::as_str) == Some("provisional"))
         .collect();
+    let picks = picks(&provisional);
+    // koto's awaiting filter keeps the reviews a pick ended here.
+    let provisional: Vec<&Value> = provisional
+        .into_iter()
+        .filter(|a| !(awaiting && awaiting_question(a).is_some_and(|q| picks.contains_key(q))))
+        .collect();
     // Each judgment's reason comes from one list of its session, the
     // sessions read on the bounded pool, rather than from one `decisions
     // show` per judgment, one after another.
@@ -208,7 +302,7 @@ pub fn list(at: &str, awaiting: bool) -> Result<Value, Failure> {
     }
     let mut rows: Vec<(String, String, Value)> = Vec::new();
     for a in provisional {
-        if let Some((time, e)) = element(a, now, &reasons)? {
+        if let Some((time, e)) = element(a, now, &picks, &reasons)? {
             let key = e
                 .get("entry")
                 .and_then(Value::as_str)
@@ -288,8 +382,15 @@ pub fn review(in_: &str, target: &str) -> Result<Value, Failure> {
         // A review question is already open: return it, raise nothing. One a
         // session withdrew leaves the decision awaiting review with koto
         // still naming that question, so a closed one is replaced: koto takes
-        // the new question as the review's.
-        if koto::History::read(q)?.open() {
+        // the new question as the review's. One the owner's pick closed is the
+        // review, and they aren't asked again.
+        let h = koto::History::read(q)?;
+        if picked(&h).is_some() {
+            return Err(refuse(format!(
+                "{target} is already {ON_INTENT}, by the pick that closed {q}; nothing was raised. `shirabe question provisional` prints what they said"
+            )));
+        }
+        if h.open() {
             return Ok(json!({
                 "v": 1,
                 "identity": q,

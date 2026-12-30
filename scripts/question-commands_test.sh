@@ -553,6 +553,46 @@ else
     else
         fail "answer with only an anchor exited $RC: $(cat "$T/ao.out" "$T/ao.err" "$T/ao.pending")"
     fi
+
+    # The same on the review of a provisional decision. koto goes on calling
+    # it awaiting; the owner's pick ends it here, and quoted words don't.
+    # reviewed_here <what> -> $PD, a decision of this anchor, and $Q_AO, its
+    # review question.
+    reviewed_here() {
+        PD=$(KOTO_RUN_MODE=unattended as_asker attempt --what "$1" --result provisional --undo cheap \
+            --undo-reason "a rename touches one migration" --chosen cache_entries 2>"$T/ao.err" | jq -r '.id // empty')
+        PD="anchor-$AH:${PD##*:}"
+        as_asker provisional --review "$PD" >"$T/ao-raise.out" 2>>"$T/ao.err"
+        Q_AO=$(jq -r '.identity // empty' "$T/ao-raise.out")
+    }
+    # awaiting_here: whether the awaiting listing holds $PD.
+    awaiting_here() { as_asker provisional --awaiting-review 2>>"$T/ao.err" | jq --arg e "$PD" '[.decisions[] | select(.entry == $e)] | length'; }
+    reviewed_here "table name"
+    BEFORE=$(awaiting_here)
+    as_asker render "$Q_AO" >"$T/ao.render" 2>>"$T/ao.err"
+    sleep 1
+    record "$T/ao.render" "$AH" "Overturn" none
+    as_asker answer "$Q_AO" >"$T/ao.out" 2>>"$T/ao.err"
+    RC=$?
+    as_asker provisional >"$T/ao.pv" 2>>"$T/ao.err"
+    as_asker provisional --review "$PD" >"$T/ao.again" 2>>"$T/ao.err"
+    AGAIN=$?
+    if [ "$RC" -eq 0 ] && [ "$BEFORE" = 1 ] && [ "$(awaiting_here)" = 0 ] && [ "$AGAIN" -eq 1 ] \
+        && jq -e --arg e "$PD" '.decisions[] | select(.entry == $e) | .overturned == true
+            and .review_state == "reviewed on the owner'"'"'s intent" and .owner_said == "Overturn"' "$T/ao.pv" >/dev/null; then
+        pass "the owner's Overturn in the session that asked ends the review and is not asked for again"
+    else
+        fail "a review answered in the session that asked, exits $RC/$AGAIN, awaiting $BEFORE: $(cat "$T/ao.out" "$T/ao.err" "$T/ao.again"; jq -c . "$T/ao.pv")"
+    fi
+    reviewed_here "index name"
+    as_asker settle "$Q_AO" --on-intent --words Confirm \
+        --source-link "prompt:$AH/toolu_ZQXMARKERcall000000000001/1" >"$T/ao.out" 2>>"$T/ao.err"
+    RC=$?
+    if [ "$RC" -eq 0 ] && [ "$(koto decisions history "$Q_AO" | jq -r '.open')" = false ] && [ "$(awaiting_here)" = 1 ]; then
+        pass "words quoted with settle --on-intent close the review question and leave the decision awaiting review"
+    else
+        fail "settle --on-intent of a review, exit $RC, awaiting $(awaiting_here): $(cat "$T/ao.out" "$T/ao.err")"
+    fi
 fi
 fi
 

@@ -676,3 +676,191 @@ fn a_stalled_reasons_list_is_reported_as_the_list() {
         .count();
     assert_eq!(shows, 0, "{:?}", s.log());
 }
+
+/// The review question koto still calls awaiting, closed on the owner's intent
+/// with `words`, recorded by the agent `agent` (koto's value and where it had
+/// it from).
+fn closed_on_intent(words: &str, agent: Value) -> Standin {
+    let s = Standin::new();
+    let awaiting = provisional(
+        "worker",
+        "000000000003",
+        "2026-11-27T10:00:00Z",
+        json!({"state": "awaiting", "question": "sid-manager/000000000009"}),
+        "below",
+    );
+    for list in ["attempts/manager", "attempts-awaiting/manager"] {
+        s.write(
+            list,
+            json!({"v": 1, "at": "manager", "attempts": [awaiting], "unreadable": []}).to_string(),
+        );
+    }
+    show_judgment(&s, "worker", "000000000003", "provisional");
+    let link = "prompt:harness/toolu_1/1";
+    s.write(
+        "history/sid-manager_000000000009",
+        json!({"v": 1, "identity": "sid-manager/000000000009",
+               "raiser": {"name": "manager", "id": "sid-manager"},
+               "question": {"id": "000000000009"}, "open": false, "answer": null,
+               "closed_by": {"kind": "settled-on-intent", "session": "manager",
+                   "id": "000000000011", "words": words, "source_link": link},
+               "entries": [{"entry": "settled-on-intent", "kind": "settled-on-intent",
+                   "session": "manager", "id": "000000000011", "counted": true,
+                   "words": words, "source_link": link,
+                   "decider": {"kind": "session", "agent": agent}}]})
+        .to_string(),
+    );
+    s
+}
+
+/// The agent `question answer` names on the closes it makes from a pick.
+fn by_answer() -> Value {
+    json!({"value": "shirabe-question-answer", "source": "handed"})
+}
+
+/// The words of a close `question answer` makes from the reply `reply`.
+fn from_prompt(reply: &str) -> String {
+    format!("{reply} (the owner's answer in the question prompt on 2026-11-27T11:00:00Z, kept after koto refused it)")
+}
+
+fn listing(s: &Standin, more: &[&str]) -> Value {
+    let args = [&["provisional", "--in", "manager"], more].concat();
+    let out = s.cmd(&args).assert().success().get_output().clone();
+    json(&out.stdout)
+}
+
+fn review(s: &Standin) -> (i32, Value) {
+    let args = [
+        "provisional",
+        "--review",
+        "worker:000000000003",
+        "--in",
+        "manager",
+    ];
+    let out = s.cmd(&args).output().unwrap();
+    (out.status.code().unwrap(), json(&out.stdout))
+}
+
+/// koto keeps such a review `awaiting`, since no answer it checked ends it. The
+/// pick is the owner's all the same, so they aren't asked twice.
+#[test]
+fn a_pick_answer_recorded_ends_the_review() {
+    for (pick, outcome, overturned) in [
+        ("Confirm", "stands", false),
+        ("Overturn", "overturned", true),
+    ] {
+        let s = closed_on_intent(&from_prompt(pick), by_answer());
+        let j = listing(&s, &["--awaiting-review"]);
+        assert_eq!(j["decisions"], json!([]), "{pick}: {j}");
+        let j = listing(&s, &[]);
+        let d = &j["decisions"][0];
+        assert_eq!(
+            d["review_state"],
+            json!("reviewed on the owner's intent"),
+            "{d}"
+        );
+        assert_eq!(d["outcome"], json!(outcome), "{d}");
+        assert_eq!(d["overturned"], json!(overturned), "{d}");
+        assert_eq!(d["owner_said"], json!(pick), "{d}");
+        // Never called more than it is.
+        let text = d.to_string();
+        for word in ["confirmed", "checked", "verified"] {
+            assert!(!text.contains(word), "{word}: {d}");
+        }
+        let (code, v) = review(&s);
+        assert_eq!(code, 1, "{v}");
+        let message = v["error"]["message"].as_str().unwrap();
+        assert!(message.contains("reviewed on the owner's intent"), "{v}");
+        assert_eq!(s.writes(), Vec::<String>::new());
+    }
+}
+
+/// An overturn is told as what it asks of the session, not as a label alone.
+#[test]
+fn an_overturn_says_what_the_session_has_to_do() {
+    let s = closed_on_intent(&from_prompt("Overturn"), by_answer());
+    let d = listing(&s, &[])["decisions"][0].clone();
+    let next = d["next"].as_str().unwrap();
+    assert!(next.contains("The owner overturned this decision"), "{d}");
+    assert!(next.contains("worker has to undo it"), "{d}");
+    let s = closed_on_intent(&from_prompt("Confirm"), by_answer());
+    let d = listing(&s, &[])["decisions"][0].clone();
+    assert_eq!(d["next"], Value::Null, "{d}");
+}
+
+/// Words that only quote the owner, whatever they say and link to, and a close
+/// with no mark, or with the name from anywhere but the call, end no review.
+#[test]
+fn a_close_without_the_mark_of_answer_ends_no_review() {
+    let unknown = json!({"value": "unknown", "source": "observed"});
+    let observed = json!({"value": "shirabe-question-answer", "source": "observed"});
+    for (words, agent) in [
+        ("Confirm".to_string(), unknown.clone()),
+        ("Overturn".to_string(), unknown.clone()),
+        (from_prompt("Confirm"), unknown),
+        (from_prompt("Confirm"), observed),
+        (from_prompt("Confirm"), Value::Null),
+    ] {
+        let s = closed_on_intent(&words, agent.clone());
+        for more in [&["--awaiting-review"][..], &[]] {
+            let j = listing(&s, more);
+            let d = &j["decisions"][0];
+            assert_eq!(d["review_state"], json!("awaiting"), "{agent}: {j}");
+            assert_eq!(d["overturned"], json!(false), "{agent}: {j}");
+            assert_eq!(d["outcome"], Value::Null, "{agent}: {j}");
+        }
+        let (code, v) = review(&s);
+        assert_eq!(code, 0, "{agent}: {v}");
+        assert_eq!(v["raised"], json!(true), "{agent}: {v}");
+    }
+}
+
+/// A marked close koto doesn't count, or one that isn't what closed the
+/// question, is no review either.
+#[test]
+fn a_marked_close_that_is_not_in_effect_ends_no_review() {
+    for (field, value) in [
+        ("counted", json!(false)),
+        ("id", json!("000000000012")),
+        ("session", json!("worker")),
+    ] {
+        let s = closed_on_intent(&from_prompt("Confirm"), by_answer());
+        let path = s.data.join("history/sid-manager_000000000009");
+        let mut h = json(&std::fs::read(&path).unwrap());
+        h["entries"][0][field] = value;
+        std::fs::write(&path, h.to_string()).unwrap();
+        let d = listing(&s, &["--awaiting-review"])["decisions"][0].clone();
+        assert_eq!(d["review_state"], json!("awaiting"), "{field}: {d}");
+    }
+}
+
+/// Words of the owner's own end the review, and only reading them tells
+/// whether the decision changes: the same for an answer koto checked.
+#[test]
+fn the_owners_own_words_are_shown_and_not_called_an_overturn() {
+    let words = "Fine for now (really), but which index does it use?";
+    let relayed = closed_on_intent(&from_prompt(words), by_answer());
+    let answered = Standin::new();
+    let reviewed = provisional(
+        "worker",
+        "000000000003",
+        "2026-11-27T10:00:00Z",
+        json!({"state": "reviewed", "question": "sid-manager/000000000009", "answer": {"text": words, "reading": "verified", "decider": {"kind": "person", "handle": "owner"}}}),
+        "below",
+    );
+    answered.write(
+        "attempts/manager",
+        json!({"v": 1, "at": "manager", "attempts": [reviewed], "unreadable": []}).to_string(),
+    );
+    show_judgment(&answered, "worker", "000000000003", "provisional");
+    for s in [relayed, answered] {
+        let d = listing(&s, &[])["decisions"][0].clone();
+        assert_eq!(d["outcome"], json!("answered in the owner's words"), "{d}");
+        assert_eq!(d["overturned"], json!(false), "{d}");
+        assert_eq!(d["owner_said"], json!(words), "{d}");
+        let next = d["next"].as_str().unwrap();
+        for part in ["Read", "nothing changes", "answer it", "Otherwise"] {
+            assert!(next.contains(part), "{part}: {d}");
+        }
+    }
+}

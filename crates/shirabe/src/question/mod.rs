@@ -1105,6 +1105,7 @@ fn settle_cmd(a: &SettleArgs) -> Result<Value, Failure> {
                     s,
                     a.words.as_deref(),
                     a.source_link.as_deref(),
+                    false,
                 )
             },
         );
@@ -6356,8 +6357,17 @@ fn against_close(
 
 /// Each kept answer's listing entry, with the root that closes it and the
 /// command it runs. A root that can't be read by `deadline`, the listing's
-/// own, leaves both null: the walk to it is a call for each dispatcher.
+/// own, leaves both null: the walk to it is a call for each dispatcher. One
+/// that isn't on this machine has no command, and `why` says so.
 fn with_relay(kept: Vec<Value>, deadline: Instant) -> Vec<Value> {
+    if kept.is_empty() {
+        return kept;
+    }
+    let here = koto::by(deadline, koto::session_ids);
+    let elsewhere = |root: &str| {
+        here.as_ref()
+            .is_ok_and(|l| !l.iter().any(|(name, _)| name == root))
+    };
     kept.into_iter()
         .map(|mut k| {
             let identity = k["identity"].as_str().unwrap_or("").to_string();
@@ -6367,7 +6377,14 @@ fn with_relay(kept: Vec<Value>, deadline: Instant) -> Vec<Value> {
                     .and_then(|h| tree_root(&h.raiser()).ok())
             });
             k["root"] = json!(root);
-            k["relay_command"] = json!(root.as_deref().map(|r| relay_command(&identity, r)));
+            k["relay_command"] = Value::Null;
+            match root.as_deref() {
+                Some(r) if elsewhere(r) => {
+                    k["why"] = json!(format!("The root of its tree, {r}, isn't on this machine, and only that session can close it. The answer kept here can't be sent there."));
+                }
+                Some(r) => k["relay_command"] = json!(relay_command(&identity, r)),
+                None => {}
+            }
             k
         })
         .collect()
@@ -6757,21 +6774,22 @@ fn relay_kept(
         .with("identity", json!(identity))
         .with("kept", k.to_json()));
     };
-    let words = format!(
-        "{reply} (the owner's answer in the question prompt on {}, kept after koto refused it)",
-        k.kept_at
-    );
+    let words = k.words(reply);
     let link = format!("prompt:{}", k.prompt());
+    // The mark needs the kept reply to match the prompt's record.
+    let shown = answer::account_home()
+        .and_then(|home| answer::record_path(&home, &k.harness_session))
+        .and_then(|p| answer::reply_text(&p, &k.call, k.position));
+    let picked = shown.as_deref() == Some(reply);
     // The kept answer goes only once koto counts the close.
-    let mut out = lifecycle::settle_on_intent(identity, in_, Some(&words), Some(&link)).map_err(
-        |mut f| {
+    let mut out = lifecycle::settle_on_intent(identity, in_, Some(&words), Some(&link), picked)
+        .map_err(|mut f| {
             if f.code == "not_counted" {
                 let note = put_back(k, "not_counted");
                 f.message = format!("{} The answer stays kept.{note}", f.message);
             }
             f
-        },
-    )?;
+        })?;
     kept::remove(identity);
     out["relayed"] = json!(true);
     Ok(out)

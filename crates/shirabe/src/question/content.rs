@@ -620,7 +620,7 @@ fn parse(bytes: &[u8], source: Source) -> Result<Content, Refusal> {
                 let opts = parse_options(obj.get("options").unwrap(), false, source)?;
                 for (i, o) in opts.iter().enumerate() {
                     if o.standing || o.rule.is_some() {
-                        return Err(refuse(
+                        return Err(refuse_option(
                             &format!("options[{i}]"),
                             format!("`options[{i}]` of a need takes a label, a reason and a `next` only: a need sets no standing rule"),
                         ));
@@ -931,7 +931,7 @@ fn check_prompt_limits(c: &Content) -> Result<(), Refusal> {
                 } else {
                     format!("`options[{i}].reason`")
                 };
-                return Err(refuse(
+                return Err(refuse_option(
                     &mark,
                     format!(
                         "the standing mark (`{mark}`) needs {parts} shown unshortened, and the description would be {} bytes; the prompt's description bound is {MAX_DESCRIPTION} bytes",
@@ -1679,6 +1679,7 @@ mod tests {
         for part in ["`options[0].reason`", "`options[0].next`"] {
             assert!(r.message.contains(part), "{}", r.message);
         }
+        assert!(r.message.contains(EXAMPLE_OPTION), "{}", r.message);
     }
 
     #[test]
@@ -1687,6 +1688,7 @@ mod tests {
         v["options"][0]["standing"] = serde_json::json!(true);
         let r = refusal(&v);
         assert!(r.message.contains("a `next`"), "{}", r.message);
+        assert!(r.message.contains(EXAMPLE_OPTION), "{}", r.message);
     }
 
     #[test]

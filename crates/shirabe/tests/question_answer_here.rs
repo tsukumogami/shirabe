@@ -575,3 +575,40 @@ fn a_koto_that_takes_the_answer_here_records_it_as_checked() {
     assert_eq!(settles(&s), Vec::<String>::new());
     assert_eq!(kept(&s), None);
 }
+
+/// The mark that a close was made from a pick, on koto's own command.
+const MARK: &str = "--agent shirabe-question-answer";
+
+#[test]
+fn a_close_from_a_pick_says_that_answer_made_it() {
+    let s = asked(asked_here(), 2);
+    assert_eq!(answer(&s).0, 0);
+    assert!(settles(&s)[0].contains(MARK), "{:?}", settles(&s));
+}
+
+/// Words and a link given to `settle` are the caller's, however much they look
+/// like a pick.
+#[test]
+fn settle_on_intent_never_carries_the_mark() {
+    let s = asked(asked_here(), 2);
+    let (id, link) = (identity(), format!("prompt:{HID}/{CALL}/1"));
+    let args = [
+        "settle",
+        &id,
+        "--on-intent",
+        "--words",
+        "Postgres",
+        "--source-link",
+        &link,
+        "--in",
+        &anchor(),
+    ];
+    let (code, v) = run(&s, &args);
+    assert_eq!(code, 0, "{v}");
+    let settles = settles(&s);
+    assert_eq!(settles.len(), 1, "{settles:?}");
+    assert!(
+        !settles[0].contains("shirabe-question-answer"),
+        "{settles:?}"
+    );
+}
