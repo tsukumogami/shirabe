@@ -7690,7 +7690,7 @@ this same turn. None of these waits for a person or for the host's turn:
   `blocked` with that line in `detail` when it can't be fixed. When it names uncommitted
   changes, read what it says follows once they are committed before you commit or undo them.
 
-At exit 2, 4 or 5 a go you gave earlier stays in force: when nothing was committed
+At exit 2, 3, 4 or 5 a go you gave earlier stays in force: when nothing was committed
 since, the tick that finds no test due starts the suite. After a commit, a run with a
 plan plans again first, and the new plan needs its own go. Take the host's turn again before that tick, and put the job
 limit (`--tick-env CARGO_BUILD_JOBS=<n>`) on it where the host sets one.
