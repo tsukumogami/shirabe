@@ -65,7 +65,13 @@
 #      counts as neither passed nor failed;
 #  17. a question carried to a lane's successor (koto init --continues
 #      --supersede, then the open step's carry) is listed once at the
-#      successor with its raiser and age, not at the fenced predecessor.
+#      successor with its raiser and age, not at the fenced predecessor;
+#  18. a question passed up to the owner and carried again stays in the owner
+#      group and is neither settled nor closed moot;
+#  19. a review question of a provisional decision closed without the owner's
+#      answer (settle --on-intent, a withdrawal, withdraw --moot) and a second
+#      one closed on their pick: the listing at the root and at the session
+#      that decided shows the pick, and a further --review raises nothing.
 #
 # The cases that need a person's answer or typed turn (11, 12, 13, the answers
 # of 13b and 13c, 14b, 15, 16 and 16b) install harness records. They go under a
@@ -84,7 +90,7 @@
 # Usage: bash skills/pending/scripts/question-lifecycle_engine_test.sh [tree|machines]
 #
 # The cases come in two parts, each run after the shared setup: tree is 1 to 9
-# and 17 to 18, on host a's local tree, and machines is 10 to 16, on the
+# and 17 to 19, on host a's local tree, and machines is 10 to 16, on the
 # anchors both hosts read. With no argument both run. Each part is a script
 # case of its own (scripts/cases/pending.sh), and a numbered case outside both
 # parts fails the suite.
@@ -894,6 +900,39 @@ if [ "$complete" -eq 0 ] && [ "$grp" = owner ] && [ "$rc1" -ne 0 ] && [ "$rc2" -
 else
     fail "re-carried owner question at c-top (group ${grp:-none}, moot exit $rc1, settle exit $rc2): $out1 $out2; $(listing_report)"
 fi
+
+# 19. koto names the earliest review question of a decision once none is open.
+# The owner's pick on a later one is the review all the same.
+on a koto init r-top --template "$TPL" >/dev/null
+on a koto init r-wk --template "$TPL" --dispatched-by r-top >/dev/null
+for how in on-intent withdraw moot; do
+    d=$(on a env KOTO_RUN_MODE=unattended "$SH" question attempt --in r-wk --what "store $how" --result provisional \
+        --chosen A --undo cheap --undo-reason "a file" | jq -r .id)
+    r1=$(on a "$SH" question provisional --review "r-wk:$d" --in r-top | jq -r .identity)
+    case $how in
+        on-intent) on a "$SH" question settle "$r1" --in r-top --on-intent --words "please overturn it" --source-link chat >/dev/null ;;
+        withdraw) on a "$SH" question withdraw "$r1" --in r-top --reason "asked too early" >/dev/null ;;
+        moot) on a "$SH" question withdraw "$r1" --in r-top --moot --reason "asked too early" >/dev/null ;;
+    esac
+    r2=$(on a "$SH" question provisional --review "r-wk:$d" --in r-top | jq -r .identity)
+    # The close `question answer` makes on a pick in the session that asked.
+    on a koto decisions settle-on-intent --in=r-top --by=session --agent=shirabe-question-answer --source-link=prompt:h/t/1 \
+        --words="Overturn (the owner's answer in the question prompt on 2026-12-01T00:00:00Z, kept after koto refused it)" \
+        -- r-top "${r2#*/}" >/dev/null
+    seen=""
+    for at in r-top r-wk; do
+        seen="$seen $(on a "$SH" question provisional --in "$at" \
+            | jq -r --arg e "r-wk:$d" '(.decisions[] | select(.entry == $e) | .outcome), (.unreadable | length)' | paste -sd: -)"
+    done
+    n0=$(on a koto decisions list --format=v1 -- r-top | jq '.decisions | length')
+    on a "$SH" question provisional --review "r-wk:$d" --in r-top >/dev/null 2>&1; rc=$?
+    n1=$(on a koto decisions list --format=v1 -- r-top | jq '.decisions | length')
+    if [ "$r1" != "$r2" ] && [ "$seen" = " overturned:0 overturned:0" ] && [ "$rc" -eq 1 ] && [ "$n0" = "$n1" ]; then
+        pass "after a first review question closed by $how, the owner's pick on the second is listed and nothing more is raised"
+    else
+        fail "second review question after $how: first $r1, second $r2, seen$seen, exit $rc, entries $n0 then $n1"
+    fi
+done
 
 fi # part tree, its second half
 

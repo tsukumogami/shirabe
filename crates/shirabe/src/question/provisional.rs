@@ -114,6 +114,17 @@ fn reasons_in(session: &str) -> Result<BTreeMap<String, String>, koto::Refused> 
 /// ended.
 const ON_INTENT: &str = "reviewed on the owner's intent";
 
+/// The state of a review with two answers of the owner's that differ, when
+/// which came last can't be told.
+const DISAGREE: &str = "answered twice, order unknown";
+
+/// Said beside an answer when part of the decision's reviews wasn't read.
+const LATER_UNREAD: &str = "A later answer can't be ruled out: not every review question of this decision could be read (see `unreadable`).";
+
+/// Said of a decision with no answer found when part of its reviews wasn't
+/// read.
+const NOT_READ: &str = "Whether the owner answered isn't known: not every review question of this decision could be read (see `unreadable`). Look again.";
+
 /// What an answer in the owner's own words asks of whoever reads it.
 const OWN_WORDS_NEXT: &str = "Read the owner's words in `owner_said` first. If they confirm the decision, nothing changes. If they ask something, answer it, and ask again if needed. Otherwise change the decision.";
 
@@ -143,32 +154,353 @@ fn picked(h: &koto::History) -> Option<String> {
         .map(str::to_string)
 }
 
-/// The owner's replies to the review questions koto still calls awaiting, by
-/// question. One whose history can't be read has none, so its review stays
-/// awaiting: a doubt never counts as the owner's word.
-fn picks(attempts: &[&Value]) -> BTreeMap<String, String> {
-    let asked: Vec<&str> = attempts
+/// An answer of the owner's own to a review question: a pick `question
+/// answer` closed it on, or an answer koto checked. A close on their intent
+/// without the mark is neither, however new it is.
+#[derive(Debug, Clone, PartialEq)]
+struct Own {
+    /// The review question it answers.
+    question: String,
+    /// The session holding it, by name.
+    session: String,
+    /// The log holding it, by the session's id, when koto gives one. Two
+    /// sessions can have had one name.
+    log: Option<String>,
+    id: String,
+    said: String,
+    /// Whether koto checked it.
+    checked: bool,
+}
+
+impl Own {
+    /// Whether this answer is known to have been given before `other`: both
+    /// stand in one log, whose ids count up. Two logs can be two machines',
+    /// whose clocks needn't agree, and koto records no machine for an answer,
+    /// so their times are never compared.
+    fn before(&self, other: &Own) -> bool {
+        let order = |o: &Own| (o.id.len(), o.id.clone());
+        self.log.is_some() && self.log == other.log && order(self) < order(other)
+    }
+}
+
+/// The owner's own answer in effect on the review question `h`.
+fn own(question: &str, h: &koto::History) -> Option<Own> {
+    let close = h.closing()?;
+    let checked = h.answer().is_some();
+    let said = if checked {
+        (close.pointer("/decider/kind").and_then(Value::as_str) == Some("person"))
+            .then(|| close.get("text").and_then(Value::as_str))
+            .flatten()?
+            .to_string()
+    } else {
+        picked(h)?
+    };
+    let entry = h
+        .entries()
+        .iter()
+        .find(|e| e["session"] == close["session"] && e["id"] == close["id"]);
+    let field = |k: &str| close.get(k).and_then(Value::as_str).unwrap_or("");
+    Some(Own {
+        question: question.to_string(),
+        session: field("session").to_string(),
+        log: entry
+            .and_then(|e| e.get("session_id"))
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        id: field("id").to_string(),
+        said,
+        checked,
+    })
+}
+
+/// The answers no other one is known to follow. When they all say the same
+/// thing there is nothing to decide between them, and one is left.
+fn latest(all: &[Own]) -> Vec<Own> {
+    let mut last: Vec<Own> = all
+        .iter()
+        .filter(|a| !all.iter().any(|b| a.before(b)))
+        .cloned()
+        .collect();
+    if last.windows(2).all(|w| w[0].said == w[1].said) {
+        last.truncate(1);
+    }
+    last
+}
+
+/// What the review questions of one decision show, beyond the one koto names.
+#[derive(Debug, Default)]
+struct Look {
+    /// The owner's own answers, the latest alone when the order is known. Left
+    /// empty for a review koto calls reviewed whose answer is the one that
+    /// holds, or when nobody answered.
+    answers: Vec<Own>,
+    /// A review question that is still open.
+    open: Option<String>,
+    /// What couldn't be read, so that a later answer can't be ruled out.
+    unread: Vec<Unread>,
+}
+
+/// Something a look couldn't read: the session it is in, and why.
+#[derive(Debug, Clone)]
+struct Unread {
+    session: Option<String>,
+    reason: String,
+    refused: Option<koto::Refused>,
+}
+
+impl Unread {
+    fn refused(session: Option<&str>, r: &koto::Refused) -> Unread {
+        Unread {
+            session: session.map(str::to_string),
+            reason: r.error.clone(),
+            refused: Some(r.clone()),
+        }
+    }
+}
+
+/// A question as `koto decisions list` gives it.
+struct Citing {
+    identity: String,
+    time: String,
+    /// The decisions it cites, by session name and id.
+    cites: Vec<(String, String)>,
+}
+
+/// The questions one `koto decisions list` holds.
+#[derive(Default)]
+struct Asked {
+    /// The questions in effect.
+    questions: Vec<Citing>,
+    /// The identity of every question listed, in effect or not.
+    listed: BTreeSet<String>,
+    unread: Vec<Unread>,
+}
+
+/// The questions raised in `session`, or with `below` in every session below
+/// it, in one koto call however many those are.
+fn asked_in(session: &str, below: bool) -> Asked {
+    let mut args = vec!["decisions", "list", "--format=v1", "--kind=escalate"];
+    if below {
+        args.push("--below");
+    }
+    args.extend(["--", session]);
+    let mut out = Asked::default();
+    let read = match koto::run(&args) {
+        Ok(read) => read,
+        Err(r) => {
+            out.unread.push(Unread::refused(Some(session), &r));
+            return out;
+        }
+    };
+    let Some(entries) = read.get("decisions").and_then(Value::as_array) else {
+        out.unread.push(Unread {
+            session: Some(session.to_string()),
+            reason: "koto decisions list printed no `decisions`".to_string(),
+            refused: None,
+        });
+        return out;
+    };
+    for e in entries {
+        let text = |p: &str| e.pointer(p).and_then(Value::as_str);
+        let (Some(sid), Some(id)) = (text("/decision/session/id"), text("/decision/id")) else {
+            // An entry koto couldn't read has no decision, and may be one.
+            out.unread.push(Unread {
+                session: text("/session").map(str::to_string),
+                reason: text("/reason")
+                    .unwrap_or("koto couldn't read a recorded entry")
+                    .to_string(),
+                refused: None,
+            });
+            continue;
+        };
+        let identity = format!("{sid}/{id}");
+        out.listed.insert(identity.clone());
+        if text("/status") != Some("in-effect") {
+            continue;
+        }
+        let cites = e
+            .pointer("/decision/basis")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|b| {
+                Some((
+                    b.get("session")?.as_str()?.to_string(),
+                    b.get("id")?.as_str()?.to_string(),
+                ))
+            })
+            .collect();
+        let time = text("/decision/time").unwrap_or("").to_string();
+        out.questions.push(Citing {
+            identity,
+            time,
+            cites,
+        });
+    }
+    out
+}
+
+/// What couldn't be read of the session that raised `q`, whose history is `h`,
+/// from the lists of such sessions, by name.
+fn missed_above(
+    q: &str,
+    h: &Result<koto::History, koto::Refused>,
+    above: &BTreeMap<String, Asked>,
+) -> Vec<Unread> {
+    let raiser = match h {
+        Ok(h) => h.raiser(),
+        Err(r) => return vec![Unread::refused(None, r)],
+    };
+    match above.get(&raiser) {
+        Some(l) if l.listed.contains(q) || !l.unread.is_empty() => l.unread.clone(),
+        // The name can have gone to a newer session since.
+        _ => vec![Unread {
+            reason: format!("{raiser} no longer lists {q}, which it raised"),
+            session: Some(raiser),
+            refused: None,
+        }],
+    }
+}
+
+/// What the review questions of `attempts` show, one [`Look`] each.
+///
+/// koto names one question of a review: the earliest still open, else the
+/// earliest. When that one was closed without an answer of the owner's, a
+/// later review question can hold it, and koto goes on naming the first. So
+/// the others are looked for here: the questions citing the decision that were
+/// raised in `at`, in a session below it, or in the session that raised the
+/// one koto names. One raised in any other session isn't found. The
+/// `questions` koto lists with an attempt don't serve: it leaves out those
+/// another session raised.
+///
+/// A read that fails is never taken for nothing there: it is in `unread`.
+fn looks(at: &str, attempts: &[&Value]) -> Vec<Look> {
+    let named = |a: &Value| {
+        a.pointer("/review/question")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    };
+    let mut looks: Vec<Look> = attempts.iter().map(|_| Look::default()).collect();
+    let mut read: BTreeMap<String, Result<koto::History, koto::Refused>> = BTreeMap::new();
+    let histories = |of: Vec<String>, read: &mut BTreeMap<String, _>| {
+        let got = koto::pooled(&of, koto::READ_POOL, |q| koto::History::read(q));
+        read.extend(of.into_iter().zip(got));
+    };
+    let first: BTreeSet<String> = attempts
         .iter()
         .filter_map(|a| awaiting_question(a))
+        .map(str::to_string)
         .collect();
-    let read = koto::pooled(&asked, koto::READ_POOL, |q| {
-        koto::History::read(q).ok().as_ref().and_then(picked)
+    histories(first.into_iter().collect(), &mut read);
+    // The decisions another question can say more about: those koto calls
+    // reviewed, and those it calls awaiting whose question is closed.
+    let mut more: Vec<(usize, String)> = Vec::new();
+    for (i, a) in attempts.iter().enumerate() {
+        let state = a.pointer("/review/state").and_then(Value::as_str);
+        let Some(q) = named(a) else { continue };
+        match (state, read.get(&q)) {
+            (Some("reviewed"), _) => more.push((i, q)),
+            (Some("awaiting"), Some(Ok(h))) if h.open() => looks[i].open = Some(q),
+            (Some("awaiting"), Some(Ok(_))) => more.push((i, q)),
+            (Some("awaiting"), Some(Err(r))) => looks[i].unread.push(Unread::refused(None, r)),
+            _ => {}
+        }
+    }
+    if more.is_empty() {
+        return looks;
+    }
+    let near = koto::pooled(&[false, true], koto::READ_POOL, |below| {
+        asked_in(at, *below)
     });
-    asked
+    // A question of another session's, above this one say: its history names
+    // the session that raised it.
+    let elsewhere: BTreeSet<String> = more
         .iter()
-        .zip(read)
-        .filter_map(|(q, reply)| Some((q.to_string(), reply?)))
-        .collect()
+        .map(|(_, q)| q.clone())
+        .filter(|q| !near.iter().any(|l| l.listed.contains(q)))
+        .collect();
+    let unknown = elsewhere.iter().filter(|q| !read.contains_key(*q));
+    histories(unknown.cloned().collect(), &mut read);
+    let raisers: Vec<String> = elsewhere
+        .iter()
+        .filter_map(|q| Some(read.get(q)?.as_ref().ok()?.raiser()))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let lists = koto::pooled(&raisers, koto::READ_POOL, |s| asked_in(s, false));
+    let above: BTreeMap<String, Asked> = raisers.into_iter().zip(lists).collect();
+    // Every question citing each decision, the one koto names first.
+    let mut citing: Vec<(usize, Vec<String>)> = Vec::new();
+    for (i, q) in more {
+        let field = |k: &str| attempts[i].get(k).and_then(Value::as_str).unwrap_or("");
+        let decision = (field("session").to_string(), field("id").to_string());
+        let mut all = vec![q.clone()];
+        for c in near.iter().chain(above.values()).flat_map(|l| &l.questions) {
+            // A basis names a session, and a name can have been another
+            // session's before: a question raised before the decision cites
+            // that one's.
+            if c.cites.contains(&decision)
+                && c.time.as_str() >= field("time")
+                && !all.contains(&c.identity)
+            {
+                all.push(c.identity.clone());
+            }
+        }
+        let unread = near.iter().flat_map(|l| l.unread.clone());
+        looks[i].unread.extend(unread);
+        if elsewhere.contains(&q) {
+            looks[i].unread.extend(missed_above(&q, &read[&q], &above));
+        }
+        citing.push((i, all));
+    }
+    let reviewed =
+        |i: usize| attempts[i].pointer("/review/state").and_then(Value::as_str) == Some("reviewed");
+    // koto's own reading stands for a reviewed decision with one question.
+    citing.retain(|(i, all)| all.len() > 1 || !reviewed(*i));
+    let unknown: BTreeSet<String> = citing
+        .iter()
+        .flat_map(|(_, all)| all)
+        .filter(|q| !read.contains_key(*q))
+        .cloned()
+        .collect();
+    histories(unknown.into_iter().collect(), &mut read);
+    for (i, all) in citing {
+        let mut answers = Vec::new();
+        for q in all {
+            match read.get(&q) {
+                Some(Ok(h)) => {
+                    if h.open() && looks[i].open.is_none() {
+                        looks[i].open = Some(q.clone());
+                    }
+                    answers.extend(own(&q, h));
+                }
+                Some(Err(r)) => looks[i].unread.push(Unread::refused(None, r)),
+                None => {}
+            }
+        }
+        looks[i].answers = latest(&answers);
+    }
+    looks
+}
+
+/// Both answers, for the reader who has to be told that neither is picked.
+fn both(answers: &[Own]) -> String {
+    answers
+        .iter()
+        .map(|a| format!("\"{}\" in {}", a.said, a.session))
+        .collect::<Vec<_>>()
+        .join(" and ")
 }
 
 /// One listed decision, from an element of `koto decisions attempts` and the
 /// judgment's own reason: from `reasons` (`session` to id to reason) when it
-/// is there, else read with `koto decisions show`. `picks` holds the replies
-/// that ended a review koto still calls awaiting.
+/// is there, else read with `koto decisions show`. `look` is what the review
+/// questions beyond the one koto names show.
 fn element(
     a: &Value,
     now: i64,
-    picks: &BTreeMap<String, String>,
+    look: &Look,
     reasons: &BTreeMap<String, BTreeMap<String, String>>,
 ) -> Result<Option<(String, Value)>, Failure> {
     let s = |k: &str| a.get(k).and_then(Value::as_str);
@@ -213,9 +545,14 @@ fn element(
     // `reversed` review, the judgment reversed on koto's side, overturns the
     // decision too. koto doesn't report any of it to the session that decided
     // (it raised no question), so the output names it.
-    let pick = awaiting_question(a).and_then(|q| picks.get(q));
-    let said = match pick {
-        Some(p) => Some(p.as_str()),
+    let (answer, disagree) = match look.answers.as_slice() {
+        [one] => (Some(one), false),
+        [] => (None, false),
+        _ => (None, true),
+    };
+    let said = match answer {
+        _ if disagree => None,
+        Some(o) => Some(o.said.as_str()),
         None if state == "reviewed" => review.pointer("/answer/text").and_then(Value::as_str),
         None => None,
     };
@@ -225,6 +562,13 @@ fn element(
             Some("overturned"),
             Some(format!(
                 "This decision was reversed: {session} has to undo it."
+            )),
+        ),
+        _ if disagree => (
+            Some("can't be told"),
+            Some(format!(
+                "The owner answered twice, {}, and which answer came last can't be told. The decision stays as it is until the owner says in {session} which one holds.",
+                both(&look.answers)
             )),
         ),
         Some(t) if t == confirm => (Some("stands"), None),
@@ -240,12 +584,35 @@ fn element(
         ),
         None => (None, None),
     };
-    let state = if pick.is_some() { ON_INTENT } else { state };
+    // Part of the reviews wasn't read: what was found stands with that said,
+    // and nothing found is not the same as no answer.
+    let next = match (look.unread.is_empty(), said.is_some() || disagree) {
+        (true, _) => next,
+        (false, true) => Some(match next {
+            Some(n) => format!("{n} {LATER_UNREAD}"),
+            None => LATER_UNREAD.to_string(),
+        }),
+        (false, false) => next.or_else(|| Some(NOT_READ.to_string())),
+    };
+    let state = match answer {
+        _ if disagree => DISAGREE,
+        Some(o) if !o.checked => ON_INTENT,
+        Some(_) => "reviewed",
+        None => state,
+    };
     e.insert("review_state".into(), json!(state));
     e.insert("outcome".into(), json!(outcome));
     e.insert("overturned".into(), json!(outcome == Some("overturned")));
     e.insert("owner_said".into(), json!(said));
     e.insert("next".into(), json!(next));
+    if disagree {
+        let answers: Vec<Value> = look
+            .answers
+            .iter()
+            .map(|o| json!({"question": o.question, "session": o.session, "id": o.id, "said": o.said}))
+            .collect();
+        e.insert("answers".into(), json!(answers));
+    }
     let mut review = review;
     super::untrusted::programs(&mut review);
     e.insert("review".into(), review);
@@ -277,18 +644,41 @@ pub fn list(at: &str, awaiting: bool) -> Result<Value, Failure> {
         .iter()
         .filter(|a| a.get("result").and_then(Value::as_str) == Some("provisional"))
         .collect();
-    let picks = picks(&provisional);
-    // koto's awaiting filter keeps the reviews a pick ended here.
-    let provisional: Vec<&Value> = provisional
+    let looks = looks(at, &provisional);
+    // koto's awaiting filter keeps the reviews the owner's own answer ended.
+    let provisional: Vec<(&Value, Look)> = provisional
         .into_iter()
-        .filter(|a| !(awaiting && awaiting_question(a).is_some_and(|q| picks.contains_key(q))))
+        .zip(looks)
+        .filter(|(_, l)| !awaiting || l.answers.is_empty())
         .collect();
+    // koto's own unreadable entries, then what a look missed, under the
+    // decision it was missed for.
+    let mut unreadable = listed
+        .get("unreadable")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    for (a, l) in &provisional {
+        for u in &l.unread {
+            unreadable.push(json!({
+                "session": u.session,
+                "id": Value::Null,
+                "status": "unreadable",
+                "reason": u.reason,
+                "decision": format!(
+                    "{}:{}",
+                    a.get("session").and_then(Value::as_str).unwrap_or(""),
+                    a.get("id").and_then(Value::as_str).unwrap_or("")
+                ),
+            }));
+        }
+    }
     // Each judgment's reason comes from one list of its session, the
     // sessions read on the bounded pool, rather than from one `decisions
     // show` per judgment, one after another.
     let sessions: Vec<String> = provisional
         .iter()
-        .filter_map(|a| a.get("session").and_then(Value::as_str))
+        .filter_map(|(a, _)| a.get("session").and_then(Value::as_str))
         .map(str::to_string)
         .collect::<BTreeSet<_>>()
         .into_iter()
@@ -301,8 +691,8 @@ pub fn list(at: &str, awaiting: bool) -> Result<Value, Failure> {
         reasons.insert(session.clone(), read?);
     }
     let mut rows: Vec<(String, String, Value)> = Vec::new();
-    for a in provisional {
-        if let Some((time, e)) = element(a, now, &picks, &reasons)? {
+    for (a, look) in provisional {
+        if let Some((time, e)) = element(a, now, &look, &reasons)? {
             let key = e
                 .get("entry")
                 .and_then(Value::as_str)
@@ -323,7 +713,7 @@ pub fn list(at: &str, awaiting: bool) -> Result<Value, Failure> {
         "at": at,
         "awaiting_review": awaiting,
         "decisions": rows.into_iter().map(|r| r.2).collect::<Vec<_>>(),
-        "unreadable": listed.get("unreadable").cloned().unwrap_or_else(|| json!([])),
+        "unreadable": unreadable,
     }))
 }
 
@@ -378,26 +768,44 @@ pub fn review(in_: &str, target: &str) -> Result<Value, Failure> {
             "{target} is already reviewed (its review reads {state:?}); nothing was raised"
         )));
     }
-    if let Some(q) = review.get("question").and_then(Value::as_str) {
-        // A review question is already open: return it, raise nothing. One a
-        // session withdrew leaves the decision awaiting review with koto
-        // still naming that question, so a closed one is replaced: koto takes
-        // the new question as the review's. One the owner's pick closed is the
-        // review, and they aren't asked again.
-        let h = koto::History::read(q)?;
-        if picked(&h).is_some() {
+    // The lookup the listing uses. The owner's own answer on any review
+    // question ends the review, and they aren't asked again; one still open is
+    // returned. With neither, a new question is raised: a session withdrew the
+    // last one, or closed it on the owner's intent, and koto then goes on
+    // naming the earliest, also once the new one is closed. When part couldn't
+    // be read, the owner may have answered already, so nothing is raised.
+    let look = looks(in_, &[&attempt]).pop().unwrap_or_default();
+    match look.answers.as_slice() {
+        [] => {}
+        [o] => {
             return Err(refuse(format!(
-                "{target} is already {ON_INTENT}, by the pick that closed {q}; nothing was raised. `shirabe question provisional` prints what they said"
-            )));
+                "{target} is already {ON_INTENT}, by the pick that closed {}; nothing was raised. `shirabe question provisional` prints what they said",
+                o.question
+            )))
         }
-        if h.open() {
-            return Ok(json!({
-                "v": 1,
-                "identity": q,
-                "entry": target,
-                "raised": false,
-            }));
+        several => {
+            return Err(refuse(format!(
+                "the owner answered the review of {target} twice, {}, and which answer came last can't be told; nothing was raised",
+                both(several)
+            )))
         }
+    }
+    if let Some(q) = look.open {
+        return Ok(json!({
+            "v": 1,
+            "identity": q,
+            "entry": target,
+            "raised": false,
+        }));
+    }
+    if let Some(u) = look.unread.first() {
+        let f = match &u.refused {
+            Some(r) => Failure::koto(r),
+            None => Failure::new(super::EXIT_KOTO_REFUSED, "koto_output", u.reason.clone()),
+        };
+        return Err(f
+            .with("entry", json!(target))
+            .with("unread", json!({"session": u.session, "reason": u.reason})));
     }
     let what = attempt.get("what").and_then(Value::as_str).unwrap_or("");
     let shown = koto::run(&["decisions", "show", "--", session, id])?;
