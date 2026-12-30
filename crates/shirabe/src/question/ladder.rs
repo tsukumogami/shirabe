@@ -41,7 +41,7 @@ use super::content::holds_secret;
 use super::koto::{self, History, Refused};
 use super::{
     check_identity, check_name, lifecycle, name_ok, parse_recipient, pass_up_recipient,
-    recipient_string, run_mode, Failure, OWNER,
+    read_stored, recipient_string, run_mode, Failure, Stored, OWNER,
 };
 
 /// The ground a coordinator may give when a question is merely outside the
@@ -308,6 +308,12 @@ pub fn pass_up(i: &PassUp) -> Result<Value, Failure> {
     args.push("--".into());
     args.push(h.raiser());
     args.push(h.id());
+    // Read before the write: what a person won't be told isn't a reason to
+    // hold a stored question back, so the output names it and the pass-up
+    // goes on, as it does when the content can't be read.
+    let unsaid = target
+        .starts_with("person:")
+        .then(|| not_said(i.identity, &h));
     let rec = run_argv(&args)?;
     let id = printed_id(&rec, "pass-up")?;
     let mut out = Map::new();
@@ -325,7 +331,24 @@ pub fn pass_up(i: &PassUp) -> Result<Value, Failure> {
             .map(recipient_string)
             .unwrap_or_else(|| json!(target)),
     );
+    out.extend(unsaid.into_iter().flatten());
     Ok(Value::Object(out))
+}
+
+/// What the person a stored question goes to won't be told: `without_next`,
+/// the options that don't say what happens next, which the prompt shows as
+/// not recorded, or `content_unread`, why the content couldn't be read.
+/// Nothing when every option says it.
+fn not_said(identity: &str, h: &History) -> Option<(String, Value)> {
+    let why = match read_stored(identity, h.packet().as_deref()) {
+        Ok(Stored::Good(c)) => {
+            let labels = c.without_next();
+            return (!labels.is_empty()).then(|| ("without_next".into(), json!(labels)));
+        }
+        Ok(_) => "the question's stored content can't be read".to_string(),
+        Err(r) => r.error,
+    };
+    Some(("content_unread".into(), json!(why)))
 }
 
 // ---------------------------------------------------------------------------

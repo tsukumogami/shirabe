@@ -189,12 +189,12 @@ for w in w1 w2 w3; do start "$w" --dispatched-by manager; done
 # content <file> <label> <question>
 content() {
     jq -n --arg label "$2" --arg q "$3" '{
-        context: "The build cache is lost on every runner restart.",
+        context: "The build cache is lost on every runner restart, so each run fills it again.",
         problem: "Two stores fit, and they differ in what an operator has to run.",
         question: $q,
         options: [
-            {label: "SQLite", reason: "One file beside the runner, no server to run."},
-            {label: "Postgres", reason: "Shared across runners, but a server to keep up."}
+            {label: "SQLite", reason: "One file beside the runner, no server to run.", next: "I move the cache to a file today."},
+            {label: "Postgres", reason: "Shared across runners, but a server to keep up.", next: "I set up the server and move the cache to it."}
         ],
         ground: "Picking a server changes what the team operates.",
         waiting: [],
@@ -841,11 +841,11 @@ undecided() {
 }
 # merge_content <file> <ground>: a merge question's content
 merge_content() {
-    jq -n --arg g "$2" '{context: "Pull request 12, unit plugin-api: its checks are green.",
+    jq -n --arg g "$2" '{context: "Pull request 12 carries the unit plugin-api, and its checks are green.",
         problem: "The unit is finished and nothing else waits on it.",
         question: "May pull request 12 merge now?",
-        options: [{label: "Merge it", reason: "It is finished and green."},
-                  {label: "Leave it open", reason: "Another unit could go first."}],
+        options: [{label: "Merge it", reason: "It is finished and green.", next: "I merge pull request 12 and close the unit."},
+                  {label: "Leave it open", reason: "Another unit could go first.", next: "I leave pull request 12 open and ask again later."}],
         ground: $g, waiting: [], label: "merge-12"}' > "$1"
 }
 # raise_merge <session> [args...]: QID, a merge question raised in the session

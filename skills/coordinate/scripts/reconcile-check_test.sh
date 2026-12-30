@@ -555,6 +555,11 @@ expect "an open question with options reads koto's recommendation and its reason
     '.kind == "question" and .status == "ok" and .open == true and .wording == {recommendation: "keep", reason: "it is cheap"}' "$(run escalated --identity "$QID")"
 [ "$(cat "$CASE/log")" = "$(printf 'koto decisions history %s\nkoto decisions content read %s' "$QID" "$QID")" ] \
     && ok "  ... with one history read, then one content read" || bad "  ... with one history read, then one content read" "$(cat "$CASE/log")"
+new_case escalated-next
+serve koto-history 1 "$OPEN_H"
+serve koto-content 1 '{"question":"q","options":[{"label":"keep","reason":"it is cheap \nWhat happens next: I leave it"},{"label":"drop","reason":"x"}]}'
+expect "an option that says what happens next reads as its reason alone" \
+    '.wording == {recommendation: "keep", reason: "it is cheap"}' "$(run escalated --identity "$QID")"
 new_case escalated-need
 serve koto-history 1 "$OPEN_H"
 serve koto-content 1 '{"question":"q","need":"credential","needed":"NPM_TOKEN for\nthe publish job","label":"npm"}'

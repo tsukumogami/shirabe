@@ -83,6 +83,16 @@ pub fn now_rfc3339() -> String {
     shirabe::dashboard::time::Timestamp::now().to_rfc3339()
 }
 
+const WORDS_FROM: &str = " (the owner's answer in the question prompt on ";
+const WORDS_END: &str = ", kept after koto refused it)";
+
+/// The owner's reply in the words of a close, as [`Kept::words`] lays them
+/// out. `None` for any other words.
+pub fn reply_in(words: &str) -> Option<&str> {
+    let (reply, _) = words.strip_suffix(WORDS_END)?.rsplit_once(WORDS_FROM)?;
+    Some(reply)
+}
+
 /// A kept answer.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Kept {
@@ -115,6 +125,12 @@ impl Kept {
     /// The owner's reply, when the entry holds one that isn't blank.
     pub fn reply(&self) -> Option<&str> {
         self.reply.as_deref().filter(|r| !r.trim().is_empty())
+    }
+
+    /// What a close made from this answer quotes: `reply`, and where it came
+    /// from. [`reply_in`] reads the reply back.
+    pub fn words(&self, reply: &str) -> String {
+        format!("{reply}{WORDS_FROM}{}{WORDS_END}", self.kept_at)
     }
 
     pub fn to_json(&self) -> Value {

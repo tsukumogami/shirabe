@@ -67,9 +67,8 @@
 #     provisional
 #   need: `render --need` prints the raiser's options, each saying what
 #     happens next, with the context, problem, question, recommendation and
-#     alternatives, the same bytes twice; a need raised with no options gets
-#     Done, Can't do it and Do it another way; a standing need option is
-#     refused; a reply carrying a secret's shape is refused before koto is
+#     alternatives, the same bytes twice; a need raised with no options is
+#     refused and records nothing; a standing need option is refused; a reply carrying a secret's shape is refused before koto is
 #     called; a need stored the old way, with no options, is never put to
 #     the person (render --need exits 5, pending lists it unanswerable),
 #     while one stored with its options has the pick recorded, verified, as
@@ -254,12 +253,12 @@ SESSIONS="director manager worker solo"
 # content <file> <label> <question> [depends_on]
 content() {
     jq -n --arg label "$2" --arg q "$3" --arg dep "${4:-}" '{
-        context: "The build cache is lost on every runner restart.",
+        context: "The build cache is lost on every runner restart, so each run fills it again.",
         problem: "Two stores fit, and they differ in what an operator has to run.",
         question: $q,
         options: [
-            {label: "SQLite", reason: "One file beside the runner, no server to run."},
-            {label: "Postgres", reason: "Shared across runners, but a server to keep up."}
+            {label: "SQLite", reason: "One file beside the runner, no server to run.", next: "I move the cache to a file."},
+            {label: "Postgres", reason: "Shared across runners, but a server to keep up.", next: "I set up the server and move the cache."}
         ],
         ground: "Picking a server changes what the team operates.",
         waiting: ["issue-12"],
@@ -1039,7 +1038,7 @@ if want need; then
 # need_content <file> [options-json]: a reserved step only the owner can take.
 need_content() {
     jq -n --argjson opts "${2:-null}" '{
-        context: "The walkthrough installs a package with sudo on this host.",
+        context: "The walkthrough installs a package with sudo on this host before its first step.",
         problem: "Installing with sudo is reserved to the owner, and the walkthrough cannot go on without the package.",
         question: "How should the walkthrough get its package?",
         need: "reserved-step",
@@ -1050,9 +1049,9 @@ need_content() {
     } + (if $opts == null then {} else {options: $opts} end)' > "$1"
 }
 jq -n '[
-    {label: "I run the install", reason: "You install it; the walkthrough goes on on this host once it is there."},
-    {label: "Run it in a VM", reason: "The walkthrough moves to a VM on this host, where it may install the package itself."},
-    {label: "Skip this walkthrough", reason: "The walkthrough is dropped and the work goes on without it."}
+    {label: "I run the install", reason: "It is one command, on the host you know.", next: "You install it, and the walkthrough goes on here once it is there."},
+    {label: "Run it in a VM", reason: "Nothing on the host itself changes.", next: "The walkthrough moves to a VM, where it may install the package itself."},
+    {label: "Skip this walkthrough", reason: "The change can go out without it.", next: "The walkthrough is dropped and the work goes on."}
 ]' > "$T/need-opts.json"
 need_content "$T/need.json" "$(cat "$T/need-opts.json")"
 q raise --in solo --content "$T/need.json" >"$T/raise.out" 2>"$T/raise.err"
@@ -1060,33 +1059,31 @@ QN=$(jq -r '.identity // empty' "$T/raise.out")
 q render --need "$QN" >"$T/n1.out" 2>"$T/n.err"
 RC=$?
 q render --need "$QN" >"$T/n2.out" 2>>"$T/stderr.log"
-WANT_DESC='["Recommended. You install it; the walkthrough goes on on this host once it is there.","The walkthrough moves to a VM on this host, where it may install the package itself.","The walkthrough is dropped and the work goes on without it."]'
+WANT_DESC='["Recommended. It is one command, on the host you know. \nWhat happens next: You install it, and the walkthrough goes on here once it is there.","Nothing on the host itself changes. \nWhat happens next: The walkthrough moves to a VM, where it may install the package itself.","The change can go out without it. \nWhat happens next: The walkthrough is dropped and the work goes on."]'
 if [ "$RC" -eq 0 ] && cmp -s "$T/n1.out" "$T/n2.out" \
     && [ "$(jq -c '[.prompts[0].questions[0].options[].label]' "$T/n1.out")" = '["I run the install","Run it in a VM","Skip this walkthrough"]' ] \
     && [ "$(jq -c '[.prompts[0].questions[0].options[].description]' "$T/n1.out")" = "$WANT_DESC" ] \
     && jq -e '.prompts[0].questions[0].question | contains("The walkthrough installs a package") and contains("reserved to the owner") and contains("How should the walkthrough get its package?")' "$T/n1.out" >/dev/null \
-    && jq -e '.prompts[0].text | contains("Recommended: I run the install -- You install it") and contains("Alternative: Run it in a VM -- ") and contains("Alternative: Skip this walkthrough -- ") and contains("Needed (reserved-step): ") and contains("Or answer in your own words.")' "$T/n1.out" >/dev/null; then
+    && jq -e '.prompts[0].text | contains("Recommended: I run the install -- It is one command, on the host you know. What happens next: You install it") and contains("Alternative: Run it in a VM -- ") and contains("Alternative: Skip this walkthrough -- ") and contains("Needed (reserved-step): ") and contains("Or answer in your own words.")' "$T/n1.out" >/dev/null; then
     pass "render --need prints the raiser's options, each with what happens next, under the context, problem and question, with the recommendation and alternatives in its text; the same bytes twice"
 else
     fail "render --need: exit $RC: $(cat "$T/n1.out" "$T/n.err")"
 fi
 
-# A need raised with no options is stored with done, can't do it and do it
-# another way, never Provided and Declined.
+# A need raised with no options is refused: the person would have to choose
+# between ways nobody named.
 need_content "$T/need-bare.json"
+before=$(koto decisions list solo --format v1 | cksum)
 q raise --in solo --content "$T/need-bare.json" >"$T/raise-bare.out" 2>"$T/raise-bare.err"
-QB=$(jq -r '.identity // empty' "$T/raise-bare.out")
-q render --need "$QB" >"$T/nb.out" 2>"$T/nb.err"
 RC=$?
-if [ "$RC" -eq 0 ] \
-    && [ "$(jq -c '[.prompts[0].questions[0].options[].label]' "$T/nb.out")" = '["Done","Can'"'"'t do it","Do it another way"]' ] \
-    && [ "$(koto decisions content read -- "$QB" | jq -c '[.options[].label]')" = '["Done","Can'"'"'t do it","Do it another way"]' ]; then
-    pass "a need raised with no options is stored and rendered with Done, Can't do it and Do it another way"
+if [ "$RC" -eq 1 ] && [ "$(jq -r .error.field "$T/raise-bare.out")" = options ] \
+    && [ "$before" = "$(koto decisions list solo --format v1 | cksum)" ]; then
+    pass "a need raised with no options is refused, naming them, and nothing is recorded"
 else
-    fail "need with no options: exit $RC: $(cat "$T/nb.out" "$T/nb.err" "$T/raise-bare.err")"
+    fail "need with no options: exit $RC: $(cat "$T/raise-bare.out" "$T/raise-bare.err")"
 fi
 
-# A need's options take a label and a reason only.
+# A need's options take a label, a reason and what happens next, only.
 jq '.options[0].standing = true' "$T/need.json" > "$T/need-standing.json"
 q raise --in solo --content "$T/need-standing.json" >"$T/rs.out" 2>"$T/rs.err"
 RC=$?
@@ -1182,12 +1179,12 @@ if want needs-together && records_or_skip "needs together: the owner's picks on 
 # render of it, as the pass takes it right before the prompt, in $T/nt-<label>.
 raise_need() {
     jq -n --arg label "$1" --arg q "$2" --arg a "$3" --arg b "$4" '{
-        context: "A step on this host is reserved to the owner.",
-        problem: "The work cannot go on without it.",
+        context: "A step on this host is reserved to the owner, so no session takes it.",
+        problem: "The work that waits on the step cannot go on without it.",
         question: $q, need: "reserved-step", needed: "The step, taken by the owner.",
         ground: "The step is reserved to the owner.", waiting: ["issue-14"], label: $label,
-        options: [{label: $a, reason: "You take it, and the work goes on."},
-                  {label: $b, reason: "The step is dropped, and the work goes on without it."}]
+        options: [{label: $a, reason: "The step is a small one for you.", next: "You take it, and the work goes on."},
+                  {label: $b, reason: "The work can do without the step.", next: "The step is dropped, and the work goes on without it."}]
     }' > "$T/nt.json"
     q raise --in solo --content "$T/nt.json" >"$T/raise.out" 2>"$T/raise.err"
     NID=$(jq -r '.identity // empty' "$T/raise.out" 2>>"$T/stderr.log")
@@ -1690,12 +1687,16 @@ fi
 # met elsewhere: manager, on the raiser's dispatcher chain, withdraws it as
 # moot, and `render --need` refuses it, printing no prompt.
 jq -n '{
-    context: "The release branch was rebased onto main after an overlap.",
+    context: "The release branch was rebased onto main after an overlap with another change.",
     problem: "The rebased branch needs a force push, which the hook holds for a person.",
     question: "Run the force push of the release branch?",
     need: "reserved-step",
     needed: "The rebased release branch pushed with --force-with-lease.",
     ground: "The workspace hook reserves a force push to a person.",
+    options: [
+        {label: "Push it", reason: "The branch holds nobody else'"'"'s commits.", next: "You run the push, and the release goes on."},
+        {label: "Leave it", reason: "The old branch is still a good one.", next: "The release waits for a new branch."}
+    ],
     waiting: ["issue-21"],
     label: "release force push"
 }' > "$T/sneed.json"

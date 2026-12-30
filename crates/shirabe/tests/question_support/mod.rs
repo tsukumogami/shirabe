@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use assert_cmd::Command;
-use serde_json::Value;
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 pub fn fixture(name: &str) -> PathBuf {
@@ -328,6 +328,58 @@ pub fn stored_of(v: &Value) -> Vec<u8> {
 /// good.json as a JSON value, for tests that change one part.
 pub fn good() -> Value {
     serde_json::from_slice(&std::fs::read(fixture("good.json")).unwrap()).unwrap()
+}
+
+/// `v` with no option saying what happens next, as every question was given
+/// before options took a `next`.
+pub fn no_next(mut v: Value) -> Value {
+    for o in v["options"].as_array_mut().unwrap() {
+        o.as_object_mut().unwrap().remove("next");
+    }
+    v
+}
+
+/// The options of `v` as they are stored: what happens next at the end of
+/// each reason, on a line of its own.
+pub fn stored_options(v: &Value) -> Value {
+    let mut options = v["options"].clone();
+    for o in options.as_array_mut().unwrap() {
+        let next = o.as_object_mut().unwrap().remove("next").unwrap();
+        o["reason"] = json!(format!(
+            "{} \nWhat happens next: {}",
+            o["reason"].as_str().unwrap(),
+            next.as_str().unwrap()
+        ));
+    }
+    options
+}
+
+/// The stored form of `v` when its options take no `next`: raised to another
+/// session, which may be asked without one.
+pub fn stored_without_next(v: &Value) -> Vec<u8> {
+    let s = Standin::new();
+    undecided_attempt(&s, "solo");
+    let path = s.file(
+        "content.json",
+        serde_json::to_vec(&no_next(v.clone())).unwrap(),
+    );
+    let args = [
+        "raise",
+        "--in",
+        "solo",
+        "--content",
+        path.as_str(),
+        "--to",
+        "session:lead",
+        "--attempt",
+        "000000000001",
+    ];
+    let out = s.cmd(&args).assert().success().get_output().clone();
+    let key = json(&out.stdout)["identity"]
+        .as_str()
+        .unwrap()
+        .replace('/', "_");
+    std::fs::read(s.data.join("content").join(key)).unwrap()
 }
 
 /// The keys that say what a question asks for, each as its stored form has

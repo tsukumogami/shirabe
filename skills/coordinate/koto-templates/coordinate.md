@@ -5322,7 +5322,9 @@ otherwise goes up too.
   `--attempt`. The worker's own attempt doesn't count for you. A need takes
   no attempt. An entry with no identity (a report line that named none, or
   your own raise) can't be passed up until you raise it yourself: write its
-  content file, run `shirabe question raise --in {{SESSION_NAME}} --content
+  content file, each option with its `label`, its `reason` and its `next`
+  (one line on what happens once it is chosen), run
+  `shirabe question raise --in {{SESSION_NAME}} --content
   <file> --attempt <your undecided attempt>`, adding `--about <url>` when it
   is about one pull request or issue, hold the entry by the identity it
   prints with `--identity <identity>`, then pass it up as above.
@@ -5420,12 +5422,12 @@ with no `--outcome`: the outcome and the decider are koto's answer, and an
 is not the owner's answer: the script records only that it arrived, and the
 entry stays as it is. The owner started this turn, so present the question in
 it instead: render it with `shirabe question render <identity> --in
-{{SESSION_NAME}}`, put the prompt's `questions` to the question tool as they
-stand, and record the choice with `shirabe question answer <identity> --in
-{{SESSION_NAME}}`; `decision_next` then brings the entry back here to settle
-from koto. koto records an answer in the session it is given in and never in
-the asker's, so a question this session raised itself can't be answered here:
-it stays open for the owner, who answers it from another session.
+{{SESSION_NAME}}`, print the prompt's `message` first, put its `questions` to
+the question tool as they stand, and record the choice with `shirabe question
+answer <identity> --in {{SESSION_NAME}}`; `decision_next` then brings the entry
+back here to settle from koto. When this session raised the question itself, the
+output may have `relayed` true: the question is closed on what the owner chose,
+and koto didn't check it as their answer.
 
 When `shirabe question answer` exits 10 (`not_recorded`), koto didn't record
 the answer: tell the owner it is owed, not yet
@@ -6328,7 +6330,8 @@ for a dispatcher ask, a session's ref being the first 16 hex characters of
 the sha256 of its name.
 
 On `person-owed`, raise a question to a person with one option for a local
-close and one for a dismissal, each with its reason, and say in it what
+close and one for a dismissal, each with its `label`, its `reason` and its
+`next` (one line on what happens once it is chosen), and say in it what
 `judged` in `coord/finding.json` holds, when it isn't null: `shirabe question raise
 --in {{SESSION_NAME}} --content <file> --attempt <your undecided attempt>
 --about https://github.com/{{HOST_REPO}}/issues/<number>`,
@@ -6574,7 +6577,12 @@ target and records who answers. For a worker's run, message the worker to
 raise it; for your own run, raise it yourself. The raise is `shirabe question
 raise --in <the wedged run>` with no `--to`
 (`references/question-procedure.md`), with the options `go on to <target
-state>` and `stop the run`. A worker's question reaches you: a step reserved
+state>` and `stop the run`, each with its `reason` and its `next`, what
+happens once it is chosen. The first one's `next` says that the session that
+opened the run moves it to `<target state>`, and names the state it is stuck
+at, whose step is then skipped and never done; the second one's says that the
+run stays where it is and who ends it. When you message a worker to raise it,
+put that in the message. A worker's question reaches you: a step reserved
 past you isn't yours to answer, so pass it up with `shirabe question pass-up
 <identity> --in {{SESSION_NAME}} --ground reserved-step`, adding `--to
 person:owner` when the need reads for a person. Once koto shows the answer

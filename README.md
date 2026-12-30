@@ -620,7 +620,9 @@ the owner and at and below a session, plus answers nobody has cited yet;
 out byte-identical across runs and sessions and after the raising session has
 ended; and
 `question answer` records the owner's answer by handing koto the pointer to
-the prompt the owner answered. It never takes the answer as text.
+the prompt the owner answered. It never takes the answer as text. It works in
+the session that asked too: where koto takes no answer there, the pick is kept,
+and the root of the question's tree closes the question with it.
 `question ruling` records what the owner just typed about one unit a
 coordinate session holds as their decision on that unit, and refuses a turn
 the owner didn't type, one that doesn't name the unit, and one from before the
@@ -642,8 +644,8 @@ or a session continuing it, no longer needs answered, and takes a reason.
 `question provisional` lists the provisional decisions at and below a session
 with their review, and with `--review` raises the question that asks the owner
 to confirm or overturn one. `render --need` gives a need addressed to the owner
-its prompt: the need's options, each saying what happens next, or done, can't
-do it and do it another way when the raiser gave none. `--in` can be left off every command but
+its prompt: the need's options, each saying why to choose it and what happens
+next. `--in` can be left off every command but
 `question ruling`: a command then
 runs in the one workflow session the harness session drives, or in the harness
 session's anchor, and says which. `/pending` runs these commands as one pass. The
