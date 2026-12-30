@@ -67,7 +67,7 @@
 #    and the one the round was recorded under. A round recorded without checks
 #    carries a `notice` there, also on stderr, that nobody checked who sat on
 #    its seats. Without a rule it lands. With one it is `unready <pr> <sha>`
-#    (`no-seat-evidence`), whatever its seats say, and `why` there, also on
+#    (`no-seat-evidence`), whatever models and agents its seats name, and `why` there, also on
 #    stderr, has the command that records it again.
 # 5. The reviewed head against <sha> (board-lib.sh's bl_reviewed_fresh): a
 #    head further from it than merge-ins of the base branch is `unready`.
