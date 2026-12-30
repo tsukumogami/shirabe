@@ -250,12 +250,12 @@ koto init worker --template "$T/two.md" --dispatched-by manager >/dev/null 2>"$T
 # content <file> <label> [question]
 content() {
     jq -n --arg label "$2" --arg q "${3:-Which store should the build cache use?}" '{
-        context: "The build cache is lost on every runner restart.",
+        context: "The build cache is lost on every runner restart, so each run fills it again.",
         problem: "Two stores fit, and they differ in what an operator has to run.",
         question: $q,
         options: [
-            {label: "SQLite", reason: "One file beside the runner, no server to run."},
-            {label: "Postgres", reason: "Shared across runners, but a server to keep up."}
+            {label: "SQLite", reason: "One file beside the runner, no server to run.", next: "I move the cache to a file today."},
+            {label: "Postgres", reason: "Shared across runners, but a server to keep up.", next: "I set up the server and move the cache to it."}
         ],
         ground: "Picking a server changes what the team operates.",
         waiting: ["issue-12"],
@@ -1615,14 +1615,16 @@ fi
 # A code fence at the start of a part of the ask's text is shown as typed, by
 # identity and with --need, and the command stays alone in its block.
 # shellcheck disable=SC2016
-FENCE_IN='```sh is the first word.'
+FENCE_IN='```sh is the first word of this context, typed as a plain part.'
 # shellcheck disable=SC2016
-FENCE_OUT='\`\`\`sh is the first word.'
+FENCE_OUT='\`\`\`sh is the first word of this context, typed as a plain part.'
 jq --arg c "$TICKED" --arg x "$FENCE_IN" '. + {command: $c, context: $x}' "$T/plain.json" >"$T/fence-ask.json"
 raise asker "$T/fence-ask.json" --attempt "$(attempt asker)"
 Q_FENCE=$(jq -r '.identity // empty' "$T/raise.out")
 "$SHIRABE" question render "$Q_FENCE" >"$T/fence-ask.out" 2>"$T/fence-ask.err"
-jq 'del(.options) + {need: "reserved-step", needed: "Run the listing.", label: "fence need"}' "$T/fence-ask.json" >"$T/fence-need.json"
+jq '. + {need: "reserved-step", needed: "Run the listing.", label: "fence need", options: [
+    {label: "I ran it", reason: "The listing is yours to run on this host.", next: "I read the listing and go on with the merge."},
+    {label: "Skip it", reason: "The merge can go ahead without the listing.", next: "I go on without the listing and say so in the report."}]}' "$T/fence-ask.json" >"$T/fence-need.json"
 raise asker "$T/fence-need.json"
 Q_FENCE_NEED=$(jq -r '.identity // empty' "$T/raise.out")
 "$SHIRABE" question render --need "$Q_FENCE_NEED" >"$T/fence-need.out" 2>>"$T/fence-ask.err"
