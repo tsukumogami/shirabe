@@ -626,12 +626,14 @@ holds one of these in its `context`, `problem` or `question`, or in an option's
 | `file-path` | `docs/install.md`, `/srv/ws/instance-9`, `~/widgets/settings` | `and/or`, `feature/app-answers`, `vercel/next.js` |
 | `file-name` | `README.md`, `Cargo.lock` | "the README", `Node.js` |
 | `script-name` | `run-all.sh` | `brew.sh`, "the test suite" |
-| `error-code` | `origin_mismatch`, `E0432`, `exit code 2` | `GITHUB_TOKEN`, `HTTP 404` |
+| `error-code` | `E0432`, `exit code 2` | `HTTP 404` |
+| `code-name` | `retry_limit`, `ready_to_merge` | "the retry limit", `GITHUB_TOKEN` |
 
 A link passes whatever it holds, and so do version numbers and hyphenated words.
-Names of tools pass, unless they're written in lowercase with underscores. The
-refusal names up to ten words, each with its part and its kind, and says how to
-put it. The error's `words` lists all of them, as `{"part","word","kind"}`:
+Names of tools pass, unless they're written in lowercase with underscores: those
+are refused as a name from the code. The refusal names up to ten words, each with
+its part and its kind, and says how to put it. The error's `words` lists all of
+them, as `{"part","word","kind"}`:
 
 ```text
 The person sees only the prompt and can't look these up: `9f3c2ab` in `context` (a hash), `run-all.sh` in `options[0].reason` (a script's name). Say what each thing is, not its code: for a hash, what the change does; for a script's name, what the script does. A link to a pull request or an issue, `#123` and `owner/repo#123` are fine, and a command to run goes in `command`.

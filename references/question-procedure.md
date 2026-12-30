@@ -343,10 +343,10 @@ with every part a question must contain:
 
 The reader is a person who knows nothing of the run and sees only the prompt.
 Say what a thing is, not its code. `raise` refuses a run's or session's id, a
-decision's id, a hash, a file path or a file's name, a script's name or an
-error code in `context`, `problem`, `question` or an option's `label`, `reason`
-or `next`, and names each word. This holds for a question to another session
-too, since it can be passed up to a person. Links to a pull request or an issue,
+decision's id, a hash, a file path or a file's name, a script's name, an error
+code or a name from the code (`retry_limit`) in `context`, `problem`, `question`
+or an option's `label`, `reason` or `next`, and names each word. This holds for
+a question to another session too, since it can be passed up to a person. Links to a pull request or an issue,
 `#123` and `owner/repo#123` are fine. A command goes in `command`, and the exact
 name of what a need asks for in `needed`. When the question is about a name
 itself, put the names in an issue and link it.

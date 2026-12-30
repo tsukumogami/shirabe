@@ -97,8 +97,9 @@ one to copy.
 
 It refuses words a person can't look up from the prompt, and names each one: a
 run's or session's id, a decision's id, a hash, a file path or a file's name, a
-script's name, and an error code. `docs/guides/question-commands.md` ("Words a
-person can't look up") has the parts it reads and what passes.
+script's name, an error code, and a name from the code such as `retry_limit`.
+`docs/guides/question-commands.md` ("Words a person can't look up") has
+the parts it reads and what passes.
 
 These are shirabe's bounds, not limits the question tool publishes. The
 8,192-byte question text is an estimate: the length the tool accepts hasn't
