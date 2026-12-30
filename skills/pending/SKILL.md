@@ -123,7 +123,8 @@ is unknown, not none, so print none of the headings below for it. Then:
   presents them under its own `store`.
 - **`store` is null.** That read failed as well, and `tree_error` says the
   person's answers can't be taken until a read succeeds. Print `provisional`,
-  `answered` and `unseen` as below, then end the pass:
+  `answered` and `unseen` as below, take the look at the start of step 3, then
+  end the pass:
   `render --person owner` reads the same and would stop the same way.
 
 When `listing` is `partial`, say so in plain words before any part, right after
@@ -303,58 +304,60 @@ show that they gave the kept answer: `check` says why, and the answer stays kept
 but isn't used. Say so. The question is asked
 again below; the owner's own answer there counts.
 
-After either close of a review question, do what step 3 says under **After an
-answer to a review question**.
-
 This step opens no prompt.
 
-## 3. Raise the provisional reviews
+## 3. Look for overturned decisions, then raise the provisional reviews
 
-Before anything is presented, raise the review question of each provisional
-decision listed as awaiting review, so step 4 covers it with the rest. Leave out
-one whose review a relay in step 2 just ended.
-
-```bash
-shirabe question provisional --review <session>:<id> [--in <session>]
-```
-
-A second `--review` of the same decision returns the same question. The
-review records this session's own undecided attempt first and cites it,
-since koto refuses a question to a person that cites none. A run holds at
-most twenty open needs waiting on a person, every kind counted: past that,
-the review is refused. Report the refusal and leave the decision for a later
-pass.
-
-**After an answer to a review question.** When this pass recorded the answer,
-look for an overturned decision before the pass goes on or ends, a relay in step
-2 with nobody there to answer included. When one prompt brought several replies,
-record them all first, then look once:
+**The look.** Take it once in every pass, before anything is presented and with
+nobody there to answer too. Take it again when step 4 has recorded an answer to
+a review question, after every reply of that prompt is recorded:
 
 ```bash
 shirabe question provisional [--in <session>]
 ```
 
-That holds for a pick, a typed reply, an owed answer whose retry recorded it, a
-kept answer relayed from the root and the owner's words quoted with
-`--on-intent`. An answer given elsewhere is looked at when step 5 runs. If the
-pass ends before that, as it does in step 4 with nobody attending, the answer
-stays unseen, and the look comes with the next pass that gets to step 5.
+It lists the provisional decisions made at this session's place in its tree or
+below, and no others. koto doesn't tell the session that decided what became of
+its review, so pass on each decision whose `outcome` is `overturned` or
+`answered in the owner's words`. Send the session named in `session` a message
+that names the decision (`what` and `chosen`), gives the owner's reply word for
+word (`owner_said`) and says what `next` asks. Tell it to check the decision's
+state first: when it's already undone, nothing is left to do. When it's this
+session, check and do it here. Skip one this session has already passed on, and
+name each session you told in your report.
 
-The listing holds the reviewed decisions too, each with the owner's reply in
-`owner_said` and what it asks for in `next`. For each one with a `next`, tell the session named in `session` what it
-says, with the owner's reply word for word, and name that session to the person.
-When it's this session, do what it says. With `outcome` `answered in the owner's
-words`, don't call the decision overturned: read the words, and go by `next`. A
-`review_state` of `reviewed on the owner's intent` is a review koto didn't check:
-say it that way, and never that koto confirmed it. A decision still listed as
-`awaiting` has no review yet, as after `--on-intent`: say that it still waits for
-one, whatever the quoted words were.
+With `outcome` `answered in the owner's words`, don't call the decision
+overturned: read the words, and go by `next`. A `review_state` of `reviewed on
+the owner's intent` is a review koto didn't check: say it that way. One still
+`awaiting` has no review yet, whatever words of the owner's were quoted with
+`--on-intent`.
 
-The look can fail: the command exits non-zero, or a session it names can't be
-told. The session that decided doesn't know yet, then. Say so, naming the
-question and the error, and don't mark the answer as seen (step 5). Look again
-before the pass ends, and if that fails too, at the start of the next pass in
-this session. A later pass also finds an answer still listed under `unseen`.
+With `outcome` `can't be told`, the owner gave two answers that differ and their
+order isn't known. Give it one line in your closing report, from `next`: both
+answers with their sessions, and that the decision stays as it is until the
+owner says in the deciding session which one holds. Pass on neither answer, and
+never put it in a prompt.
+
+When the command fails or names anything under `unreadable`, say that you don't
+know whether a decision was overturned, naming the decision when the entry has
+one, and never that none was. When a message can't be delivered, say which
+session hasn't heard what. The next pass looks again.
+
+**The reviews.** Then raise the review question of each decision still
+`awaiting`, so step 4 covers it with the rest.
+
+```bash
+shirabe question provisional --review <session>:<id> [--in <session>]
+```
+
+While the review question is open, a second `--review` of the same decision
+returns it. Once it was closed without ending the review, by `--on-intent` or a
+withdrawal, `--review` raises a new one. It is refused once the owner's own
+answer is on record, and when an earlier review question can't be read. The
+review records this session's own undecided attempt first and cites it, since
+koto refuses a question to a person that cites none. A run holds at most twenty
+open needs waiting on a person, every kind counted: past that, the review is
+refused. Report any refusal and leave the decision for a later pass.
 
 ## 4. Present what waits on the owner, in one bounded pass
 
@@ -406,7 +409,8 @@ away. So this step is one bounded pass, never a wait for the queue to empty:
   prompt without answering, type something other than an answer, or say they're done. It also
   ends when the items they came for are answered, or when nothing is left. Don't render again to carry the pass past that. Say
   in one line how many items still wait and that they stay open on the
-  record, where the next `/shirabe:pending` lists them. A session that runs a
+  record, where the next `/shirabe:pending` lists them. Step 5 still follows,
+  since it asks nothing. A session that runs a
   loop, a coordinator above all, then goes back to it: it runs this pass only
   when a person is present and asks, and never as a standing wait.
 
@@ -418,7 +422,8 @@ It presents the questions waiting on the owner and those this session sent
 up, wherever they wait now. Exit 9 means no person is attending: nobody
 has typed in this session recently enough to be the one answering, and no
 program hosting it says that it shows prompts to a person. Every
-form of `render` and `answer` gives it alike. The questions wait on the
+form of `render` gives it, and so does `answer` for a pick made with nobody
+attending; the relay in step 2 needs nobody there. The questions wait on the
 record. Say so and stop the pass here. A turn that a background notice, another
 session's message or a wake-up began still has a person attending when they
 typed in this session a short while before, such as when they asked for their
@@ -448,9 +453,9 @@ Record each question the person replied to. Leave one without a reply alone: it 
 shirabe question answer <identity>
 ```
 
-Once a review question's answer is recorded, by this call, as a typed reply, by a
-retry or by the relay below, do what step 3 says under **After an answer to a
-review question**.
+Once a review question's answer is on record, by this call, as a typed reply, by
+a retry or the relay below, or because the call says it's already recorded, take
+the look of step 3 again.
 
 Allow that call 150 seconds, or 60 more than `SHIRABE_KOTO_READ_TIMEOUT` when
 that is set above 80: cut off early, it prints no retry. Where
@@ -522,8 +527,7 @@ call more than 10 seconds. If the retry exits 4 with `session_elsewhere` or
 If it doesn't record a pick for another reason, tell the person it is still
 owed, keep the `retry_command`, and run it again before the pass ends or at the
 start of the next pass in this session, before anything puts that question to them again: a
-new prompt for it replaces the pick. When a retry records a review's answer, at
-the start of a later pass too, look for an overturned decision as step 3 says.
+new prompt for it replaces the pick.
 A reply they typed (`--typed`) can't be
 recorded once its turn ends, so if its retry fails for another reason too, tell them it couldn't
 be recorded, that the question stays open and that a later pass asks it again;
@@ -652,13 +656,9 @@ Anywhere else it exits 9, the refusal a prompt gets, and links nothing.
 
 ## 5. Answers not yet seen
 
-Report each `unseen` answer with the question it answers. When that is a review
-question, do what step 3 says under **After an answer to a review question**,
-and pass on what `next` says, before anything else.
-
-Once this session has acted on an answer, mark it. For a review question that
-means the look worked and the session that decided has been told; until then
-leave it unseen, and a later pass finds it again:
+Report each `unseen` answer with the question it answers. Once this session has
+acted on one, mark it. The answer to a review question is marked only after the
+look of step 3 has worked and the session that decided has been told:
 
 ```bash
 shirabe question seen <session>:<answer id> [--in <session>]

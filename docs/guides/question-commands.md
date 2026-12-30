@@ -2216,6 +2216,10 @@ doesn't carry). It lists the provisional decisions an unattended run
 recorded at and below the session, most recent last, and with
 `--awaiting-review` only those no person has reviewed yet.
 
+When koto calls a decision reviewed, or the review question it names is closed,
+two more `koto decisions list --kind=escalate` reads look for later review
+questions, however many decisions there are (below).
+
 Output: `at`, `awaiting_review`, `decisions` and `unreadable`. Each decision
 carries `entry` (`<session>:<id>`), `session` (the session that decided it),
 `id`, `identity`, `what`, `chosen` and `undo_reason` (read from the recorded
@@ -2236,6 +2240,11 @@ the review waits. `outcome` is null then too, else one of:
   false, since only the words tell. `next` says to read them first: if they
   confirm the decision, nothing changes; if they ask something, it gets an
   answer, and is asked again if needed; otherwise the decision changes.
+- `can't be told`: the owner gave two answers that differ, and nothing shows
+  which came last. `overturned` is false, `owner_said` is null, `review_state` is
+  `answered twice, order unknown`, and `answers` holds both. `next` names them
+  with their sessions: the decision stays as it is until the owner says in the
+  session that decided which one holds.
 
 koto sends no message to the session that made the decision, since that session
 raised no question. The listing names it in `session`, and whoever runs the
@@ -2258,6 +2267,22 @@ mark, such as one made with `settle --on-intent` or by an older shirabe, ends no
 review, whatever words it quotes. A review
 question whose history can't be read counts as awaiting.
 
+**A decision with more than one review question.** A review question closed
+without the owner's answer leaves the decision awaiting, and the next `--review`
+raises another. koto names one of them: the earliest still open, else the
+earliest. So the listing and `--review` also look at the other questions that
+cite the decision, raised in the session `--in` names, below it, or in the
+session that raised the one koto names. A review question raised in any other
+session isn't found. The owner's own answer, one koto checked or a close with the
+mark, counts before a close on their quoted intent, whichever is newer. Of
+several own answers in one session's log the last counts. Two in different logs
+that say the same are one answer; two that differ are `can't be told`, since
+clocks on different machines don't give an order.
+
+A read that fails is never taken for no answer. `unreadable` names it with the
+`decision` it was for. `next` then says that a later answer can't be ruled out,
+or, when no answer was found, that whether the owner answered isn't known.
+
 `--review <session>:<id>` raises the review question to `person:owner` from
 the session `--in` names, which must hold the decision at or below it. The
 question quotes the decision's `what` and recorded reason, offers `Confirm`
@@ -2276,14 +2301,19 @@ names it as `attempt`. While the review question
 is open, a second `--review` raises nothing, records no attempt and prints
 the same `identity` with `raised: false`. It is refused (exit 1, nothing
 written) when the entry isn't recorded, isn't a provisional judgment, isn't
-at or below the session, or is already reviewed. koto refuses it (exit 4)
-when the run already holds twenty open needs waiting on a person.
+at or below the session, is already reviewed, or has an answer of the owner's on
+any of its review questions; with two answers whose order can't be told, the
+refusal names both. When a review question couldn't be read and none is known to
+be open, it exits 4 with `unread` naming what failed, and nothing is raised. koto
+refuses it (exit 4) when the run already holds twenty open needs waiting on a
+person.
 
 Only a person reviews a decision, and koto enforces it: the review question
 waits on `person:owner`, and koto refuses a session's answer or settle of a
 question waiting on a person. A session can withdraw the review question;
 the decision then stays awaiting review, and the next `--review` raises a
-fresh question, which koto takes as the review's.
+fresh question. koto names that one while it is open, and the withdrawn one again
+once both are closed.
 
 ## Which `/work-on` choices reach the ladder
 

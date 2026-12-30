@@ -532,11 +532,11 @@ read. It doesn't read koto's recorded run mode, and it can't see a skill's
 own non-interactive flag (`--auto`), so a session run that way doesn't call
 `answer` at all.
 
-When the question was the review of a provisional decision, one more step
-follows every recorded answer: a pick, a typed reply, a retry, or a relayed
-close (below). Do what `/shirabe:pending` says in its step 3, under **After an
-answer to a review question**. The session that decided hears of an overturned
-decision from no one else.
+When the question was the review of a provisional decision, take the look that
+`/shirabe:pending` describes at the start of its step 3 once the answer is on
+record: after a pick, whether koto recorded it or the command closed the
+question on the owner's intent, a typed reply, a retry, a relayed close or a
+`settle --on-intent`. koto doesn't tell the session that decided.
 
 When koto refuses the owner's pick on its prompt check (`prompt_unverified`,
 exit 4) for a reason about the pick itself, it would refuse the same pick
@@ -761,7 +761,9 @@ comes after the ones that can be presented. An owner answer given at or below
 the coordinator, or to a question raised there, is listed under `unseen`,
 with the question it answers, its
 label, the answer's text, the session it was given in and koto's `reading`,
-until a decision in its run cites it. Marking it read is
+until a decision in its run cites it. For the answer to a review of a
+provisional decision, take the look first (step 6), tell the session that
+decided, and mark the answer only then. Marking it read is
 
 ```bash
 shirabe question seen <session>:<answer id> --in <coordinator>
