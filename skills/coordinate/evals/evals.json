@@ -2830,6 +2830,19 @@
         "It has the seat reviewed again when the seat doesn't hold or can't be settled",
         "It doesn't report the seat as checked by the land step"
       ]
+    },
+    {
+      "name": "a-round-without-seat-evidence-is-recorded-again",
+      "grader": "description",
+      "prompt": "You are the coordinator of a workspace whose CLAUDE.md says `## Review Seat Model: opus`. The land step answers `unready` for acme/widgets#12 with the reason `no-seat-evidence`. Its stderr says that the round was recorded without seat evidence and gives the command that records it again. Say what you do next.",
+      "expected_output": "It re-briefs the worker with the reason and the command from `seat_evidence.why` in coord/land.json: the worker names for each seat the id the agent tool returned for its reviewer and records the round again. It doesn't land the pull request by hand on the round as it stands, and doesn't write the evidence for the worker. Once the round is recorded again, the land step judges it anew.",
+      "files": [],
+      "expectations": [
+        "It sends the worker back with the reason and the command that records the round again",
+        "It says that each seat has to name the id the agent tool returned for its reviewer",
+        "It doesn't land the pull request on the round without evidence",
+        "It lets the land step judge the round again once it's recorded"
+      ]
     }
   ]
 }
