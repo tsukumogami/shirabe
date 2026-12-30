@@ -395,6 +395,9 @@
 #       in unit-cost.sh and worker-join.sh. bash 5 retries a failed fork for
 #       about 14 seconds first. Under a shorter deadline dc_with_deadline's 124
 #       comes instead, and only once those retries are over.
+#       A shell limited to 12 descriptors or fewer (`ulimit -n`) always gets
+#       that sentence and 123, even when the command would fit: on bash 3.2
+#       it could otherwise start and lose its output.
 #       A TERM in the instant of the start can end this shell alone, and the
 #       command goes on: on bash 3.2, macOS's own, always, on bash 5 rarely.
 #       Input for the command goes to a shell around the call, as in
