@@ -37,7 +37,9 @@
 #   a session with only its anchor lists its own question, shows every part of
 #     it, and the owner's pick there closes it: as their answer under a koto that
 #     takes one in the session that asked, and otherwise as that session's word,
-#     at the one refusal whose code, field and set of fields are checked here
+#     at the one refusal whose code, field and set of fields are checked here.
+#     So does their Overturn or Confirm of a provisional decision there, which
+#     ends the review; words quoted with settle --on-intent don't end it
 #   each check koto makes of the prompt refuses with its own name, nothing
 #     recorded, the question still open and no text of the record printed:
 #     call, question-text, options, result, time, session, sidechain,
@@ -483,6 +485,60 @@ raise_here() {
     as_asker raise --content "$1" --attempt "$AA" >"$T/ao-raise.out" 2>>"$T/ao.err"
     Q_AO=$(jq -r '.identity // empty' "$T/ao-raise.out")
 }
+# The same on the review of a provisional decision: the owner's pick ends it,
+# and quoted words don't.
+# reviewed_here <what> -> $PD, a decision of $AH's anchor, and $Q_AO, its
+# review question.
+reviewed_here() {
+    PD=$(KOTO_RUN_MODE=unattended as_asker attempt --what "$1" --result provisional --undo cheap \
+        --undo-reason "a rename touches one migration" --chosen cache_entries 2>"$T/ao.err" | jq -r '.id // empty')
+    PD="anchor-$AH:${PD##*:}"
+    as_asker provisional --review "$PD" >"$T/ao-raise.out" 2>>"$T/ao.err"
+    Q_AO=$(jq -r '.identity // empty' "$T/ao-raise.out")
+}
+# awaiting_here: whether the awaiting listing holds $PD.
+awaiting_here() { as_asker provisional --awaiting-review 2>>"$T/ao.err" | jq --arg e "$PD" '[.decisions[] | select(.entry == $e)] | length'; }
+# reviews_here <answer|settled-on-intent>: the review cases, given the entry
+# this koto closes the question with when the owner picks in the session that
+# asked: their checked answer, or that session's word for it, after which koto
+# itself goes on calling the decision awaiting. `counted` is true on either, so
+# the entry's name is what tells them apart.
+reviews_here() {
+    local by=$1 state=reviewed pick before again
+    [ "$by" = answer ] || state="reviewed on the owner's intent"
+    for pick in Overturn Confirm; do
+        AH=$(harness_id)
+        reviewed_here "table name, $pick"
+        before=$(awaiting_here)
+        as_asker render "$Q_AO" >"$T/ao.render" 2>>"$T/ao.err"
+        sleep 1
+        record "$T/ao.render" "$AH" "$pick" none
+        as_asker answer "$Q_AO" >"$T/ao.out" 2>>"$T/ao.err"
+        RC=$?
+        koto decisions history "$Q_AO" >"$T/ao.history" 2>>"$T/ao.err"
+        as_asker provisional >"$T/ao.pv" 2>>"$T/ao.err"
+        as_asker provisional --review "$PD" >"$T/ao.again" 2>>"$T/ao.err"
+        again=$?
+        if [ "$RC" -eq 0 ] && [ "$before" = 1 ] && [ "$(awaiting_here)" = 0 ] && [ "$again" -eq 1 ] \
+            && jq -e --arg by "$by" 'if $by == "answer" then .reading == "verified" else .relayed == true end' "$T/ao.out" >/dev/null \
+            && jq -e --arg by "$by" '.open == false and [.entries[] | select(.counted == true) | .entry] == [$by]' "$T/ao.history" >/dev/null \
+            && jq -e --arg e "$PD" --arg state "$state" --arg pick "$pick" '.decisions[] | select(.entry == $e)
+                | .overturned == ($pick == "Overturn") and .review_state == $state and .owner_said == $pick' "$T/ao.pv" >/dev/null; then
+            pass "the owner's $pick in the session that asked ends the review and is not asked for again"
+        else
+            fail "a review answered $pick in the session that asked, exits $RC/$again, awaiting $before: $(cat "$T/ao.out" "$T/ao.err" "$T/ao.again"; jq -c . "$T/ao.history" "$T/ao.pv")"
+        fi
+    done
+    reviewed_here "index name"
+    as_asker settle "$Q_AO" --on-intent --words Confirm \
+        --source-link "prompt:$AH/toolu_ZQXMARKERcall000000000001/1" >"$T/ao.out" 2>>"$T/ao.err"
+    RC=$?
+    if [ "$RC" -eq 0 ] && [ "$(koto decisions history "$Q_AO" | jq -r '.open')" = false ] && [ "$(awaiting_here)" = 1 ]; then
+        pass "words quoted with settle --on-intent close the review question and leave the decision awaiting review"
+    else
+        fail "settle --on-intent of a review, exit $RC, awaiting $(awaiting_here): $(cat "$T/ao.out" "$T/ao.err")"
+    fi
+}
 raise_here "$T/anchor-only.json" "case anchor only"
 if [ -n "$Q_AO" ] && [ "$(jq -r '.recorded_in' "$T/ao-raise.out")" = "anchor-$AH" ]; then
     pass "a session that drives no workflow raises its question in its anchor"
@@ -521,6 +577,9 @@ elif [ "$KRC" -eq 0 ]; then
     else
         fail "koto took the pick and the question is still open: $(cat "$T/ao.koto")"
     fi
+    # koto takes one answer from a call. The record's call id is always the
+    # same, so this prompt gets a harness session of its own.
+    AH=$(harness_id)
     raise_here "$T/anchor-taken.json" "case anchor taken"
     as_asker render --person owner >"$T/ao.render" 2>>"$T/ao.err"
     sleep 1
@@ -533,6 +592,7 @@ elif [ "$KRC" -eq 0 ]; then
     else
         fail "answer with only an anchor exited $RC: $(cat "$T/ao.out" "$T/ao.err")"
     fi
+    reviews_here answer
 else
     echo "note: this koto refuses the owner's answer in the session that asked"
     if [ "$(jq -c '[keys, .code, .field]' "$T/ao.koto")" = '[["code","command","error","field"],"invalid_decision","in"]' ] \
@@ -554,45 +614,7 @@ else
         fail "answer with only an anchor exited $RC: $(cat "$T/ao.out" "$T/ao.err" "$T/ao.pending")"
     fi
 
-    # The same on the review of a provisional decision. koto goes on calling
-    # it awaiting; the owner's pick ends it here, and quoted words don't.
-    # reviewed_here <what> -> $PD, a decision of this anchor, and $Q_AO, its
-    # review question.
-    reviewed_here() {
-        PD=$(KOTO_RUN_MODE=unattended as_asker attempt --what "$1" --result provisional --undo cheap \
-            --undo-reason "a rename touches one migration" --chosen cache_entries 2>"$T/ao.err" | jq -r '.id // empty')
-        PD="anchor-$AH:${PD##*:}"
-        as_asker provisional --review "$PD" >"$T/ao-raise.out" 2>>"$T/ao.err"
-        Q_AO=$(jq -r '.identity // empty' "$T/ao-raise.out")
-    }
-    # awaiting_here: whether the awaiting listing holds $PD.
-    awaiting_here() { as_asker provisional --awaiting-review 2>>"$T/ao.err" | jq --arg e "$PD" '[.decisions[] | select(.entry == $e)] | length'; }
-    reviewed_here "table name"
-    BEFORE=$(awaiting_here)
-    as_asker render "$Q_AO" >"$T/ao.render" 2>>"$T/ao.err"
-    sleep 1
-    record "$T/ao.render" "$AH" "Overturn" none
-    as_asker answer "$Q_AO" >"$T/ao.out" 2>>"$T/ao.err"
-    RC=$?
-    as_asker provisional >"$T/ao.pv" 2>>"$T/ao.err"
-    as_asker provisional --review "$PD" >"$T/ao.again" 2>>"$T/ao.err"
-    AGAIN=$?
-    if [ "$RC" -eq 0 ] && [ "$BEFORE" = 1 ] && [ "$(awaiting_here)" = 0 ] && [ "$AGAIN" -eq 1 ] \
-        && jq -e --arg e "$PD" '.decisions[] | select(.entry == $e) | .overturned == true
-            and .review_state == "reviewed on the owner'"'"'s intent" and .owner_said == "Overturn"' "$T/ao.pv" >/dev/null; then
-        pass "the owner's Overturn in the session that asked ends the review and is not asked for again"
-    else
-        fail "a review answered in the session that asked, exits $RC/$AGAIN, awaiting $BEFORE: $(cat "$T/ao.out" "$T/ao.err" "$T/ao.again"; jq -c . "$T/ao.pv")"
-    fi
-    reviewed_here "index name"
-    as_asker settle "$Q_AO" --on-intent --words Confirm \
-        --source-link "prompt:$AH/toolu_ZQXMARKERcall000000000001/1" >"$T/ao.out" 2>>"$T/ao.err"
-    RC=$?
-    if [ "$RC" -eq 0 ] && [ "$(koto decisions history "$Q_AO" | jq -r '.open')" = false ] && [ "$(awaiting_here)" = 1 ]; then
-        pass "words quoted with settle --on-intent close the review question and leave the decision awaiting review"
-    else
-        fail "settle --on-intent of a review, exit $RC, awaiting $(awaiting_here): $(cat "$T/ao.out" "$T/ao.err")"
-    fi
+    reviews_here settled-on-intent
 fi
 fi
 
