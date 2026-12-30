@@ -68,7 +68,8 @@ pk_parked() {
 # it, each with every session below it by koto parent, however deep and whether
 # or not the batch still lists it: a rewound batch lists only its latest round
 # of steps (`koto workflows --children`), and an earlier round's step can still
-# hold a question. koto leaves a session
+# hold a question. One name a line, with ` named` after a session that only its
+# own name, or that of one above it, brought in. koto leaves a session
 # whose header it can't read out of the list, exits 0 and names it on stderr
 # alone, so a step's name found there fails the call: one starting `<run>.`,
 # or <prefix> when given. A damaged session below a step whose name starts
@@ -117,14 +118,18 @@ pk_sessions() {
     printf '%s\n' "$all" | jq -r --arg run "$1" --argjson sent "$sent" --argjson named "$named" '
         (group_by(.parent_workflow) | map({key: (.[0].parent_workflow // ""), value: map(.name)}) | from_entries) as $kids
         | def below: ., ($kids[.] // [] | .[] | below);
-        [($run, $sent.names[], $named[]) | below] | unique[]'
+        ([($run, $sent.names[]) | below] | unique) as $sure
+        | $sure[], (([$named[] | below] | unique) - $sure | .[] | . + " named")'
 }
 
 # pk_raised_open <run> [<prefix>]: the open questions the run and its steps raised,
 # each once, as `<identity> <raised by> <waits on> <where>` a line, <where>
-# being `owner`, `inside` (it waits on the run or a step under it) or
-# `outside`. Who raised it and whom it waits on are koto's answers for now,
-# after any passing up. An anchor is outside.
+# being `owner`, `inside` (it waits on the run or a step under it),
+# `named:<session>` (as `inside`, but <session>, which raised it or which it
+# waits on, was found by its name only, so it may be a step of another plan) or
+# `outside`. Without <prefix> nothing is `named:`. Who raised it and whom it
+# waits on are koto's answers for now, after any passing up. An anchor is
+# outside.
 #
 # One look per session pk_sessions names. A look at a session also finds what
 # the sessions dispatched from it raised. It covers questions waiting on the
@@ -137,7 +142,7 @@ pk_sessions() {
 pk_raised_open() {
     local names name look bad looks=""
     names=$(pk_sessions "$@") || return 2
-    for name in $names; do
+    for name in $(printf '%s\n' "$names" | cut -d ' ' -f 1); do
         look=$(pk_json decisions open --person owner --at "$name" --format v1) || {
             echo "park-lib.sh: could not read the open questions of $name" >&2
             return 2
@@ -156,11 +161,19 @@ pk_raised_open() {
 "
     done
     printf '%s' "$looks" | jq -rs --arg names "$names" '
-        ($names | split("\n") | map("session:" + .)) as $inside
+        ($names | split("\n") | map("session:" + .)) as $lines
+        | ($lines | map(select(endswith(" named")) | rtrimstr(" named"))) as $named
+        | ($lines | map(rtrimstr(" named"))) as $inside
         | [.[].items[]] | unique_by(.identity)[]
         | .waiting_on_now as $to
-        | [.identity, (.raised_by_now // .raised_by), $to,
-           (if $to == "person:owner" then "owner" elif ($inside | index([$to])) then "inside" else "outside" end)]
+        # koto names the raiser with no `session:` before it, the recipient with one.
+        | (.raised_by_now // .raised_by) as $by
+        | [.identity, $by, $to,
+           (if $to == "person:owner" then "owner"
+            elif ($inside | index([$to])) == null then "outside"
+            else ([$to, "session:" + ($by | ltrimstr("session:"))] | map(select(. as $s | $named | index([$s]) != null)) | .[0]) as $n
+                | if $n == null then "inside" else "named:" + ($n | ltrimstr("session:")) end
+            end)]
         | join(" ")'
 }
 

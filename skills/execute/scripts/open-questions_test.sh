@@ -390,12 +390,12 @@ question_open() { koto decisions history -- "$1" 2> /dev/null | jq -r '.open'; }
 # raised in <session>; its identity in $Q.
 ask() {
     jq -n --arg label "$3" '{
-        context: "The build cache is lost on every runner restart.",
+        context: "The build cache is lost on every runner restart, so each run fills it again.",
         problem: "Two stores fit, and they differ in what an operator has to run.",
         question: "Which store should the build cache use?",
         options: [
-            {label: "SQLite", reason: "One file beside the runner, no server to run."},
-            {label: "Postgres", reason: "Shared across runners, but a server to keep up."}
+            {label: "SQLite", reason: "One file beside the runner, no server to run.", next: "I move the cache to a file today."},
+            {label: "Postgres", reason: "Shared across runners, but a server to keep up.", next: "I set up the server and move the cache to it."}
         ],
         ground: "Picking a server changes what the team operates.",
         waiting: ["the step that needs the store"],
@@ -684,10 +684,10 @@ partial() { # partial <slug> <label>: the stop, with the damage done
     says "$2: stderr says it went by names" "their names start with work-on-$1-: work-on-$1-n1-1" "$ERR"
     unchanged "$2" "$before" "$Q"
 }
-incomplete() { # incomplete <slug>: ended, with a question below its step
+incomplete() { # incomplete <slug> [<session>]: ended, with a question below its step, to <session>
     coordinated "$1"
     koto init "under-$1" --template "$TPL/child.md" --parent "work-on-$1-n1-1" > "$T/init.out" 2>&1 || fail "init under-$1: $(cat "$T/init.out")"
-    ask "under-$1" session:boss "below a step"
+    ask "under-$1" "session:${2:-boss}" "below a step"
     submit "work-on-$1-n1-1" '{"r":"bad"}'
     submit "execute-$1" '{"r":"bad"}'
 }
@@ -703,6 +703,24 @@ unread "a damaged link and a failed read of that step" waiting work-on-link-n1-1
 withdraw under-link "$Q"
 open link
 replaced "a damaged link, all closed"
+
+# Both ends of such a question may belong to a plan still running, so its
+# withdraw command depends on whose session it is.
+for to in work-on-mine-n1-1 execute-ours; do
+    s=${to#work-on-}
+    s=${s#execute-}
+    s=${s%-n1-1}
+    incomplete "$s" "$to"
+    F=$(file_of "work-on-$s-n1-1" "links/dispatched-by/execute-$s")
+    if [ -n "$F" ]; then printf 'junk' > "$F"; else fail "no link file for work-on-$s-n1-1"; fi
+    # The one it waits on is named, unless that is the run itself.
+    whose=$to
+    [ "$to" != "execute-$s" ] || whose=under-$s
+    partial "$s" "found by name, a question to $to"
+    says "found by name, a question to $to: that comes first, then the condition, then the command" \
+        "$Q comes from or waits on $whose, which was found by its name only; only if that is a step of this plan, withdraw it with: shirabe question withdraw $Q --in under-$s --reason " "$ERR"
+    eq "found by name, a question to $to: nothing says it waits inside an ended run" 0 "$(grep -c 'inside a run that has ended' <<<"$ERR")"
+done
 
 incomplete area
 F=$(file_of execute-area dispatched/)

@@ -833,12 +833,12 @@ Step 2's entry (`execute-open.sh`, which calls `koto init ... --attach-live
   on a session or anchor outside the run, has to be answered there. One that
   waits on the ended run or a step of it is answered by nobody any more: once
   it needs no answer, run the `shirabe question withdraw` command stderr prints
-  for it, unless stderr says the session was looked at for its name alone: then
-  check first that it is a step of this plan. Don't settle it as the run
-  itself: the run then holds the answer, and koto refuses to replace it. The look covers questions waiting on the owner, a
-  session or an anchor, and shirabe itself raises none to anybody else. On a
-  replace koto hands back the
-  old session's result as `replaced_result`, and a replaced session's old
+  for it. When that line says a session was found by its name only, check first
+  that it is a step of this plan, since a withdrawal is final. Don't settle it
+  as the run itself: the run then holds the answer, and koto refuses to replace
+  it. The look covers questions waiting on the owner, a session or an anchor,
+  and shirabe itself raises none to anybody else. On a replace koto hands back
+  the old session's result as `replaced_result`, and a replaced session's old
   result may be printed (render it with `print-exit.sh`) before the new run
   starts. A finished session is never ticked, which would
   answer `action: "done"` and report the plan complete on the strength of work

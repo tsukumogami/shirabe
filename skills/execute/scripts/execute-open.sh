@@ -661,19 +661,22 @@ questions_at() {
 # Only a question that waits inside the finished run gets a command: nobody
 # there answers it any more, and withdrawing always frees the run, while an
 # answer given as the run itself is held by it and koto then refuses the
-# replace. Any other question has to be answered by whom it waits on, so no
-# line says how to withdraw one of those.
+# replace. A withdrawal is final, so for a session found by its name only,
+# which may be a step of a plan still running, the line says that first and
+# makes the command depend on it. Any other question has to be answered by
+# whom it waits on, so no line says how to withdraw one of those.
 stop_on_questions() {
-    local q by at
+    local q by at how
     printf '%s\n' "$1" | sed 's/^\([^ ]*\) .*$/waiting=\1/'
     printf 'session=%s\n' "$SESSION"
     name_questions "$1"
     printf '%s\n' "$1" | while read -r q by _ at; do
-        if [ "$at" = inside ]; then
-            echo "$PROG: $q waits inside a run that has ended, so nobody there answers it; withdraw it with: shirabe question withdraw $q --in ${by#session:} --reason \"<why it needs no answer>\"" >&2
-        else
-            echo "$PROG: $q has to be answered by whom it waits on" >&2
-        fi
+        how="shirabe question withdraw $q --in ${by#session:} --reason \"<why it needs no answer>\""
+        case "$at" in
+            inside) echo "$PROG: $q waits inside a run that has ended, so nobody there answers it; withdraw it with: $how" >&2 ;;
+            named:*) echo "$PROG: $q comes from or waits on ${at#named:}, which was found by its name only; only if that is a step of this plan, withdraw it with: $how" >&2 ;;
+            *) echo "$PROG: $q has to be answered by whom it waits on" >&2 ;;
+        esac
     done
     echo "$PROG: $SESSION was left as it is; /execute goes on once each question above is answered or withdrawn" >&2
     exit 3
@@ -687,8 +690,10 @@ case "$FINISHED $AT" in "1 done_blocked" | "1 done_error" | "1 unit_ended")
     # A coordinated run's steps are the sessions work-on-<slug>-<node>-<item>.
     # The prefix is passed whatever the PLAN's mode is now, since the finished
     # run may have been opened under another. A longer slug starting with this
-    # one matches too, and then an unreadable step of that run stops this
-    # open: too careful, never the other way.
+    # one matches too. Then an unreadable step of that run stops this open, and
+    # so does an open question of one while koto's list of this run's steps
+    # isn't complete, which it stays for good once a step was removed. That is
+    # too careful, never the other way.
     QUESTIONS=$(pk_raised_open "$SESSION" "work-on-$SLUG-") || {
         printf 'failed=waiting\n'
         echo "$PROG: could not tell whether $SESSION or its steps have a question open; nothing was changed. Fix what is named above, then run /execute again" >&2
