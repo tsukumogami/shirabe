@@ -299,6 +299,12 @@ if judged lr_unread; then
     printf 'not json' | koto context add "$S" verdict_ledger.json >/dev/null 2>&1
     tick "$S"
     exits "a record that can't be read" tests_due 2
+    said=$(printf '%s' "$RESP" | jq -r '.blocking_conditions[]? | select(.name == "tests_due") | .failure.captured.stderr // ""')
+    case "$said" in
+        *"test-change: could not classify the unit's test files: test-classify: could not compare the tests with what the panels last judged"*)
+            pass "a record that can't be read: the gate says what it couldn't compare" ;;
+        *) fail "a record that can't be read: the gate's stderr is [$said]" ;;
+    esac
     go_starts_nothing "a record that can't be read"
     tick "$S" '{"verification_go":"blocked","detail":"the verdict record can'"'"'t be read"}'
     expect_state "a record that can't be read: blocked still ends the run" done_blocked

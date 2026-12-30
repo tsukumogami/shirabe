@@ -940,7 +940,9 @@ NO_PANEL=""
 # `counting_status: declined` or `panels_due` at pass_counting or
 # ci_pass_counting, or `verification_go: panels_due` at verification_ready, while
 # no panel had recorded. `test_gap` at ci_pass_counting, the way back of an older
-# template, counts when the check there held an item no panel had judged. A unit routed as docs or task that edits a test reaches
+# template, counts when the check there held an item no panel had judged. At
+# pass_counting `test_gap` isn't counted, as it wasn't before the late rounds came.
+# A unit routed as docs or task that edits a test reaches
 # no panel, and going back once is its chance to route as code; a second hold
 # with still no panel on record means it didn't, and no lap on that route can
 # clear the items, so status ends the run (exit 3) rather than loop. The

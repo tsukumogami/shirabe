@@ -37,6 +37,10 @@
 #                     panel plans a re-verifier for the due test alone
 #                     (items-due) before verification runs again, and once
 #                     every re-verifier judged it the run finalizes
+#                     This case and the edited test run with the check in front
+#                     of the suite stubbed to pass, so the test meets
+#                     pass_counting. late-test-rounds-routes_test.sh covers
+#                     the stop before the suite
 #   end to end        the shipped pass_counting in a fixture: a panel round's
 #                     corrects counts the edited test, a later commit to it
 #                     holds it (`held: <test> due for scrutiny`), --plan plans
@@ -48,10 +52,6 @@
 #                     exit 0, a re-recorded after-observation holds both
 #                     naming `observation`, --plan plans the re-verifier with
 #                     the pair (items-due), and its shown counts the unit
-#                     This case and the edited test run with the check in front
-#                     of the suite stubbed to pass, so the test meets
-#                     pass_counting. late-test-rounds-routes_test.sh covers
-#                     the stop before the suite
 #   a level raise    a fix raised from light to standard at
 #                     review_level_check keeps UNIT_KIND at fix: fix-kind.sh
 #                     agree still exits 0, and fix_green still holds without a

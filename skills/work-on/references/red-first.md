@@ -215,9 +215,9 @@ whatever the type hint. Nothing waits for a person. `status` exits 3 when an ite
 held and no further lap can clear it, and the run ends at `done_blocked`: when
 `panel-retry-budget.sh --remaining` reports no retry left, no late round can be
 used (below) and the edit can't be judged in place, and when the run
-already went back once (whatever answer took it back, read from koto's log of
-the session) and still no panel has recorded, the docs or task route that
-never reaches one. A run no panel has judged gets no late round, so with no retry
+already went back once and still no panel has recorded, the docs or task route that
+never reaches one. That lap is read from koto's log of the session, whichever answer
+took the run back, `test_gap` at `pass_counting` apart: it isn't counted. A run no panel has judged gets no late round, so with no retry
 left it ends at once.
 
 ### A late edit, judged once in place
@@ -458,7 +458,7 @@ stays, because a commit can land while it runs.
 - both are used, and the due tests aren't there only for a merge that hasn't been used;
 - any blocking finding is open, on whatever file, a `weakens` or `not_shown` one included;
 - one reader has answered `weakens` for a due test, whatever was done to the test since,
-  a merge of the default branch included;
+  a merge of the default branch and a later `corrects` from the panels included;
 - the test is due for the light panel while the run's review level is higher;
 - the pull request has merged, so nothing can follow in it. Only `ci_pass_counting` asks;
 - no panel has judged anything in this run.
