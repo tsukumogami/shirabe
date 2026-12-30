@@ -395,7 +395,7 @@ enum Source {
     /// have to say enough to be answered ([`check_parts`]), and the keys of
     /// [`DECLARED_KEYS`] are refused.
     Input,
-    /// A caller's, a need as plugin 0.84.0 and older sends it
+    /// A caller's, a need as plugin 0.83.0 and older sends it
     /// ([`sent_by_an_older_plugin`]): how many words a part has isn't asked.
     OldNeed,
     /// A caller's again, holding the parts of a stored question as they were
@@ -487,18 +487,18 @@ fn once_filled_in((label, reason): (&str, &str)) -> Opt {
     }
 }
 
-/// The third option of every need `need-raise.sh` of plugin 0.84.0 and older
+/// The third option of every need `need-raise.sh` of plugin 0.83.0 and older
 /// sends, word for word.
 const OLD_NEED_OPTION: (&str, &str) = (
     "Do it another way",
     "Say how in your own words; the coordinator follows that instead.",
 );
 
-/// Whether `v` is a need as plugin 0.84.0 and older sends it: no option gives
+/// Whether `v` is a need as plugin 0.83.0 and older sends it: no option gives
 /// a `next`, and the third is [`OLD_NEED_OPTION`]. A session keeps the plugin
 /// it started with, while the command it calls is replaced by an upgrade, and
 /// a need it can't raise would never reach the owner. Never a question. This
-/// can go once no running session uses plugin 0.84.0 or older.
+/// can go once no running session uses plugin 0.83.0 or older.
 fn sent_by_an_older_plugin(v: &Value) -> bool {
     let Some(options) = v.get("options").and_then(Value::as_array) else {
         return false;
