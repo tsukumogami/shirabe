@@ -49,7 +49,7 @@ again in the closing one, from what is still open then.
 
 - **Stopped.** An open need whose `waiting` is above 0 has work items its
   raiser recorded as waiting on it. Say each in the listing's order. Take what
-  is stopped from the need itself: its `question`, not its `label`, and in the
+  is stopped from the need itself: its `question` and `needed`, and in the
   closing message also the names after `Waiting on it:` in a `text` already
   rendered for the prompt, since the listing only counts them. Render nothing
   just for this line. When those words name a lane, name that lane; otherwise
@@ -153,14 +153,17 @@ Then print the open questions under three headings, in this order, from
    further down the tree.
 
 Each group's `items` are identities from `questions`, `needs` and `held`.
-Show each question with its age (`age_seconds`), the `machine` it was raised
-on, what it waits on (`waiting_on_now`), the session that raised it
+Show each question and need by its `question`, never by its `label`, with its
+age (`age_seconds`), the `machine` it was raised on, what it waits on
+(`waiting_on_now`), the session that raised it
 (`raised_by_now`; after a lane was handed over these name the successor that
 stands for the superseded run or its anchor, and `raised_by` and
-`waiting_on` keep what koto recorded),
-its label and its waiting work items. A question raised with a `key`
-(`<unit>/<decision>`) shows it, and one whose `links` name another question
-is shown beside that one as the same decision, not as a separate item. When `raiser_ended` is true, say the
+`waiting_on` keep what koto recorded)
+and its waiting work items. Every need also gets its `needed` on a line of its
+own, "What is needed: ...", as in the prompt; when the listing has no `needed`,
+leave that line out. A question raised with a `key` (`<unit>/<decision>`) shows
+it, a need never does, and one whose `links` name another question is shown
+beside that one as the same decision, not as a separate item. When `raiser_ended` is true, say the
 raiser has finished: the question is still open and can be answered or
 settled, since the record stays. Flag any question whose `other_person` is
 true: it waits on a person other than `owner`. Flag any question whose

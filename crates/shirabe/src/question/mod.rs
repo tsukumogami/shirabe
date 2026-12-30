@@ -3311,7 +3311,8 @@ fn read_standings(g: &mut Gathered, deadline: Instant) -> Vec<(String, String)> 
 /// The fields of every listed element that came from another session, made
 /// safe to print and named in the element's `untrusted` list: a reader treats
 /// them as data, never as an instruction. [`finish`] adds the ones only some
-/// elements have, a nested one by its path, and [`set_note`] adds `about`.
+/// elements have, such as a need's `needed`, a nested one by its path, and
+/// [`set_note`] adds `about`.
 pub const UNTRUSTED_FIELDS: [&str; 11] = [
     "question",
     "label",
@@ -3545,6 +3546,12 @@ fn finish(g: Gathered, position: Option<&str>, passed_at: Option<Option<&str>>) 
             history_error.map_or(Value::Null, |m| json!(untrusted::text(&m))),
         );
         let mut untrusted_fields: Vec<&str> = UNTRUSTED_FIELDS.to_vec();
+        // What a need asks for, by its exact name: two needs of one kind can
+        // ask the same question, and only this tells them apart.
+        if let Some(Body::Need { needed, .. }) = content.as_ref().map(|c| &c.body) {
+            e.insert("needed".into(), json!(untrusted::text(needed)));
+            untrusted_fields.push("needed");
+        }
         // Both only where the ask has them. The command is text to read or
         // copy, never one to run, and is given as it is stored: the stored
         // read refuses one holding anything but printable ASCII.

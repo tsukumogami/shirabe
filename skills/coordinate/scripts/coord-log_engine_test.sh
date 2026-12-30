@@ -326,6 +326,7 @@ said record "go on to record" 0
 said record "go on to record find" 1
 said record "go on to record find now" 1
 said record_find "go on to record find now" 1
+said record_find "go on to record find please" 1
 said record_find "go on to record_find now" 1
 said record_find "go on to record find, now" 0
 said done "go on to done, now" 0
@@ -373,7 +374,9 @@ fi
 # every script with one: this copy names the koto minimum of its own release,
 # and its discarded errors are that release's too.
 OLDCL="$HERE/testdata/coord-log-0.72.0"
-both_ends() { # both_ends <n> <label> <0: the older script counts the answer, 1: it doesn't>
+# A relayed answer is given with `question settle --owner-note`, which writes
+# who said it behind the label; the readers count that as the label alone.
+both_ends() { # both_ends <n> <label> <0: the older script counts the answer, 1: it doesn't> [relay note]
     local s=coordinate-ends$1-20260101T000031Z
     opened "$s" && q_attempt "$T/work" "$s" \
         && q_content "$T/ends.json" "The run is stuck. Should it go on without that step, or stop?" wedged "$2 -- The run can finish without the step." "stop the run -- The step matters more than the run." \
@@ -385,7 +388,15 @@ both_ends() { # both_ends <n> <label> <0: the older script counts the answer, 1:
     eq "a stuck run's question that offers \"$2\" is raised" 0 $?
     QI=$(jq -r '.identity // empty' "$T/ends-out.json")
     [ -n "$QI" ] || { fail "  ... and has an identity" "$(cat "$T/ends-out.json" "$T/q.err")"; return; }
-    answer "$s" "${QI##*/}" "$2" "$H_BOSS" || { fail "  ... and is answered"; return; }
+    if [ -n "${4:-}" ]; then
+        (cd "$T/work" && CLAUDE_CODE_SESSION_ID=$H_BOSS "$SHIRABE_BIN" question settle "$QI" --in "$A_BOSS" --chosen "$2" \
+            --reason "The person said which way the run goes." --owner-note "$4" > "$T/ends-settle.json" 2> "$T/q.err") \
+            || { fail "  ... and is settled on a relayed word" "$(cat "$T/ends-settle.json" "$T/q.err")"; return; }
+        eq "  ... and its answer is the label with the note behind it" "$2 (relayed, not the owner's answer: $4)" \
+            "$(koto decisions history "$QI" 2>/dev/null | jq -r '.answer.text // empty')"
+    else
+        answer "$s" "${QI##*/}" "$2" "$H_BOSS" || { fail "  ... and is answered"; return; }
+    fi
     judge "$s" record_find "$H_OPEN" "${QI##*/}"
     koto next "$s" --to record_find --no-cleanup >/dev/null 2>&1
     eq "  ... and the run moves" "hold->record_find" "$(bash "$CL" directed-since --session "$s" --from 0 | cut -d' ' -f2)"
@@ -398,6 +409,8 @@ if ! q_have; then
 else
     both_ends 1 "go on to record_find" 0
     both_ends 2 "go on to record find" 1
+    both_ends 3 "go on to record_find" 0 "they said so in the chat"
+    both_ends 4 "go on to record find" 1 "they said so in the chat"
 fi
 # The same, answered through an app, in the form this koto prints and in the
 # form of the koto release with koto#1286. An answer koto doesn't count on this

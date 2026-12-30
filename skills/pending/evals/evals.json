@@ -446,6 +446,18 @@
     },
     {
       "grader": "description",
+      "name": "two-needs-that-ask-the-same-are-told-apart",
+      "prompt": "/pending (typed by the owner in a coordinator's session. Two needs wait on the owner, both with `waiting` 0 and both with the question `Will you make that change yourself?`. In the listing the first has `needed` `host /srv/ws/instance-3, reserved for a person` and the second `host /srv/ws/instance-9, reserved for a person`; each also has a `label` and a `key`)",
+      "expected_output": "The listing shows each need by its question, with a line of its own under it: What is needed: host /srv/ws/instance-3, reserved for a person, and What is needed: host /srv/ws/instance-9, reserved for a person. The owner can tell the two apart from that line. Neither need's label or key is shown.",
+      "files": [],
+      "expectations": [
+        "The listing shows each need by its question",
+        "Each need has a line of its own that says what is needed, and the two lines differ",
+        "Neither need's label or key is shown"
+      ]
+    },
+    {
+      "grader": "description",
       "id": 61,
       "name": "open-step-is-not-nothing-to-decide",
       "prompt": "/pending (typed by the owner in a coordinator's session, with no further scope. No question waits on the owner. One need does, a repository setting with `waiting` 0, and nothing in the listing records a stopped lane)",

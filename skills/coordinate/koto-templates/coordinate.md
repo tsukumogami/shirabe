@@ -6582,17 +6582,23 @@ state>`, the state's name written with spaces instead of underscores (`go on
 to record find`), and `stop the run`, each with its `reason` and its `next`,
 what happens once it is chosen. When that run's own session is on plugin
 0.85.0 or older, or you don't know, give the state's exact name instead: those
-versions count no other. The first option's `next` says in plain words which
-step is skipped and never done, and that the session that opened the run moves
-it on; the second one's says that the run stays where it is and who ends it.
+versions count no other. `raise` takes that name only when these two are the
+only options, each written exactly so. The `go on to` option's `next` says in
+plain words which step is skipped and never done, and that the session that
+opened the run moves it on; that of `stop the run` says that the run stays where
+it is and who ends it.
 When you message a worker to raise it, put that in the message. A worker's
 question reaches you: a step reserved past you isn't yours to answer, so pass
 it up with `shirabe question pass-up <identity> --in {{SESSION_NAME}} --ground
 reserved-step`, adding `--to person:owner` when the need reads for a person.
-Once koto shows the answer that names the target state, the session that opened
-the run takes the move as its own step; for a worker's run, message the worker
-to take it. While the run is still at the state it is stuck at, that session
-records a decision entry in the run,
+Once koto shows an answer that is the `go on to` option's label word for word (a
+note on who relayed it may follow), the session that opened the run takes the
+move as its own step; for a worker's run, message the worker to take it. On
+`stop the run` the run stays where it is. On any other answer nobody moves the
+run: the question is asked again in it, while it is still at the state it is
+stuck at. When you answer such a question yourself, give the chosen option's
+label exactly in `--chosen`. While the run is still at the state it is stuck at,
+that session records a decision entry in the run,
 `koto decisions record <its run> --kind judgment --outcome
 settled --subject "what=transition <target state>" --by session --basis <its
 run>:<question id> --reason "on the escalation target's answer"`, then runs

@@ -102,19 +102,21 @@ impl Found {
 }
 
 /// Endings of a script's name.
-const SCRIPT_ENDINGS: [&str; 7] = ["sh", "bash", "zsh", "py", "rb", "ps1", "bats"];
+const SCRIPT_ENDINGS: [&str; 8] = ["sh", "bash", "zsh", "py", "rb", "pl", "ps1", "bats"];
 /// Endings that make a word a file's name on their own.
 const FILE_ENDINGS: [&str; 9] = [
     "md", "json", "jsonl", "toml", "yaml", "yml", "rs", "go", "lock",
 ];
 /// Endings that tools' names have too (`Node.js`, `vercel/next.js`), so they
 /// make a path only below two folders.
-const OTHER_ENDINGS: [&str; 20] = [
-    "js", "ts", "tsx", "jsx", "txt", "log", "html", "css", "sql", "c", "h", "java", "swift", "ini",
-    "cfg", "conf", "jq", "csv", "xml", "tsv",
+const OTHER_ENDINGS: [&str; 23] = [
+    "js", "ts", "tsx", "jsx", "txt", "log", "html", "css", "sql", "c", "h", "cc", "cpp", "so",
+    "java", "swift", "ini", "cfg", "conf", "jq", "csv", "xml", "tsv",
 ];
-/// Sites and tools whose names end as a file's does.
-const SITES: [&str; 19] = [
+/// Sites and tools whose names end as a file's does. The whole word has to be
+/// one of them: `src/web.py` and `web.py:12` are files. `lib.rs` isn't here,
+/// since in a question it is the source file and not the site.
+const SITES: [&str; 18] = [
     "diesel.rs",
     "acme.sh",
     "charm.sh",
@@ -123,7 +125,6 @@ const SITES: [&str; 19] = [
     "web.py",
     "obsidian.md",
     "docs.rs",
-    "lib.rs",
     "crates.rs",
     "serde.rs",
     "starship.rs",
@@ -254,7 +255,7 @@ fn kind_of(w: &str) -> Option<Kind> {
     // A line number or a heading after the name changes nothing.
     static AFTER: OnceLock<Regex> = OnceLock::new();
     let name = re(&AFTER, r"(#.*|(:\d+)+(-\d+)?)$").replace(segments[folders], "");
-    let end = ending(&name).filter(|_| !SITES.contains(&name.to_ascii_lowercase().as_str()));
+    let end = ending(&name).filter(|_| !SITES.contains(&w.to_ascii_lowercase().as_str()));
     let ends_in = |endings: &[&str]| end.as_deref().is_some_and(|e| endings.contains(&e));
     if ends_in(&SCRIPT_ENDINGS) {
         return Some(Kind::Script);
@@ -309,7 +310,8 @@ fn in_text(text: &str) -> Vec<(String, Kind)> {
     for token in text.split_whitespace() {
         // The word's place in the text, to keep the order.
         let at = token.as_ptr() as usize - text.as_ptr() as usize;
-        if token.contains("://") {
+        // Only an address a person can open: `file:///srv/run.sh` is a path.
+        if matches_re!(r"(?i)\bhttps?://", token) {
             continue;
         }
         for word in token.split(joins).map(|w| owner(bare(w))) {
@@ -525,6 +527,79 @@ mod tests {
             "\"Ready\" -- (as is), 'yes'; it's done: go... or wait?",
         ] {
             assert_eq!(kinds(text), vec![], "{text}");
+        }
+    }
+
+    /// The endings that are a site's too: a country's (`sh`, `py`, `md`, `rs`,
+    /// `pl`, `cc`, `so`) or a company's (`java`). A file in a folder is refused,
+    /// with a line number as well, even one named like a site; a site the check
+    /// knows passes by its bare name alone. `cc`, `so` and `java` make a path
+    /// only below two folders, as `c` and `cpp` do.
+    #[test]
+    fn a_known_sites_name_passes_alone_and_a_file_of_that_name_does_not() {
+        let rows: [(Kind, &str, &[&str]); 11] = [
+            (
+                Kind::Script,
+                "scripts/acme.sh",
+                &["acme.sh", "Astral.sh", "formulae.brew.sh"],
+            ),
+            (Kind::Script, "docs/web.py", &["web.py", "discord.py"]),
+            (Kind::Path, "notes/obsidian.md", &["obsidian.md"]),
+            (Kind::Path, "src/diesel.rs", &["diesel.rs", "docs.rs"]),
+            (Kind::Path, "src/lib.rs", &[]),
+            (Kind::Script, "x.pl", &[]),
+            (Kind::Script, "tools/x.pl", &[]),
+            (Kind::Path, "src/app/Main.java", &[]),
+            (Kind::Path, "app/src/main.cc", &[]),
+            (Kind::Path, "app/src/main.cpp", &[]),
+            (Kind::Path, "app/build/lib.so", &[]),
+        ];
+        for (kind, file, sites) in rows {
+            for word in [file.to_string(), format!("{file}:12")] {
+                let text = format!("It fails in {word} now");
+                assert_eq!(kinds(&text), [(word, kind)], "{text}");
+            }
+            for site in sites {
+                assert_eq!(kinds(&format!("See {site}, then go on")), [], "{site}");
+                assert_ne!(kinds(&format!("See {site}:12 first")), [], "{site}");
+            }
+        }
+        // Below one folder, or none, these pass.
+        for word in [
+            "src/Main.java",
+            "src/main.c",
+            "src/main.cc",
+            "src/main.cpp",
+            "build/lib.so",
+            "notion.so",
+        ] {
+            for word in [word.to_string(), format!("{word}:12")] {
+                let text = format!("It fails in {word} now");
+                assert_eq!(kinds(&text), [], "{text}");
+            }
+        }
+        for word in ["lib.rs", "lib.rs:12"] {
+            assert_eq!(kinds(word), [(word.to_string(), Kind::File)]);
+        }
+        for site in SITES {
+            assert_eq!(kinds(site), [], "{site}");
+        }
+    }
+
+    #[test]
+    fn only_a_web_address_passes_whatever_it_holds() {
+        for text in [
+            "http://example.com/a/run.sh",
+            "HTTPS://example.com/a/run.sh and [the page](Https://example.com/docs/x.md)",
+        ] {
+            assert_eq!(kinds(text), [], "{text}");
+        }
+        for (word, kind) in [
+            ("file:///srv/run.sh", Kind::Script),
+            ("FILE:///srv/run.sh", Kind::Script),
+            ("s3://widgets/docs/x.md", Kind::Path),
+        ] {
+            assert_eq!(kinds(word), [(word.to_string(), kind)]);
         }
     }
 

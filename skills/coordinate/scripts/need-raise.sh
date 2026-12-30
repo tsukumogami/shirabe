@@ -142,7 +142,7 @@ case "$NK" in
                 PROBLEM="The only way forward skips the step it is stuck on, so that step is never done for this run. Skipping a step is not the coordinator's own call."
                 QUESTION="Should the run go on without that step, or stop?"
                 O1=$(option "Skip the step" "The run can finish, at the cost of never doing that step." \
-                    "The session that owns the run moves it past the step, and the report records that it was skipped and on whose word.")
+                    "The run asks the same question on its own. It moves past the step once that one is answered the same way, and the report records that it was skipped and on whose word.")
                 O2=$(option "Stop the run" "The step matters more than finishing this run." \
                     "The run stays where it is, and the coordinator reports it as stopped by your direction.") ;;
             host)
@@ -198,7 +198,10 @@ raise() {
     OPEN=$(printf '%s' "$OUT" | jq -r 'select(.error.field == "key") | .error.open // empty | strings' 2> /dev/null)
 }
 # without_name: put what the name stands for in its place, everywhere but in
-# `needed`, which is shown with the need and gives the name.
+# `needed`, which is shown with the need and gives the name, and in `label`,
+# the need word for word, which the re-check reads. There is one general phrase
+# and no form with blanks ("npm token"): that may not be what the person calls
+# it, and the exact name stands right beside the question.
 without_name() {
     local said="the repository"
     [ "$NK" = credential ] && said="the credential"

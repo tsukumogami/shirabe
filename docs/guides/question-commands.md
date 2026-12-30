@@ -626,7 +626,8 @@ holds one of these in its `context`, `problem` or `question`, or in an option's
 | `error-code` | `E0432`, `SC2086`, `ECONNREFUSED`, a name that starts with `ERR_`, `exit code 2` | `HTTP 404`, `exit code 0` |
 | `code-name` | `retry_limit`, `ready_to_merge` | "the retry limit", `GITHUB_TOKEN` |
 
-A link passes whatever it holds, and so do version numbers and hyphenated words.
+A link that starts with `http://` or `https://` passes whatever it holds, and so
+do version numbers and hyphenated words.
 Names of tools pass, with two exceptions: one written in lowercase with
 underscores is refused as a name from the code, and one that ends like a file's or
 script's name is refused unless the check knows it, as it knows `brew.sh`. The
@@ -652,8 +653,8 @@ Four things aren't held to it:
   themselves, so a text that is theirs word for word is taken as it is. Those of
   0.84.0 and older give no option a `next`. Their needs, and their question about
   a result whose writer isn't confirmed, are taken without one, and the prompt
-  says that what happens next isn't recorded. A stuck run on one of those
-  versions counts only its next state's exact name, so the label
+  says that what happens next isn't recorded. A stuck run on 0.85.0 or
+  older counts only its next state's exact name, so the label
   `go on to <state>` is taken when the only other option is `stop the run`.
   Everything else in that question is checked.
 
@@ -791,7 +792,9 @@ has finished; `answer` and `settle` don't refuse because of it), `key` and
 A need's own `asks`, beside its `check`, is a different field: what that check
 looks at. A question or need raised with a `command` carries it, whole and as
 stored, and one whose stored content has keys this release doesn't know lists
-their names in `unknown_keys`; neither field is there otherwise. A question raised on another machine has no record on this one: it
+their names in `unknown_keys`; neither field is there otherwise. A need carries
+`needed`, what it asks for by its exact name, and a question never does. A question raised
+on another machine has no record on this one: it
 is still listed, from what the combined read says of it, with `stored` false
 and the reason in `history_error`. The order is most waiting work items
 first, then oldest, then identity compared as bytes. A question whose
@@ -805,6 +808,7 @@ and each field is cut at 500 characters with ` [truncated]` after. Each
 element names those fields in `untrusted`. The text inside `declares` is
 treated the same way and named by its path: `declares.matter.states`,
 `declares.matter.refusal` and `declares.unit`, each when the question has it.
+So is a need's `needed`, by its own name.
 `command` is named in `untrusted` too but is neither escaped nor cut, since it
 is there to be copied: the stored read refuses one holding anything but
 printable ASCII. It is text to show, never one to run.
@@ -2487,5 +2491,7 @@ indentation; the same content always stores the same bytes.
 
 The committed golden fixtures under `crates/shirabe/tests/fixtures/question/`
 (`golden-input.json`, `golden-stored.json`, `golden-packet.txt`,
-`golden-render.json`) pin the format. A change to any of them is a format
-change that breaks restoring every question already stored.
+`golden-render.json`) pin the format. A change to any of the first three is a
+format change that breaks restoring every question already stored. So is a change
+to the prompt's `questions` in `golden-render.json`, which koto compares with
+what is stored. Its `message` and `text` are only shown, and may change.

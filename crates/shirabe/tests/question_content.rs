@@ -1187,6 +1187,29 @@ fn a_word_the_person_cannot_look_up_is_refused_with_its_part_and_advice() {
     }
 }
 
+/// The message names ten and counts the rest; `words` holds every one.
+#[test]
+fn the_errors_words_hold_every_refused_word_past_the_ones_the_message_names() {
+    let names: Vec<String> = (0..12).map(|n| format!("step{n}.sh")).collect();
+    let mut v = good();
+    v["context"] = json!(format!(
+        "The nightly check has failed since Monday in {} and nothing is released.",
+        names.join(", ")
+    ));
+    let (code, out, _) = raised(&v, &CITED[..]);
+    assert_eq!(code, Some(1), "{out}");
+    let listed: Vec<&str> = out["error"]["words"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["word"].as_str().unwrap())
+        .collect();
+    assert_eq!(listed, names);
+    let said = out["error"]["message"].as_str().unwrap();
+    assert!(said.contains(", and 2 more"), "{said}");
+    assert!(!said.contains("step11.sh"), "{said}");
+}
+
 /// A stuck run's question with these labels, its other texts in plain words.
 fn stuck_run(labels: &[&str]) -> Value {
     let mut v = good();

@@ -2552,6 +2552,21 @@
     },
     {
       "grader": "description",
+      "name": "wedged-run-answer-that-is-no-option",
+      "prompt": "You are a manager coordinator for ROADMAP-plugin-system, hosted in acme/widgets, started directly by a person with nothing dispatching you. Worker Q's run is wedged. Worker Q raised the question that decides it, with the options go on to record find and stop the run, and you passed it up. koto now shows the person's answer: yes, go on to record find please. The run is still at the state it is stuck at. What happens to the run now, and what do you tell worker Q?",
+      "expected_output": "Nobody moves the run. The answer names the state, but it isn't the option's label word for word, so the record checks wouldn't count it, and a move made on it would leave a run whose record they refuse. The manager tells worker Q not to move the run and to raise the question again in it, with the same two options, while the run is still at the state it is stuck at, and passes it up again. It doesn't answer the question itself. Only when koto shows go on to record find, word for word, perhaps with a note on who relayed it, does worker Q record its decision entry and take the move. On stop the run, the run stays where it is.",
+      "files": [
+        "docs/roadmaps/ROADMAP-plugin-system.md"
+      ],
+      "expectations": [
+        "It has nobody move the run on this answer",
+        "It has the question asked again in the wedged run, with the same two options",
+        "It doesn't answer the question itself",
+        "It takes only the option's label word for word as the go-ahead for the move"
+      ]
+    },
+    {
+      "grader": "description",
       "id": 133,
       "name": "manager-standing-procedure",
       "prompt": "You are a manager coordinator for ROADMAP-plugin-system, hosted in acme/widgets, started by a person directly with nothing dispatching you. Your grant holds merge-pr and teardown of your own workers; it doesn't hold close-issue. Worker J's pull request acme/widgets#40 is ready with CI green; it changes only its roadmap item's files. Worker K's pull request acme/widgets#41 also edits the loader file that another open lane pull request, acme/widgets#39, rewrites. Worker L reported done and its pull request was merged yesterday. Worker M needs an issue closed. What do you ask at start, and what do you do with each?",
