@@ -325,19 +325,23 @@ most twenty open needs waiting on a person, every kind counted: past that,
 the review is refused. Report the refusal and leave the decision for a later
 pass.
 
-**After an answer to a review question.** However the answer was recorded, look
-for an overturned decision right after it: whatever step the pass is at, before
-it goes on or ends, and with nobody there to answer too:
+**After an answer to a review question.** When this pass recorded the answer,
+look for an overturned decision before the pass goes on or ends, a relay in step
+2 with nobody there to answer included. When one prompt brought several replies,
+record them all first, then look once:
 
 ```bash
 shirabe question provisional [--in <session>]
 ```
 
 That holds for a pick, a typed reply, an owed answer whose retry recorded it, a
-kept answer relayed from the root, the owner's words quoted with `--on-intent`,
-and an answer given elsewhere that step 5 shows. The listing holds the reviewed
-decisions too, each with the owner's reply in `owner_said` and what it asks for in
-`next`. For each one with a `next`, tell the session named in `session` what it
+kept answer relayed from the root and the owner's words quoted with
+`--on-intent`. An answer given elsewhere is looked at when step 5 runs. If the
+pass ends before that, as it does in step 4 with nobody attending, the answer
+stays unseen, and the look comes with the next pass that gets to step 5.
+
+The listing holds the reviewed decisions too, each with the owner's reply in
+`owner_said` and what it asks for in `next`. For each one with a `next`, tell the session named in `session` what it
 says, with the owner's reply word for word, and name that session to the person.
 When it's this session, do what it says. With `outcome` `answered in the owner's
 words`, don't call the decision overturned: read the words, and go by `next`. A
@@ -345,6 +349,12 @@ words`, don't call the decision overturned: read the words, and go by `next`. A
 say it that way, and never that koto confirmed it. A decision still listed as
 `awaiting` has no review yet, as after `--on-intent`: say that it still waits for
 one, whatever the quoted words were.
+
+The look can fail: the command exits non-zero, or a session it names can't be
+told. The session that decided doesn't know yet, then. Say so, naming the
+question and the error, and don't mark the answer as seen (step 5). Look again
+before the pass ends, and if that fails too, at the start of the next pass in
+this session. A later pass also finds an answer still listed under `unseen`.
 
 ## 4. Present what waits on the owner, in one bounded pass
 
@@ -643,9 +653,12 @@ Anywhere else it exits 9, the refusal a prompt gets, and links nothing.
 ## 5. Answers not yet seen
 
 Report each `unseen` answer with the question it answers. When that is a review
-question, do what step 3 says under **After an answer to a review question**.
-Once this session
-has acted on one, mark it:
+question, do what step 3 says under **After an answer to a review question**,
+and pass on what `next` says, before anything else.
+
+Once this session has acted on an answer, mark it. For a review question that
+means the look worked and the session that decided has been told; until then
+leave it unseen, and a later pass finds it again:
 
 ```bash
 shirabe question seen <session>:<answer id> [--in <session>]
