@@ -216,8 +216,10 @@ held and no further lap can clear it, and the run ends at `done_blocked`: when
 `panel-retry-budget.sh --remaining` reports no retry left, no late round can be
 used (below) and the edit can't be judged in place, and when the run
 already went back once and still no panel has recorded, the docs or task route that
-never reaches one. That lap is read from koto's log of the session, whichever answer
-took the run back, `test_gap` at `pass_counting` apart: it isn't counted. A run no panel has judged gets no late round, so with no retry
+never reaches one. That lap is read from koto's log of the session. The answers that
+count are `declined` and `panels_due` at `pass_counting` and `ci_pass_counting`,
+`panels_due` at `verification_ready`, and `test_gap` at `ci_pass_counting` when the
+check there held an item no panel had judged. A run no panel has judged gets no late round, so with no retry
 left it ends at once.
 
 ### A late edit, judged once in place

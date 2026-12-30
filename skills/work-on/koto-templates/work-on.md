@@ -7374,7 +7374,8 @@ on entry, with nothing asked (the `code_route` gate): a review panel has recorde
 in this run and an edited test is due for one, whatever the hint and the changed
 paths; or the hint is `code` and the changed paths include anything other than
 plain documentation. Here neither was found: no edited test waits for a panel that
-judged this run before, unless the gate's `route:` line says that isn't known, and the hint is not `code`, or every changed path is
+judged this run before, unless the gate's `route:` line says that isn't known or there is no such line,
+and the hint is not `code`, or every changed path is
 documentation, or none was recorded. You also see it when the record of changed
 paths isn't this round's (after `paths_status: override`). When this round edits a
 test and no panel has judged the run yet, answer `code`: `docs` and `task` skip the
@@ -7679,7 +7680,8 @@ this same turn. None of these waits for a person or for the host's turn:
   couldn't be read.
 - **exit 3**: a test is due and nothing can clear it as it stands: no retry is left, or
   no panel has judged this run and it already went back once. Put the test back
-  as the panels judged it, commit, and tick. The suite then runs on that commit. When
+  as the panels judged it, commit, and tick. A run with a plan plans again for that commit
+  first, and the new plan needs its own go before the suite runs. When
   the change can't do without the edit, submit `verification_go: blocked` with the `held:` lines in `detail`, the
   late rounds they name included.
 - **exit 2**, or -1: it can't be told whether a test is due or whether the panels can
@@ -7688,8 +7690,9 @@ this same turn. None of these waits for a person or for the host's turn:
   `blocked` with that line in `detail` when it can't be fixed. When it names uncommitted
   changes, read what it says follows once they are committed before you commit or undo them.
 
-At exit 2, 4 or 5 a go you gave earlier stays in force, so the tick that finds no test
-due starts the suite. Take the host's turn again before that tick, and put the job
+At exit 2, 4 or 5 a go you gave earlier stays in force: when nothing was committed
+since, the tick that finds no test due starts the suite. After a commit, a run with a
+plan plans again first, and the new plan needs its own go. Take the host's turn again before that tick, and put the job
 limit (`--tick-env CARGO_BUILD_JOBS=<n>`) on it where the host sets one.
 
 `pass_counting` asks once more after the suite, since a commit can land while it runs.

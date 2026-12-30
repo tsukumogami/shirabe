@@ -14,7 +14,8 @@
 #                     go starts nothing unless it exits 0 (tests/run.sh leaves a
 #                     line for each start). 4 goes back with panels_due, with
 #                     and without a retry left; 5 takes one judgment in place;
-#                     3 and 2 leave `blocked`
+#                     3 and 2 leave `blocked`, and a go given at 2 starts
+#                     the suite once the record reads again
 #   pass_counting     two late rounds reach the panels and leave panel_retries
 #                     as it was; the third is refused, and one reader then
 #                     lets the run go on or ends it
@@ -308,6 +309,22 @@ if judged lr_unread; then
     go_starts_nothing "a record that can't be read"
     tick "$S" '{"verification_go":"blocked","detail":"the verdict record can'"'"'t be read"}'
     expect_state "a record that can't be read: blocked still ends the run" done_blocked
+fi
+
+# The go given at exit 2 stays in force: no other go follows it here.
+if judged lr_unread_repaired; then
+    koto context get "$S" verdict_ledger.json > "$WORKDIR/ledger.kept" 2>/dev/null
+    printf 'not json' | koto context add "$S" verdict_ledger.json >/dev/null 2>&1
+    go_starts_nothing "a record repaired after the go"
+    exits "a record repaired after the go" tests_due 2
+    before=$(suites)
+    koto context add "$S" verdict_ledger.json < "$WORKDIR/ledger.kept" >/dev/null 2>&1
+    tick "$S"
+    # settle_verification gives a go of its own at verification_ready.
+    [ "$STATE" = verification_ready ] || settle_verification "$S"
+    [ "$(suites)" = $((before + 1)) ] && pass "a record repaired after the go: a tick without data started the suite" \
+        || fail "a record repaired after the go: suites went from $before to $(suites), at [$STATE]"
+    expect_state "a record repaired after the go: counted after it" finalization
 fi
 
 # ==============================================================================
