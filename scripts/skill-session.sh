@@ -5,11 +5,12 @@
 #
 # The rules live in references/skill-session-convention.md; this script is
 # what a skill calls instead of restating them. Every subcommand checks its
-# arguments before any koto call, every session name is composed from a
-# checked skill and topic (or checked against the session grammar), and a
-# value read back from a key is compared against a closed set, never placed
-# on a command line. No `koto init --parent` anywhere: every session is a
-# root. Every `koto next` this script issues carries --no-cleanup.
+# arguments before any koto call, except that `open --dispatched-by` asks koto
+# for the name it was given, before it opens anything. Every session name is
+# composed from a checked skill and topic (or checked against the session
+# grammar), and a value read back from a key is compared against a closed set,
+# never placed on a command line. No `koto init --parent` anywhere: every
+# session is a root. Every `koto next` this script issues carries --no-cleanup.
 #
 # Usage:
 #   skill-session.sh name <skill> <topic>

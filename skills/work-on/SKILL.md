@@ -730,7 +730,7 @@ from the tokens (below), and makes one `koto init` of `work-on.md` through the s
 koto's refusal when the name is already in use, which the **Resume** guard keeps
 from happening. It removes the tokens file on every path. `session=<WF>` means the
 session is open: go on with the entry evidence. `error=usage` (exit 64) is one of
-the script's own refusals, below, made before any koto call; `refused=<code>` (exit
+the script's own refusals, below, made before any `koto init`; `refused=<code>` (exit
 2, or koto's own code) is koto's refusal of the init; `failed=<kind>` (exit 127 for
 a missing koto or jq, or koto's own code) means no session was opened. Report any
 of them and stop.
@@ -850,7 +850,7 @@ below applies: the run opens as **Initialize** says, with no leg.
    last recorded (an attach resets every rebind variable it isn't passed). `session=<WF>` means the
    run is bound. Go on with the entry evidence, or, on a resume, with `koto next`.
    `error=usage` (exit 64) is a malformed or repeated `--koto-leg`, or one of the
-   refusals **Initialize** names: no koto call was made, so nothing is on the leg;
+   refusals **Initialize** names: no `koto init` was made, so nothing is on the leg;
    report it and stop. `refused=<code>`
    (exit 2, or koto's own code such as 1 for lock contention) is a refusal; report
    it and stop. `refused=args_file_in_work_tree` is `koto-open.sh`'s own and never
