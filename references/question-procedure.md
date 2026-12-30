@@ -557,7 +557,11 @@ came from as its source, which koto counts only from the root of the tree. A
 later answer from the owner, one given through an app included, replaces it.
 From any other session the
 relay is refused naming the root, and so is `--in <root>` run from a session
-that doesn't drive the root: run it from the root's own session.
+that doesn't drive the root: run it from the root's own session. When the
+question was the review of a provisional decision, do afterwards what
+`/shirabe:pending` says in its step 3, under **After an answer to a review
+question**: the session that decided hears of an overturned decision from no one
+else.
 These failures give the question back to the owner, to be asked again:
 `not_counted` (koto stored the close and doesn't count it; the kept answer
 stays) and a `field` that says the kept reply isn't or may not be to this

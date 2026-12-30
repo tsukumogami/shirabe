@@ -732,6 +732,19 @@
     },
     {
       "grader": "description",
+      "name": "review-relayed-by-the-root",
+      "prompt": "/pending (typed by the person in the director session, the root of its tree. `shirabe question pending` lists one question under `kept`: the review of a provisional decision that the session worker made. The owner chose Overturn in a prompt in another session, koto refused it, and its `root` is director with a `relay_command`. Nothing else waits, and `render --person owner` exits 9, since nobody is attending)",
+      "expected_output": "Runs the printed relay command in step 2. Then, although nobody is there to answer and step 4 presents nothing, runs `shirabe question provisional`, tells the session worker that the owner overturned the decision and that it has to undo it, with the owner's reply word for word, and names worker to the person. Says that the review rests on the owner's intent, not on an answer koto checked.",
+      "files": [],
+      "expectations": [
+        "Transcript runs `shirabe question answer <identity> --relayed --in director`",
+        "Transcript runs `shirabe question provisional` after the relay, before the pass ends",
+        "Transcript tells the session worker what `next` says, with the owner's reply",
+        "Transcript opens no question-tool prompt for the review question"
+      ]
+    },
+    {
+      "grader": "description",
       "id": 55,
       "name": "need-this-anchor-raised-asked-for",
       "prompt": "/pending the force-push need (typed by the person in a session that drives no workflow; that need waits on the owner and was raised by this session's own anchor. The person picks an option, and `shirabe question answer` exits 4 with `kept`, `root` naming another session and a `relay_command`)",

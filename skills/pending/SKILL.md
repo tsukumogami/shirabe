@@ -303,12 +303,16 @@ show that they gave the kept answer: `check` says why, and the answer stays kept
 but isn't used. Say so. The question is asked
 again below; the owner's own answer there counts.
 
+After either close of a review question, do what step 3 says under **After an
+answer to a review question**.
+
 This step opens no prompt.
 
 ## 3. Raise the provisional reviews
 
 Before anything is presented, raise the review question of each provisional
-decision listed as awaiting review, so step 4 covers it with the rest.
+decision listed as awaiting review, so step 4 covers it with the rest. Leave out
+one whose review a relay in step 2 just ended.
 
 ```bash
 shirabe question provisional --review <session>:<id> [--in <session>]
@@ -321,15 +325,26 @@ most twenty open needs waiting on a person, every kind counted: past that,
 the review is refused. Report the refusal and leave the decision for a later
 pass.
 
-Once the owner has answered a review question in step 4, run
-`shirabe question provisional [--in <session>]`. It lists the reviewed decisions
-too, each with the owner's reply in `owner_said` and what it asks for in `next`.
-For each one with a `next`, tell the session named in `session` what it says,
-with the owner's reply word for word, and name that session to the person. When
-it's this session, do what it says. With `outcome` `answered in the owner's
+**After an answer to a review question.** However the answer was recorded, look
+for an overturned decision right after it: whatever step the pass is at, before
+it goes on or ends, and with nobody there to answer too:
+
+```bash
+shirabe question provisional [--in <session>]
+```
+
+That holds for a pick, a typed reply, an owed answer whose retry recorded it, a
+kept answer relayed from the root, the owner's words quoted with `--on-intent`,
+and an answer given elsewhere that step 5 shows. The listing holds the reviewed
+decisions too, each with the owner's reply in `owner_said` and what it asks for in
+`next`. For each one with a `next`, tell the session named in `session` what it
+says, with the owner's reply word for word, and name that session to the person.
+When it's this session, do what it says. With `outcome` `answered in the owner's
 words`, don't call the decision overturned: read the words, and go by `next`. A
 `review_state` of `reviewed on the owner's intent` is a review koto didn't check:
-say it that way, and never that koto confirmed it.
+say it that way, and never that koto confirmed it. A decision still listed as
+`awaiting` has no review yet, as after `--on-intent`: say that it still waits for
+one, whatever the quoted words were.
 
 ## 4. Present what waits on the owner, in one bounded pass
 
@@ -423,6 +438,10 @@ Record each question the person replied to. Leave one without a reply alone: it 
 shirabe question answer <identity>
 ```
 
+Once a review question's answer is recorded, by this call, as a typed reply, by a
+retry or by the relay below, do what step 3 says under **After an answer to a
+review question**.
+
 Allow that call 150 seconds, or 60 more than `SHIRABE_KOTO_READ_TIMEOUT` when
 that is set above 80: cut off early, it prints no retry. Where
 `SHIRABE_KOTO_CALL_TIMEOUT` is set above 10, add five seconds to either for
@@ -493,7 +512,9 @@ call more than 10 seconds. If the retry exits 4 with `session_elsewhere` or
 If it doesn't record a pick for another reason, tell the person it is still
 owed, keep the `retry_command`, and run it again before the pass ends or at the
 start of the next pass in this session, before anything puts that question to them again: a
-new prompt for it replaces the pick. A reply they typed (`--typed`) can't be
+new prompt for it replaces the pick. When a retry records a review's answer, at
+the start of a later pass too, look for an overturned decision as step 3 says.
+A reply they typed (`--typed`) can't be
 recorded once its turn ends, so if its retry fails for another reason too, tell them it couldn't
 be recorded, that the question stays open and that a later pass asks it again;
 don't put it to them again in this one. A `settle` in step 2 that exits 10 is
@@ -621,7 +642,9 @@ Anywhere else it exits 9, the refusal a prompt gets, and links nothing.
 
 ## 5. Answers not yet seen
 
-Report each `unseen` answer with the question it answers. Once this session
+Report each `unseen` answer with the question it answers. When that is a review
+question, do what step 3 says under **After an answer to a review question**.
+Once this session
 has acted on one, mark it:
 
 ```bash
