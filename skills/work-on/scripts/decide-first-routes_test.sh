@@ -311,6 +311,11 @@ Done.
 EOF
 koto init manager --template "$WORKDIR/manager.md" > /dev/null 2>"$WORKDIR/init.err" \
     || { fail "koto init manager: $(cat "$WORKDIR/init.err")"; finish; }
+# A second run, for the cases that continue under a dispatcher other than
+# manager. The opener refuses a name koto holds no session for before it
+# compares dispatchers.
+koto init scratch --template "$WORKDIR/manager.md" > /dev/null 2>"$WORKDIR/init.err" \
+    || { fail "koto init scratch: $(cat "$WORKDIR/init.err")"; finish; }
 
 # ==============================================================================
 echo "--- the table"
