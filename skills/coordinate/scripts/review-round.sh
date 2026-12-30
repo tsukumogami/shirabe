@@ -34,8 +34,11 @@
 #   - the model a seat is written down with isn't the one its reviewer ran on;
 #   - there is a rule and a seat has only its label and no `elsewhere`, or its
 #     written model or the one its reviewer ran on isn't the rule's.
+# When no log is found and a folder that may hold it can't be read, the seat is
+# stored as unchecked, not refused.
 # A seat with `elsewhere` needs no `agent`, with a rule or without: it is stored
-# as unchecked.
+# as unchecked. When it names an `agent` whose log is here after all, what that
+# log shows is stored instead.
 # With a rule, a round with an unchecked seat is stored with a notice, since
 # the land step answers `unready` to it. Without a rule it lands, and the land
 # step's detail lists the seat as not checked. panel-evidence.sh --seats

@@ -168,7 +168,8 @@ the reason. When this session is on this machine, an id that no log here names
 is refused; when it isn't, or a log folder can't be read, the seat is stored as
 unchecked. A seat that ran on another model than it says is refused, too. For a reviewer that ran on another
 machine, or whose log is gone, add `"elsewhere": "<why>"`: the seat is stored
-as unchecked, with an `agent` or without one. A verdict posted as
+as unchecked, with an `agent` or without one. If that agent's log is here after
+all, what it shows is stored instead. A verdict posted as
 `comment-<id>` by someone who isn't an agent of this session needs it too, once
 a model is set as below. A person's verdict can't fill a seat then, since it ran
 on no model: leave it out of the round.
@@ -176,8 +177,9 @@ on no model: leave it out of the round.
 `seen` says that this reviewer ran, and on which model. It doesn't say what the
 reviewer read. The check's `names_head` says whether its prompt named the
 reviewed head; when it is `false` in a code round, look at that seat before you
-rely on it. The land step reads the check as it was stored; it opens no log
-itself.
+rely on it. A log under another session has to name that head in its prompt, or
+the seat is stored as unchecked. The land step reads the check as it was stored;
+it opens no log itself.
 
 A workspace can say which model review seats have to run on, with
 `## Review Seat Model: opus` in its CLAUDE.md; a repository's committed
@@ -185,7 +187,8 @@ CLAUDE.md counts when the workspace has no such line. Recording and landing
 then both refuse a seat with only a label and a seat on another model, and the
 land step answers `unready` with `seat-unchecked:<seat>` to an unchecked one.
 It gives that answer last, so an unchecked seat never hides a hold, a stale head
-or another refusal. Look that seat up yourself. If it doesn't hold, have it
+or another refusal. So with the line set, a round with an `elsewhere` seat that
+nobody could check is recorded, but doesn't land by itself. Look that seat up yourself. If it doesn't hold, have it
 reviewed again. If it holds, judge goal fit, which the land step hasn't reached.
 Then, when the posture permits the merge, land the pull request by hand at the
 verified head, with the `message` in `coord/land.json`. Otherwise ask whoever

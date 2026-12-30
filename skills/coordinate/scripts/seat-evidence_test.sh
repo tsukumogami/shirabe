@@ -3,9 +3,9 @@
 # agent id names and says what it shows: seen with the model that answered,
 # unchecked with the reason, or exit 1 when the id leads to no log.
 #
-# The logs are made up, in a config directory of the test's own. Every other
-# file beside the one named is a pipe nobody writes to, so a script that opened
-# one would hang, and the watchdog would fail the case.
+# The logs are made up, in a config directory of the test's own. In the first
+# cases every other file beside the one named is a pipe nobody writes to, so a
+# script that opened one would hang, and the watchdog would fail the case.
 #
 # Usage: bash skills/coordinate/scripts/seat-evidence_test.sh
 set -uo pipefail

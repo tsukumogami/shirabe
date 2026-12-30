@@ -72,7 +72,7 @@ After every spawned run returns, record the round in the verdict ledger, passed 
   "findings": [{"severity": "blocking", "category": "correctness", "summary": "<one line>", "path": "src/a.sh", "lines": "12"}],
   "answers": [{"id": "<finding id>", "record": "holds|reverified|dismissed", "reason": "<one line>"}],
   "test_edits": [{"path": "tests/a_test.sh", "judgment": "corrects|weakens", "reason": "<one line>"}]},
- {"seat": "reverifier", "run": "scrutiny-r2-reverifier",
+ {"seat": "reverifier", "run": "scrutiny-r2-reverifier", "agent": "<the id the agent tool returned>",
   "answers": [{"id": "<finding id>", "record": "reverified", "reason": "<what in the fix diff resolves it>"}],
   "findings": [{"severity": "blocking", "category": "other", "summary": "<a defect the fix introduced>", "path": "src/b.sh", "lines": "3"}],
   "test_edits": [{"path": "tests/a_test.sh", "judgment": "corrects|weakens", "reason": "<one line>"}]}]

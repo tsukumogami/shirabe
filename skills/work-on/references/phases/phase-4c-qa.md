@@ -51,8 +51,8 @@ After the run returns, record it, as `phase-4a-scrutiny.md` describes, with `qa`
 
 ```bash
 ROUND=$(mktemp)
-# write [{"seat": "tester", "run": "qa-r1-tester", "cited": [...], "findings": [{"severity": "blocking", "category": "correctness", ...}]}]
-# or [{"seat": "reverifier", "run": "qa-r2-reverifier", "answers": [{"id": "...", "record": "reverified", "reason": "..."}]}]
+# write [{"seat": "tester", "run": "qa-r1-tester", "agent": "<the id the agent tool returned>", "cited": [...], "findings": [{"severity": "blocking", "category": "correctness", ...}]}]
+# or [{"seat": "reverifier", "run": "qa-r2-reverifier", "agent": "<the id the agent tool returned>", "answers": [{"id": "...", "record": "reverified", "reason": "..."}]}]
 # to "$ROUND"
 "${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/panel-scope.sh" --record qa <WF> "$ROUND" && rm -f "$ROUND"
 ```

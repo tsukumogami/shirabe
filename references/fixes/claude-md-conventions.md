@@ -127,7 +127,7 @@ convention headers shirabe uses:
   It belongs in the workspace's `CLAUDE.md`, the one at the
   root of the niwa instance; one in a folder above it isn't read. A
   repository's committed `CLAUDE.md` counts only when the workspace has no such
-  line, and `CLAUDE.local.md` is never read for it. Any other value
+  line, and `CLAUDE.local.md` never counts for it. Any other value
   is an error, not a missing header. Read by
   `scripts/review-seat-model.sh`, not by the validator.
 

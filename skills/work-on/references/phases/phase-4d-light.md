@@ -77,8 +77,8 @@ Record the round, passed or blocking, as `phase-4a-scrutiny.md` describes, with 
 
 ```bash
 ROUND=$(mktemp)
-# write the JSON array with the one run, {"seat": "reviewer", "run": "light-r1-reviewer", ...}
-# or {"seat": "reverifier", "run": "light-r2-reverifier", "answers": [...]}, to "$ROUND"
+# write the JSON array with the one run, {"seat": "reviewer", "run": "light-r1-reviewer", "agent": "<the id the agent tool returned>", ...}
+# or {"seat": "reverifier", "run": "light-r2-reverifier", "agent": "<the id the agent tool returned>", "answers": [...]}, to "$ROUND"
 "${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/panel-scope.sh" --record light <WF> "$ROUND" && rm -f "$ROUND"
 ```
 

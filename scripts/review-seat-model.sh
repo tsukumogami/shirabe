@@ -35,7 +35,7 @@
 # for the CLAUDE.md it read from GitHub at the pull request's base branch. A
 # workspace's rule the round was recorded under goes before that one.
 #
-# The repository's CLAUDE.local.md is never read: the land step couldn't see
+# The repository's CLAUDE.local.md never counts: the land step couldn't see
 # a worker's copy, so the two steps would disagree. When that file carries the
 # header, a line on stderr says that it has no effect and where it belongs.
 # A CLAUDE.md that is a link to another file of the repository is followed,
