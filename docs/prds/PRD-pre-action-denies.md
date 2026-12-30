@@ -393,11 +393,26 @@ These terms mean the same thing everywhere below.
       guarded segment checks: it names the `--body-file` path as a word
       or after `>` or `>>`; or, before a push, it runs `git` with any
       subcommand other than `status`, `log`, `diff`, `show`, `add`,
-      `rev-parse`, `describe`, `ls-files`, `grep`, `blame` or `fetch`,
-      runs `gh pr checkout` (or `gh pr co`), or its head is one a
-      wrapped guarded command can have. A segment inside a command
-      substitution, at any depth, that starts before the guarded segment
-      ends counts as earlier, since the shell runs it first;
+      `rev-parse`, `describe`, `ls-files`, `grep`, `blame`, `fetch` and
+      the one form of `ls-remote` given below, runs `gh pr checkout` (or
+      `gh pr co`), or its head is one a wrapped guarded command can
+      have. A segment inside a command substitution, at any depth, that
+      starts before the guarded segment ends counts as earlier, since
+      the shell runs it first. The one form of `ls-remote` that may come
+      before a push is `git ls-remote <remote> [<pattern>...]`: the
+      remote is a name of ASCII letters, digits, `.`, `_` and `-` that
+      starts with neither `.` nor `-`, each pattern is of ASCII letters,
+      digits and `/._+-` and doesn't start with `-`, and only spaces and
+      tabs stand between the words. Nothing else belongs to the segment:
+      no option, quote, variable, redirection or `NAME=value`. Spaces
+      and tabs aside, it starts the command or follows a `;`, `&&` or
+      newline, and it ends the command or is followed by a `;`, `&&` or
+      newline. A newline in front doesn't count when it continues a `|`,
+      `&&` or `||` or follows a backslash. Inside a `$(...)`, the `$(`
+      and its `)` count as the start and the end, and what encloses the
+      `$(...)` doesn't matter; no other parentheses or backquotes
+      enclose the segment. Any other segment read as `git ls-remote` is
+      refused before a push and can be run as a command of its own;
   12. the hook input is larger than 4 MiB while its raw text names a
       guarded action.
 
