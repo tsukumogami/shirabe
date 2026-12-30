@@ -457,7 +457,9 @@ Only that one refusal closes anything. The command recognizes it by its code,
 its field and by holding nothing else, and never by its message. At any other
 refusal, one from a newer koto with a field this version doesn't know included,
 the question stays open. When koto says that it doesn't know the agent session
-(`agent_session_unknown`), the pick is kept too, for the root to relay.
+(`agent_session_unknown`), or refuses with a field this version doesn't know, the
+pick is kept too, and the error gives no `relay_command`: report the refusal, and
+`pending` lists the kept answer.
 
 A reply typed in chat (`--typed`) isn't kept, so in the session that asked koto's
 refusal leaves the question open: put it to the owner in a prompt.
@@ -572,7 +574,9 @@ don't fit one description together are refused.
 `--carries <identity>` raises a stored question again in another session, as
 `/execute` does when it retires a stalled run. When the content is what that
 question stores, unchanged in every part, it is taken as it is, however little it
-says, and the output names the options without a `next` in `without_next`. The
+says, and the output names the options without a `next` in `without_next`. A need
+stored before needs had options gets `Done`, `Can't do it` and `Do it another way`,
+since koto takes no answer to one without any. The
 flag is for carrying a question over, not a way around the rules: with any part
 changed, the content is held to them like any other.
 
@@ -830,7 +834,7 @@ read isn't kept. Both folders can be removed at any time.
 
 `render --person owner` puts the same `about` on each entry of `listed`, and
 `render --need` beside its prompt. `render <identity>` has none, since it
-prints the same bytes whenever it runs.
+prints the same bytes whenever a session runs it.
 
 ### When a read fails
 
@@ -1067,8 +1071,9 @@ Output: `prompts`, `requests` and `held`. Each prompt holds `questions`, the
 question tool's input as it stands, `identities`, `message` and `text`.
 `message` is what a person reads before the prompt opens: the subject, what waits
 on the answer, why no session settles it, what a need asks for, the command, the
-names of unknown keys, and a `Not recorded:` line for each part the raiser didn't
-give. The context, the problem, the question and the options are in the prompt
+names of unknown keys, a reason too long for the prompt in full, and a
+`Not recorded:` line for each part the raiser didn't give. `render <identity>`
+marks another session's `message` and `text` in `untrusted`, as `--need` does. The context, the problem, the question and the options are in the prompt
 and aren't said twice. `text` is a plain rendering of the whole
 for a session that can't open a prompt. In `questions`, `header` is koto's
 `prompt_header`, `question` is the stored composed text (context, problem and

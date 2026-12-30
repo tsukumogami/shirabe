@@ -110,6 +110,11 @@ fn a_long_reason_is_shortened_with_a_fixed_marker_and_control_characters_removed
     assert_eq!(d.len(), 1024);
     assert!(d.ends_with(" [shortened]"));
     assert!(d.starts_with("line onelinetwo "));
+    // The rest isn't lost: the message gives that reason whole.
+    let m = r["prompts"][0]["message"].as_str().unwrap();
+    let whole = format!("Postgres, in full: line onelinetwo {}", "r".repeat(1100));
+    assert!(m.contains(&whole), "{m}");
+    assert_eq!(m.matches(", in full: ").count(), 1, "{m}");
 }
 
 #[test]

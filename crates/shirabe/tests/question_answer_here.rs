@@ -213,6 +213,9 @@ fn a_field_shirabe_does_not_know_closes_nothing() {
     let s = asked(r, 2);
     let e = kept_open(&s);
     assert!(says(&e).contains("doesn't know"), "{e}");
+    // Nor does it hand over the command that would close it.
+    assert!(e.get("relay_command").is_none(), "{e}");
+    assert!(!says(&e).contains("--relayed"), "{e}");
 }
 
 /// And one it knows that koto left out is another refusal too.
@@ -220,7 +223,8 @@ fn a_field_shirabe_does_not_know_closes_nothing() {
 fn a_missing_field_closes_nothing() {
     let mut r = asked_here();
     r.as_object_mut().unwrap().remove("command");
-    kept_open(&asked(r, 2));
+    let e = kept_open(&asked(r, 2));
+    assert!(e.get("relay_command").is_none(), "{e}");
 }
 
 #[test]
@@ -283,7 +287,8 @@ fn a_root_that_cannot_be_read_closes_nothing() {
 fn a_close_koto_does_not_count_keeps_the_pick() {
     let s = asked(asked_here(), 2);
     s.write("counts", "false");
-    let (_, v) = answer(&s);
+    let (code, v) = answer(&s);
+    assert_ne!(code, 0, "{v}");
     let e = &v["error"];
     assert_eq!(e["code"], json!("not_counted"), "{v}");
     assert_eq!(settles(&s).len(), 1, "{v}");
@@ -301,8 +306,10 @@ fn a_close_koto_refuses_keeps_the_pick() {
         "fail",
         "decisions settle-on-intent|invalid_state|koto can't write\n",
     );
-    let (_, v) = answer(&s);
+    let (code, v) = answer(&s);
+    assert_ne!(code, 0, "{v}");
     let e = &v["error"];
+    assert!(says(e).contains("says that it's closed already"), "{v}");
     assert!(says(e).contains("koto can't write"), "{v}");
     assert_eq!(e["kept"]["reply"], json!("Postgres"), "{v}");
     assert!(
@@ -321,7 +328,8 @@ fn a_close_koto_refuses_keeps_the_pick() {
 #[test]
 fn an_unknown_agent_session_keeps_the_pick_and_the_question_open() {
     let s = asked(other("agent_session_unknown", json!("in")), 2);
-    kept_open(&s);
+    let e = kept_open(&s);
+    assert!(e.get("relay_command").is_none(), "{e}");
 }
 
 /// Every other refusal of an answer in koto 0.65.0, and those that are new in

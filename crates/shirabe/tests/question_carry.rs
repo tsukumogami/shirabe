@@ -127,6 +127,39 @@ fn a_carry_with_one_character_changed_is_held_to_every_rule() {
     }
 }
 
+/// A need from before needs had options is carried with the three every need
+/// was once given, since koto takes no answer to one without options.
+#[test]
+fn a_need_stored_without_options_is_carried_with_ones_the_person_can_pick() {
+    let mut v = good();
+    v["need"] = json!("credential");
+    v["needed"] = json!("A deploy token for the staging account.");
+    let mut old = String::from_utf8(stored_of(&v)).unwrap();
+    let from = old.find(",\"options\":[").expect("the need has options");
+    let to = from + old[from..].find(']').unwrap() + 1;
+    old.replace_range(from..to, "");
+    let old = old.into_bytes();
+    let (s, identity) = holding(&old);
+    let (code, out, bytes) = carry(&s, &taken_back(&old), &identity, &[]);
+    assert_eq!(code, Some(0), "{out}");
+    let labels = json!(["Done", "Can't do it", "Do it another way"]);
+    assert_eq!(out["without_next"], labels, "{out}");
+    let new = json(&bytes);
+    let given: Vec<&Value> = new["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| &o["label"])
+        .collect();
+    assert_eq!(json!(given), labels);
+    // Nothing else is let through with it.
+    let mut other = taken_back(&old);
+    other["ground"] = json!("Another ground than the one that is stored.");
+    let (code, out, _) = carry(&s, &other, &identity, &[]);
+    assert_eq!(code, Some(1), "{out}");
+    assert_eq!(out["error"]["field"], json!("options"), "{out}");
+}
+
 #[test]
 fn a_carry_naming_a_question_that_cant_be_read_is_refused_and_writes_nothing() {
     let old = stored_without_next(&good());
@@ -152,26 +185,19 @@ fn a_carry_naming_a_question_that_cant_be_read_is_refused_and_writes_nothing() {
 }
 
 #[test]
-fn a_carry_with_a_secret_or_over_a_size_limit_is_refused() {
+fn a_stored_question_with_a_secret_or_over_a_size_limit_is_not_carried() {
     let plain = String::from_utf8(stored_without_next(&good())).unwrap();
-    for (from, to, says) in [
-        (
-            "build cache sits",
-            format!("ghp_{} sits", "a".repeat(36)),
-            "secret",
-        ),
-        ("build cache store", "x".repeat(129), "129 bytes"),
+    for (from, to) in [
+        ("build cache sits", format!("ghp_{} sits", "a".repeat(36))),
+        ("build cache store", "x".repeat(129)),
     ] {
         assert!(plain.contains(from));
         let old = plain.replace(from, &to).into_bytes();
         let (s, identity) = holding(&old);
         let (code, out, _) = carry(&s, &taken_back(&old), &identity, &CITED);
         assert!(code.is_some_and(|c| c != 0), "{out}");
-        assert!(
-            out["error"]["message"].as_str().unwrap().contains(says)
-                || out["error"]["field"] == json!("carries"),
-            "{out}"
-        );
+        // It can't be used at all, so there is nothing to compare with.
+        assert_eq!(out["error"]["field"], json!("carries"), "{out}");
         assert!(s.writes().is_empty(), "koto wrote: {:?}", s.writes());
     }
 }

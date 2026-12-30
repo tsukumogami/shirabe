@@ -442,7 +442,10 @@ didn't type, and exit 3 means this koto can't record a typed reply yet: tell
 the owner their reply isn't recorded as their answer and the question stays
 open. When the prompt fails or times out, ask the owner to answer in chat,
 giving the question, its header, each option's label word for word and your
-recommendation in one message, and record the reply the same way. When koto
+recommendation in one message, and record the reply the same way. Not for a
+question this session raised itself, in the anchor it answers from: koto takes no
+typed reply there and nothing is kept, so say that the prompt failed and offer it
+again instead. When koto
 refuses a typed reply with its `named` or `offered` check, ask again as the
 refusal's `next` says. Offer the prompt again only when they ask for it; otherwise a
 dismissal with no reply ends the pass, as above. Exit 4 means koto
@@ -460,7 +463,7 @@ the owner's answer is kept on this machine: tell the person it is held, it
 won't be asked of them again, and the session named in `root` closes it with
 the printed `relay_command`. Run that command now when this session is the
 root. A refusal with `kept` and no `relay_command` says in its message why the
-question can't be closed from here: pass that on. A question whose answer is kept refuses a new answer (`field` is
+question isn't closed now: pass that on, and run no relay for it in this pass. A question whose answer is kept refuses a new answer (`field` is
 `kept`); never put it to the person again unless its relay failed as step 2
 says. One named in `kept_not_read` that is still open is presented like any
 other. With `field` `older_pick` (exit 1), an answer kept earlier may be newer
@@ -582,8 +585,8 @@ chain, and try it too when its raiser (`raiser`) has stopped, since then no
 wake of the raiser's will. The withdraw refuses a session the chain rule
 doesn't allow and writes nothing. Otherwise, or when it is refused, send the
 raiser a message saying it is met; its next wake re-checks and withdraws it. When the check couldn't run, the prompt is printed all the same and
-`need_check.words` says it may already be met: say so, and the person can
-answer Done if it is.
+`need_check.words` says it may already be met: say so, and if it is, the person
+can say that in the free-text answer.
 
 Last among the needs, render each one under `met` the same way, since only a
 stamp put it there: `render --need` always checks a need again before it

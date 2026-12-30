@@ -436,19 +436,54 @@ pub fn parse_raised(bytes: &[u8]) -> Result<Given, Refusal> {
 
 /// Parse a caller's content that carries over the question `stored`. When
 /// what would be stored is what is stored, byte for byte, it is taken as it
-/// is, whatever the rules on a new question's parts say; with one character
+/// is, whatever the rules on a new question's parts say, and only a need
+/// stored without options gets any; with one character
 /// changed it is a new question and they all apply. The secret scan and the
 /// size limits apply either way.
 pub fn parse_carried(bytes: &[u8], stored: &Content) -> Result<Given, Refusal> {
     match parse(bytes, Source::Carried) {
-        Ok(content) if content.stored() == stored.stored() => Ok(Given {
-            content,
-            let_off: true,
-        }),
+        Ok(mut content) if content.stored() == stored.stored() => {
+            // koto takes no answer to a need without options, so one from
+            // before needs had them gets the three every need was once given.
+            if let Body::Need { options, .. } = &mut content.body {
+                if options.is_empty() {
+                    *options = OPTIONS_ONCE_FILLED_IN.map(once_filled_in).into();
+                }
+            }
+            Ok(Given {
+                content,
+                let_off: true,
+            })
+        }
         _ => parse_input(bytes).map(|content| Given {
             content,
             let_off: false,
         }),
+    }
+}
+
+/// The options shirabe once gave a need raised with none: label and reason.
+const OPTIONS_ONCE_FILLED_IN: [(&str, &str); 3] = [
+    (
+        "Done",
+        "I did it, or supplied it, outside this prompt; the work that waits on it goes on.",
+    ),
+    (
+        "Can't do it",
+        "It will not be done; the work that waits on it stops or goes on without it.",
+    ),
+    (
+        "Do it another way",
+        "Say how in a free-text answer; the work that waits on it follows that instead.",
+    ),
+];
+
+fn once_filled_in((label, reason): (&str, &str)) -> Opt {
+    Opt {
+        label: label.to_string(),
+        reason: reason.to_string(),
+        rule: None,
+        standing: false,
     }
 }
 
@@ -1764,6 +1799,20 @@ mod tests {
         v["ground"] = serde_json::json!(format!("ghp_{}", "a".repeat(36)));
         let r = parse_carried(v.to_string().as_bytes(), &was).err().unwrap();
         assert!(r.message.contains("secret"), "{}", r.message);
+        // The same when the stored question itself holds one, or is too long.
+        let secret = Content {
+            ground: format!("ghp_{}", "a".repeat(36)),
+            ..was.clone()
+        };
+        let long = Content {
+            label: "x".repeat(129),
+            ..was
+        };
+        for (was, says) in [(secret, "secret"), (long, "129 bytes")] {
+            let v = read_back(&was.stored());
+            let r = parse_carried(v.to_string().as_bytes(), &was).err().unwrap();
+            assert!(r.message.contains(says), "{}", r.message);
+        }
     }
 
     #[test]

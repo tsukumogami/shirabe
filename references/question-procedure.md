@@ -510,7 +510,7 @@ itself, a koto up to 0.65.0 refuses the answer. The pick is then kept, and:
   answer: never report it as one;
 - otherwise it exits 4 with `kept`, and the question stays open. The session
   named in `root` closes it with the printed `relay_command`. With no
-  `relay_command`, the message says why it can't be closed from this machine.
+  `relay_command`, the message says why it isn't closed now.
 
 No other refusal closes anything. The command finds the
 question-tool call in this

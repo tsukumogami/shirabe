@@ -1,9 +1,10 @@
 //! Rendering stored questions into the question tool's input and a plain
 //! text form.
 //!
-//! The output depends on the stored bytes and koto's `prompt_header` only: no
-//! time, age, path or session name, so any session renders the same bytes
-//! after a restart or a compaction. The `question` text and the option labels
+//! The output depends on the stored bytes, koto's `prompt_header` and whether
+//! the session rendering it raised the question ([`Source`]) only: no time,
+//! age, path or session name, so a session renders the same bytes after a
+//! restart or a compaction, and every session the same `questions`. The `question` text and the option labels
 //! are the stored bytes unchanged, which is what koto compares when the
 //! owner's answer is recorded; `raise` has already refused anything those
 //! fields could not carry. The plain `text` is made safe to print when the
@@ -181,7 +182,7 @@ fn missing_line(c: &Content, source: Source) -> Option<String> {
 /// What the person reads before the prompt: everything recorded with the
 /// question that the question tool has no field for. It says what waits on
 /// the answer and why no session settles it, what a need asks for, the
-/// command, and each part the question lacks. The context, the problem, the
+/// command, a reason the prompt had to cut, and each part the question lacks. The context, the problem, the
 /// question and the options are in the prompt itself and aren't said twice.
 fn message(item: &Item, source: Source) -> String {
     let c = &item.content;
@@ -210,6 +211,17 @@ fn message(item: &Item, source: Source) -> String {
         "Not settled by the session because: {}",
         shown_whole(&display(&c.ground), source)
     ));
+    // A reason too long for the prompt is cut there, so it is whole here.
+    for (i, o) in c.prompt_options().iter().enumerate() {
+        let full = full_description(o, i == 0, c.standing || o.standing, c.ruled());
+        if full.len() > MAX_DESCRIPTION {
+            parts.push(format!(
+                "{}, in full: {}",
+                shown_whole(&display(&o.label), source),
+                shown_whole(&display(&o.reason), source)
+            ));
+        }
+    }
     if let Some(cmd) = &c.command {
         parts.push("Command:".to_string());
         parts.push(code_block(cmd));

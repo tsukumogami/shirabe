@@ -929,6 +929,36 @@ fn a_need_from_another_session_is_printed_as_that_sessions_text() {
     assert_eq!(other["questions"], own["questions"]);
 }
 
+/// The same for a question rendered by its identity.
+#[test]
+fn a_question_of_another_session_rendered_by_identity_is_that_sessions_text() {
+    let s = Standin::new();
+    let mark = "<b>now</b> [x](http://e)";
+    let mut v = good();
+    v["ground"] = json!(format!("The two differ {mark} in what they need."));
+    let identity = s.serve("solo", "000000000003", &stored_of(&v), "");
+    listed_anchor(&s);
+    let render = |held: &[&str]| {
+        holds(&s, held);
+        let out = s
+            .cmd(&["render", &identity])
+            .env("CLAUDE_CODE_SESSION_ID", HID)
+            .assert()
+            .success()
+            .get_output()
+            .clone();
+        json(&out.stdout)["prompts"][0].clone()
+    };
+    let (other, own) = (render(&[]), render(&["solo"]));
+    for part in ["message", "text"] {
+        assert!(!other[part].as_str().unwrap().contains(mark), "{other}");
+        assert!(own[part].as_str().unwrap().contains(mark), "{own}");
+    }
+    assert!(other["untrusted"].is_array(), "{other}");
+    assert!(own.get("untrusted").is_none(), "{own}");
+    assert_eq!(other["questions"], own["questions"]);
+}
+
 #[test]
 fn a_need_stored_with_the_options_once_filled_in_is_shown_and_what_it_lacks_is_named() {
     let s = Standin::new();

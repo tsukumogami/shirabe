@@ -573,8 +573,10 @@ struct AnswerArgs {
     /// Without it, the session resolved for the harness session. koto never
     /// records an answer in the question's raiser, so an --in naming the
     /// raiser records it in the harness session's anchor instead and says so
-    /// (`redirected_from`). When that anchor raised the question, koto
-    /// refuses the answer, and `next` says where it can be given.
+    /// (`redirected_from`). When that anchor raised the question too, koto up
+    /// to 0.65.0 refuses the answer: a pick in the prompt is then kept, and
+    /// closes the question at once when this session is the root of its tree,
+    /// else `relay_command` closes it from the root. A typed reply is refused.
     #[arg(long = "in", value_name = "SESSION")]
     in_: Option<String>,
     /// The question-tool call's id in this harness session's record. Without
@@ -4752,9 +4754,27 @@ fn render_read(a: &RenderArgs, kept_not_read: &mut Vec<Value>) -> Result<Value, 
     for identity in &a.identities {
         items.push(render_item(identity)?);
     }
-    // The same bytes in any session at any time (render.rs), so no note on
+    // The same bytes in a session at any time (render.rs), so no note on
     // what these are about: `pending` has it.
-    Ok(render::render(&items, &[], render::Source::Stored))
+    Ok(render::render(&items, &[], source_of(&items)))
+}
+
+/// How the plain text of `items` is printed: as stored when this harness
+/// session holds the session that raised each of them, or when the caller is
+/// no agent session and presents them itself. Otherwise some of it is another
+/// session's text, which is made safe to print, as `render --person owner`
+/// does. When koto can't say whose a question is, it counts as another's.
+fn source_of(items: &[render::Item]) -> render::Source {
+    let raisers: std::collections::BTreeSet<&str> =
+        items.iter().map(|i| i.session.as_str()).collect();
+    let ours = raisers
+        .into_iter()
+        .all(|s| matches!(session::caller_holds(s), Ok(Some(true) | None)));
+    if ours {
+        render::Source::Stored
+    } else {
+        render::Source::Untrusted
+    }
 }
 
 /// `render --person owner` when koto's combined read didn't come back: no
@@ -4852,14 +4872,7 @@ fn render_need(identity: &str) -> Result<Value, Failure> {
         )
         .with("identity", json!(identity)));
     }
-    // A need another session raised is that session's text, so its plain text
-    // is made safe to print, as `render --person owner` does for a question.
-    // When koto can't say whose it is, it counts as another's. A caller that
-    // is no agent session presents it itself.
-    let source = match session::caller_holds(&item.session) {
-        Ok(Some(true) | None) => render::Source::Stored,
-        Ok(Some(false)) | Err(_) => render::Source::Untrusted,
-    };
+    let source = source_of(std::slice::from_ref(&item));
     let mut prompt = render::need_prompt(&item, source).ok_or_else(|| {
         Failure::refused(
             "need",
@@ -6902,6 +6915,17 @@ fn answered_here(
     };
     let line = relay_command(id, &root);
     f = f.with("root", json!(root));
+    if !r.asked_here() {
+        let why = if r.names_the_asker() {
+            "koto's refusal has a field shirabe doesn't know, or lacks one it knows"
+        } else {
+            "koto didn't say that this session asked"
+        };
+        return stays(
+            f,
+            format!("{why}, so nothing closes it now. Report koto's refusal; `shirabe question pending` lists the kept answer."),
+        );
+    }
     let held = session::caller_holds(&root);
     if !matches!(held, Ok(Some(true))) {
         // Only koto's list tells whether the root is on this machine: it
@@ -6915,19 +6939,6 @@ fn answered_here(
             (_, Ok(_)) => format!("the root of its tree, {root}, closes it with `{line}`."),
         };
         return stays(f.with("relay_command", json!(line)), why);
-    }
-    if !r.asked_here() {
-        let why = if r.names_the_asker() {
-            "koto's refusal has a field shirabe doesn't know, or lacks one it knows"
-        } else {
-            "koto didn't say that this session asked"
-        };
-        return stays(
-            f.with("relay_command", json!(line)),
-            format!(
-                "{why}, so this command doesn't close it. `{line}` closes it with the kept answer."
-            ),
-        );
     }
     let done = History::read(id)
         .map_err(Failure::from)
@@ -6944,7 +6955,7 @@ fn answered_here(
             // so there is nothing to run again.
             let now = kept::get(id).unwrap_or_else(|| k.clone());
             if now.ask_again.is_none() {
-                e.message = format!("{}. The owner's answer is kept on this machine; `{line}` closes the question with it.", e.message.trim_end_matches('.'));
+                e.message = format!("{}. The owner's answer is kept on this machine; `{line}` closes the question with it, or says that it's closed already.", e.message.trim_end_matches('.'));
                 e = e.with("relay_command", json!(line));
             }
             Err(e
