@@ -477,7 +477,10 @@ shirabe question answer <identity>
 
 Once a review question's answer is on record, by this call, as a typed reply, by
 a retry or the relay below, or because the call says it's already recorded, take
-the look of step 3 again.
+the look of step 3 again. When the look doesn't list that decision, send the
+owner's answer to the session that raised the question (`raised_by_now`, which
+names its successor after a handover), or, if that one has ended, to the session
+that dispatched it. Ask it to take the look now, and say so in your report.
 
 Allow that call 150 seconds, or 60 more than `SHIRABE_KOTO_READ_TIMEOUT` when
 that is set above 80: cut off early, it prints no retry. Where
