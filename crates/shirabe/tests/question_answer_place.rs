@@ -89,7 +89,7 @@ fn refusing(given: Given, reply: &str, refusal: Value, exit: u8) -> Standin {
         let text: String = rows(reply).iter().map(|r| format!("{r}\n")).collect();
         std::fs::write(record, text).unwrap();
     } else {
-        s.write("version", "0.59.1");
+        s.write("version", "0.65.0");
         let typed = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../hooks/testdata/question-guard")
             .join("typed-later-turn.record.jsonl");

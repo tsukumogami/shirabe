@@ -668,6 +668,38 @@ fn nobody_speaks_as_the_person_in_a_session_without_one() {
     assert_eq!(w.place(&id), Some(Place::Private));
 }
 
+/// A host that shows its session's prompts says that a question can be put to
+/// a person, not that a person ran this command.
+#[test]
+fn a_turn_a_notice_started_isnt_the_person_whatever_the_host_shows() {
+    let w = World::new();
+    let private = Private {
+        certainty: Certainty::Unsure,
+        cause_outside: false,
+    };
+    let id = w.keep(Place::Private, by("one", "scope-x"), Some(private));
+    let args = ["show", &id, "--as", "person"];
+    let there = Who::Attended("two");
+    // With no record to say otherwise, the person is taken to be there.
+    assert_eq!(w.run(there, &args).code, 0);
+    w.write(
+        "home/.claude/projects/p/two.jsonl",
+        concat!(
+            r#"{"type":"user","promptId":"P1","turnPromptId":"P1","turnOrigin":"task_notification","origin":{"kind":"task-notification"},"promptSource":"system","turnPosition":{"promptIndex":1,"turnIndex":2}}"#,
+            "\n"
+        ),
+    );
+    for host in [None, Some("two"), Some("one")] {
+        let mut c = w.command(there, &args);
+        if let Some(host) = host {
+            c.env("SHIRABE_QUESTION_HOST", host);
+        }
+        let said = run(&mut c, "");
+        assert_eq!(said.code, 1, "{host:?} {}", said.all());
+        assert!(!said.all().contains(MARKER), "{host:?}");
+    }
+}
+
 #[test]
 fn the_delegates_session_isnt_the_person_when_nothing_says_who_is_there() {
     let w = World::new();

@@ -24,6 +24,14 @@
 //! question is then theirs to answer again, so the file stays with `ask_again`
 //! saying why, and [`blocking`] no longer finds it.
 //!
+//! An earlier version also kept the text of a prompt that was denied, left
+//! unanswered or answered by a program. So a kept answer counts only while the
+//! record of its prompt shows it to be the person's ([`source`]). Another one
+//! stays as it is, blocks nothing and isn't relayed. Reading never removes a
+//! file, since it may be the only copy of the owner's words: one goes only once
+//! koto counts its relay or a newer answer, or when a newer pick koto refuses
+//! is kept in its place.
+//!
 //! One file per question, named by its identity, under
 //! `$XDG_STATE_HOME/shirabe/kept-answers/` (else
 //! `$HOME/.local/state/shirabe/kept-answers/`): per user, on this machine,
@@ -38,6 +46,9 @@ use std::path::PathBuf;
 
 use serde_json::{json, Value};
 
+use crate::question_guard;
+
+use super::answer::{self, Card, NoAnswer};
 use super::check_identity;
 
 /// The store directory, created on first write.
@@ -201,11 +212,68 @@ pub fn get(identity: &str) -> Option<Kept> {
     Kept::from_json(&v).filter(|k| k.identity == identity)
 }
 
+/// What the record of the session a kept answer came from says of its prompt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// The person's answer, as far as the record tells.
+    Answer,
+    /// The record doesn't show the person's answer: `None` when it is gone or
+    /// can't be read, else what it says or lacks.
+    NotShown(Option<NoAnswer>),
+}
+
+/// The output field that lists the kept answers whose record doesn't show the
+/// person's answer.
+pub const NOT_READ: &str = "kept_not_read";
+
+/// Read the prompt a kept answer came from, before the answer counts for
+/// anything. This is the one place that decides it: [`blocking`] and the relay
+/// both ask here. The verdict is never stored, so an answer whose record can
+/// be read again counts again.
+pub fn source(k: &Kept) -> Source {
+    let card = answer::account_home()
+        .and_then(|home| answer::record_path(&home, &k.harness_session))
+        .and_then(|p| answer::card(&p, &k.call, k.position));
+    let hosted = || {
+        question_guard::names_session(
+            question_guard::question_host().as_deref(),
+            Some(&k.harness_session),
+        )
+    };
+    match card {
+        None => Source::NotShown(None),
+        Some(Card::Not(why)) => Source::NotShown(Some(why)),
+        Some(Card::Unclear) => Source::NotShown(Some(NoAnswer::Unreadable)),
+        Some(Card::NoDecision) if hosted() => Source::NotShown(Some(NoAnswer::NoDecision)),
+        Some(Card::Answered | Card::NoDecision) => Source::Answer,
+    }
+}
+
 /// The answer kept for `identity` when it keeps the question from being put
-/// to the owner again: one that holds a reply and that no relay has given back
-/// yet.
-pub fn blocking(identity: &str) -> Option<Kept> {
-    get(identity).filter(|k| k.ask_again.is_none() && k.reply().is_some())
+/// to the owner again: one that holds a reply, that no relay has given back
+/// yet, and that its record shows is the person's ([`source`]). One its record
+/// doesn't show to be blocks nothing and is added to `not_read`.
+pub fn blocking(identity: &str, not_read: &mut Vec<Value>) -> Option<Kept> {
+    let k = get(identity).filter(|k| k.ask_again.is_none() && k.reply().is_some())?;
+    match source(&k) {
+        Source::Answer => Some(k),
+        Source::NotShown(why) => {
+            not_read.push(unread_entry(identity, why));
+            None
+        }
+    }
+}
+
+/// An entry of [`NOT_READ`], for a [`Source::NotShown`].
+pub fn unread_entry(identity: &str, why: Option<NoAnswer>) -> Value {
+    let why = why.map_or(
+        "the record of the prompt it came from is no longer on this machine or can't be read",
+        NoAnswer::words,
+    );
+    json!({
+        "identity": identity,
+        "why": format!("An earlier answer kept for this question isn't used: {why}. Its file stays as it is and holds nothing back."),
+    })
 }
 
 /// The JSON in `path`, when it is a regular file of this user's that no one

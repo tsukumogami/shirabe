@@ -219,6 +219,95 @@ fn a_marked_session_changes_nothing_but_the_opening_turn() {
     }
 }
 
+/// The session id in a fixture's hook input.
+fn session_of(input: &str) -> String {
+    let v: serde_json::Value = serde_json::from_str(input).unwrap();
+    v["session_id"].as_str().unwrap().to_string()
+}
+
+const QUESTION_HOST: &str = "SHIRABE_QUESTION_HOST";
+
+#[test]
+fn a_session_whose_host_shows_its_prompts_asks_in_any_turn() {
+    let h = Host::new();
+    for case in [
+        "sdk-print",
+        "dispatch-brief",
+        "typed-later-turn",
+        "background-notification",
+        "notify-after-typed-old",
+        "scheduled-wakeup",
+        "peer-message",
+    ] {
+        let input = h.input(case);
+        let id = session_of(&input);
+        let host = (QUESTION_HOST, id.as_str());
+        assert_eq!(h.run(&input, &[UNATT, host]), "", "{case} unattended");
+        assert_eq!(h.run(&input, &[ATT, host]), "", "{case} attended");
+    }
+}
+
+#[test]
+fn a_subagent_never_asks_whatever_the_host_shows() {
+    let h = Host::new();
+    for case in ["subagent", "subagent-after-typed"] {
+        let input = h.input(case);
+        let id = session_of(&input);
+        for mode in [UNATT, ATT] {
+            assert_deny(&h.run(&input, &[mode, (QUESTION_HOST, &id)]), case);
+        }
+    }
+}
+
+#[test]
+fn a_host_value_that_names_no_session_or_another_changes_nothing() {
+    let h = Host::new();
+    for case in [
+        "sdk-print",
+        "typed-later-turn",
+        "background-notification",
+        "subagent",
+    ] {
+        let input = h.input(case);
+        let id = session_of(&input);
+        let padded = format!(" {id}");
+        for mode in [UNATT, ATT] {
+            let today = h.run(&input, &[mode]);
+            for v in ["", "1", "not a session id", "another-session", &padded] {
+                assert_eq!(
+                    h.run(&input, &[mode, (QUESTION_HOST, v)]),
+                    today,
+                    "{case} {mode:?} [{v}]"
+                );
+            }
+        }
+    }
+    // A malformed id names no session even where the two are equal.
+    let input = h.input("sdk-print").replace("SDK-ID-1", "SDK/ID 1");
+    assert_deny(
+        &h.run(&input, &[UNATT, (QUESTION_HOST, "SDK/ID 1")]),
+        "malformed id",
+    );
+}
+
+#[test]
+fn a_later_message_the_host_states_a_person_sent_asks_without_the_variable() {
+    let h = Host::new();
+    let rec = h.path("home/.claude/projects/p/stated.jsonl");
+    let raw = std::fs::read_to_string(fixtures().join("typed-later-turn.record.jsonl")).unwrap();
+    let stated = raw.replace(r#""promptSource":"typed""#, r#""promptSource":"sdk""#);
+    assert_ne!(raw, stated);
+    std::fs::write(&rec, &stated).unwrap();
+    let input = h.input_pointing("typed-later-turn", &rec);
+    assert_eq!(h.run(&input, &[UNATT]), "", "stated");
+    // The same message without the statement.
+    let unstated = stated
+        .replace(r#""origin":{"kind":"human"},"#, "")
+        .replace(r#""turnOrigin":"human""#, r#""turnOrigin":"sdk""#);
+    std::fs::write(&rec, unstated).unwrap();
+    assert_deny(&h.run(&input, &[UNATT]), "not stated");
+}
+
 #[test]
 fn a_persons_later_turn_is_allowed_in_an_unattended_session() {
     let h = Host::new();

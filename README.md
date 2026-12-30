@@ -244,9 +244,12 @@ either, and where such a change is announced.
   and the plugin's pre-action hook runs it on every guarded command, so
   install it before you use them (see [Local install](#local-install))
 - [koto](https://github.com/tsukumogami/koto): `/scope`, `/execute`,
-  `/deliver`, `/work-on`, and `/coordinate` require koto 0.59.1 or later.
+  `/deliver`, `/work-on`, and `/coordinate` require koto 0.65.0 or later.
   `.tsuku.toml` tracks the newest koto 0.x rather than pinning a release, so
-  `tsuku install` never downgrades a newer koto you already have. 0.59.1
+  `tsuku install` never downgrades a newer koto you already have. 0.65.0
+  records a reply you type in a session another program holds, when that
+  program states that a person sent it, and doesn't record a question card
+  that ended without an answer (`prompt_unanswered`). 0.59.1
   stops a batch an older koto started from running its children a second time
   when another host picks it up (cloud backend). 0.59.0
   sets the directory a session runs in (`koto session update
@@ -516,13 +519,24 @@ still wins. `auto`, no value, or any other value (`Interactive` and `1`
 among them) leave the guard exactly as without the mark. The run mode can't
 carry the mark: Claude Code keeps its own `CLAUDE_CODE_SESSION_ATTENDED`
 for a background session whatever the launch settings say.
-`shirabe question render` reads the same variable outside an unattended
-session. In an unattended one it prints a prompt only in a turn a person
-typed after the opening turn, marked or not, because `shirabe question
-answer` records a pick as the person's only from such a turn. It reads that
-turn from the record `answer` reads, so with `CLAUDE_CONFIG_DIR` set it prints
-none. The guard may still let a prompt open in a turn render doesn't print
+`shirabe question render` reads the same variable. In an unattended session
+that no host shows prompts for (below), it prints a prompt only in a turn that
+a person's typing opened, or one that started soon after it, because `shirabe
+question answer` records a pick as the person's only from such a turn. The
+opening turn counts only when the session carries the mark. `render` reads
+that turn from the record `answer` reads, so with `CLAUDE_CONFIG_DIR` set it
+prints none. The guard may still let a prompt open in a turn render doesn't print
 one for.
+
+A program that hosts a session over stream-json can make two statements the
+guard reads. With `SHIRABE_QUESTION_HOST` set to the session's id, it says that
+it shows the session's prompts to a person: every prompt but a subagent's is
+then allowed, whatever started the turn. An empty or malformed value, or another
+session's id, changes nothing. With an `origin` of kind `human` on a message, it
+says that a person sent it: the turn counts as one a person typed, and niwa's
+ledger never claims it. Without that statement the origin of a host's message
+can't be read. [docs/guides/hosted-sessions.md](docs/guides/hosted-sessions.md)
+says what a host sends and when.
 
 There are five cases the guard gets wrong on purpose, because the record
 can't tell them apart from the case next to them:
