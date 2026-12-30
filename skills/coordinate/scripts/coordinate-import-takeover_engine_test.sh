@@ -80,6 +80,10 @@
 #      prints the writer's reason and outcome=incomplete, and the same import
 #      again finishes it; one cut short before the fence finishes on a re-run
 #      that leaves the copy's log one session_imported event.
+#  11. an import naming a dispatcher koto doesn't hold is refused, exit 64,
+#      with nothing on stdout: `second` lists no new session, and A's log and
+#      every key it holds in `work` are as they were. It runs before case 1, on
+#      the run that case imports.
 # On a koto older than 0.32.0, whose cloud backend can't fence, the import
 # resumes the copy as before (imported=, resumed=1, no outcome=), and only
 # that is checked.
@@ -202,6 +206,21 @@ if ! koto_keeps_source; then
     echo "left out 1-7: this koto is older than 0.32.0, whose cloud backend can't fence an imported run"
     done_tests coordinate-import-takeover-engine; exit
 fi
+
+# ---- 11. a dispatcher koto doesn't hold stops the import before it starts ----------
+whole() { # whole <session>: a digest of the run's log and of every key it holds, read in `work`
+    (cd "$W1" && cat "$(koto session dir "$1")/koto-$1.state.jsonl" && koto context list "$1" | jq -r '.[]' | while read -r k; do
+        printf '%s\n' "$k"; koto context get "$1" "$k" < /dev/null
+    done) | $SHA256 | cut -d' ' -f1
+}
+runs_in_second() { (cd "$W2" && koto session list) | jq -r '.[].id' | sort; }
+A_WHOLE=$(whole "$A"); RUNS=$(runs_in_second)
+printf '["docs/roadmaps/ROADMAP-imp.md", "--import", "%s", "--from", "%s"]' "$A" "$W1" > "$T/args.json"
+OUT=$(cd "$W2" && CLAUDE_CODE_SESSION_ID=$B_ID bash "$PS/coordinate-open.sh" --plugin-root "$PR" --dispatched-by lead-1a2b3c4d "$T/args.json" 2>"$T/open.err"); ORC=$?
+eq "11: an import naming a dispatcher koto doesn't hold: exit 64, nothing on stdout" "64 " "$ORC $OUT"
+grep -q "koto finds no session named lead-1a2b3c4d on this machine" "$T/open.err" && ok "11:   ... refused for the name" || bad "11:   ... refused for the name" "$(cat "$T/open.err")"
+eq "11:   ... A's log and keys as they were" "$A_WHOLE" "$(whole "$A")"
+eq "11:   ... no new session listed in second" "$RUNS" "$(runs_in_second)"
 
 # A's agent still has its watch armed in `work`.
 (cd "$W1" && exec koto request watch --session "$A" --timeout-secs 120) > "$T/watch.out" 2>&1 &
