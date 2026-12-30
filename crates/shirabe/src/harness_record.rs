@@ -16,12 +16,7 @@ use crate::question_guard;
 /// letters, digits, `_` and `-`, at most 128.
 pub fn harness_id() -> Option<String> {
     let id = std::env::var("CLAUDE_CODE_SESSION_ID").ok()?;
-    let ok = !id.is_empty()
-        && id.len() <= 128
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
-    ok.then_some(id)
+    question_guard::session_id_ok(&id).then_some(id)
 }
 
 /// The account's home directory from the user database, never from `$HOME`,
@@ -258,11 +253,13 @@ pub fn typed_record() -> Option<PathBuf> {
 /// koto reads it: `message.content` when it is a string, else the `text` of
 /// each text item joined by newlines. Entries [`user_entries`] leaves out are
 /// passed over. An entry is labelled as typed as koto and the guard read it
-/// ([`typed_label`]). With it, that same entry's time.
+/// ([`question_guard::classify_entry`]). With it, that same entry's time.
 pub fn typed_entry<R: BufRead>(reader: R, turn: &str) -> Option<(String, Option<i64>)> {
     let mut found = None;
+    let typed =
+        |e: &Value| question_guard::classify_entry(e) == Some(question_guard::Origin::TypedLabel);
     user_entries(reader, |pid, e| {
-        if pid == Some(turn) && typed_label(e) {
+        if pid == Some(turn) && typed(e) {
             let text = match e.get("message").and_then(|m| m.get("content")) {
                 Some(Value::String(s)) => Some(s.clone()),
                 Some(Value::Array(items)) => {
@@ -281,32 +278,6 @@ pub fn typed_entry<R: BufRead>(reader: R, turn: &str) -> Option<(String, Option<
         found.is_some()
     })?;
     found
-}
-
-/// The prompt sources a record shows on text a person entered: typed, typed
-/// while a turn ran, and an accepted suggestion; koto and the guard accept
-/// the same three, and an entry with no `promptSource`.
-const TYPED_SOURCES: [&str; 3] = ["typed", "queued", "suggestion_accepted"];
-
-/// Whether entry `e` is labelled as typed by a person, as koto reads it: a
-/// `turnOrigin` of `human`, an `origin.kind` of `human` or none, and a
-/// `promptSource` among [`TYPED_SOURCES`] or none, on an entry that is
-/// neither a hook's row nor a meta entry.
-fn typed_label(e: &Value) -> bool {
-    let is_true = |k: &str| e.get(k) == Some(&Value::Bool(true));
-    if e.get("rowSource").and_then(Value::as_str) == Some("hook")
-        || is_true("hookText")
-        || is_true("isMeta")
-    {
-        return false;
-    }
-    let origin = e.get("origin").filter(|v| !v.is_null());
-    let kind_human = origin.is_none_or(|o| o.get("kind").and_then(Value::as_str) == Some("human"));
-    let source_typed = match e.get("promptSource").filter(|v| !v.is_null()) {
-        None => true,
-        Some(s) => s.as_str().is_some_and(|s| TYPED_SOURCES.contains(&s)),
-    };
-    e.get("turnOrigin").and_then(Value::as_str) == Some("human") && kind_human && source_typed
 }
 
 #[cfg(test)]

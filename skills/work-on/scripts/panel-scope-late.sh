@@ -430,7 +430,8 @@ late_pull_request() {
             elif any(.[]; .bucket != "pass" and .bucket != "skipping") then "red"
             else [.[] | select(.bucket == "pass")] | length end' "$WORK/late.checks") \
             || { late_unread "the pull request's checks don't parse"; return; }
-    elif grep -q 'no checks reported' "$WORK/late.checks.err"; then
+    # Only gh's own line, at the start: an error text can hold other lines.
+    elif grep -q '^no checks reported' "$WORK/late.checks.err"; then
         n=0
     else
         late_unread "the pull request's checks could not be read"; return

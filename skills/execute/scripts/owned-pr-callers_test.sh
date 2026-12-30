@@ -49,12 +49,12 @@ fail() { echo "FAIL: $*"; FAIL_COUNT=$((FAIL_COUNT + 1)); }
 HAND_RUN_LINE='"$BASH" "$COORD_SELF_DIR/held/held-own.sh" --repo "$1" --head "$2" --state "$3" </dev/null'
 
 # invocations <file> -- each held-own.sh command (by path, or through a
-# variable named OWN, OWNED or OWNED_PR), continuation lines joined, one per
+# variable named OWN, OWNED, OWNED_PR or HELD_OWN), continuation lines joined, one per
 # line; comments skipped.
 invocations() {
     awk '
         cont { buf = buf " " $0; if ($0 !~ /\\[[:space:]]*$/) { print buf; cont = 0 }; next }
-        /(held-own\.sh"?|\$OWN"?|\$OWNED"?|\$OWNED_PR"?)[[:space:]]+(--repo|"\$@"|\\[[:space:]]*$)/ && !/^[[:space:]]*#/ {
+        /(held-own\.sh"?|\$OWN"?|\$OWNED"?|\$OWNED_PR"?|\$HELD_OWN"?)[[:space:]]+(--repo|"\$@"|\\[[:space:]]*$)/ && !/^[[:space:]]*#/ {
             if ($0 ~ /\\[[:space:]]*$/) { buf = $0; cont = 1 } else print
         }
     ' "$1"
@@ -136,7 +136,7 @@ while IFS= read -r inv; do
         *--session*) pass "execute.md: an --owned fallback names the session" ;;
         *) fail "execute.md: an --owned fallback that names no session: [${inv:0:200}]" ;;
     esac
-done < <(grep -oE '(ci-cancel-after-merge|ci-none-declared|check-pr-output)\.sh\\?"? [^|]*--owned[^|]*' "$E")
+done < <(grep -oE '(ci-gate|ci-cancel-after-merge|ci-none-declared|check-pr-output)\.sh\\?"? [^|]*--owned[^|]*' "$E")
 [ "$O" -ge 2 ] && pass "found $O --owned fallbacks in execute.md" || fail "found only $O --owned fallbacks; the extractor is broken"
 
 # --- sessionless scripts --------------------------------------------------------
@@ -175,14 +175,15 @@ fi
 
 # gh falls back to the checked-out branch's PR when handed an empty selector,
 # so every site that feeds held-own.sh's output to gh guards against empty.
-# owned_ci_passing feeds it to work-on's pr-checks.sh, which hands it to
-# `gh pr checks`, so the same guard stands in front of it.
-for g in owned_ci_passing owned_merge_state_clean owned_pr_merged; do
+# owned_ci_passing's lookup is in work-on's ci-gate.sh, which hands it to
+# pr-checks.sh, so the same guard stands in front of it there.
+grep -qF '[ -z "$PR" ] || every_check "$PR"' skills/work-on/scripts/ci-gate.sh \
+    && pass "ci-gate.sh --owned reads no checks when the lookup is empty" \
+    || fail "ci-gate.sh --owned has no empty-lookup guard"
+for g in owned_merge_state_clean owned_pr_merged; do
     cmd=$(awk -v g="$g" '$0 ~ "^      " g ":" {f=1} f && /command:/ {print; exit}' "$E")
     case "$cmd" in
         *'| xargs -r -I{} gh pr '*) pass "$g fails before gh runs when the lookup is empty" ;;
-        *'| xargs -r -I{} \"{{PLUGIN_ROOT}}/skills/work-on/scripts/pr-checks.sh\" {} '*)
-            pass "$g fails before pr-checks.sh runs when the lookup is empty" ;;
         *) fail "$g has no empty-lookup guard: [${cmd:0:120}]" ;;
     esac
 done

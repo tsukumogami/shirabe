@@ -56,7 +56,7 @@ impl Case {
             s: Standin::new(),
             at: now_ms() - MINUTE,
         };
-        c.s.write("version", "0.59.1");
+        c.s.write("version", "0.65.0");
         c.record(&[
             turn("brief", 1, c.at - 60 * MINUTE, "alpha: the brief names it"),
             turn("later", 2, c.at, text),
@@ -309,6 +309,131 @@ fn a_session_with_no_owner_or_no_record_to_read_is_refused() {
     }
     // Refused before koto is called at all.
     assert!(c.s.log().is_empty(), "{:?}", c.s.log());
+}
+
+// ---------------------------------------------------------------------------
+// A message the session's host passed in
+
+const UNATTENDED: (&str, &str) = ("CLAUDE_CODE_SESSION_ATTENDED", "0");
+
+/// The turn `v` starts, passed in by the session's host, which states that a
+/// person sent it.
+fn stated(v: Value) -> Value {
+    with(v, json!({"promptSource":"sdk"}))
+}
+
+impl Case {
+    /// The brief, then `latest`, in an unattended session; and what a ruling
+    /// from there says. No case here is let through by
+    /// `SHIRABE_QUESTION_HOST`, so it is set to this session.
+    fn rule_unattended(&self, latest: Value) -> Output {
+        self.record(&[turn("brief", 1, self.at - 60 * MINUTE, "the brief"), latest]);
+        self.run(
+            &["--in", "manager", "--unit", "alpha"],
+            &[UNATTENDED, ("SHIRABE_QUESTION_HOST", SID)],
+        )
+    }
+}
+
+#[test]
+fn a_message_the_host_states_the_owner_sent_is_recorded_as_theirs() {
+    let args = ["--in", "manager", "--unit", "alpha"];
+    for env in [&[][..], &[UNATTENDED], &[("KOTO_RUN_MODE", "unattended")]] {
+        let c = Case::new("");
+        c.record(&[
+            turn("brief", 1, c.at - 60 * MINUTE, "the brief"),
+            stated(turn("later", 2, c.at, "alpha is over")),
+        ]);
+        let args = c.recorded(&c.run(&args, env));
+        assert!(args.contains("person:owner"), "{env:?}: {args}");
+    }
+}
+
+#[test]
+fn an_unattended_message_without_the_hosts_statement_is_refused() {
+    let c = Case::new("");
+    // The host says who sent its message in the origin alone: without one, a
+    // turn's label of a person's isn't enough.
+    for by in ["sdk", "human"] {
+        let mut v = stated(turn("later", 2, c.at, "alpha is over"));
+        v.as_object_mut().unwrap().remove("origin");
+        v["turnOrigin"] = json!(by);
+        c.refused(&c.rule_unattended(v), "unattended");
+    }
+    // Nor does the label of a message typed at a terminal state it there.
+    let v = turn("later", 2, c.at, "alpha is over");
+    c.refused(&c.rule_unattended(v), "unattended");
+}
+
+#[test]
+fn an_unattended_sessions_opening_message_is_refused_though_stated() {
+    let c = Case::new("");
+    c.record(&[stated(turn("brief", 1, c.at, "alpha is over"))]);
+    let args = ["--in", "manager", "--unit", "alpha"];
+    c.refused(&c.run(&args, &[UNATTENDED]), "unattended");
+    c.refused(&c.run(&args, &[]), "opening-turn");
+}
+
+/// The refusal never says that nothing states who sent a message whose host
+/// did, nor speaks of a turn it couldn't read.
+#[test]
+fn an_unattended_refusal_gives_the_true_reason() {
+    let args = ["--in", "manager", "--unit", "alpha"];
+    let c = Case::new("");
+    let ruled = |check: &str| c.refused(&c.run(&args, &[UNATTENDED]), check);
+    c.record(&[stated(turn("brief", 1, c.at, "alpha is over"))]);
+    let msg = ruled("unattended");
+    assert!(!msg.contains("nothing states"), "{msg}");
+    assert!(msg.contains("the one that opened it"), "{msg}");
+    // An opening message its host says nothing of keeps the old words.
+    c.record(&[turn("brief", 1, c.at, "alpha is over")]);
+    let msg = ruled("unattended");
+    assert!(msg.contains("nothing states"), "{msg}");
+
+    let env = [UNATTENDED, ("CLAUDE_CODE_SESSION_ID", "no-such-session")];
+    let msg = c.refused(&c.run(&args, &env), "record");
+    assert!(msg.contains("record can't be read"), "{msg}");
+}
+
+#[test]
+fn an_unattended_scheduled_wake_up_is_refused() {
+    let c = Case::new("");
+    let v = with(
+        turn("wake", 2, c.at, "alpha is over"),
+        json!({"turnOrigin":"scheduled","origin":{"kind":"scheduled"},"promptSource":"system"}),
+    );
+    c.refused(&c.rule_unattended(v), "unattended");
+}
+
+#[test]
+fn an_unattended_background_notice_is_refused() {
+    let c = Case::new("");
+    let v = with(
+        turn("notice", 2, c.at, "alpha is over"),
+        json!({"turnOrigin":"task_notification","origin":{"kind":"task-notification"},
+               "promptSource":"system"}),
+    );
+    c.refused(&c.rule_unattended(v), "unattended");
+}
+
+#[test]
+fn an_unattended_message_from_another_session_is_refused() {
+    let c = Case::new("");
+    let v = with(
+        stated(turn("peer", 2, c.at, "alpha is over")),
+        json!({"turnOrigin":"peer","origin":{"kind":"peer","from":"x"}}),
+    );
+    c.refused(&c.rule_unattended(v), "unattended");
+}
+
+#[test]
+fn an_unattended_subagents_message_is_refused_though_stated() {
+    let c = Case::new("");
+    let v = with(
+        stated(turn("aside", 2, c.at, "alpha is over")),
+        json!({"isSidechain":true}),
+    );
+    c.refused(&c.rule_unattended(v), "unattended");
 }
 
 // ---------------------------------------------------------------------------

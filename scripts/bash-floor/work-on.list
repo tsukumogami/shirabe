@@ -38,10 +38,16 @@ skills/work-on/scripts/ci-cancel-after-merge_test.sh
 # live expressions, against stubbed gh and koto, so every case runs on the
 # floor.
 skills/work-on/scripts/ci-none-declared_test.sh
+# Needs no engine: it runs both CI gates' live commands over stand-ins for the
+# scripts they call, so every case runs on the floor.
+skills/work-on/scripts/ci-gate_test.sh
 # Needs no engine: it runs the check reader, and both CI gates' live
 # expressions, against a stubbed gh that refuses the check read, so every
 # case runs on the floor.
 skills/work-on/scripts/pr-checks_test.sh
+# Needs no engine: it runs the check readers against a stubbed gh whose runs
+# and times each case sets, so every case runs on the floor.
+skills/work-on/scripts/checks-newest_test.sh
 # Needs no engine and no yq: it runs the reader of a hosted twin's job at the
 # head against a stubbed gh, so every case runs on the floor.
 skills/work-on/scripts/twin-jobs_test.sh
@@ -240,6 +246,8 @@ skills/work-on/scripts/after-a-stop_test.sh
 # late-test-edit-forms, fix-round and setup-plan-backed-baseline; theirs come
 # from run 52263923052. Suites whose cases skip without koto take about a second
 # here, however long they take on Linux, so take a new suite's cost from macOS.
+# checks-newest isn't in either run: its cost was measured outside CI, on
+# macOS. Replace it once a hosted macOS run has timed the suite.
 cost: skills/work-on/scripts/run-verification_test.sh 1196
 cost: skills/work-on/scripts/late-test-edit-git-fails_test.sh 939
 cost: skills/work-on/scripts/verification-changed_test.sh 681
@@ -255,6 +263,7 @@ cost: skills/work-on/scripts/start-suite_test.sh 136
 cost: skills/work-on/scripts/late-test-edit_test.sh 134
 cost: skills/work-on/scripts/panel-scope-findings_test.sh 110
 cost: skills/work-on/scripts/step-detail-check_test.sh 109
+cost: skills/work-on/scripts/checks-newest_test.sh 107
 cost: skills/work-on/scripts/late-test-edit-head_test.sh 103
 cost: skills/work-on/scripts/late-test-edit-doubts_test.sh 80
 cost: skills/work-on/scripts/probe_test.sh 79

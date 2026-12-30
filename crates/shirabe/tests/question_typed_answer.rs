@@ -100,7 +100,7 @@ fn answer_typed(
 /// A koto that records a typed reply, the question served, and an answer
 /// that reads back as verified.
 fn typed_koto(s: &Standin) {
-    s.write("version", "0.59.1");
+    s.write("version", "0.65.0");
     s.write("typed-flag", "");
     s.serve("solo", "000000000001", &stored_of(&good()), "");
     s.write(
@@ -311,7 +311,7 @@ fn a_koto_that_cannot_record_a_typed_reply_is_refused_naming_it() {
         .as_str()
         .unwrap()
         .to_string();
-    assert!(msg.contains("0.51.0") && msg.contains("0.59.1"), "{msg}");
+    assert!(msg.contains("0.51.0") && msg.contains("0.65.0"), "{msg}");
     assert!(
         s.log().iter().all(|l| l.starts_with("version")),
         "{:?}",
@@ -321,7 +321,7 @@ fn a_koto_that_cannot_record_a_typed_reply_is_refused_naming_it() {
     // Any koto at the minimum or after, released or a pre-release, is asked: one whose
     // `decisions answer --help` doesn't list --typed is refused cleanly, with
     // nothing read past the version and the help, and nothing written.
-    for version in ["0.59.1", "0.60.0", "0.59.2-dev"] {
+    for version in ["0.65.0", "0.66.0", "0.65.1-dev"] {
         let s = Standin::new();
         typed_koto(&s);
         s.write("version", version);
@@ -524,6 +524,55 @@ fn a_reply_typed_while_a_turn_ran_or_from_a_suggestion_is_the_owners() {
             "go with postgres",
             "{source:?}"
         );
+    }
+}
+
+/// A message the session's host passed in counts as the owner's where the host
+/// states that a person sent it, attended or not, whether or not the host also
+/// shows question prompts.
+#[test]
+fn a_reply_the_host_states_a_person_sent_is_the_owners() {
+    let unattended = ("CLAUDE_CODE_SESSION_ATTENDED", "0");
+    let session = ("CLAUDE_CODE_SESSION_ID", "HID");
+    let host = ("SHIRABE_QUESTION_HOST", "HID");
+    for env in [
+        vec![unattended, session],
+        vec![unattended, session, host],
+        vec![("KOTO_RUN_MODE", "unattended"), session],
+        ATTENDED.to_vec(),
+    ] {
+        let s = Standin::new();
+        typed_koto(&s);
+        let h = harness(&s, None);
+        later_turn(&h, "go with postgres", Some("sdk"));
+        let out = answer_typed(&s, &h, &["--words"], &env);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{env:?}: {}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        let want = format!(
+            "decisions answer solo 000000000001 --in manager --by person:owner --typed {}/reply --digest {} --words-file -",
+            h.hid,
+            digest("go with postgres")
+        );
+        assert_eq!(answers(&s), vec![want], "{env:?}: {:?}", s.log());
+
+        // Without the statement it isn't, whatever the host shows.
+        let s = Standin::new();
+        typed_koto(&s);
+        let h = harness(&s, None);
+        later_turn(&h, "go with postgres", Some("sdk"));
+        let text = std::fs::read_to_string(h.record()).unwrap();
+        let (brief, later) = text.trim_end().split_once('\n').unwrap();
+        let mut later: Value = serde_json::from_str(later).unwrap();
+        later.as_object_mut().unwrap().remove("origin");
+        later["turnOrigin"] = json!("sdk");
+        std::fs::write(h.record(), format!("{brief}\n{later}\n")).unwrap();
+        let out = answer_typed(&s, &h, &["--words"], &env);
+        assert_eq!(out.status.code(), Some(9), "{env:?}");
+        assert!(s.log().is_empty(), "{env:?}: {:?}", s.log());
     }
 }
 
@@ -818,7 +867,12 @@ fn a_prompt_for_a_question_that_says_what_it_asks_for_is_found_by_its_words() {
                 "options": shown["options"],
             }]},
         }]}});
-        std::fs::write(h.record(), format!("{call}\n")).unwrap();
+        let text = shown["question"].as_str().unwrap();
+        let result = json!({"type": "user", "promptId": "P1",
+            "toolUseResult": {"questions": [], "answers": { text: "Postgres" }},
+            "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_1",
+                                     "content": "answered"}]}});
+        std::fs::write(h.record(), format!("{call}\n{result}\n")).unwrap();
         let out = s
             .cmd(&["answer", QUESTION, "--in", "manager"])
             .env_remove("CLAUDE_CONFIG_DIR")

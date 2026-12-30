@@ -3576,9 +3576,10 @@ if [ "$MODE" = --zero-checks ]; then
     trap 'rm -rf "$ZC_TMP"' EXIT
     # gh answers an empty rollup with a `no checks reported` error, not `[]`;
     # an empty list is read the same way (ci-none-declared.sh reads it so too).
+    # Only gh's own line counts, at the start: an error text can hold other lines.
     if "$HERE/pr-checks.sh" "$PR" --json bucket </dev/null >"$ZC_TMP/checks" 2>"$ZC_TMP/err"; then
         COUNT=$(jq -R -s -r '(try fromjson catch null) | if type == "array" then length else "" end' "$ZC_TMP/checks")
-    elif grep -q 'no checks reported' "$ZC_TMP/err"; then
+    elif grep -q '^no checks reported' "$ZC_TMP/err"; then
         COUNT=0
     else
         echo "run-verification: could not read the checks of #$PR: $(head -n 1 "$ZC_TMP/err")" >&2

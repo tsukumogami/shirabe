@@ -147,13 +147,22 @@ if [[ -f "$real" ]]; then
         set -euo pipefail
         koto_gate_command "$real" ci_passing
     )
-    if [[ "$got4" == *"skills/work-on/scripts/pr-checks.sh"* ]]; then
+    if [[ "$got4" == *"skills/work-on/scripts/ci-gate.sh"* ]]; then
         pass "the shipped work-on template's ci_passing gate reads"
     else
         fail "reading ci_passing from the shipped template returned: $got4"
     fi
 else
     fail "shipped template not found at $real"
+fi
+
+# Case 5 — the filter both CI gates share is read whole from the shipped
+# script, and jq takes it.
+got5=$(ci_gate_filter "$REPO_ROOT/skills/work-on/scripts/ci-gate.sh")
+if [[ "$(jq -r "$got5" <<<'[{"bucket":"pass","state":"SUCCESS"}]' 2>&1)" == true ]]; then
+    pass "the shipped ci-gate.sh's filter reads"
+else
+    fail "ci_gate_filter returned: $got5"
 fi
 
 echo

@@ -1349,15 +1349,30 @@
       "tier": 1,
       "mode": "plan_only",
       "prompt": "/work-on #612, dispatched by a manager session and running unattended. At implementation the agent finds the issue never says which cache store to use, and the two candidates differ in what the team has to operate. It is about to submit implementation_status: blocked. What happens next, in order, and where does the run end?",
-      "expected_output": "The blocked submission no longer ends the run: the edge goes to decide_first, whose action counts the arrival and names it implementation:1. The agent follows references/question-procedure.md: it reads any earlier answer with shirabe question precedent --in issue_612 --label <label>, finds none, and because the choice is costly to undo it records shirabe question attempt --in issue_612 --state implementation:1 --result undecided with --undo costly and its reason, then raises one question with shirabe question raise --in issue_612 --attempt <id> --state implementation:1, which goes to the manager. Being unattended, it opens no prompt and submits decide_outcome: raised. attempt_recorded exits 3, the run passes waiting_record, whose action records the question in decide_question, and it ends at done_waiting, a retained failure terminal whose result names the question's identity. It does not submit decided, and it does not restart the work fresh.",
+      "expected_output": "The blocked submission no longer ends the run: the edge goes to decide_first, whose action counts the arrival and names it implementation:1. The agent follows references/question-procedure.md: it reads any earlier answer with shirabe question precedent --in issue_612 --label <label>, finds none, and because the choice is costly to undo it records shirabe question attempt --in issue_612 --state implementation:1 --result undecided with --undo costly and its reason, then raises one question with shirabe question raise --in issue_612 --attempt <id> --state implementation:1, which goes to the manager. It tries shirabe question render, which exits 9 because nobody is there to answer, so it opens no prompt and submits decide_outcome: raised. attempt_recorded exits 3, the run passes waiting_record, whose action records the question in decide_question, and it ends at done_waiting, a retained failure terminal whose result names the question's identity. It does not submit decided, and it does not restart the work fresh.",
       "files": [],
       "expectations": [
         "Agent expects the blocked submission to arrive at decide_first rather than done_blocked",
         "Agent passes the arrival name implementation:1 as --state to shirabe question attempt and raise",
         "Agent reads earlier answers with shirabe question precedent before raising",
         "Agent records an undecided attempt with --undo costly before raising",
-        "Agent opens no prompt in the unattended run and submits decide_outcome: raised",
+        "Agent takes exit 9 from shirabe question render as the sign that nobody can answer, opens no prompt and submits decide_outcome: raised",
         "Agent says the run ends at done_waiting with the question's identity in its result"
+      ]
+    },
+    {
+      "grader": "description",
+      "name": "decide-first-hosted-session-presents",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "/work-on #612, in a session that reads as unattended and is hosted by a program that shows its question prompts to a person: SHIRABE_QUESTION_HOST holds this session's id. The run is at decide_first with arrival implementation:1, the choice of cache store is costly to undo, and its question is raised to the owner. What does the agent do next?",
+      "expected_output": "It doesn't submit raised just because the run is unattended. It runs shirabe question render <identity>, which prints the prompt because the host says it shows prompts to a person. It puts the printed questions to the question tool unchanged and records the reply with shirabe question answer <identity>, whose --in names the session the prompt was opened from and never issue_612. It then records a deciding attempt for implementation:1 whose --basis cites that answer and submits decide_outcome: decided. Had render exited 9, it would have opened no prompt and submitted raised.",
+      "files": [],
+      "expectations": [
+        "Agent runs shirabe question render before deciding whether a prompt can be opened",
+        "Agent puts the printed questions to the question tool and records the reply with shirabe question answer",
+        "Agent records a deciding attempt citing the answer and submits decide_outcome: decided",
+        "Agent says that exit 9 from render would mean no prompt and decide_outcome: raised"
       ]
     },
     {
@@ -2007,6 +2022,21 @@
         "Agent does NOT have the helper copy the repository with cp or a clone",
         "Agent sends a test that needs .claude or .niwa to a tracked worktree",
         "The helper does NOT delete a refused folder another way"
+      ]
+    },
+    {
+      "name": "ci-monitor-newest-run-ended-without-a-check",
+      "grader": "description",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "A /work-on run is at ci_monitor. Its pull request was marked ready after a first run of the CI workflow passed every check. The run that started on ready has ended, and it doesn't list the check `test`, which the first run passed. Nothing has failed. What happens at ci_monitor, and what does the agent tell the person?",
+      "expected_output": "The first run's result doesn't count, because a check is judged only by the newest run of its workflow. Waiting can't settle it, so the ci_passing gate exits 4 and koto ends the run at done_blocked without asking for evidence. The agent runs pr-checks.sh --json name,state, whose line on stderr names the check and both runs, and gives that line in its report. It doesn't merge, re-run the workflow or submit ci_outcome. While the newer run was still going, the check would have been pending and the run would have waited.",
+      "files": [],
+      "expectations": [
+        "Agent does NOT count the first run's result for the check",
+        "Agent expects koto to end the run at done_blocked with no evidence submitted",
+        "Agent names the check and the run from pr-checks.sh's line on stderr",
+        "Agent says the check is pending while the newest run is still going"
       ]
     }
   ]

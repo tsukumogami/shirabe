@@ -90,11 +90,19 @@ mkdir -p "$T/bin" || exit 1
 #                                     does (open, merged, closed, all)
 #   pr view <url> / pr checks <url>   $FIX/view-<n>.json / checks-<n>.json for
 #                                     the PR number the URL ends in
-# --jq is applied with jq. Every call is logged to $FIX/gh.log.
+#   the reads checks-newest.sh makes  testdata/newest-reads.sh, in work-on
+# A pull request or repository other than the fixture's is refused. --jq is
+# applied with jq. Every call is logged to $FIX/gh.log, on one line.
+cp "$REPO_ROOT/skills/work-on/scripts/testdata/newest-reads.sh" "$T/bin/" || exit 1
 cat > "$T/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 FIX="${GH_FIXTURE:?}"
-echo "$*" >> "$FIX/gh.log"
+args="$*"
+nl='
+'
+echo "${args//$nl/ }" >> "$FIX/gh.log"
+. "$(dirname "$0")/newest-reads.sh"
+refuse() { echo "gh stub: refused, $1: $args" >&2; exit 1; }
 jqf=""
 state=open
 prev=""
@@ -108,19 +116,21 @@ out() {
 }
 pr_file() {
     local n="${3##*/}"
+    case "$3" in "$n"|"https://github.com/acme/widgets/pull/$n") ;; *) refuse "not a pull request of acme/widgets" ;; esac
     case "$n" in ''|*[!0-9]*) echo "gh stub: $1 $2 needs a PR URL, got [$3]" >&2; exit 1 ;; esac
     [ -f "$FIX/$4-$n.json" ] || { echo "gh stub: no $4 fixture for #$n" >&2; exit 1; }
     out < "$FIX/$4-$n.json"
 }
+newest_reads "$FIX" "$@"
 case "$1 ${2:-}" in
     "api user") echo "{\"login\": \"${GH_LOGIN:-octo}\"}" | out ;;
-    "api repos/"*/check-runs/*/annotations*)
+    "api repos/acme/widgets/check-runs/"*/annotations*)
         id=${2#*/check-runs/}
         id=${id%%/*}
         if [ -f "$FIX/notes-$id.json" ]; then cat "$FIX/notes-$id.json"
         else echo '[{"annotation_level": "failure", "message": "The run was canceled by @github-actions[bot]."}]'; fi
         ;;
-    "api repos/"*/actions/runs/*)
+    "api repos/acme/widgets/actions/runs/"*)
         path="${2#repos/}"
         repo="${path%/actions/runs/*}"
         id="${path##*/}"
@@ -128,7 +138,7 @@ case "$1 ${2:-}" in
         [ -n "$line" ] || { echo "gh: HTTP 404: Not Found" >&2; exit 1; }
         printf '{"path": "%s"}\n' "${line#* * }" | out
         ;;
-    "api repos/"*) echo '{"default_branch": "main"}' | out ;;
+    "api repos/acme/widgets") echo '{"default_branch": "main"}' | out ;;
     "pr list")
         jq --arg s "$state" '[.[] | select($s == "all"
             or ($s == "open" and .state == "OPEN")
@@ -233,7 +243,7 @@ pr() {
             author: {login: $me}, baseRefName: "main", headRefName: $h, body: "Implements docs/plans/PLAN-x.md."}]' \
         "$FIX/prs.json" > "$FIX/prs.new" && mv "$FIX/prs.new" "$FIX/prs.json" || return 1
     jq -n --argjson n "$n" --arg s "$state" --arg u "$REPO_URL/pull/$n" --arg m "$merge" \
-        '{number: $n, state: $s, url: $u, mergeStateStatus: $m}' > "$FIX/view-$n.json" || return 1
+        --arg h "$(printf '%040d' "$n")" '{number: $n, state: $s, url: $u, mergeStateStatus: $m, headRefOid: $h}' > "$FIX/view-$n.json" || return 1
     if [ $# -gt 0 ]; then
         printf '%s\n' "$@" | jq -s . > "$FIX/checks-$n.json"
     else
@@ -301,7 +311,7 @@ if grep -qx "execute-x ci_cancelled_after_merge.txt" "$FIX/added" 2>/dev/null; t
 else
     fail "--owned: unexpected context writes: $(cat "$FIX/added" 2>/dev/null)"
 fi
-if grep -qF "pr checks $REPO_URL/pull/7 " "$FIX/gh.log" && grep -qF "pr view $REPO_URL/pull/7 " "$FIX/gh.log"; then
+if grep -qF "pr checks $REPO_URL/pull/7 " "$FIX/gh.log" && grep -qF "pr view $REPO_URL/pull/7 --json number,state,url " "$FIX/gh.log"; then
     pass "--owned: the PR is read by the URL the lookup answered"
 else
     fail "--owned: the PR was not read by its URL: $(cat "$FIX/gh.log")"
@@ -529,9 +539,9 @@ if [ -z "$GATE_CMD" ]; then
     fail "could not read owned_ci_passing from $TEMPLATE"
 else
     case "$GATE_CMD" in
-        *'| grep -q true || "{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-cancel-after-merge.sh" execute-{{PLAN_SLUG}} --owned --repo '*'--state open-else-merged --session execute-'*'|| exit 1') \
-            pass "owned_ci_passing falls back to ci-cancel-after-merge.sh --owned and ends in || exit 1" ;;
-        *) fail "owned_ci_passing does not end in the --owned fallback: $GATE_CMD" ;;
+        *'"{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-gate.sh" "execute-{{PLAN_SLUG}}" --owned --repo '*'--state open-else-merged --session "execute-{{PLAN_SLUG}}"') \
+            pass "owned_ci_passing runs ci-gate.sh --owned, which falls back to ci-cancel-after-merge.sh --owned" ;;
+        *) fail "owned_ci_passing does not run ci-gate.sh --owned: $GATE_CMD" ;;
     esac
 
     fixture

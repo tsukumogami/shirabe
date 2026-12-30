@@ -11,6 +11,7 @@ stateDiagram-v2
     ci_monitor --> merge_readiness : ci_outcome: failing_fixed, gates.ci_fix_tests_judged.exit_code: 0, gates.monitor_owned_pr.exit_code: 0, gates.owned_ci_passing.exit_code: 1, gates.owned_merge_state_clean.exit_code: 0, gates.owned_pr_merged.exit_code: 1, vars.UNIT_ENDED: {"is_set":false}
     ci_monitor --> merge_readiness : ci_outcome: pending, gates.ci_fix_tests_judged.exit_code: 0, gates.monitor_owned_pr.exit_code: 0, gates.owned_ci_passing.exit_code: 1, gates.owned_merge_state_clean.exit_code: 0, gates.owned_pr_merged.exit_code: 1, vars.UNIT_ENDED: {"is_set":false}
     ci_monitor --> done_blocked : ci_outcome: failing_unresolvable, gates.monitor_owned_pr.exit_code: 0, gates.owned_ci_passing.exit_code: 1, gates.owned_merge_state_clean.exit_code: 0, gates.owned_pr_merged.exit_code: 1, vars.UNIT_ENDED: {"is_set":false}
+    ci_monitor --> done_blocked : gates.monitor_owned_pr.exit_code: 0, gates.owned_ci_passing.exit_code: 4, gates.owned_merge_state_clean.exit_code: 0, gates.owned_pr_merged.exit_code: 1, vars.UNIT_ENDED: {"is_set":false}
     ci_monitor --> done_blocked : gates.monitor_owned_pr.exit_code: 3, vars.UNIT_ENDED: {"is_set":false}
     ci_monitor --> done_blocked : gates.monitor_owned_pr.exit_code: 2, vars.UNIT_ENDED: {"is_set":false}
     ci_monitor --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
