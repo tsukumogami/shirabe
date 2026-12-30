@@ -237,6 +237,9 @@ far far02 claude-opus-5-6 claude-sonnet-5-6
 silent "with two models" far_2 "0 unchecked" '.seats[1].agent = "far02"'
 far far03
 silent "with no answer" far_3 "0 unchecked" '.seats[1].agent = "far03"'
+far far07 claude-opus-5-6 && sed "s/$H/another head/" "$FAR/agent-far07.jsonl" > "$T/far07" && cat "$T/far07" > "$FAR/agent-far07.jsonl"
+silent "whose prompt doesn't name the reviewed head" far_7 "0 unchecked" '.seats[1].agent = "far07"'
+eq "seats:   ... with the reason" "its log is under another session and its prompt doesn't name the reviewed head" "$(kept_round far_7 | jq -r '.seats[1].check.why')"
 far else01 claude-opus-5-6 && mv "$FAR/agent-else01.jsonl" "$FAR/agent-far04.jsonl"
 silent "with another agent's lines" far_4 "0 unchecked" '.seats[1].agent = "far04"'
 far far05 claude-sonnet-5-6
@@ -257,6 +260,9 @@ eq "seats: with a rule, an unchecked seat is stored" "0 unchecked" "$RC $(kept_r
 case "$ERR" in *"won't land by itself"*"seat maintainer"*) ok "seats:   ... with a notice that it won't land by itself" ;; *) bad "seats:   ... with a notice that it won't land by itself" "$ERR" ;; esac
 CLAUDE_CODE_SESSION_ID=session-gone rec rule_6 '.seats[1].agent = "nobody01"'
 eq "seats: with a rule, a session with no logs on this machine: stored as unchecked" "0 unchecked" "$RC $(kept_round rule_6 | jq -r '.seats[1].check.result')"
+case "$ERR" in *"won't land by itself"*"seat maintainer"*) ok "seats:   ... with the same notice" ;; *) bad "seats:   ... with the same notice" "$ERR" ;; esac
+rec rule_11 '.seats[1].agent = "far07"'
+eq "seats: with a rule, another session's log whose prompt doesn't name the reviewed head: stored as unchecked" "0 unchecked" "$RC $(kept_round rule_11 | jq -r '.seats[1].check.result')"
 case "$ERR" in *"won't land by itself"*"seat maintainer"*) ok "seats:   ... with the same notice" ;; *) bad "seats:   ... with the same notice" "$ERR" ;; esac
 rec rule_7 '.seats[1] |= (del(.agent) | .elsewhere = "reviewed in another workspace")'
 eq "seats: with a rule, a seat with elsewhere and no agent: stored as unchecked" "0 elsewhere: reviewed in another workspace" "$RC $(kept_round rule_7 | jq -r '.seats[1].check.why')"

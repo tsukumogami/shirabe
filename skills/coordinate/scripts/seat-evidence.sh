@@ -10,10 +10,12 @@
 # a log is and how it reads.
 #
 # The log is <config dir>/projects/<project>/<session>/subagents/agent-<id>.jsonl,
-# the config dir being $CLAUDE_CONFIG_DIR, else .claude in the home directory.
-# It is looked for under the current session ($CLAUDE_CODE_SESSION_ID) first,
-# then under this machine's other sessions, since a worker that was restarted
-# has a new session. Only the file of exactly that name is opened. From it
+# or in a folder under subagents/workflows/ there when a workflow started the
+# reviewer, the config dir being $CLAUDE_CONFIG_DIR, else .claude in the home
+# directory. Nothing deeper is searched. It is looked for in both places under
+# the current session ($CLAUDE_CODE_SESSION_ID) first, then in both under this
+# machine's other sessions, since a worker that was restarted has a new
+# session. Only the file of exactly that name is opened. From it
 # only these are read: each line's type and agent id, the model and time of
 # each answer, and whether the prompt names the reviewed head. No line of it
 # is printed.
@@ -35,8 +37,9 @@
 # The digest covers the first N bytes, so it still holds when the log grows.
 # names_head false isn't a refusal: a document jury's prompt names no head.
 # It shows a reader the id of a run that may have been about something else.
-# Only the first prompt is read, so a reviewer that was sent on to a new head
-# by a later message shows false, too.
+# A log under another session whose prompt doesn't name the head is `unchecked`,
+# since nothing else ties it to this round. Only the first prompt is read, so a
+# reviewer that was sent on to a new head by a later message shows false, too.
 #
 # A log whose answers name two models is `unchecked`: the review wasn't done by
 # one model alone, so no single name is true of it. `<synthetic>` is what the
@@ -49,7 +52,8 @@
 #
 # Exit codes: 0 printed; 1 this session is on this machine and no log names
 # that id, here or under another session: the id leads to no reviewer; 2 the
-# log couldn't be judged; 64 usage.
+# log couldn't be judged; 64 usage. When no log is found and a folder that may
+# hold it can't be read, the answer is `unchecked`, not 1.
 #
 # Written for the bash 3.2 floor.
 set -uo pipefail
@@ -75,24 +79,22 @@ SESSION=${CLAUDE_CODE_SESSION_ID:-}
 [[ $SESSION =~ ^[A-Za-z0-9_-]+$ ]] || SESSION=
 # This session is on this machine when its agent logs are, or its transcript is.
 # The transcript is only looked for, never opened.
-LOG= OWN=0
+LOG= OWN=0 FOREIGN=0
+# first_log <file>...: LOG is the first of them that is there.
+first_log() { local f; for f in "$@"; do [ ! -e "$f" ] || { LOG=$f; return 0; }; done; }
 if [ -n "$SESSION" ]; then
     for f in "$BASE"/*/"$SESSION.jsonl"; do [ ! -e "$f" ] || OWN=1; done
-    for d in "$BASE"/*/"$SESSION"/subagents; do
-        [ -d "$d" ] || continue
-        OWN=1
-        [ ! -e "$d/agent-$AGENT.jsonl" ] || LOG=$d/agent-$AGENT.jsonl
-    done
+    for d in "$BASE"/*/"$SESSION"/subagents; do [ ! -d "$d" ] || OWN=1; done
+    first_log "$BASE"/*/"$SESSION"/subagents/"agent-$AGENT.jsonl" "$BASE"/*/"$SESSION"/subagents/workflows/*/"agent-$AGENT.jsonl"
 fi
 if [ -z "$LOG" ]; then
-    for f in "$BASE"/*/*/subagents/"agent-$AGENT.jsonl"; do
-        [ ! -e "$f" ] || { LOG=$f; break; }
-    done
+    FOREIGN=1
+    first_log "$BASE"/*/*/subagents/"agent-$AGENT.jsonl" "$BASE"/*/*/subagents/workflows/*/"agent-$AGENT.jsonl"
 fi
 if [ -z "$LOG" ]; then
     [ "$OWN" = 1 ] || unchecked "this session has no agent logs on this machine"
     # A folder that can't be looked into may hold it.
-    for d in "$BASE"/* "$BASE"/*/* "$BASE"/*/*/subagents; do
+    for d in "$BASE"/* "$BASE"/*/* "$BASE"/*/*/subagents "$BASE"/*/*/subagents/workflows "$BASE"/*/*/subagents/workflows/*; do
         [ ! -d "$d" ] || { [ -r "$d" ] && [ -x "$d" ]; } || unchecked "some folders with agent logs couldn't be read here"
     done
     exit 1
@@ -128,7 +130,9 @@ is '.foreign' && unchecked "its log isn't in a form this version knows"
 is '.models | length == 0' && unchecked "its log holds no answer that names a model"
 is '.models | all(test("^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$"))' || unchecked "its log isn't in a form this version knows"
 is '.models | length > 1' && unchecked "its log names more than one model"
-S=${LOG%/subagents/*}; S=${S##*/}
+[ "$FOREIGN" = 0 ] || is '.prompt == true' || unchecked "its log is under another session and its prompt doesn't name the reviewed head"
+# The path goes on from there with <project>/<session>/.
+S=${LOG#"$BASE"/}; S=${S#*/}; S=${S%%/*}
 printf '%s' "$FACTS" | jq -c --arg s "$S" --arg h "$HOST" --arg t "$NOW" --argjson n "$BYTES" --arg sum "$SUM" '
     {result: "seen", model: .models[0], session: $s} + (if $h == "" then {} else {host: $h} end)
     + {first, last, bytes: $n, sha256: $sum, names_head: (.prompt // false), checked_at: $t}' || exit 2

@@ -65,6 +65,36 @@ log "$OTHER/agent-far01.jsonl" far01 claude-sonnet-5-6
 GOT=$(look far01)
 eq "a log under another session of this machine: seen there" "0 seen session-two" "${GOT%% *} $(field '"\(.result) \(.session)"' "$GOT")"
 
+GOT=$(look far01 2222222222222222222222222222222222222222)
+WHY="its log is under another session and its prompt doesn't name the reviewed head"
+eq "  ... but unchecked when its prompt names another head" "0 unchecked $WHY" "${GOT%% *} $(field '"\(.result) \(.why)"' "$GOT")"
+log "$OTHER/agent-doc01.jsonl" doc01 claude-opus-5-6
+sed "s/$H/the design document/" "$OTHER/agent-doc01.jsonl" > "$T/doc" && cat "$T/doc" > "$OTHER/agent-doc01.jsonl"
+GOT=$(look doc01)
+eq "a document review under another session, whose prompt names no head: unchecked" "0 unchecked $WHY" "${GOT%% *} $(field '"\(.result) \(.why)"' "$GOT")"
+sed 's/doc01/doc02/' "$T/doc" > "$OWN/agent-doc02.jsonl"
+GOT=$(look doc02)
+eq "  ... and under this session: seen, names_head false" "0 seen false" "${GOT%% *} $(field '"\(.result) \(.names_head)"' "$GOT")"
+
+# A reviewer a workflow started has its log one folder further down.
+mkdir -p "$OWN/workflows/wf-one/deeper" "$OTHER/workflows/wf-two"
+log "$OWN/workflows/wf-one/agent-flow01.jsonl" flow01 claude-opus-5-6
+GOT=$(look flow01)
+eq "a log of a reviewer a workflow started: seen" "0 seen claude-opus-5-6 session-one" "${GOT%% *} $(field '"\(.result) \(.model) \(.session)"' "$GOT")"
+log "$OTHER/workflows/wf-two/agent-flow02.jsonl" flow02 claude-sonnet-5-6
+GOT=$(look flow02)
+eq "  ... under another session, too" "0 seen claude-sonnet-5-6 session-two" "${GOT%% *} $(field '"\(.result) \(.model) \(.session)"' "$GOT")"
+GOT=$(look flow02 2222222222222222222222222222222222222222)
+eq "  ... and there unchecked when its prompt names another head" "0 unchecked $WHY" "${GOT%% *} $(field '"\(.result) \(.why)"' "$GOT")"
+log "$OWN/workflows/wf-one/deeper/agent-flow03.jsonl" flow03 claude-opus-5-6
+eq "  ... but one a folder deeper isn't found: exit 1" "1 " "$(look flow03)"
+# This session's log is the one further down and the other session's isn't, so
+# it's the session that decides, not the place.
+log "$OWN/workflows/wf-one/agent-both01.jsonl" both01 claude-opus-5-6
+log "$OTHER/agent-both01.jsonl" both01 claude-sonnet-5-6
+GOT=$(look both01)
+eq "one id under two sessions: this session's log counts" "0 seen claude-opus-5-6 session-one" "${GOT%% *} $(field '"\(.result) \(.model) \(.session)"' "$GOT")"
+
 eq "an id that leads to no log: exit 1, nothing printed" "1 " "$(look nobody01)"
 eq "an id that is only the start of another's: exit 1" "1 " "$(look own0)"
 mkfifo "$T/config/projects/proj/session-bare.jsonl"
@@ -79,8 +109,15 @@ if [ "$(id -u)" != 0 ]; then
     chmod 700 "$SHUT" && rmdir "$SHUT"
     eq "a folder with logs that can't be read: unchecked, not missing" "0 unchecked some folders with agent logs couldn't be read here" \
         "${GOT%% *} $(field '"\(.result) \(.why)"' "$GOT")"
+    for SHUT in "$OTHER/workflows/wf-shut" "$T/config/projects/other/session-three/subagents/workflows"; do
+        mkdir -p "$SHUT" && chmod 000 "$SHUT"
+        GOT=$(look nobody01)
+        chmod 700 "$SHUT" && rmdir "$SHUT"
+        eq "a workflow's folder that can't be read (${SHUT##*/}): unchecked" "0 unchecked some folders with agent logs couldn't be read here" \
+            "${GOT%% *} $(field '"\(.result) \(.why)"' "$GOT")"
+    done
 else
-    echo "not run as root: a folder with logs that can't be read"
+    echo "not run as root: folders with logs that can't be read"
 fi
 GOT=$(CLAUDE_CODE_SESSION_ID=session-gone look nobody01)
 eq "neither this session's transcript nor its logs are here: unchecked, with the reason" "0 unchecked this session has no agent logs on this machine" "${GOT%% *} $(field '"\(.result) \(.why)"' "$GOT")"
