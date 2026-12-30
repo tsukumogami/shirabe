@@ -1462,6 +1462,10 @@ eq "  ... and a later seat's other fault comes first" "unready 12 $H seat-model:
 seats "$(checked "$OPUS | $UNCHECKED")" "$RULE_OPUS"
 eq "  ... whose free text is neither in the detail nor on stderr" 0 "$(unsaid machine-two)"
 
+seats "$(checked "$OPUS | .seats[1].check = {result: \"unchecked\", why: \"its log is under another session and its prompt doesn't name the reviewed head\"}")" "$RULE_OPUS"
+eq "  ... and so is one whose log is another session's and names another head" "unready 12 $H seat-unchecked:maintainer" "$TOK"
+says "  ... with that reason" "(its log is under another session and its prompt doesn't name the reviewed head)"
+
 seats "$(checked "$ONSONNET")" '# ws' "$RULE_OPUS"
 eq "the repository's rule, on the base branch, counts when the workspace has none" "unready 12 $H seat-model:pragmatic" "$TOK"
 eq "  ... named as the repository's, found at landing" "opus repository landing" "$(sev ' | "\(.rule) \(.rule_source)"')"
@@ -1485,6 +1489,9 @@ eq "a rule that changed since the record: the one now is used" "unready 12 $H se
 says "  ... and both are named" "isn't the one the round was recorded under: then opus, set in the workspace's CLAUDE.md; now sonnet, set in the workspace's CLAUDE.md"
 seats "$(checked "$OPUS | $UNCHECKED")"
 eq "no rule found now: the recorded one is used" "unready 12 $H seat-unchecked:maintainer" "$TOK"
+seats "$(checked "$OPUS | .seat_model.from = \"repository\" | $UNCHECKED")"
+eq "  ... also when it was the repository's" "unready 12 $H seat-unchecked:maintainer" "$TOK"
+eq "  ... named as the repository's, from the round" "opus repository round" "$(sev ' | "\(.rule) \(.rule_source)"')"
 seats "$(checked "$OPUS | .seat_model.from = \"repository\"")" '' "$RULE_SONNET"
 eq "two rules of the repository: the one now is used" "unready 12 $H seat-model:architect" "$TOK"
 seats "$(checked)" '## Review Seat Model: opsu'
