@@ -1,7 +1,8 @@
 # late-edit-testlib.sh -- sourced, never run: what the late-test-edit suites
 # share. Callers: late-test-edit_test.sh, late-test-edit-sent-back_test.sh,
-# late-test-edit-head_test.sh, late-test-edit-git-fails_test.sh and
-# late-test-edit-doubts_test.sh, each of which sources
+# late-test-edit-head_test.sh, late-test-edit-git-fails_test.sh,
+# late-test-edit-doubts_test.sh, late-test-edit-merge_test.sh and
+# late-test-edit-undone_test.sh, each of which sources
 # scripts/lib/koto-test-guard.sh first.
 #
 # It builds a throwaway repository and a session in a koto stand-in. The
@@ -96,20 +97,36 @@ SHIM
 # gh answers from two files, $GH_ANSWERS/checks and $GH_ANSWERS/head, and
 # refuses everything else; nothing here may reach GitHub. With a file named
 # $GH_ANSWERS/silent it exits 0 on the checks and prints nothing. Each call is
-# logged.
+# logged. The pull request is the branch's, acme/widgets#7, and a read of
+# another one is refused.
+#
+# checks-newest.sh judges the checks with two reads of its own: the pull
+# request's URL with its head, and when it was marked ready (never). The first
+# answers the commit checked out rather than $GH_ANSWERS/head, so that a case
+# about a head that can't be read reaches panel-scope-late.sh's own read of it.
 export GH_ANSWERS="$W/gh"
 mkdir -p "$GH_ANSWERS"
 : > "$GH_ANSWERS/calls"
 cat > "$BIN/gh" <<'SHIM'
 #!/usr/bin/env bash
-echo "$*" >> "$GH_ANSWERS/calls"
-case "$1 $2" in
-    "pr checks")
+args="$*"
+echo "$args" >> "$GH_ANSWERS/calls"
+case "$args" in
+    "pr checks --json "*)
         [ ! -f "$GH_ANSWERS/silent" ] || exit 0
+        # With checks.err the read fails with that text.
+        [ ! -f "$GH_ANSWERS/checks.err" ] || { cat "$GH_ANSWERS/checks.err" >&2; exit 1; }
         [ -f "$GH_ANSWERS/checks" ] || { echo "gh stand-in: refused: $*" >&2; exit 1; }
         [ -s "$GH_ANSWERS/checks" ] || { echo "no checks reported on the 'x' branch" >&2; exit 1; }
         cat "$GH_ANSWERS/checks"; exit 0 ;;
-    "pr view") [ -f "$GH_ANSWERS/head" ] && { cat "$GH_ANSWERS/head"; exit 0; } ;;
+    "pr view --json url,headRefOid --jq "*)
+        head=$(git rev-parse HEAD) || exit 1
+        printf 'https://github.com/acme/widgets/pull/7\t%s\n' "$head"; exit 0 ;;
+    "pr view --json headRefOid --jq .headRefOid") [ -f "$GH_ANSWERS/head" ] && { cat "$GH_ANSWERS/head"; exit 0; } ;;
+    "api graphql --include -f owner=acme -f name=widgets -F pr=7 "*READY_FOR_REVIEW_EVENT*" --hostname github.com")
+        printf 'HTTP/2.0 200 OK\r\nDate: %s\r\n\r\n' "$(jq -nr 'now | strftime("%a, %d %b %Y %H:%M:%S GMT")')"
+        echo '{"data": {"repository": {"pullRequest": {"state": "OPEN", "isDraft": false, "mergeable": "MERGEABLE", "updatedAt": "2020-01-01T00:00:00Z", "timelineItems": {"nodes": []}}}}}'
+        exit 0 ;;
 esac
 echo "gh stand-in: refused: $*" >&2
 exit 1

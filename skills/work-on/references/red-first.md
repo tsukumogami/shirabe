@@ -240,13 +240,16 @@ only when all of these hold:
   again instead of one re-verifier, and one reader here is no more than a
   re-verifier. The byte limit above is separate, since a few long lines can pass
   this one. A clean merge of the default branch is set aside first; one that
-  can't be set aside closes the short way.
+  can't be set aside closes the short way. None of this is asked when every due
+  test is there only because of a merge (below).
 - **Every changed test is judged.** A test that changed since any panel that
   recorded judged is either due for that panel, and so shown to the reader, or
   covered by an earlier `corrects` of a late read that still counts for the panel
   at the test's content now. A test cleared earlier therefore isn't read again
   when another one is edited. Any other changed test closes the short way, which
-  names it. A test the change itself added is one: it's never due.
+  names it. A test the change itself added is one while it has only gained lines
+  since: it isn't due then. Once a line of it was removed after a panel recorded,
+  it is due for that panel like an edited test.
 - **No test was deleted, skipped or switched off** since then. That is read from
   the diff: a deleted file, a changed mode, an added line that looks like a
   skip, a focus on another case, an expected failure, a condition on the
@@ -269,7 +272,9 @@ only when all of these hold:
 - **Each due panel had judged the test before.** The panel's record covers the
   test at the content it had when the panel judged, or the panel saw it
   unedited. A test edited then and never judged by that panel closes the short
-  way.
+  way, and so does one the change had only added then. The reason says which.
+  A test the change had only added is no obstacle after a merge that left the
+  change's own lines alone (below), since those lines need no judgment by name.
 - **Nothing is held against the test.** An open `weakens` or not-shown finding
   of any panel closes the short way, wherever it is: it holds the run whatever
   the reader says of the due tests. A blocking finding of any panel located
@@ -285,6 +290,72 @@ only when all of these hold:
   At `ci_pass_counting`, HEAD is the pull request's head and its checks passed
   there; with no checks at all, verification must have passed here at that
   commit.
+
+**After a merge of the default branch**, a test the branch had edited may be due
+only because of lines the merge brought in. Those were reviewed in the pull request
+they came from, so the run tells them from the branch's own. It takes the branch's
+own change to the file at the commit a panel judged, against the default branch as
+merged then, and again at HEAD, against the default branch as merged now, and it
+replays the merge from the judged commit. `own_difference` in
+`scripts/lib/default-merge.sh` does both and answers for one file:
+
+- **The default branch didn't touch the file.** Nothing new is asked. A test only
+  the default branch changed, deleted or renamed isn't the change's at all, and
+  isn't held. There are two exceptions. A fix's reproducing test is held once its
+  content isn't the one the red was recorded with, whoever changed it. And a default
+  branch that is behind, or already has HEAD, can't say whose the change is (below).
+- **It did, and both match.** One reader looks at that file, as above. When every
+  due test is such a one, it doesn't matter what else changed since: a new shipping
+  file, a long merge or a conflict in another file doesn't close the way. With an
+  ordinary late edit due beside it, the conditions on the whole change (tests alone,
+  its size, no skip, every changed test covered) hold again. The packet shows the lines that came in and the
+  branch's own, and asks whether the first rename, take away, skip or empty the case
+  around the second. Nothing in the run works that out by itself. A closed finding
+  on the test doesn't close the way either, since what it was about is still as it
+  was judged; an open one does.
+- **They don't match, or it can't be told.** When a reader has judged a late edit
+  of the test as `corrects` in the panel's place, after the panel's newest judgment,
+  the same question is asked from the commit it read, and a match there is one
+  reader's too, unless a blocking finding, open or closed, is on the test. Otherwise the
+  panels judge the test. Each such test gets a
+  `can't be judged in place` line of its own, naming the file and the reason: the branch's own
+  change is another one now, the replayed merge gives another text, the merge
+  conflicted in the file, or what couldn't be read. A merge of some other branch,
+  or of a default branch this clone has only an older copy of, ends here too when it
+  changed the file, unless one reader can settle it as said below. A conflict settled
+  so that the file keeps every line the panels judged and only adds lines to the
+  default branch's text isn't asked about: it counts as an added test.
+
+A merge can also leave the test's text just as it was judged and drop what the
+default branch changed there: a conflict settled with `--ours`, or `git merge -s ours`.
+The text alone would still count as judged. So a judgment stops counting when a merge
+came after it, the default branch changed the file and `own_difference` doesn't
+answer that the branch's own change is the same. The panels then judge the test again.
+A judgment made at or after the merge counts as before, for the same text too. When
+this clone's default branch is behind what was merged, or already has HEAD, it can't
+answer for what came in, and `own_difference` is asked about each merged commit
+instead, but for one that left the test alone: it has the test as at the merge base.
+Two branches that merged each other have more than one, and then it has to be as at
+every one, or as it was judged. A test only the merge changed is still due then, since nobody can tell whose
+lines those are. One reader settles it, from a packet that names the merged commit.
+After several merges the panels do, when any of them doesn't have that text. When the default branch
+has one merge but not a later one that changed the test, the later commit is asked
+about as well.
+With a default branch that is behind, `git fetch` and another look clear it as well.
+
+The opposite is no hold. When a merge leaves a judged test with no change of the
+branch's own, because the default branch has the same lines or because they were
+lost, `panel-scope.sh --late-gone` names the test. The run asks it before it writes
+the pull request and after a later merge, and whoever drives it looks which of the
+two it was.
+
+This is asked only when something was merged between the judged commit and HEAD. A
+side branch of the branch's own that started from the judged commit or later doesn't
+count, unless the default branch was merged on it.
+With no merge in between, an edit is a late edit under the conditions above. The
+reader runs on Opus in both cases, since its one answer stands in for up to three
+panels ([`review-seat-commissioning.md`](../../../references/review-seat-commissioning.md),
+Why a model is named).
 
 Whatever can't be read counts as closed. One case holds the run instead of
 ending it: when the pull request's checks or head can't be read and no panel

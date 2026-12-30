@@ -37,6 +37,8 @@ stateDiagram-v2
     ci_monitor --> hosted_record : gates.ci_passing.exit_code: 0, gates.hosted_settled.exit_code: 1, gates.merge_state_clean.exit_code: 0, gates.probe_value_absent.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}
     ci_monitor --> release_issue : gates.ci_passing.exit_code: 0, gates.merge_state_clean.exit_code: 1, vars.UNIT_ENDED: {"is_set":false}
     ci_monitor --> release_issue : gates.ci_passing.exit_code: 1, gates.merge_state_clean.exit_code: 1, vars.UNIT_ENDED: {"is_set":false}
+    ci_monitor --> release_issue : gates.ci_passing.exit_code: 4, gates.merge_state_clean.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}
+    ci_monitor --> release_issue : gates.ci_passing.exit_code: 4, gates.merge_state_clean.exit_code: 1, vars.UNIT_ENDED: {"is_set":false}
     ci_monitor --> verification_plan : gates.ci_passing.exit_code: 1, gates.merge_state_clean.exit_code: 0, gates.zero_checks_route.exit_code: 3, vars.UNIT_ENDED: {"is_set":false}
     ci_monitor --> ci_pass_counting : gates.ci_passing.exit_code: 1, gates.hosted_settled.exit_code: 0, gates.merge_state_clean.exit_code: 0, gates.probe_value_absent.exit_code: 0, gates.zero_checks_route.exit_code: 5, vars.UNIT_ENDED: {"is_set":false}
     ci_monitor --> ci_monitor : ci_outcome: failing_fixed, gates.ci_passing.exit_code: 1, gates.merge_state_clean.exit_code: 0, gates.zero_checks_route.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}

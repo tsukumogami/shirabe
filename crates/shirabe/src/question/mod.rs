@@ -539,7 +539,9 @@ struct RenderArgs {
     /// Render every question open for this person (only `owner`), and every
     /// one the session sent up that waits above it, in pending order.
     /// Refused (exit 9) where the question guard would deny a prompt: no
-    /// person attending. A question whose answer is kept is never rendered.
+    /// person attending, and no host that shows this session's prompts. A
+    /// question whose kept answer still counts is never rendered; one whose
+    /// kept answer its record doesn't show is, and `kept_not_read` names it.
     #[arg(long, value_name = "HANDLE", conflicts_with = "need")]
     person: Option<String>,
     /// Render the prompt for this owner-addressed need: its context,
@@ -3857,7 +3859,31 @@ fn set_note(element: &mut Map<String, Value>, note: Value) {
     element.insert("about".into(), note);
 }
 
+/// Run `cmd` and add to its output or its refusal the kept answers it passed
+/// over because their record doesn't show the owner's answer
+/// ([`kept::blocking`]). With none, what it prints is unchanged.
+fn naming_unread_kept(
+    cmd: impl FnOnce(&mut Vec<Value>) -> Result<Value, Failure>,
+) -> Result<Value, Failure> {
+    let mut not_read = Vec::new();
+    let done = cmd(&mut not_read);
+    if not_read.is_empty() {
+        return done;
+    }
+    match done {
+        Ok(mut out) => {
+            out[kept::NOT_READ] = Value::Array(not_read);
+            Ok(out)
+        }
+        Err(f) => Err(f.with(kept::NOT_READ, Value::Array(not_read))),
+    }
+}
+
 fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
+    naming_unread_kept(|not_read| pending_read(a, not_read))
+}
+
+fn pending_read(a: &PendingArgs, kept_not_read: &mut Vec<Value>) -> Result<Value, Failure> {
     if let Some(s) = &a.in_ {
         check_name("in", "--in", s)?;
     }
@@ -4046,18 +4072,19 @@ fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
     // A question whose answer koto refused and this machine kept was
     // answered: it has its own list, with the root that closes it, and is
     // never among what waits on the owner.
-    let (kept_open, open): (Vec<_>, Vec<_>) = open
-        .into_iter()
-        .partition(|q| kept::blocking(&q.identity).is_some());
-    let kept_listed: Vec<Value> = kept_open
-        .into_iter()
-        .filter_map(|q| {
-            let mut k = kept::blocking(&q.identity)?.to_json();
-            k["question"] = Value::Object(q.element);
-            Some(k)
-        })
-        .collect();
-    let (mut held, rest): (Vec<_>, Vec<_>) = open.into_iter().partition(|q| q.held);
+    let mut kept_listed: Vec<Value> = Vec::new();
+    let mut unanswered = Vec::new();
+    for q in open {
+        match kept::blocking(&q.identity, kept_not_read) {
+            Some(k) => {
+                let mut k = k.to_json();
+                k["question"] = Value::Object(q.element);
+                kept_listed.push(k);
+            }
+            None => unanswered.push(q),
+        }
+    }
+    let (mut held, rest): (Vec<_>, Vec<_>) = unanswered.into_iter().partition(|q| q.held);
     // A need addressed to the owner is a request, listed apart from the
     // questions a prompt presents.
     let (needs, mut ready): (Vec<_>, Vec<_>) = rest.into_iter().partition(|q| {
@@ -4413,6 +4440,10 @@ fn render_item(identity: &str) -> Result<render::Item, Failure> {
 }
 
 fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
+    naming_unread_kept(|not_read| render_read(a, not_read))
+}
+
+fn render_read(a: &RenderArgs, kept_not_read: &mut Vec<Value>) -> Result<Value, Failure> {
     if let Some(s) = &a.in_ {
         check_name("in", "--in", s)?;
     }
@@ -4431,7 +4462,7 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
     // A question whose answer is kept was answered already: it isn't put to
     // the owner again, unless relaying that answer closed nothing.
     for identity in a.identities.iter().chain(a.need.iter()) {
-        if let Some(k) = kept::blocking(identity) {
+        if let Some(k) = kept::blocking(identity, kept_not_read) {
             let raiser = History::read(identity)?.raiser();
             return Err(kept_refusal(identity, &raiser, &k)?);
         }
@@ -4542,7 +4573,7 @@ fn render_cmd(a: &RenderArgs) -> Result<Value, Failure> {
                 continue;
             }
             // Answered already, and koto refused it: kept, never a prompt.
-            if let Some(k) = kept::blocking(&q.identity) {
+            if let Some(k) = kept::blocking(&q.identity, kept_not_read) {
                 kept_listed.push(k.to_json());
                 continue;
             }
@@ -5323,9 +5354,19 @@ enum Ready {
 }
 
 fn answer_cmd(a: &AnswerArgs) -> Result<Value, Failure> {
-    if a.relayed {
-        return answer_relayed(a);
-    }
+    naming_unread_kept(|not_read| {
+        if a.relayed {
+            answer_relayed(a, not_read)
+        } else {
+            answer_picked_or_typed(a, not_read)
+        }
+    })
+}
+
+fn answer_picked_or_typed(
+    a: &AnswerArgs,
+    kept_not_read: &mut Vec<Value>,
+) -> Result<Value, Failure> {
     // Every koto read before the write shares READ_BUDGET, or
     // RETRY_READ_BUDGET under --call-timeout, but for the combined read,
     // which has its own cap; the write gets its own full bound. A read that
@@ -5340,7 +5381,9 @@ fn answer_cmd(a: &AnswerArgs) -> Result<Value, Failure> {
         Some(_) => RETRY_READ_BUDGET.now(),
         None => READ_BUDGET.now(),
     };
-    let ready = match koto::by(Instant::now() + reads, || answer_reads(a, &mut known)) {
+    let ready = match koto::by(Instant::now() + reads, || {
+        answer_reads(a, &mut known, kept_not_read)
+    }) {
         Ok(r) => r,
         Err(f) if f.exit == EXIT_KOTO_TIMEOUT => return Err(answer_owed(a, &known, &f)),
         Err(mut f) => {
@@ -5355,7 +5398,16 @@ fn answer_cmd(a: &AnswerArgs) -> Result<Value, Failure> {
         }
     };
     match ready {
-        Ready::Write(r) => answer_write(a, *r),
+        Ready::Write(r) => {
+            // The new answer replaces a kept one, or removes it once koto
+            // counts it, and then nothing may say that one stays.
+            let before = kept::get(&a.identity);
+            let done = answer_write(a, *r);
+            if kept::get(&a.identity) != before {
+                kept_not_read.clear();
+            }
+            done
+        }
         Ready::Stands(out) => Ok(out),
     }
 }
@@ -5429,7 +5481,8 @@ fn answer_retry(
 /// What the owner chose (`chosen`) and when (`picked_at`), for a refusal or an
 /// error that names the choice: from the record for the pick at `call`, and from --option
 /// and the turn it was typed in for a typed reply. Each is left out when it
-/// isn't known, and a picked reply with the shape of a secret always is.
+/// isn't known, and a picked reply with the shape of a secret always is. A
+/// prompt nobody answered holds neither.
 fn owners_choice(
     a: &AnswerArgs,
     known: &AnswerKnown,
@@ -5438,7 +5491,10 @@ fn owners_choice(
     let (chosen, at) = if a.typed {
         (a.option.clone(), known.typed.as_ref().and_then(|t| t.1))
     } else {
-        match call.zip(session::answer_record()) {
+        let answered = |((c, p), path): &(&(String, usize), std::path::PathBuf)| {
+            unanswered(path, c, *p, session::hosted()).is_none()
+        };
+        match call.zip(session::answer_record()).filter(answered) {
             Some(((c, p), path)) => (
                 answer::reply_text(&path, c, *p).filter(|r| !content::holds_secret(r)),
                 late::read(&path, c, *p).and_then(|pick| pick.at),
@@ -5790,11 +5846,16 @@ fn cross_machine_key(
     }
 }
 
-fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<Ready, Failure> {
+fn answer_reads(
+    a: &AnswerArgs,
+    known: &mut AnswerKnown,
+    kept_not_read: &mut Vec<Value>,
+) -> Result<Ready, Failure> {
     // A typed reply has no prompt behind it, so nothing but the record shows
-    // the owner gave it: the latest turn must be one the owner typed, the
-    // test an adoption passes, before anything else is read. A dispatch
-    // brief, a wake-up, a notice or another session's message never is.
+    // the owner gave it: the latest turn must be one the owner typed, before
+    // anything else is read, and in an unattended session one its host states
+    // a person sent. A dispatch brief, a wake-up, a notice or another
+    // session's message never is.
     let typed = if a.typed {
         if a.option.is_none() && !a.words {
             return Err(Failure::usage(
@@ -5854,9 +5915,10 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<Ready, Failur
     // `render` reads the same one in an unattended session.
     let record = session::answer_record();
     // In a session that reads as unattended, an answer is a person's only
-    // when the record places its call in a turn a person was attending
-    // (below). With no record to read, no call can be placed, so the command
-    // refuses here, before it asks koto for anything, as `render` refuses.
+    // when the record places its call in a turn (below): one a person was
+    // attending, or any turn when the session's host shows its prompts. With
+    // no record to read, no call can be placed, so the command refuses here,
+    // before it asks koto for anything, as `render` refuses.
     if mode == RunMode::Unattended && record.is_none() {
         return Err(session::no_person_failure(
             "no person can be shown to be attending this session: it runs unattended and its record can't be read",
@@ -5891,7 +5953,7 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<Ready, Failur
     // the question isn't put to the owner again, and is closed by the root
     // of its tree quoting the kept answer, unless that relay closed nothing
     // (`kept::blocking`).
-    if let Some(k) = kept::blocking(&a.identity) {
+    if let Some(k) = kept::blocking(&a.identity, kept_not_read) {
         return Err(kept_refusal(&a.identity, &raiser, &k)?);
     }
     cross_machine_key(
@@ -5992,6 +6054,33 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<Ready, Failur
     if let Some(out) = against_close(&a.identity, &h, record.as_deref(), &call, position)? {
         return Ok(Ready::Stands(out));
     }
+    // A prompt nobody answered is refused in its own words, before koto and
+    // before anything could keep it. One with an answer goes on.
+    let hosted = session::hosted();
+    if let Some(why) = record
+        .as_deref()
+        .and_then(|p| unanswered(p, &call, position, hosted))
+    {
+        return Err(card_refusal(&a.identity, why));
+    }
+    // An answer kept before that its record doesn't show holds nothing back,
+    // but it may be the owner's newer word: only a later pick replaces it.
+    // `kept_not_read` has an entry here only when `kept::blocking` above
+    // passed over this question's kept answer. The prompt that answer came
+    // from is let through (`own`): recording it records that same answer.
+    if !kept_not_read.is_empty() {
+        if let Some(k) = kept::get(&a.identity) {
+            let at = record
+                .as_deref()
+                .and_then(|p| late::read(p, &call, position))
+                .and_then(|pick| pick.at);
+            let kept_at = crate::question_guard::parse_timestamp(&k.kept_at);
+            let own = k.harness_session == sid && k.call == call && k.position == position;
+            if !own && kept_at.is_some_and(|kept| at.is_none_or(|at| at < kept)) {
+                return Err(older_pick(&a.identity, &k));
+            }
+        }
+    }
     // Before koto, whose own refusal doesn't say this, and before anything
     // prints or keeps the shared reply as this question's.
     if record
@@ -6007,10 +6096,12 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<Ready, Failur
         .cause_kind(CauseKind::Refused));
     }
     // The pick is recorded as a person's only when `render` would have put
-    // the prompt to them in the turn the call sits in (the one rule both
-    // read, `session::person_can_answer`). One from an earlier turn may be a
-    // pick they have since taken back, so what they typed since is read by
-    // the caller first.
+    // the prompt to them in the turn the call sits in. Both read
+    // `session::person_can_answer`, except where the session's host shows its
+    // prompts: there any turn will do, and an unattended session only needs
+    // the record to place the call. A pick from an earlier turn may be one
+    // they have since taken back, so what they typed since is read by the
+    // caller first.
     let since = session::answer_verdict(
         record.as_deref(),
         &call,
@@ -6018,6 +6109,7 @@ fn answer_reads(a: &AnswerArgs, known: &mut AnswerKnown) -> Result<Ready, Failur
         mode,
         crate::question_guard::DispatchMode::from_process(),
         crate::question_guard::wall_clock_ms(),
+        hosted,
     )
     .map_err(|why| {
         match why {
@@ -6228,6 +6320,64 @@ fn kept_refusal(identity: &str, raiser: &str, k: &kept::Kept) -> Result<Failure,
     .with("relay_command", json!(relay_command(identity, &root))))
 }
 
+/// The refusal of a pick from a prompt the person didn't answer. A reply kept
+/// from an earlier prompt stays: nothing replaces it.
+fn card_refusal(identity: &str, why: answer::NoAnswer) -> Failure {
+    let mut f = Failure::refused(
+        "card",
+        format!("No reply to {identity} was recorded or kept: {}. The question is still open. If the owner types their reply now, record it with `shirabe question answer {identity} --typed` and --option <label> or --words, in the turn they type it.", why.words()),
+    )
+    .with("identity", json!(identity))
+    .cause_kind(match why {
+        // Its result may not be written yet.
+        answer::NoAnswer::NoResult => CauseKind::Unclear,
+        _ => CauseKind::Refused,
+    });
+    f.check = Some(why.check().to_string());
+    naming_kept_before(f, identity)
+}
+
+/// Add to a refusal that kept nothing the reply kept for `identity` before,
+/// after a relay that closed nothing.
+fn naming_kept_before(mut f: Failure, identity: &str) -> Failure {
+    let Some(before) = kept::get(identity).filter(|e| e.reply().is_some()) else {
+        return f;
+    };
+    f.message.push_str(" The answer kept before stays kept.");
+    f.with("kept_before", before.to_json())
+}
+
+/// The refusal of a pick made before the answer `k` was kept, or at no time
+/// the record gives.
+fn older_pick(identity: &str, k: &kept::Kept) -> Failure {
+    let f = Failure::refused(
+        "older_pick",
+        format!("this pick isn't shown to be newer than an answer kept for {identity} on {}, which the record of its own prompt doesn't show now, so it doesn't replace that one; nothing was recorded or kept, and the question is still open. Put it to the owner again with /shirabe:pending.", k.kept_at),
+    )
+    .with("identity", json!(identity))
+    .cause_kind(CauseKind::Refused);
+    naming_kept_before(f, identity)
+}
+
+/// Why the prompt at `call` holds no answer of the person's that a new pick
+/// could record, or `None` when it may hold one or koto is to say.
+fn unanswered(
+    record: &std::path::Path,
+    call: &str,
+    position: usize,
+    hosted: bool,
+) -> Option<answer::NoAnswer> {
+    match answer::card(record, call, position)? {
+        // koto's own refusal names the session whose record it read.
+        answer::Card::Not(answer::NoAnswer::NoCall) => None,
+        answer::Card::Not(why) => Some(why),
+        answer::Card::NoDecision if hosted => Some(answer::NoAnswer::NoDecision),
+        // Nor does this know better than koto what is wrong there.
+        answer::Card::Unclear => None,
+        answer::Card::NoDecision | answer::Card::Answered => None,
+    }
+}
+
 /// The refusal of a reply two questions with the same text share: `prompt`
 /// held both, and `done` says what became of this one.
 fn same_text(identity: &str, prompt: &str, done: &str) -> Failure {
@@ -6318,14 +6468,34 @@ fn check_says_reworded(check: Option<&str>) -> bool {
     matches!(check, Some("question-text" | "options"))
 }
 
+/// Why a kept reply can't be relayed as the owner's word on its question.
+struct Doubt {
+    /// The refusal's `field`.
+    field: &'static str,
+    refusal: Failure,
+    /// No record of the prompt was found. Then the answer holds nothing back,
+    /// so it needs no mark, and the refusal says itself that it stays kept.
+    gone: bool,
+}
+
+impl Doubt {
+    fn new(field: &'static str, refusal: Failure) -> Self {
+        Doubt {
+            field,
+            refusal,
+            gone: false,
+        }
+    }
+}
+
 /// Why the reply `k` holds can't be relayed as the owner's word on its
-/// question, as the refusal's `field` and the refusal, or `None` when it can.
+/// question, or `None` when it can.
 /// An earlier version kept a reply two questions share, one given to another
 /// question and one to a prompt with other wording. koto's check says so in
 /// some entries, and in the others an earlier check hides it, so only the
 /// harness record clears a reply. The error is a koto that didn't give the
 /// question's content, which says nothing about the reply.
-fn not_its_own(k: &kept::Kept, h: &History) -> Result<Option<(&'static str, Failure)>, Refused> {
+fn not_its_own(k: &kept::Kept, h: &History) -> Result<Option<Doubt>, Refused> {
     let id = &k.identity;
     let from = "the prompt the kept answer came from";
     let done = "nothing was written, and the question is still open";
@@ -6335,14 +6505,17 @@ fn not_its_own(k: &kept::Kept, h: &History) -> Result<Option<(&'static str, Fail
         .as_deref()
         .and_then(|p| answer::shares_text(p, &k.call, k.position));
     if shares == Some(true) {
-        return Ok(Some(("same_text", same_text(id, from, done))));
+        return Ok(Some(Doubt::new("same_text", same_text(id, from, done))));
     }
     if k.check.as_deref() == Some("identity")
         || record
             .as_deref()
             .is_some_and(|p| for_another(p, id, (&h.raiser(), &h.id()), &k.call, k.position))
     {
-        return Ok(Some(("other_question", other_question(id, from, done))));
+        return Ok(Some(Doubt::new(
+            "other_question",
+            other_question(id, from, done),
+        )));
     }
     let put = if check_says_reworded(k.check.as_deref()) {
         Wording::Other
@@ -6353,7 +6526,11 @@ fn not_its_own(k: &kept::Kept, h: &History) -> Result<Option<(&'static str, Fail
             "unsure_reply",
             format!("the record of the prompt the kept answer came from is no longer on this machine, so the answer can't be checked against the text and options of {id} and isn't relayed. The answer isn't lost: it stays kept, and the question will be asked again; {done}. Put it to the owner again with /shirabe:pending."),
         );
-        return Ok(Some(("unsure_reply", f.with("identity", json!(id)))));
+        return Ok(Some(Doubt {
+            field: "unsure_reply",
+            refusal: f.with("identity", json!(id)),
+            gone: true,
+        }));
     };
     let (field, why) = match put {
         Wording::Own => return Ok(None),
@@ -6370,13 +6547,13 @@ fn not_its_own(k: &kept::Kept, h: &History) -> Result<Option<(&'static str, Fail
         field,
         format!("{why}; {done}. Put it to the owner again with /shirabe:pending."),
     );
-    Ok(Some((field, f.with("identity", json!(id)))))
+    Ok(Some(Doubt::new(field, f.with("identity", json!(id)))))
 }
 
 /// `answer --relayed`: close a question with the owner's kept answer, as koto's
 /// settle-on-intent written by the root of its tree. Needs no person in the
 /// turn: the owner already answered, in a prompt this machine kept.
-fn answer_relayed(a: &AnswerArgs) -> Result<Value, Failure> {
+fn answer_relayed(a: &AnswerArgs, kept_not_read: &mut Vec<Value>) -> Result<Value, Failure> {
     koto::check_version()?;
     check_identity(&a.identity)?;
     let in_ = a.in_.as_deref().unwrap_or("");
@@ -6428,6 +6605,24 @@ fn answer_relayed(a: &AnswerArgs) -> Result<Value, Failure> {
             "there is nothing to relay, and nothing was written",
         )
     };
+    let source = k.reply().map(|_| kept::source(&k));
+    match source {
+        Some(kept::Source::NotShown(_)) if !h.open() => return Err(nothing_to_relay()),
+        Some(kept::Source::NotShown(lacks)) => {
+            kept_not_read.push(kept::unread_entry(&a.identity, lacks));
+            if let Some(why) = lacks {
+                let mut f = Failure::refused(
+                    "card",
+                    format!("the answer kept for {} isn't relayed: {}. It stays kept, nothing was written, and the question is still open: put it to the owner again with /shirabe:pending.", a.identity, why.words()),
+                )
+                .with("identity", json!(a.identity));
+                f.check = Some(why.check().to_string());
+                return Err(f);
+            }
+            // With no record to compare with, `not_its_own` refuses it.
+        }
+        Some(kept::Source::Answer) | None => {}
+    }
     let doubt = match k.reply().map(|_| not_its_own(&k, &h)).transpose() {
         Ok(d) => d.flatten(),
         Err(_) if !h.open() => return Err(nothing_to_relay()),
@@ -6438,14 +6633,31 @@ fn answer_relayed(a: &AnswerArgs) -> Result<Value, Failure> {
             return Err(f.with("identity", json!(a.identity)));
         }
     };
+    // `not_its_own` reads the record again. One that came back since then is
+    // for the next run to judge.
+    let doubt = doubt.or_else(|| {
+        matches!(source, Some(kept::Source::NotShown(_))).then(|| {
+            let f = Failure::refused(
+                "unsure_reply",
+                format!("the record of the prompt the answer kept for {} came from couldn't be read, so it isn't relayed; nothing was written, and the question is still open. Run the same command again, or put the question to the owner with /shirabe:pending.", a.identity),
+            );
+            Doubt::new("unsure_reply", f.with("identity", json!(a.identity)))
+        })
+    });
     let reply = k.reply().filter(|_| doubt.is_none());
     let Some(reply) = reply else {
         if !h.open() {
             return Err(nothing_to_relay());
         }
-        if let Some((why, mut f)) = doubt {
-            f.message.push_str(put_back(&k, why));
-            return Err(f);
+        if let Some(mut d) = doubt {
+            // One whose record can't be read blocks nothing without the mark,
+            // and counts again once the record can be read.
+            d.refusal.message.push_str(match source {
+                _ if d.gone => "",
+                Some(kept::Source::Answer) => put_back(&k, d.field),
+                _ => " The answer stays kept.",
+            });
+            return Err(d.refusal);
         }
         return Err(Failure::refused(
             "reply",
@@ -6768,12 +6980,7 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
                     if a.position.is_some() {
                         f.message.push_str(" If the owner answered it at another place in that prompt, run `answer` again without --call and --position: it finds the place itself.");
                     }
-                    // Asked again after a relay that closed nothing: the
-                    // reply kept before stays.
-                    if let Some(e) = kept::get(&a.identity).filter(|e| e.reply().is_some()) {
-                        f.message.push_str(" The answer kept before stays kept.");
-                        f = f.with("kept_before", e.to_json());
-                    }
+                    let f = naming_kept_before(f, &a.identity);
                     return Err(discarded(f.cause_kind(CauseKind::Refused), &resolved));
                 }
                 if kept::keep(&k) {
@@ -6793,6 +7000,11 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
             }
             if r.check.as_deref() == Some("record") || r.check.as_deref() == Some("call") {
                 f.message = format!("{} The owner's answer cannot be verified from this session, and {} is still open. {RELAYED}", f.message, a.identity);
+            }
+            // The person gave no answer, so there is none to keep.
+            if r.code == "prompt_unanswered" {
+                f.message.push_str(&format!(" Nothing was recorded or kept for {}, and it is still open: put it to the owner again with /shirabe:pending.", a.identity));
+                f = f.cause_kind(CauseKind::Refused);
             }
             if r.code == "prompt_unverified" && r.check.as_deref() == Some("call-position-reused") {
                 f = f.cause_kind(CauseKind::Refused);

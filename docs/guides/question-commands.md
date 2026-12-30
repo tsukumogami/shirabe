@@ -7,9 +7,11 @@ an owner's answer seen. koto keeps the record: each question is an
 `escalate` decision with a typed recipient, and its content is stored once
 beside it. shirabe checks what a question contains and how it's shown. The
 procedure a session follows around these commands is in
-`references/question-procedure.md`.
+`references/question-procedure.md`. What a program that hosts a session has to
+send, so that its person can be asked and answer, is in
+[hosted-sessions.md](hosted-sessions.md).
 
-The commands need koto 0.59.1 or later on `PATH`. Every subcommand prints one
+The commands need koto 0.65.0 or later on `PATH`. Every subcommand prints one
 JSON object on standard output and, on failure, a one-line message on
 standard error. `ruling` alone prints a plain line when it succeeds.
 
@@ -26,7 +28,7 @@ standard error. `ruling` alone prints a plain line when it succeeds.
 | 6 | a koto call ran past its time bound and was stopped (`code: koto_timeout`) |
 | 7 | koto recorded the owner's answer, but reading it back failed; or koto stored a close and its reply doesn't say whether it counts |
 | 8 | `render`, and `answer --relayed` of a kept entry whose reply can't be relayed: the question given is no longer open |
-| 9 | `render` in any form (`--person owner`, `--need`, named identities) or `answer`: no person is attending, where the question guard would deny a prompt (code `no_person_turn`); nothing is printed for a prompt and nothing is recorded. `ruling`: the latest turn isn't the owner's word on the unit, and nothing is recorded; `check` names the case ([below](#shirabe-question-ruling)) |
+| 9 | `render` in any form (`--person owner`, `--need`, named identities) or `answer`: no person is attending, where the question guard would deny a prompt (code `no_person_turn`); nothing is printed for a prompt and nothing is recorded. A host that shows the session's prompts counts as a person attending. `ruling`: the latest turn isn't the owner's word on the unit, and nothing is recorded; `check` names the case ([below](#shirabe-question-ruling)) |
 | 10 | `answer` or `settle`: a koto read before the write didn't finish in time, so nothing was written and the answer is owed (`code: not_recorded`); the error carries the command that records it |
 | 11 | `raise` and `provisional --review`: koto stored the question and its content couldn't be read back; the question is open, so don't raise it again (`code: raised_unconfirmed`) |
 
@@ -339,10 +341,12 @@ of the harness record is one the owner typed after the session's opening
 turn, the test `adopt` uses; any other turn exits 9 before koto is called.
 The record is the one koto reads: this harness session's single record under
 the account's home, found from the user database. With `CLAUDE_CONFIG_DIR`
-set, with no record there or with more than one, and in a run that reads
-unattended, it exits 9 too. A turn counts as typed when its entry is labelled
-as koto and the question guard read it: typed, queued while a turn ran, an
-accepted suggestion, or no prompt source. shirabe reads the turn's id and
+set, with no record there or with more than one, it exits 9 too. In a run that
+reads unattended it takes only a turn whose host states that a person sent it
+([hosted-sessions.md](hosted-sessions.md)). A turn counts as typed when its
+entry is labelled as koto and the question guard read it: typed, queued while a
+turn ran, an accepted suggestion, no prompt source, or passed in by a host with
+that statement. shirabe reads the turn's id and
 text from that record and hands koto the turn's pointer, the SHA-256 of its
 text and either the option label or the whole text (`--words`), the text on
 koto's standard input (`--words-file -`) so it never shows in the process
@@ -998,12 +1002,13 @@ message, a scheduled wake, a hook's continuation or a skill the agent invoked
 started, when the person typed in the session within the guard's 30 minutes,
 in a background session they are attached to as well. A dispatch brief counts
 only as the guard counts it, in an opening turn niwa marked `interactive`.
+In a session whose host set `SHIRABE_QUESTION_HOST` to its id, any turn counts.
 Where the rule refuses, both exit 9 with code `no_person_turn` and a message
 saying the questions wait on the record; `render` prints no `questions` and
 `answer` records nothing. In a session that reads as unattended the check reads the record
 `answer` reads, under `.claude/projects` in the account's home directory, so
 with no harness session id, or with `CLAUDE_CONFIG_DIR` set, it refuses, as
-`answer` does. In any other session it reads the harness session's record under
+`answer` does, whatever the host says. In any other session it reads the harness session's record under
 the `projects` folder of the Claude configuration directory
 (`CLAUDE_CONFIG_DIR`, else `.claude` in the home directory), and when there's
 no harness session or no record to read it doesn't refuse, leaving the
@@ -1133,8 +1138,9 @@ Refusals:
   applies;
 - exit 9 with code `no_person_turn` when the question-tool call isn't in a turn
   where `render` would have printed the prompt (the same rule, applied to the turn
-  the call's result is recorded in), so in an unattended run only a turn a
-  person typed after the opening turn records an answer. For a call in an
+  the call's result is recorded in), so in an unattended run the opening turn
+  records no answer unless niwa marked it or the session's host shows its
+  prompts. For a call in an
   earlier turn than the session's latest, the rule is applied as of the time
   the owner picked. Nothing is recorded and the question stays open;
 - exit 1 with `field: turn` when the call is in an earlier turn and the owner
@@ -1160,6 +1166,27 @@ Refusals:
   same text. The question tool records one reply for both, so it can't be told
   whose it is: nothing is recorded or kept, and both questions stay open, to be
   asked one at a time;
+- exit 1 with `field: card` when the record shows that the person didn't answer
+  the question in the prompt, or doesn't show that they did. `check` says what
+  happened: `denied` (closed or refused), `unanswered` (this question came back
+  without an answer), `source` (the result doesn't show that the person
+  accepted the prompt), `unreadable` (the call's question, the result or its
+  `answers` isn't in a form that can be read), `no-result` (the record has no
+  result for it, or not yet) or `no-decision` (the result doesn't say who
+  answered, in a session whose host shows its prompts). Nothing new is recorded or kept, and the question
+  stays open, for a new prompt or a typed reply. A relay of a kept answer is
+  refused with the same field, with one more check, `no-call` (the record
+  doesn't hold the prompt), and with `unreadable` for a reply that isn't text
+  too, which koto refuses for a new pick (`prompt_unverified`, `shape`). When a
+  prompt has several results, one that isn't an answer decides;
+- exit 1 with `field: older_pick` when an answer kept for the question earlier,
+  whose own record doesn't show it now, was kept after this pick was made, or
+  the record gives the pick no time. The kept one may be the person's newer
+  word, so nothing is recorded or kept, that one stays and is in `kept_before`,
+  and the question stays open;
+- exit 4 with koto's `prompt_unanswered`, which has no `check`, when koto finds
+  no answer to the question in the prompt. Nothing is recorded or kept, and the
+  question stays open;
 - exit 4 with koto's `prompt_unverified` and the check that failed:
   `call`, `question-text`, `options`, `result`, `call-position-reused`, `time`,
   `session`, `sidechain`, `identity` and the others koto names. koto reads
@@ -1171,8 +1198,8 @@ Refusals:
   `$HOME/.local/state/shirabe/kept-answers`, one file per question identity,
   readable only by the user), and the error carries `kept`, the `root` of
   the question's tree and the `relay_command` that closes it. A question that
-  got no reply in the prompt stays open and nothing is kept, whether it was left
-  out, the prompt was denied or its result has no `answers`. The same goes
+  got no reply in the prompt stays open and nothing is kept, here as with `card`
+  and `prompt_unanswered` above. The same goes
   for a reply that can't be read, and for one the prompt got under a header
   that isn't the question's own, as when two questions have the same wording
   and only the other was asked, `--position` names the wrong place, or the
@@ -1185,9 +1212,18 @@ Refusals:
   `pending` and `render --person owner` list it under `kept`, with both null
   when koto didn't give the root in the listing's time, and never
   prompt it, and `answer`, `render <identity>` and `render --need` refuse it
-  (`field` `kept`). The filter is this machine's: koto still holds the
-  question open until the root relays it, so a script reading `pending`
-  elsewhere still sees it under `questions`. A relay that closed nothing ends
+  (`field` `kept`). The kept file goes only once koto counts its relay or a
+  newer answer, or when a newer pick that koto refuses is kept in its place.
+  While its record doesn't show that the person gave the answer, or is gone or
+  can't be read, the kept answer isn't used: `pending`, `render` and `answer`
+  list the question as open, and name it and the reason in `kept_not_read`,
+  which is a note and not something waiting on anyone. The record is read again
+  each time, so the answer counts again once its record shows it. For those
+  three commands, an answer whose relay already gave the question back (below)
+  isn't in `kept_not_read` and doesn't count again; `answer --relayed` still
+  reads it. The filter is this machine's: koto still holds the question open
+  until the root relays it, so a script reading `pending` elsewhere still sees
+  it under `questions`. A relay that closed nothing ends
   this: the question can then be asked again
   ([below](#--relayed-closing-a-question-with-a-kept-answer));
 - exit 4 with code `session_elsewhere` when the asking session runs in another
@@ -1445,13 +1481,15 @@ and `answer` take the question as open again:
   than the question has, by its record or by koto's `question-text` or
   `options` check;
 - exit 1, `field` `unsure_reply`: the answer can't be checked against the
-  question. Most often the record of the prompt is no longer on this machine,
-  and the message says so: the answer isn't lost, it stays kept, but it isn't
-  relayed and the question will be asked again. Otherwise the prompt or its
-  result can't be read in that record, the two show different questions (text,
-  header, option labels or multi-select), or the question's stored content
-  isn't there, isn't the content koto recorded or can't be read as one. No koto
-  check stands in for that comparison.
+  question. Most often the record of the prompt is no longer on this machine or
+  can't be read, and the message says so: the answer isn't lost, it stays kept,
+  but it isn't relayed and the question will be asked again. No `ask_again` is
+  written then, since such an answer holds nothing back. Otherwise the prompt
+  and its result show different questions (text, header, option labels or
+  multi-select), or the question's stored content isn't there, isn't the
+  content koto recorded or can't be read as one. No koto check stands in for
+  that comparison. A record that can be read but lacks the prompt or its result
+  is refused with `field` `card` instead (below).
 
 The last four write nothing and give the question back to the owner. `answer`
 keeps no such reply any more; an earlier version did, and its entries are
@@ -1463,7 +1501,11 @@ nothing about the reply, so the answer stays kept for the same command later.
 
 An earlier version also kept prompts that got no reply. Such an entry holds
 nothing back: `pending` lists its question as open, and relaying it is refused
-(exit 1, `field` `reply`) with nothing written.
+(exit 1, `field` `reply`) with nothing written. It also kept text from prompts
+that were denied, left unanswered or answered by a program. When the record can
+be read and doesn't show that the person answered, the relay exits 1 with
+`field` `card`. The entry stays as it is, is named in `kept_not_read`, and holds
+nothing back.
 
 On exit 7, `count_unread`, the close may have counted: the answer stays kept
 and the question isn't asked again. Read `koto decisions history <identity>`,
@@ -2018,7 +2060,7 @@ Refusals with exit 9, by `code` and `check`:
 | `no_person_turn` | `wake-up` | a schedule or a program started the turn |
 | `no_person_turn` | `opening-turn` | the turn is the session's opening one, which can't be told from a brief |
 | `no_person_turn` | `not-typed` | any other turn the record doesn't show the owner typed |
-| `no_person_turn` | `unattended` | the run reads unattended |
+| `no_person_turn` | `unattended` | the run reads unattended, and no host states that a person sent the turn, or the turn it states is the session's opening one |
 | `no_person_turn` | `record` | the harness record or the turn's text can't be read |
 | `unit_not_named` | `names-no-unit` | the turn names no unit the session holds, in a form listed above |
 | `unit_not_named` | `names-another-unit` | the turn names another unit and not this one |

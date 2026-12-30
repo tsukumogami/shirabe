@@ -26,6 +26,10 @@ bt_setup() {
         cp "$HERE/$f" "$S/$f"
     done
     cp "$HERE/../../../scripts/lib/squash-message.sh" "$T/plugin/scripts/lib/squash-message.sh"
+    # land-check.sh asks these which model review seats have to run on.
+    for f in review-seat-model.sh lib/claude-md-header.sh lib/default-remote-ref.sh; do
+        cp "$HERE/../../../scripts/$f" "$T/plugin/scripts/$f"
+    done
     # state-common.sh sources the login pattern and scrubber from here.
     cp "$HERE/../../../scripts/lib/claim-state.sh" "$T/plugin/scripts/lib/claim-state.sh"
     ln -sf "$TD/board/stand-in-shirabe" "$T/bin/shirabe"

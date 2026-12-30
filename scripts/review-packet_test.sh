@@ -958,6 +958,9 @@ fi
 
 REPO_ROOT=$(cd "$SCRIPT_DIR/.." && pwd)
 ALLOWED_MODELS="sonnet haiku"
+# The reader that judges a test in place of the panels isn't a seat: its one
+# answer stands in for all of them, so it alone may name the larger model.
+LATE_READER_MODELS="opus"
 SITES="
 skills/work-on/references/phases/phase-4a-scrutiny.md
 skills/work-on/references/phases/phase-4b-review.md
@@ -1000,6 +1003,19 @@ for site in $SITES; do
         || fail "spawn site $site: $commands packet command(s), $scratches with --scratch"
 done
 pass "spawn sites: every listed site checked"
+
+# late_reader_model <state>: the models named in that state's directive.
+late_reader_model() {
+    awk -v h="## $1" '$0 == h { on = 1; next } on && /^## / { exit } on { print }' \
+        "$REPO_ROOT/skills/work-on/koto-templates/work-on.md" \
+        | grep -o 'model: "[a-z0-9.-]*"' | sed 's/model: "\(.*\)"/\1/'
+}
+for state in pass_counting ci_pass_counting; do
+    models=$(late_reader_model "$state")
+    [ "$models" = "$LATE_READER_MODELS" ] \
+        && pass "late reader: $state names the model $LATE_READER_MODELS" \
+        || fail "late reader: $state names [$models], not [$LATE_READER_MODELS]"
+done
 
 # The seat preamble makes every seat read only the path it was handed and
 # check the packet's head against the head it was given, stopping on a

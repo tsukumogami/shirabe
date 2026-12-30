@@ -1467,7 +1467,13 @@ for card in closed no-answers other-only; do
     CLAUDE_CODE_SESSION_ID="$SOLO_H" q answer "$QC" --relayed --in solo >"$T/c2.out" 2>>"$T/stderr.log"
     R2=$?
     q pending --in solo >"$T/c3.out" 2>>"$T/stderr.log"
-    if [ "$R1" -eq 4 ] && [ "$(jq -r '.error | "\(.code) \(.kept)"' "$T/c1.out")" = "prompt_unverified null" ] \
+    # shirabe reads the card itself and refuses it before it calls koto.
+    case "$card" in
+        closed) check=denied ;;
+        no-answers) check=unreadable ;;
+        *) check=unanswered ;;
+    esac
+    if [ "$R1" -eq 1 ] && [ "$(jq -r '.error | "\(.code) \(.field) \(.check) \(.kept)"' "$T/c1.out")" = "refused card $check null" ] \
         && [ ! -e "$(kept_file "$QC")" ] \
         && [ "$R2" -eq 1 ] && [ "$(jq -r .error.field "$T/c2.out")" = kept ] \
         && [ "$before" = "$(koto decisions list solo --format v1 | cksum)" ] \
@@ -1629,8 +1635,17 @@ for case in text label early result; do
     CLAUDE_CODE_SESSION_ID="$SOLO_H" q answer "$QW" --relayed --in solo >"$T/w2.out" 2>>"$T/stderr.log"
     R2=$?
     q pending --in solo >"$T/w3.out" 2>>"$T/stderr.log"
+    refused=$check
+    if [ "$case" = result ]; then
+        # koto's older refusal or the one since tsukumogami/koto#1399, no other.
+        case "$(jq -r '.error | "\(.code) \(.check)"' "$T/w1.out")" in
+            "prompt_unverified shape") ;;
+            "prompt_unanswered null") refused=null ;;
+            *) refused="neither refusal" ;;
+        esac
+    fi
     if [ "$R1$R2$unkept" = 411 ] \
-        && [ "$(jq -r '.error | "\(.check) \(.kept)"' "$T/w1.out")" = "$check null" ] \
+        && [ "$(jq -r '.error | "\(.check) \(.kept)"' "$T/w1.out")" = "$refused null" ] \
         && [ "$(jq -r .error.field "$T/w2.out")" = "$field" ] \
         && [ "$before" = "$(koto decisions list solo --format v1 | cksum)" ] \
         && [ "$(in_list "$T/w3.out" "$QW")" = 1 ]; then

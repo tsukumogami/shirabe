@@ -71,6 +71,18 @@ koto_gate_command() {
         '
 }
 
+# ci_gate_filter <ci-gate.sh>
+#
+# Prints the jq filter both CI gates judge a list of checks with, GATE_JQ in
+# skills/work-on/scripts/ci-gate.sh, or nothing when it can't be read.
+ci_gate_filter() {
+    awk '
+        /^GATE_JQ=\047/ { on = 1; sub(/^GATE_JQ=\047/, "") }
+        on && /\047$/ { sub(/\047$/, ""); print; exit }
+        on { print }
+    ' "$1"
+}
+
 # koto_unquote_scalar <raw-scalar>
 #
 # Turns the double-quoted YAML scalar into the string the shell would receive.

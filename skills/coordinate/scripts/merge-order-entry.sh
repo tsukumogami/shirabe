@@ -29,6 +29,9 @@
 #     head>, recorded in the worker's run session <session> | carried in
 #     the worker's report from its run session <session> (whichever the
 #     land check read)
+#   - Seats nobody checked: <n> of <seats> (<seat>, ...)   (only when there
+#     are any; ends "; the round was recorded without seat evidence" when it
+#     was)
 #   - Holds: none | <hold> until <condition> (<state>), ...
 #   - Pauses: <id> on <scope> until <condition> (<state>), ...; let
 #     through by go-ahead <id>     (only when the record holds a pause; a
@@ -145,11 +148,14 @@ case "$1:$(printf '%s' "$DETAIL" | jq -r '.posture_lookup // "" | strings')" in
     confirm:failed|deny:failed) WHY="$WHY; the coordinator's grant lookup failed, so this may not be a real reservation" ;;
 esac
 
-printf '%s' "$DETAIL" | jq -r --arg pr "$PR" --arg repo "$REPO" --arg why "$WHY" '
+printf '%s' "$DETAIL" | jq -r --arg pr "$PR" --arg repo "$REPO" --arg why "$WHY" '. as $d |
     "**[#\($pr)](https://github.com/\($repo)/pull/\($pr))**, \($why)\n",
     "- Review: \(.evidence.passes) of \(.evidence.count) seats pass (\([.evidence.seats[].seat] | join(", "))) at \(.evidence.reviewed_head), "
       + (if .evidence.source == "session" then "recorded in the worker'"'"'s run session \(.evidence.session)"
          else "carried in the worker'"'"'s report from its run session \(.evidence.session)" end),
+    (.seat_evidence // {} | (.unchecked // []) as $u | if ($u | length) == 0 then empty
+     else "- Seats nobody checked: \($u | length) of \($d.evidence.count) (\([$u[].seat] | join(", ")))"
+          + (if .recorded_with_checks == false then "; the round was recorded without seat evidence" else "" end) end),
     "- Holds: " + (if ((.holds // []) | length) == 0 then "none"
                    else [.holds[] | "\(.hold) until \(.until) (\(.state))"] | join(", ") end),
     (if ((.pauses.pauses // []) | length) == 0 then empty

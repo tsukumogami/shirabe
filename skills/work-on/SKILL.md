@@ -520,7 +520,11 @@ not from the body. When the brief asks for the round, record it once the seats a
 head you report ready have passed:
 `${CLAUDE_PLUGIN_ROOT}/skills/coordinate/scripts/review-round.sh record --session <WF> <round.json>`,
 the round a JSON object with `reviewed_head` and one `seats` entry per seat (`seat`,
-`model`, `run`, `verdict`). It refuses a round the land step would call malformed.
+`model`, `run`, `verdict`, and `agent`, the id the agent tool returned for that
+reviewer). It refuses a round the land step would call malformed, an `agent` that leads
+to no reviewer (when its log isn't on this machine, the seat's `elsewhere` says why),
+and a seat on another model than it says or than the workspace asks for
+(`${CLAUDE_PLUGIN_ROOT}/references/review-seat-commissioning.md`, step 2).
 
 ## Plan Input (Router)
 
@@ -954,6 +958,12 @@ make a copy the script's full path and this rule.
   **treat any answer that is not exactly `root` as `child`** — that is what
   makes its fail-safe hold. The script's header covers calling it from a
   `work-on.md` state directive, where `{{SESSION_NAME}}` supplies the name.
+- `scripts/ci-gate.sh <session-name> --ci-wait <all|>|--owned <held-own.sh arguments>`
+  — run by koto, never by the agent, as `ci_passing` (`--ci-wait`) and
+  `/execute`'s `owned_ci_passing` (`--owned`): it reads the pull request's
+  checks and then asks the two fallbacks below. It exits 0 when the checks are
+  green, 4 when waiting can't settle one of them, and 1 otherwise.
+  `scripts/ci-gate_test.sh` is its harness.
 - `scripts/ci-cancel-after-merge.sh <session-name>` — run by koto, never by the
   agent, as `ci_passing`'s fallback when its filter says not green. It exits 0
   only when GitHub reports the PR MERGED and every non-green check is a
@@ -982,13 +992,17 @@ make a copy the script's full path and this rule.
   of a pull request's checks, in place of `gh pr checks` with the same
   arguments: `ci_passing`, `/execute`'s `owned_ci_passing`, both fallbacks
   below and `/execute`'s merge-verdict.sh read through it. Wherever the token
-  can read checks it runs `gh pr checks` and passes its output, stderr and exit
-  status through unchanged. Where GitHub refuses the check read (a
-  fine-grained token on some repositories, #1132) it builds the same list from
-  the Actions jobs at the head and the commit's statuses, and lists each
-  required check neither answers, or that only another app's check run could,
-  in the bucket `unreadable`, which no gate counts as green. It never touches
-  the token. `--relevant <file>` keeps only the checks whose workflow and job
+  can read checks it runs `gh pr checks` and passes its stderr and exit
+  status through unchanged. A `--json` list is judged by
+  `scripts/checks-newest.sh` first, so a check from a workflow run counts
+  only when that run is the newest of its workflow that didn't skip every job;
+  `SHIRABE_CHECKS_WAIT_LIMIT` (seconds, 7200) ends the wait for a run or a check
+  that isn't listed. `scripts/checks-newest_test.sh` is its
+  harness. Where GitHub refuses the check read (a fine-grained token on some
+  repositories, #1132) it builds the same list from the Actions jobs at the
+  head and the commit's statuses, and lists each required check neither
+  answers, or that only another app's check run could, in the bucket
+  `unreadable`, which no gate counts as green. It never touches the token. `--relevant <file>` keeps only the checks whose workflow and job
   match a line of the relevant set, listing one not reported yet as pending;
   `--outside <file>` keeps the others. gh never sees either flag, and both
   work on the fallback too. `scripts/pr-checks_test.sh` is its harness.
@@ -1016,7 +1030,9 @@ make a copy the script's full path and this rule.
   koto, never by the agent, as `ci_passing`'s first read (see **Waiting Only on
   Relevant Checks**). It reads the relevant set with `run-verification.sh
   --relevant`, exits 0 when every relevant check passed, 1 when one hasn't, and
-  3 when the filter is off, which sends the gate to its read of every check. On
+  3 when the filter is off, which sends the gate to its read of every check. When
+  waiting can't settle a relevant check it prints `ci-relevant: stuck` with its
+  exit 1, and the gate stops the run. On
   green it comments once per head on each failing check outside the set and
   records it in `ci_outside_failures.txt`. `scripts/ci-relevant_test.sh` is its
   harness.
@@ -1072,6 +1088,8 @@ make a copy the script's full path and this rule.
   `scripts/late-test-edit-sent-back_test.sh`,
   `scripts/late-test-edit-head_test.sh`,
   `scripts/late-test-edit-git-fails_test.sh`,
+  `scripts/late-test-edit-merge_test.sh`,
+  `scripts/late-test-edit-undone_test.sh`,
   `scripts/late-test-edit-doubts_test.sh` and
   `scripts/late-test-edit-forms_test.sh` are its harnesses.
 - `scripts/review-level.sh init|set|set-from-facts|facts|check|slice|report|level` — the run's
@@ -1448,8 +1466,9 @@ once, allowing the call the seconds its message names, and submit `raised` if
 it doesn't exit 0. A later turn records a pick only on the terms
 `references/question-procedure.md` (step 6) gives; otherwise the question is
 asked again. In any
-other turn, and in every unattended run, it opens no prompt and submits
-`raised`. `scripts/decide-first-gate.sh` is the gate; its header says what each
+other turn, and in an unattended run, it tries `shirabe question render` too,
+which knows whether the session's host shows prompts to a person. When that
+exits 9, it opens no prompt and submits `raised`. `scripts/decide-first-gate.sh` is the gate; its header says what each
 exit code means.
 
 A run that reaches none of these exits behaves as before. Entry's

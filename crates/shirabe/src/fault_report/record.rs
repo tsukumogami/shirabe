@@ -42,7 +42,7 @@ use super::Fault;
 /// The record format this program writes, and the newest it reads. A field that
 /// is added, to [`Origin`] too, raises it: an older program would drop the one
 /// or call the entry damaged.
-pub const FORMAT: u64 = 1;
+pub const FORMAT: u64 = 2;
 
 /// How long an entry stays after its text was first shown.
 pub const KEEP_SECONDS: i64 = 90 * 24 * 60 * 60;
@@ -141,14 +141,24 @@ pub struct Origin {
     /// Whether *always* applied then. Missing counts as no.
     pub always: bool,
     pub repo: Option<String>,
-    /// The names this machine listed, for a later check of the text. Nothing
-    /// lists them yet, and `None` says so.
+    /// The names of the place the text was written in, for a later check of
+    /// it. No command prints them.
     pub names: Option<Vec<String>>,
+    /// The sources of names that couldn't be read then.
+    pub names_missing: Option<Vec<String>>,
     /// The plugin folder the run used.
     pub plugin: Option<String>,
     pub shirabe: Option<String>,
     pub koto: Option<String>,
     pub os: Option<String>,
+}
+
+impl Origin {
+    /// Whether every name of the place is known. A record that says nothing
+    /// about it, as an older one does, has names missing.
+    pub fn names_complete(&self) -> bool {
+        self.names.is_some() && self.names_missing.as_ref().is_some_and(Vec::is_empty)
+    }
 }
 
 /// An answer and the digest of the text it covers. It covers nothing else yet:

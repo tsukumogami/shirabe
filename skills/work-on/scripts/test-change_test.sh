@@ -1161,6 +1161,23 @@ done
     || bad "the programs were counted" "none logged"
 eq "every test judged: 228 edited tests start as many programs as 20" "$JUDGED_20" "$JUDGED_228"
 eq "every test due: 228 edited tests start as many programs as 20" "$DUE_20" "$DUE_228"
+# The same after a merge that drops what main changed in one of the tests: only that
+# one is compared, however many were judged.
+MAIN_WAS=$(git rev-parse main)
+for n in 20 228; do
+    many "merged$n" "$n"
+    git checkout -q -B main "$(cat "$STORE/merged$n/impl_base")"
+    printf 'case 1\nsecond\na line of main\n' > tests/many/t1_test.sh
+    git commit -q -am "test: main changes one"
+    git checkout -q "b-merged$n"
+    git merge -q -s ours --no-edit main
+    counted_run status "merged$n"
+    eq "$n judged tests, one of main's changes dropped: that test alone is held" \
+        "$(printf 'held: tests/many/t1_test.sh due for %s\n' qa review scrutiny)" "$(printf '%s\n' "$OUT" | grep '^held: tests/many/')"
+    eval "MERGED_$n=$STARTED"
+    git branch -q -f main "$MAIN_WAS"
+done
+eq "after a merge: 228 judged tests start as many programs as 20" "$MERGED_20" "$MERGED_228"
 
 # --- a git call that fails ---------------------------------------------------------------
 echo "--- a git call that fails never counts, drops or relabels a test"

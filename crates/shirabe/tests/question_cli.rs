@@ -582,19 +582,31 @@ fn answer_cmd(s: &Standin) -> assert_cmd::Command {
 
 #[test]
 fn answer_checks_the_koto_minimum_before_the_run_mode() {
-    for v in ["0.59.0", "0.59.1-rc1"] {
+    for v in ["0.59.1", "0.64.0", "0.65.0-rc1"] {
         let s = Standin::new();
         s.write("version", v);
-        s.cmd(&["answer", "sid-solo/000000000001", "--in", "solo"])
+        let out = s
+            .cmd(&["answer", "sid-solo/000000000001", "--in", "solo"])
             .env("KOTO_RUN_MODE", "unattended")
-            .assert()
-            .code(3);
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(3), "{v}");
+        // Both versions, so the owner of an older koto knows what to install.
+        let e = &json(&out.stdout)["error"];
+        assert_eq!(e["code"], "koto_minimum", "{v}: {e}");
+        let msg = e["message"].as_str().unwrap();
+        let installed = v.trim_end_matches("-rc1");
+        assert!(
+            msg.contains(&format!("koto {installed}"))
+                && msg.contains("needs koto 0.65.0 or later"),
+            "{v}: {msg}"
+        );
         assert!(s.writes().is_empty(), "{v}");
     }
     // A pre-release past the minimum meets it, and with nobody attending the
     // answer is then refused.
     let s = Standin::new();
-    s.write("version", "0.59.2-rc1");
+    s.write("version", "0.65.1-rc1");
     s.cmd(&["answer", "sid-solo/000000000001", "--in", "solo"])
         .env("KOTO_RUN_MODE", "unattended")
         .assert()

@@ -199,7 +199,8 @@
 #                                place). Exit 0 open, 1 closed, 2 can't decide,
 #                                3 can't decide because a read of the pull
 #                                request failed; all but 0 print
-#                                `closed: <reason>`.
+#                                `closed: <reason>`, and 1 a line for each other
+#                                test a merge sends to the panels.
 #   --late-plan <session> <packet-file>
 #                                the agent, when it is open: mints the read's
 #                                run id (or keeps it and counts one more plan,
@@ -214,7 +215,12 @@
 #                                or 67 for an id that is missing, blank, over
 #                                one line or over 200 bytes, or holds a control
 #                                character).
-#                                panel-scope-late.sh holds all three.
+#   --late-gone <session>        pr_creation and ci_monitor: a line for each test the
+#                                panels judged with a change of this branch's
+#                                own in it that has none after a merge. Reads
+#                                only, holds nothing, and exits 0 either way;
+#                                65 when git could not say.
+#                                panel-scope-late.sh holds all four.
 #
 # Usage: panel-scope.sh --plan    <panel> <koto-session-name>
 #        panel-scope.sh --carried <panel> <koto-session-name>
@@ -229,6 +235,7 @@
 #        panel-scope.sh --late-open <koto-session-name>
 #        panel-scope.sh --late-plan <koto-session-name> <packet-file>
 #        panel-scope.sh --late-record <koto-session-name> <file> --reader <id>
+#        panel-scope.sh --late-gone <koto-session-name>
 #        panel-scope.sh --escalated light <koto-session-name>
 #
 # <panel> is scrutiny, review, qa (the qa_validation state) or light (the
@@ -246,7 +253,13 @@
 #     "answers": [{"id": "<finding id>", "record": "holds|reverified|dismissed",
 #                  "reason": "...", "path": "<optional new location>"}],
 #     "test_edits": [{"path": "tests/a_test.sh", "judgment": "corrects|weakens",
-#                     "reason": "<optional>"}]}]
+#                     "reason": "<optional>"}],
+#     "agent": "<optional: the id the agent tool returned for the run>"}]
+#
+# `agent` is kept on the run's record in the ledger, so the reviewer that ran
+# can be named later (review-round.sh takes it as a seat's `agent`). Nobody
+# looks the id up here, and one that isn't 4 to 128 letters, digits, `_` and
+# `-`, starting with a letter or digit, is left out of the record.
 #
 # `test_edits` judges the unit's edited tests: the paths
 # scripts/lib/test-classify.sh's test_classify_unit labels `edited` from
@@ -368,7 +381,7 @@
 #   verdict_ledger.json   {"rev": N, "seats": {"<panel>/<seat>": {...}},
 #                          "findings": {"<id>": {id, panel, severity, round,
 #                          raiser, run, location, summary, rule_id?, records}},
-#                          "runs": {"<run>": {panel, rev, recorded,
+#                          "runs": {"<run>": {panel, rev, recorded, agent?,
 #                          not_due_judgments?: [{path or item, judgment,
 #                          reason?}]}},
 #                          "reverified": {"<panel>": {rev, run, head}},
@@ -379,7 +392,8 @@
 #                          head},
 #                          items: [{item, content, judgment, reason,
 #                          stands_in_for: [{panel, seats, judged_at,
-#                          from_content}]}]}],
+#                          from_content, merged?: {from, to},
+#                          by?: "reader"}]}]}],
 #                          "decider_events": [...],
 #                          "history": [{"panel", "round", "head", "rev",
 #                          "spawned", "decisions": [{seat, decision, reason,
@@ -520,7 +534,7 @@ SESSION="${3:-}"
 LATE_FILE=""
 LATE_ARGS=("$@")
 case "$MODE" in
-    --due-items|--late-open|--late-plan|--late-record)
+    --due-items|--late-open|--late-plan|--late-record|--late-gone)
         SESSION="${2:-}"
         PANEL=""
         LATE_FILE="${3:-}"
@@ -541,9 +555,9 @@ refuse() {
 }
 
 case "$MODE" in
-    --plan|--carried|--recorded|--verdict|--open-count|--open-ids|--record|--mark-fixed|--promote|--due-items|--late-open|--late-plan|--late-record|--escalated) ;;
-    "") die 67 "missing mode: expected --plan, --carried, --recorded, --verdict, --open-count, --open-ids, --record, --mark-fixed, --promote, --due-items, --late-open, --late-plan, --late-record or --escalated" ;;
-    *)  die 67 "unrecognised mode [$MODE]: expected --plan, --carried, --recorded, --verdict, --open-count, --open-ids, --record, --mark-fixed, --promote, --due-items, --late-open, --late-plan, --late-record or --escalated" ;;
+    --plan|--carried|--recorded|--verdict|--open-count|--open-ids|--record|--mark-fixed|--promote|--due-items|--late-open|--late-plan|--late-record|--late-gone|--escalated) ;;
+    "") die 67 "missing mode: expected --plan, --carried, --recorded, --verdict, --open-count, --open-ids, --record, --mark-fixed, --promote, --due-items, --late-open, --late-plan, --late-record, --late-gone or --escalated" ;;
+    *)  die 67 "unrecognised mode [$MODE]: expected --plan, --carried, --recorded, --verdict, --open-count, --open-ids, --record, --mark-fixed, --promote, --due-items, --late-open, --late-plan, --late-record, --late-gone or --escalated" ;;
 esac
 
 # seats_of <panel>: the panel's real seats, or nothing for a panel that isn't
@@ -558,7 +572,7 @@ seats_of() {
 }
 SEATS=""
 case "$MODE" in
-    --due-items|--late-open|--late-plan|--late-record) ;;
+    --due-items|--late-open|--late-plan|--late-record|--late-gone) ;;
     *)
         [ -n "$PANEL" ] || refuse 67 "missing panel"
         SEATS=$(seats_of "$PANEL")
@@ -587,6 +601,13 @@ REGISTRY="$PLUGIN_ROOT_PS/scripts/rule-registry.sh"
 . "$PLUGIN_ROOT_PS/scripts/lib/default-merge.sh" || refuse 64 "cannot load scripts/lib/default-merge.sh"
 # shellcheck source=panel-scope-late.sh
 . "$PLUGIN_ROOT_PS/skills/work-on/scripts/panel-scope-late.sh" || refuse 64 "cannot load panel-scope-late.sh"
+
+# is_commit <sha>: a full commit id that names a commit here. Ledger values are
+# checked before they reach git as arguments.
+is_commit() {
+    case "$1" in *[!0-9a-f]*|"") return 1 ;; esac
+    [ "${#1}" -eq 40 ] && git rev-parse --verify -q "$1^{commit}" >/dev/null
+}
 
 # range_same <commit> <path> <lines>: whether lines <lines> (n or a-b) of
 # <path> read the same at <commit> and at HEAD. Anything it can't read, or a
@@ -1043,11 +1064,14 @@ obs_content() {
 # for the panel, and its judged_at is a 40-hex commit that is an ancestor of
 # HEAD. One such judgment is enough, whichever seat or re-verifier made it.
 # A late judgment that stands in for the panel counts the same way
-# (late_judged in panel-scope-late.sh). With <items-file>, the question is
-# asked of its rows, and of the panel's own judgments alone.
+# (late_judged in panel-scope-late.sh). A merge of the default branch since then
+# undoes a judgment when what it changed in the test isn't there (late_undone).
+# With <items-file>, the question is asked of its rows, and of the panel's own
+# judgments alone, whatever was merged since: whether it ever judged that content.
 #
 # Two git calls answer for every commit the panel judged at, and one awk pass
-# for every test, so the programs started don't grow with either. A call that
+# for every test, so the programs started don't grow with the tests unless
+# something was merged since. A call that
 # fails refuses (65, or 2 under --due-items): it says nothing about whether a
 # judgment counts.
 due_items() {
@@ -1070,6 +1094,8 @@ due_items() {
     if [ $# -lt 4 ]; then
         late_judged "$panel" "$lf" >> "$WORK/judged" 2>/dev/null \
             || refuse 65 "could not read the late judgments in $LEDGER"
+        late_undone "$panel" "$items" \
+            || refuse 65 "git could not tell what was merged since the panel's judgments"
     fi
     # The distinct commits judged at, then the commit each one names, in the
     # same order: `<id>^{commit} missing` for one that no longer exists.
@@ -1760,6 +1786,7 @@ if [ "$MODE" = "--record" ]; then
                 | {kind: "reviewer", name: $seat, run: $e.run} as $writer
                 | not_due($e) as $nd
                 | .runs[$e.run] = ({panel: $panel, rev: .rev, recorded: true}
+                    + (if ($e.agent | type) == "string" and ($e.agent | test("^[A-Za-z0-9][A-Za-z0-9_-]{3,127}$")) then {agent: $e.agent} else {} end)
                     + (if $nd != [] then {not_due_judgments: $nd} else {} end))
                 # Answers first: a finding the entry both answers and raises
                 # again stays open.
@@ -1817,13 +1844,6 @@ fi
 
 IMPL_BASE=$(ctx_get impl_base | tr -d '[:space:]')
 US=$(printf '\037')
-
-# is_commit <sha>: a full commit id that names a commit here. Ledger values are
-# checked before they reach git as arguments.
-is_commit() {
-    case "$1" in *[!0-9a-f]*|"") return 1 ;; esac
-    [ "${#1}" -eq 40 ] && git rev-parse --verify -q "$1^{commit}" >/dev/null
-}
 
 # pick_commit newest|oldest: of the commits on stdin (one per line, every
 # one a commit), the newest or the oldest by ancestry. Two commits not ordered

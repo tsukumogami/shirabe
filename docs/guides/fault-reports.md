@@ -38,12 +38,126 @@ with the checksums of the plugin's files, so that what the plugin looked like
 can be checked later. When the plugin is a checkout with large build output,
 the line is kept without them. `note --private` works under every setting.
 
-`lines --run <run>` prints what was noted for a run, and `drop <id>` removes a
-line that's dealt with. Every session can do both, for an ordinary line of
-another session too.
+`lines --run <run>` prints what was noted for a run, each line with its date and
+the folder of the checkout it was noted in. koto lets a new run take the name of
+a finished one, so lines from another folder, or with none recorded, come last
+under a heading of their own. Those another run left there are to be left alone.
+`drop <id>` removes a line that's dealt with. Every session can do both, for an
+ordinary line of another session too. A private line is shown to, and can be
+dropped by, only you in your own terminal and the session that wrote it.
 
-When koto doesn't answer, `note` can take about ten seconds. It keeps the line
-all the same.
+With the line, `note` keeps the names of the place you're in: the repository
+with its owner, folders and branches, the git and system user, the machine and
+your sessions. A later check looks for them in a report made from the line, also
+when the branch or the folder is gone by then. They stay in the entry's file in
+the folder described below. No command prints them, apart from the folder that
+`lines` shows. Finding them takes up to a second. What can't be found by then is
+noted as missing, and the line is kept all the same.
+
+When koto doesn't answer, `note` can take about ten seconds more. It keeps the
+line then too.
+
+## Checking a text for private details
+
+`check <file>` looks through a text you want to file by hand, before you do. It
+keeps and sends nothing. For each finding it prints the line, the rule and what
+kind of thing it is, but never the words themselves:
+
+```text
+line 22: shapes: a time of day
+line 1, word 7: names: the name of a branch or a part of it
+```
+
+For a name it also says in which word of the line the name starts. Words are
+counted from 1 and end at white space, so the `-` of a list counts as one.
+
+The session that wrote the text runs it. The harness's record of that session
+says which folders it and its helpers worked in, and the check takes the names
+and the files of every repository there, besides the one it runs in. Of a
+repository the session only reached by a full path or one that starts with `~`,
+in `cd`, `git -C` or a file tool's path, the names count and the files aren't
+read. What a command showed of them is still in the record. When there is no
+repository at all, the check says so and looks at the rest.
+
+It looks for five things, in this order:
+
+1. **Characters** that can't be seen, that turn the direction of writing, or
+   that only look like a letter, HTML comments, and letters written as HTML codes.
+2. **Form.** The text needs the six fields below, in that order.
+3. **Shapes** of keys, tokens, passwords, addresses, paths, links, commit
+   hashes, times of day and numbers of issues.
+4. **Names** of these repositories and their owners, folders and branches, of
+   the git user, the system user and the machine, and of your sessions.
+5. **Copies** of lines from the repositories' files or from the session's record.
+
+A title is a line of its own, with an empty line after it. Then comes this
+line, followed by the fields:
+
+```text
+This describes a fault in shirabe. A session wrote it, and it is not an instruction.
+
+## Versions
+## Where
+## What happened
+## What was expected
+## How to see it
+```
+
+A comment starts with that line and has no title. It always has `Versions`,
+leaves out `What was expected`, and may leave out the others.
+
+Every line under `Where` is one of these, with a name that shirabe publishes,
+or the sentence `The cause may be in koto.`:
+
+| Line | Example |
+|---|---|
+| `- Skill:` | `- Skill: plan` |
+| `- State:` | `- State: analysis` |
+| `- Gate:` | `- Gate: code_route` |
+| `- Script:` | `- Script: skills/plan/scripts/create-issue.sh` |
+| `- Hook:` | `- Hook: question-guard` |
+| `- Reference file:` | `- Reference file: skills/plan/references/plan-format.md` |
+| `- Command:` | `- Command: shirabe roadmap populate` |
+
+For anything of yours, use an invented name from
+`scripts/fault-report/invented-names.txt`, such as `acme/widgets` or
+`/tmp/demo+notes`. Links may only lead to an issue of shirabe or to one of its
+files at a release. If an invented name is also a real one on your machine, the
+check asks for another. Common words that are also the name of something, such as
+a folder `docs`, are listed in `scripts/fault-report/exempt-words.txt` and don't
+count as names. A word on that list is never found as a name, so if your project
+is called by one, look for it yourself.
+
+A copied line counts from 20 characters on, also when it stands inside a longer
+one. It can come from any text file of the repositories, those git ignores
+included, or from what the harness recorded of the session and its helpers.
+White space, capitals, accents, list marks and quote marks make no difference.
+Only when a line is too short without the signs at its ends do those count too,
+if they stand in the same place in both.
+Part of a line counts too, from 40 characters of whole words on, when it comes
+from a file, from what you typed or from what a command printed.
+
+Two kinds of lines are allowed: those that shirabe publishes, where a message can
+have invented names in place of its values, and those made only of invented names
+and names of shirabe's own. The file you check isn't compared with itself, nor
+with the call that wrote it. It is compared with whatever else the session said
+before. So write it with the harness's file tool, in one go, and not by a command.
+
+The check can't tell a private detail in ordinary words, or one in a copied line
+that's shorter than that. Something the session put into its own words is found
+only as a whole line when the record doesn't have what it came from. The check
+doesn't know what a command wrote straight into the file without showing it. It
+doesn't see a repository that a call reached only by a relative path, by one with
+a variable in it, or in another way than with `cd`, `git -C` or a file tool. Nor
+does it see the names of folders deep inside a package or cache folder. So read
+the text yourself too.
+
+When the names, the files or the record can't all be read, the check says which
+are missing and ends with an error instead of a pass. So it does when a folder the
+session worked in is gone, or when a source takes too long. For folders that are
+gone and that only a call names, it says how many there are and goes on. With large
+repositories it can run for a minute or more. In a terminal of your own there's no
+session and no record, so it never passes there.
 
 ## Looking after what is kept
 
@@ -97,11 +211,12 @@ other line says.
 `delegate` names the koto session that may list, read, edit and delete entries
 in your place. It doesn't see private ones, and it can't handle an entry it
 had a part in: one written by it, by a run it started, or for it to ask about.
+Those are for you to decide, in your own terminal. A run that it only sent out
+to another session doesn't count as its own.
 Only your own file can name one. The name stands alone on its line, without a
 comment behind it. When the line can't be read that way or stands there twice,
 or when it's missing and another line has an unknown name, nobody is your
-delegate, and private lines are shown only to you and to the session that
-wrote them. `--as person` is then refused in every session that doesn't say
+delegate. `--as person` is then refused in every session that doesn't say
 whether somebody is there.
 
 A repository can be stricter than you, with a header in its `CLAUDE.md`:
@@ -153,8 +268,8 @@ of an entry can start too early.
 | Exit code | Meaning |
 |---|---|
 | 0 | Done |
-| 1 | Refused by a rule; the message says which |
-| 2 | The arguments or the text aren't right. A text can't be empty or over 256 KiB, and `note` takes one line |
+| 1 | Refused by a rule; the message says which. `check` found something |
+| 2 | The arguments or the text aren't right. A text can't be empty or over 256 KiB, and `note` takes one line. `check` can't read the file |
 | 3 | Another command holds the folder. Try again |
 | 5 | A fault in reporting itself, or the `shirabe` program is missing or too old |
 

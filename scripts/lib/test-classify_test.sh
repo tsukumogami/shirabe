@@ -375,6 +375,60 @@ if command -v jq >/dev/null 2>&1; then
     eq "with one: a lost line and a deletion are edits, a gained line isn't" \
         "added tests/grows_test.sh;edited tests/gone_test.sh;edited tests/own_test.sh;" "$(judged "$W/ledger.json")"
     eq "a recorded commit outside the history says nothing" "added tests/grows_test.sh;added tests/own_test.sh;" "$(judged "$W/ledger_outside.json")"
+    # The same for a commit that is there, on another line of history, where git writes to
+    # stderr on every call with nothing wrong.
+    printf '{"seats":{"scrutiny/completeness":{"judged_at":"%s"}}}\n' \
+        "$(git commit-tree -m aside -p "$J_BASE" "$J_BASE^{tree}")" > "$W/ledger_aside.json"
+    echo "$W/no-such-objects" > .git/objects/info/alternates
+    eq "nor does one aside, with a stale line in alternates" "added tests/grows_test.sh;added tests/own_test.sh;" "$(judged "$W/ledger_aside.json")"
+    rm .git/objects/info/alternates
+    # A commit between the record and the head isn't in the object store, which git can
+    # answer with the exit of its plain no, though the record is still in the history.
+    # Another git may fail there, so exit 2 is right too.
+    git commit -q --allow-empty -m later
+    J_GONE=".git/objects/$(printf '%s' "$J_HEAD" | cut -c1-2)/$(printf '%s' "$J_HEAD" | cut -c3-)"
+    mv "$J_GONE" "$W/gone" || exit 1
+    GOT=$(test_classify_unit "$J_BASE" HEAD "$RULES" "" "$W/ledger.json" 2>/dev/null)
+    rc=$?
+    mv "$W/gone" "$J_GONE" || exit 1
+    if [ "$rc" = 2 ]; then
+        ok "a commit between the record and the head isn't there: exit 2"
+    else
+        eq "a commit between the record and the head isn't there: both edits stay" \
+            "added tests/grows_test.sh;edited tests/gone_test.sh;edited tests/own_test.sh;" \
+            "$(printf '%s\n' "$GOT" | cut -f 1,2 | LC_ALL=C sort | tr '\t\n' ' ;')"
+    fi
+    # The default branch drops one test the unit never touched and renames
+    # another; the unit deletes one it had added.
+    git checkout -q main
+    mkdir -p tests
+    printf 'one\ntwo\nthree\nfour\n' > tests/theirs_test.sh
+    printf 'five\nsix\nseven\neight\n' > tests/moves_test.sh
+    git add tests && git commit -q -m "main: two tests"
+    D_BASE=$(git rev-parse HEAD)
+    git checkout -q -b drops
+    printf 'one\n' > tests/unit_test.sh
+    git add tests && git commit -q -m "add one"
+    printf '{"seats":{"scrutiny/completeness":{"judged_at":"%s"}}}\n' "$(git rev-parse HEAD)" > "$W/ledger_drops.json"
+    git checkout -q main
+    git rm -q tests/theirs_test.sh
+    git mv tests/moves_test.sh tests/moved_test.sh
+    git commit -q -m "main: one gone, one renamed"
+    git checkout -q drops && git merge -q --no-edit main
+    dropped() { test_classify_unit "$D_BASE" HEAD "$RULES" "" "$W/ledger_drops.json" 2>/dev/null; }
+    eq "the fixture: main renamed one of the two tests" "tests/moved_test.sh" \
+        "$(git diff --name-only --no-renames --diff-filter=A "$D_BASE" main)"
+    eq "a test main deleted is no row" "tests/unit_test.sh" "$(dropped | cut -f 2 | grep -v moves_test)"
+    eq "a test main renamed is no row" "tests/unit_test.sh" "$(dropped | cut -f 2 | grep -v theirs_test)"
+    git rm -q tests/unit_test.sh && git commit -q -m "drop the unit's own"
+    eq "the unit's own deleted test stays one" "edited	tests/unit_test.sh	deleted" "$(dropped)"
+    # On a head the default branch has, it holds the test then and not now, which
+    # looks as if the default branch had dropped it.
+    git branch -q -f main HEAD
+    eq "nor does it go when the default branch has the head" "edited	tests/unit_test.sh	deleted" \
+        "$(dropped | grep unit_test)"
+    git checkout -q unit
+
     test_classify_unit "$J_BASE" "$J_HEAD" "$RULES" "" "$W/ledger_bad.json" >/dev/null 2>&1
     eq "a ledger that doesn't parse: exit 2" 2 $?
     failing_judged() {

@@ -4,7 +4,7 @@ Run two parallel code reviewers, architect and maintainer, after scrutiny passes
 
 ## Reviewers
 
-**Seat commissioning** (per `${CLAUDE_PLUGIN_ROOT}/references/review-seat-commissioning.md`): Architect and Maintainer run on `model: "sonnet"` with a 15-call budget. Packet: `"${CLAUDE_PLUGIN_ROOT}/scripts/review-packet.sh" code --session <WF> --issue <N> --issue-repo "<ISSUE_REPO>" --scratch <scratch>`, where `<scratch>` is the run's scratch directory (the one its evidence files go in) and `<ISSUE_REPO>` is the value the state's directive gives, empty for an issue in this repository, passed exactly as given; with `--criteria <file>` in place of `--issue <N>` and its `--issue-repo` when the run has no GitHub issue: a plan-outline child, whose `<N>` numbers an item in its PLAN, writes its outline's acceptance criteria to the file. Add `--panel review --seat <seat>` for each `full` seat, which lists that seat's own unclosed findings by id, the ones it answers this round; one packet per seat when more than one seat has findings of its own. The panel's re-verifier, the one run a retry round plans, gets its own packet instead, built from the due findings and the fix diff: `"${CLAUDE_PLUGIN_ROOT}/scripts/review-packet.sh" recheck --session <WF> --panel review --seat reverifier --scratch <scratch>`.
+**Seat commissioning** (per `${CLAUDE_PLUGIN_ROOT}/references/review-seat-commissioning.md`, whose step 2 says when a workspace's own model takes the place of `sonnet`): Architect and Maintainer run on `model: "sonnet"` with a 15-call budget. Packet: `"${CLAUDE_PLUGIN_ROOT}/scripts/review-packet.sh" code --session <WF> --issue <N> --issue-repo "<ISSUE_REPO>" --scratch <scratch>`, where `<scratch>` is the run's scratch directory (the one its evidence files go in) and `<ISSUE_REPO>` is the value the state's directive gives, empty for an issue in this repository, passed exactly as given; with `--criteria <file>` in place of `--issue <N>` and its `--issue-repo` when the run has no GitHub issue: a plan-outline child, whose `<N>` numbers an item in its PLAN, writes its outline's acceptance criteria to the file. Add `--panel review --seat <seat>` for each `full` seat, which lists that seat's own unclosed findings by id, the ones it answers this round; one packet per seat when more than one seat has findings of its own. The panel's re-verifier, the one run a retry round plans, gets its own packet instead, built from the due findings and the fix diff: `"${CLAUDE_PLUGIN_ROOT}/scripts/review-packet.sh" recheck --session <WF> --panel review --seat reverifier --scratch <scratch>`.
 
 Spawn both simultaneously using the Task tool:
 
@@ -47,7 +47,7 @@ Delete the detail files once the round is aggregated; anything worth keeping goe
 
 ## Aggregation
 
-After every spawned run returns, record the round, passed and blocking alike, exactly as `phase-4a-scrutiny.md` describes, with `review` as the panel: one entry per run, naming its `run`, a full seat's `answers` for its own findings, and the re-verifier's `answers` by id (`holds` or `reverified`, with a reason on each `reverified`):
+After every spawned run returns, record the round, passed and blocking alike, exactly as `phase-4a-scrutiny.md` describes, with `review` as the panel: one entry per run, naming its `run`, its `agent` (the id the agent tool returned; optional), a full seat's `answers` for its own findings, and the re-verifier's `answers` by id (`holds` or `reverified`, with a reason on each `reverified`):
 
 ```bash
 ROUND=$(mktemp)

@@ -34,8 +34,9 @@
 # paths, or the rules file has no `test` class; a line on standard error says
 # which and nothing is printed.
 #
-# Apart from the two test_hunks functions below, nothing here starts a program
-# per path: one test and hundreds take the same number.
+# Apart from the two test_hunks functions below, and test_classify_unit for a test
+# that lost a line since a panel recorded and has no row, nothing here starts a
+# program per path: one test and hundreds take the same number.
 #
 # And one more, for the readers that judge a unit's test changes:
 #
@@ -359,18 +360,47 @@ test_classify_red_changed() {
     return 0
 }
 
+# _tc_main_dropped <head> <path> <commits-file>: 0 when the default branch, not
+# the unit, deleted or renamed the path that <head> no longer has: at each of the
+# commits that holds it, the default branch held it as it was there, and the
+# default branch merged into <head> doesn't. Anything it can't settle, a commit
+# already on the default branch and several merge bases included, is a no.
+_tc_main_dropped() {
+    local head="$1" path="$2" ref now before at held main seen=""
+    ref=$(_tc_default_ref)
+    [ -n "$ref" ] || return 1
+    now=$(git merge-base --all "$head" "$ref" 2>/dev/null) || return 1
+    head=$(git rev-parse -q --verify "$head^{commit}" 2>/dev/null) || return 1
+    case "$now" in ''|"$head"|*[!0-9a-f]*) return 1 ;; esac
+    # ls-tree prints nothing for a path that isn't there and fails when it can't
+    # look, which rev-parse and cat-file don't tell apart.
+    held=$(git ls-tree --full-tree "$now" -- "$path" 2>/dev/null) || return 1
+    [ -z "$held" ] || return 1
+    while IFS= read -r at; do
+        held=$(git ls-tree --full-tree "$at" -- "$path" 2>/dev/null) || return 1
+        [ -n "$held" ] || continue
+        before=$(git merge-base --all "$at" "$ref" 2>/dev/null) || return 1
+        case "$before" in ''|"$at"|*[!0-9a-f]*) return 1 ;; esac
+        main=$(git ls-tree --full-tree "$before" -- "$path" 2>/dev/null) || return 1
+        [ "$main" = "$held" ] || return 1
+        seen=1
+    done < "$3"
+    [ -n "$seen" ]
+}
+
 # _tc_since_judged <base> <head> <rules-file> <ledger-file> <rows-file>
 # rewrites the rows against what the panels last judged. A test the unit itself
 # added is `added` against <base> whatever happens to it later, so an `added`
 # row becomes `edited` when a line of the file was removed since a panel last
 # recorded, and a test that was there then, and is in neither <base> nor
-# <head>, gets an `edited` row with the digest `deleted`. A panel's last record
+# <head>, gets an `edited` row with the digest `deleted`, unless it was the
+# default branch's test and that branch is what dropped it. A panel's last record
 # is the commit closest to <head> among its seats' judged_at and its
 # re-verifier's head in verdict_ledger.json; one outside <head>'s history says
 # nothing, and with no panel recorded the rows stay as they are. A test that
 # only gained lines stays `added`. Returns 1 on a failed read.
 _tc_since_judged() {
-    local base="$1" head="$2" rules="$3" ledger="$4" rows="$5" w="$5.d" panel at n rc tab path globs
+    local base="$1" head="$2" rules="$3" ledger="$4" rows="$5" w="$5.d" panel at n rc said tab path globs
     tab=$(printf '\t')
     [ -s "$ledger" ] || return 0
     mkdir "$w" || return 1
@@ -381,8 +411,14 @@ _tc_since_judged() {
         | "\(.p)\t\(.c)"' "$ledger" > "$w/recorded" 2>/dev/null || return 1
     while IFS="$tab" read -r panel at; do
         rc=0
-        git merge-base --is-ancestor "$at" "$head" 2>/dev/null || rc=$?
-        [ "$rc" != 1 ] || continue
+        said=$(git merge-base --is-ancestor "$at" "$head" 2>&1) || rc=$?
+        # Exit 1 with something on stderr is git's no only when the whole history can
+        # be read. ask_merge_base in default-merge.sh has the same rule, and says why;
+        # not every script that sources this file sources that one.
+        if [ "$rc" = 1 ]; then
+            [ -n "$said" ] || continue
+            ! git rev-list --count "$at" "$head" -- >/dev/null 2>&1 || continue
+        fi
         # Neither yes nor no: a commit this clone doesn't hold is outside the
         # history too, and any other failure is no answer.
         if [ "$rc" != 0 ]; then
@@ -407,6 +443,7 @@ _tc_since_judged() {
         _tc_is_test "$path" "$globs" || continue
         git cat-file -e "$base:$path" 2>/dev/null && continue
         git cat-file -e "$head:$path" 2>/dev/null && continue
+        ! _tc_main_dropped "$head" "$path" "$w/last" || continue
         printf 'edited\t%s\tdeleted\n' "$path"
     done < "$w/norow" > "$w/gone"
     LC_ALL=C awk -F '\t' -v OFS='\t' 'FILENAME == ARGV[1] { lost[$0]; next }

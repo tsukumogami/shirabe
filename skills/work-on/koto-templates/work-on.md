@@ -36,7 +36,10 @@ review_vocabulary:
 # and release (take_issue, release_issue) ask scripts/held-setting.sh whether
 # held pull requests are on, and that script reads SHIRABE_HELD_PR; without
 # the name here every run would read the setting as off.
-pass_env: [SHIRABE_HELD_PR]
+# SHIRABE_CHECKS_WAIT_LIMIT ends ci_passing's wait for a check or a run that
+# isn't listed (scripts/checks-newest.sh); without the name here the gate would
+# always wait the default.
+pass_env: [SHIRABE_HELD_PR, SHIRABE_CHECKS_WAIT_LIMIT]
 
 variables:
   ISSUE_NUMBER:
@@ -3923,7 +3926,9 @@ states:
     # status exits 1 and prints the commands while panel-scope.sh --late-open
     # says the edit may be judged so, whatever the retry budget, and
     # panel-scope.sh --due-items counts a recorded `corrects`. The conditions
-    # are in red-first.md (A late edit, judged once in place).
+    # are in red-first.md (A late edit, judged once in place). A test file a
+    # merge of the default branch changed goes the same way when the branch's
+    # own change to it is still what the panels judged.
     #
     # Otherwise a held run sends itself back with `declined`: implementation,
     # whose clear_on_entry drops the panels' stale results, then the panels again,
@@ -5203,8 +5208,8 @@ states:
       # check before it asks that none is outside pass and skipping. No checks
       # yet is the window just after a push, before Actions creates the check
       # suites, and a list that stays empty is CI that never ran. gh answers an
-      # empty rollup with a `no checks reported` error and no JSON, which fails
-      # the grep the same way; `length > 0` holds the line if a gh release
+      # empty rollup with a `no checks reported` error and no JSON, which isn't
+      # green either; `length > 0` holds the line if a gh release
       # starts printing `[]` instead. The state holds as it does on a running
       # check, and the directive bounds the wait.
       #
@@ -5218,8 +5223,9 @@ states:
       # cancel outside those workflows, and a job stopped at its time limit or
       # cancelled for an unknown reason (cancel-reason.sh) all still fail.
       #
-      # The checks are read through pr-checks.sh, which is `gh pr checks`
-      # unchanged wherever the token can read checks. Where GitHub refuses the
+      # The checks are read through pr-checks.sh, which is `gh pr checks`,
+      # judged by the newest run of each workflow (checks-newest.sh), wherever
+      # the token can read checks. Where GitHub refuses the
       # check read (a fine-grained token on some repositories, #1132), it
       # builds the same list from the Actions jobs at the head and the
       # commit's statuses, and lists a required check neither answers with the
@@ -5231,13 +5237,17 @@ states:
       # only when the default branch's .claude/shirabe-extensions/hosted-ci.json
       # says "hosted_ci": "none" with a reason, and the PR body records that
       # reason. It records ci_none_declared.txt in context. The default branch
-      # is out of the PR's reach, so no PR can declare itself out of CI. The
-      # trailing `|| exit 1` keeps the gate at 0 or 1, the only codes the
-      # edges match, even when neither script can run.
+      # is out of the PR's reach, so no PR can declare itself out of CI.
+      #
+      # The order of the reads and the filter are in ci-gate.sh, one copy for
+      # this gate and execute.md's. It exits 0, 1 or 4, the only codes the
+      # edges match, also when a script it calls can't run, and the `test -x`
+      # makes a missing ci-gate.sh a 1.
+      #   test: skills/work-on/scripts/ci-gate_test.sh
       #   semantics: scripts/ci-gate-expression_test.sh,
       #              skills/work-on/scripts/ci-cancel-after-merge_test.sh,
       #              skills/work-on/scripts/ci-none-declared_test.sh
-      #   execute.md's counterpart is owned_ci_passing: the same filter over the
+      #   execute.md's counterpart is owned_ci_passing: the same script over the
       #   PR its ownership filter resolves, under its own name because
       #   scripts/validate-template-mermaid.sh check 4 holds one gate name to one
       #   command across templates
@@ -5248,7 +5258,9 @@ states:
       # green the checks are. pr-checks.sh's fallback is several REST reads in
       # a row, one pass of them took about 28 s on a loaded host, and the
       # not-green path can make up to three (the filter's read, then each
-      # fallback script's own). 180 s covers three at about twice that. With
+      # fallback script's own). 180 s covers three with the newest runs read too,
+      # about 118 s on a pull request that was never a draft; one marked ready
+      # reads its workflow files as well. With
       # always_required in the map, ci-relevant.sh first fetches the default
       # branch, reads its workflows and reads the runs and jobs at the head,
       # usually a few seconds; GitHub errors tried again can take that past
@@ -5262,17 +5274,19 @@ states:
       # answers 0 when every relevant check passed, 1 when one hasn't (a
       # skipped twin among them: a twin that `needs:` its slices is skipped
       # when one fails), and 3 when the filter is off (no always_required at
-      # the merge-base, CI_WAIT=all, nothing relevant). Off, or any other
-      # answer, falls to the bucket filter over every check, as before the set
-      # existed. A failing check outside the set doesn't hold this gate:
-      # ci-relevant.sh comments on it once per head and records it as
-      # ci_outside_failures.txt. Not green either way goes on to the two
-      # fallbacks. The gate's own --jq stays last, so the expression tests
-      # still read it.
+      # the merge-base, CI_WAIT=all, nothing relevant). With 1 it prints
+      # `ci-relevant: stuck` when waiting can't settle one (checks-newest.sh):
+      # that line and nothing else makes the gate 4, and any other output, or
+      # none, leaves it 1. The filter over every check answers the same case
+      # with `stuck`. Off, or a set that can't be read (2), falls to the bucket
+      # filter over every check, as before the set existed. A failing check
+      # outside the set doesn't hold this gate: ci-relevant.sh comments on it
+      # once per head and records it as ci_outside_failures.txt. Not green
+      # either way goes on to the two fallbacks.
       #   test: skills/work-on/scripts/ci-relevant_test.sh
       ci_passing:
         type: command
-        command: "\"{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-relevant.sh\" --session \"{{SESSION_NAME}}\" --ci-wait \"{{CI_WAIT}}\" $(gh pr list --head $(git rev-parse --abbrev-ref HEAD) --json number --jq '.[0].number // empty'); case $? in 0) exit 0 ;; 1) ;; *) \"{{PLUGIN_ROOT}}/skills/work-on/scripts/pr-checks.sh\" $(gh pr list --head $(git rev-parse --abbrev-ref HEAD) --json number --jq '.[0].number // empty') --json bucket --jq 'length > 0 and ([.[] | select(.bucket != \"pass\" and .bucket != \"skipping\")] | length == 0)' | grep -q true && exit 0 ;; esac; \"{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-cancel-after-merge.sh\" \"{{SESSION_NAME}}\" || \"{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-none-declared.sh\" \"{{SESSION_NAME}}\" || exit 1"
+        command: "test -x \"{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-gate.sh\" || exit 1; \"{{PLUGIN_ROOT}}/skills/work-on/scripts/ci-gate.sh\" \"{{SESSION_NAME}}\" --ci-wait \"{{CI_WAIT}}\""
         timeout: 180
       # A DIRTY pull request has merge conflicts, and GitHub creates no new
       # check-runs for one, so its CI gate says nothing about the change: it
@@ -5428,6 +5442,25 @@ states:
       - target: release_issue
         when:
           gates.ci_passing.exit_code: 1
+          gates.merge_state_clean.exit_code: 1
+          vars.UNIT_ENDED:
+            is_set: false
+        context_assignments:
+          failure_reason: "ci_monitor: the pull request is DIRTY — it has merge conflicts, and GitHub creates no check-runs for one, so its CI gate means nothing here. Resolve the conflicts and re-run."
+      # Waiting can't settle a check (ci_passing's 4), and nothing failed that
+      # a fix could change: the run stops. A DIRTY pull request keeps its own
+      # reason.
+      - target: release_issue
+        when:
+          gates.ci_passing.exit_code: 4
+          gates.merge_state_clean.exit_code: 0
+          vars.UNIT_ENDED:
+            is_set: false
+        context_assignments:
+          failure_reason: "ci_monitor: waiting can't settle a check: the wait for a run ran out, the newest run of its workflow ended without it, a workflow file's triggers can't be told, or GitHub refuses a read this needs. A line from pr-checks.sh with --json name,state names the check and the run, and says which."
+      - target: release_issue
+        when:
+          gates.ci_passing.exit_code: 4
           gates.merge_state_clean.exit_code: 1
           vars.UNIT_ENDED:
             is_set: false
@@ -7759,7 +7792,8 @@ weakens: ...` and `held: observation not shown: ...` name an open blocking findi
 a seat raised.
 
 **A late edit, judged here.** When you edited a test after the panels had judged
-the change, one judgment can stand in for every panel the edit is due for, with no
+the change, or a merge of the default branch changed other lines of a test you had
+edited, one judgment can stand in for every panel the test is due for, with no
 lap back through them, and whether or not a panel retry is left. `status` decides
 that. While it's open, it prints the commands as `held: one judgment here can clear
 this (1)` to `(4)`; run them in that order:
@@ -7770,8 +7804,8 @@ this (1)` to `(4)`; run them in that order:
    "{{PLUGIN_ROOT}}/skills/work-on/scripts/panel-scope.sh" --late-plan "{{SESSION_NAME}}" "${TMPDIR:-/tmp}/{{SESSION_NAME}}-late-packet.md"
    ```
 
-2. Start a fresh helper that didn't write the edit, and give it the packet's path
-   and nothing about the answer you expect. Never judge the edit yourself, and don't
+2. Start a fresh helper that didn't write the edit, with `model: "opus"`, and give
+   it the packet's path and nothing about the answer you expect. Never judge the edit yourself, and don't
    hand it to a helper that worked on this change. Save its JSON answer, unedited,
    as `${TMPDIR:-/tmp}/{{SESSION_NAME}}-late-answer.json`.
 3. Record the answer, with the id of the helper that gave it, so the judgment can be
@@ -7787,7 +7821,14 @@ Commit nothing between the first step and the tick: the judgment is of HEAD. A
 `weakens` or `cant_tell` answer stands for that test for the rest of the run, with no
 second reader whatever is edited after it: the run goes back as below, or ends when
 no panel retry is left. When the edit can't be
-judged here, the line `held: can't be judged in place: ...` says why.
+judged here, the line `held: can't be judged in place: ...` says why. After a merge
+of the default branch it names the file and what differs: your own change to it is
+another one now, replaying the merge gives another text, the merge conflicted in
+it, or the two couldn't be compared. A test whose text the merge left as the panels
+judged it is held for one of these too, when what the default branch changed there
+was dropped: put those lines back, or leave the test as it is for the panels. The
+lines the default branch brought in were reviewed where they came from, so don't
+rework or revert those.
 
 In that case, and for every other hold, submit `counting_status: declined`: the run
 returns to `implementation`, where a weakening edit is reworked or reverted, and goes
@@ -8033,8 +8074,10 @@ recorded nothing: tell the person their answer is owed, not recorded, run its
 `retry_command` from this session now, once, allowing the call the seconds its
 message names, and submit `raised` if it doesn't exit 0. A later turn records a
 pick only on the terms `references/question-procedure.md` (step 6) gives;
-otherwise the question is asked again. In any other turn, and in
-every unattended run, open no prompt and submit `raised`.
+otherwise the question is asked again. In any other turn, and in an
+unattended run, try `shirabe question render` too: it knows whether the
+session's host shows prompts to a person. When it exits 9,
+open no prompt and submit `raised`.
 
 `attempt_recorded` holds the submission when the record does not match it,
 and its finding says what is missing; it cannot be overridden.
@@ -8115,6 +8158,18 @@ An exit 2 from a read that may pass on a second try is
 `pr_status: creation_failed_retry`; otherwise submit
 `pr_status: creation_failed_escalate` with the printed lines in `pr_url`, which
 becomes the run's failure reason.
+
+Before you write the body, ask whether a merge of the default branch took out a
+change of this branch's own that the panels had judged:
+
+```bash
+"{{PLUGIN_ROOT}}/skills/work-on/scripts/panel-scope.sh" --late-gone "{{SESSION_NAME}}"
+```
+
+It prints nothing, or a line for each such test: `this branch has no change of its
+own in <file> after the merge; the panels had judged one`. That doesn't stop the
+run. Look whether those lines are in the default branch now. If they aren't, restore
+them, or name the file in the pull request's body with the reason they're gone.
 
 Push with `git push -u origin {{BRANCH}}`. `pr_precheck` read the branch and it is already interpolated above; do not recover it again.
 
@@ -8390,6 +8445,32 @@ check is green, submit `ci_outcome: failing_unresolvable` naming the
 unreadable check, since a person who can see it, or a token that can read
 checks, is what settles it. Never strip or swap the token to read checks.
 
+A check from a workflow run counts only when that run is the newest of its
+workflow that didn't skip every job. When waiting can't
+settle one (the wait for its run ran out, that run ended without it, a
+workflow file's triggers can't be told, or GitHub refuses a read this needs),
+koto ends the run at `done_blocked` without asking you, and a line on stderr
+from `pr-checks.sh --json name,state` names the check and the run, or the read.
+When a read fails and may pass next time, a rate limit included, the state holds
+and the next tick reads again. When the list of relevant checks can't be read,
+every listed check is read instead.
+A job skipped before the pull request was marked ready counts as skipped when its
+condition on drafts is in another repository's workflow, or reaches it through an
+input, a job output or an `env:`, since those aren't seen. It also counts as
+skipped when neither `pull_request` nor `pull_request_target` started its run. A
+step skipped inside a job that passed isn't seen either: the job counts as passed.
+
+When you merge the default branch here, run this before you push the merge:
+
+```bash
+"{{PLUGIN_ROOT}}/skills/work-on/scripts/panel-scope.sh" --late-gone "{{SESSION_NAME}}"
+```
+
+It prints a line for each test the panels had judged in which this branch has no
+change of its own left after the merge. That doesn't stop the run. Look whether those
+lines are in the default branch now. If they aren't, restore them, or name the file
+in the pull request's body with the reason they're gone.
+
 While checks are still running the state holds on `ci_passing`; tick again once
 they finish. If the gate fails, fix what you can. Before you push, run again here
 every check the change now selects that no hosted job covers (the repository's test
@@ -8546,15 +8627,16 @@ on the passing path you submit nothing.
 How you answer a hold depends on what the answer is:
 
 - **`status` prints `held: one judgment here can clear this`**: the CI fix
-  edited a test and nothing else, and you keep the edit as it is. Write the
+  edited a test and nothing else, and you keep the edit as it is, or a merge of
+  the default branch changed other lines of a test you had edited. Write the
   packet:
 
   ```bash
   "{{PLUGIN_ROOT}}/skills/work-on/scripts/panel-scope.sh" --late-plan "{{SESSION_NAME}}" "${TMPDIR:-/tmp}/{{SESSION_NAME}}-late-packet.md"
   ```
 
-  Have a fresh helper that didn't write the edit judge it from that packet, never
-  yourself, and save its JSON answer, unedited, as
+  Have a fresh helper that didn't write the edit, started with `model: "opus"`,
+  judge it from that packet, never yourself, and save its JSON answer, unedited, as
   `${TMPDIR:-/tmp}/{{SESSION_NAME}}-late-answer.json`. Record it with that
   helper's id and tick:
 
@@ -8564,7 +8646,7 @@ How you answer a hold depends on what the answer is:
 
   Commit nothing in between. The run goes on when the reader said `corrects` for
   every test. `weakens` or `cant_tell` stands for that test for the rest of the
-  run, and you answer in one of the two ways below.
+  run, and you answer in one of the ways below.
 - **The answer is a test change**: submit `counting_status: test_gap` with
   `detail` naming what the test change fixes. Use it when the held item is a
   test the CI fix edited and the test itself is what you keep, rework or
@@ -8577,6 +8659,18 @@ How you answer a hold depends on what the answer is:
   re-verifier that finds the test weakened sends the run back to
   `implementation` and spends one panel retry; once the budget is spent the
   run ends at `done_blocked`.
+- **A merge of the default branch changed the test and no judgment here can clear
+  it**: `held: can't be judged in place: ...` names the file and what differs, or
+  the reader said `weakens` or `cant_tell`. While the pull request is open, submit
+  `counting_status: test_gap` with that line in `detail`, so the panels judge the
+  test; when nothing in it needs changing, go through `implementation` with no
+  commit.
+- **The pull request has merged already**: a `corrects` from the reader ends the
+  run as usual. For anything else no commit can follow, so don't submit
+  `test_gap` or `declined`: submit `counting_status: blocked`, with `detail` naming
+  the test file and what the reader found or what the `held:` line says differs.
+  When `status` exits 3 the run ends blocked by itself. Either way give whoever
+  started the run that finding, for a follow-up issue.
 - **The answer isn't a test change**: submit `counting_status: declined`, back
   to `ci_monitor`, when you revert the test edit and fix CI some other way.
   `ci_monitor` plans no panel round, so a test edit pushed from there is held

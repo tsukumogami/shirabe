@@ -597,7 +597,7 @@ fn a_settle_whose_walk_runs_out_says_where_and_what_a_retry_needs() {
 
 /// A koto newer than any release without the flag, which offers it.
 fn offer_the_flag(s: &Standin) {
-    s.write("version", "0.59.1");
+    s.write("version", "0.65.0");
     s.write("deadline-flag", "");
 }
 
@@ -989,12 +989,19 @@ fn a_printed_retry_records_it_with_neither_in_nor_call_though_every_call_is_slow
             }]},
         }]}})
     };
+    let text = shown["question"].as_str().unwrap();
+    let picked = json!({"type": "user", "promptId": "P1",
+        "toolUseResult": {"questions": [], "answers": { text: "Postgres" }},
+        "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_1",
+                                 "content": "answered"}]}});
+    // Another question with the same words is put after the pick, so only the
+    // header, shaped as koto makes them, says that the latest call isn't it.
     std::fs::write(
         dir.join(format!("{HID}.jsonl")),
         format!(
-            "{}\n{}\n",
+            "{}\n{picked}\n{}\n",
             call("toolu_1", &header),
-            call("toolu_2", "#another")
+            call("toolu_2", "#0123456789a")
         ),
     )
     .unwrap();

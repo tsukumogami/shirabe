@@ -80,7 +80,7 @@
 # <name> is the run that stopped it, <run> itself or one below it.
 #
 # Environment: KOTO_BIN names koto (default: koto).
-# Requires koto with `session hierarchy` (0.59.1, the floor in .tsuku.toml) and
+# Requires koto with `session hierarchy` (0.65.0, the floor in .tsuku.toml) and
 # jq. bash 3.2 compatible.
 set -uo pipefail
 

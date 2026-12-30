@@ -74,12 +74,15 @@ verdicts() {
         | {seat: .["koto.code_review.seat"], model: .["koto.code_review.model"], verdict: .["koto.code_review.verdict"]}' "$J" 2>/dev/null \
         | jq -s -c 'sort_by(.seat, .model)'
 }
-stored() { (cd "$T" && koto context get "$1" review_round.json 2>/dev/null); }
+# stored <session>: the stored round, without the times of its checks.
+stored() { (cd "$T" && koto context get "$1" review_round.json 2>/dev/null) | jq -c 'del(.seats[].check.checked_at)'; }
 # The rounds are recorded in $T, a checkout of acme/widgets whose branch feat/x
-# holds both heads, so each is stored with its unit and no notice.
+# holds both heads, so each is stored with its unit and no notice. main is
+# known there, so the rule for the seats' model can be read.
 (cd "$T" && git init -q && git config user.name t && git config user.email t@example.com \
     && git config commit.gpgsign false && git remote add origin https://github.com/acme/widgets.git \
-    && git checkout -q -b feat/x && git commit -q --allow-empty -m one && git commit -q --allow-empty -m two) \
+    && git checkout -q -b feat/x && git commit -q --allow-empty -m one && git commit -q --allow-empty -m two \
+    && git update-ref refs/remotes/origin/main HEAD~1) \
     || { echo "FAIL: the checkout couldn't be made; no case ran"; exit 1; }
 H=$(git -C "$T" rev-parse HEAD) G=$(git -C "$T" rev-parse HEAD~1)
 UNIT='{"repo":"acme/widgets","branch":"feat/x"}'
@@ -89,6 +92,9 @@ jq -nc --arg h "$H" '{reviewed_head: $h, seats: [
     {seat: "maintainer", model: "opus", run: "agent-a2", verdict: "pass"},
     {seat: "adversarial", model: "haiku", run: "agent-a3", verdict: "fail"}]}' > "$T/r1"
 jq -c --arg g "$G" '.reviewed_head = $g' "$T/r1" > "$T/r2"
+# r1 as it is stored: with its unit, and its seats, which name no reviewer, as
+# not checked.
+KEPT=$(jq -c --argjson u "$UNIT" '.seats[] += {check: {result: "unchecked", why: "no agent id given"}} | . + {seat_check: 1, unit: $u}' "$T/r1")
 
 # ---- a recorded round reaches the run journal ----------------------------------------
 echo "== a round recorded with review-round.sh is review telemetry =="
@@ -97,7 +103,7 @@ OUT=$(cd "$T" && bash "$RR" record --session s1 "$T/r1" 2> "$T/err"); RC=$?
 eq "a well-formed round: exit 0" 0 "$RC"
 eq "  ... the same line on stdout" "recorded 3 seats at $H" "$OUT"
 eq "  ... nothing on stderr" "" "$(cat "$T/err")"
-eq "  ... the round stored as review_round.json, with its unit" "$(jq -c --argjson u "$UNIT" '. + {unit: $u}' "$T/r1")" "$(stored s1)"
+eq "  ... the round stored as review_round.json, with its unit" "$KEPT" "$(stored s1)"
 GOT=$(rounds s1)
 if [ "$GOT" = "$(jq -nc --arg h "$(digest "$H")" '{round: 1, seats: 3, head: $h}')" ]; then
     ok "one code_review_round record: round 1, three seats, the reviewed head's digest"
@@ -135,7 +141,7 @@ for k in refuses no-verb; do
     OUT=$(cd "$T" && KOTO_BIN="$T/kotos/$k" bash "$RR" record --session "$s" "$T/r1" 2> "$T/err"); RC=$?
     eq "$k: exit 0" 0 "$RC"
     eq "$k:   ... the same line on stdout" "recorded 3 seats at $H" "$OUT"
-    eq "$k:   ... the round stored" "$(jq -c --argjson u "$UNIT" '. + {unit: $u}' "$T/r1")" "$(stored "$s")"
+    eq "$k:   ... the round stored" "$KEPT" "$(stored "$s")"
     if [ "$(wc -l < "$T/err" | tr -d ' ')" = 1 ] && grep -q '^review-round: ' "$T/err"; then
         ok "$k:   ... one notice on stderr"
     else

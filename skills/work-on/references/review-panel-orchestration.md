@@ -93,7 +93,7 @@ Every seat judges every edited test in the packet as `corrects` or `weakens`.
 A seat's entry in the round file carries one `test_edits` item per edited test:
 
 ```json
-{"seat": "intent", "run": "<run id>", "findings": [], "answers": [],
+{"seat": "intent", "run": "<run id>", "agent": "<the id the agent tool returned>", "findings": [], "answers": [],
  "test_edits": [{"path": "tests/greet_test.sh", "judgment": "corrects",
                  "reason": "<optional: what the edit fixes or loses>"}]}
 ```
@@ -108,7 +108,14 @@ answers it by id. A round with every edited test judged `corrects` records as be
 
 Each judgment `--record` accepts is also kept per panel, keyed by the test's content (its
 blob at the commit judged). An edited test is **due** for a panel once no judgment of
-that panel matches its content now: a later commit changed it. Outside a full round,
+that panel matches its content now: a later commit changed it. Lines a merge of the
+default branch brought into such a test change its content too. The counting states tell
+them from the branch's own, and ask one reader rather than the panel when the branch's
+own change is still the one judged (`red-first.md`, A late edit, judged once in place);
+a test only the default branch changed isn't due, unless it is a fix's reproducing test
+or this clone's default branch can't say whose the change is.
+A merge can also undo a judgment: when it keeps the text the panel judged and drops what
+the default branch changed in the test, the test is due again (`red-first.md`). Outside a full round,
 `--plan` lists the panel's due tests on the re-verifier's decision as `due_items`, and
 plans the re-verifier for them alone (a reason starting `items-due`) when nothing else
 would run; when every path the fix diff touches is a due test, no fix-diff review is
@@ -117,7 +124,7 @@ each due test's hunks and the run's note on it, and the re-verifier's entry carr
 `test_edits` item per due test, and any other judgment it returned:
 
 ```json
-{"seat": "reverifier", "run": "<run id>", "findings": [], "answers": [],
+{"seat": "reverifier", "run": "<run id>", "agent": "<the id the agent tool returned>", "findings": [], "answers": [],
  "test_edits": [{"path": "tests/greet_test.sh", "judgment": "corrects", "reason": "<one line>"}]}
 ```
 
@@ -139,7 +146,7 @@ run's claim and cut at 4 KiB. Every seat judges a complete pair in its entry's
 `observations`:
 
 ```json
-{"seat": "intent", "run": "<run id>", "findings": [], "answers": [], "test_edits": [],
+{"seat": "intent", "run": "<run id>", "agent": "<the id the agent tool returned>", "findings": [], "answers": [], "test_edits": [],
  "observations": {"judgment": "shown", "reason": "<optional: what the pair shows or misses>"}}
 ```
 

@@ -116,7 +116,9 @@
 #
 # A read that fails on every attempt, or returns a value outside its expected
 # shape, is error:execute:status-read, except the two protection reads of rows
-# 6 and 12, where an unreadable source counts as requiring nothing. Merge
+# 6 and 12, where an unreadable source counts as requiring nothing, and the
+# checks when one of them failed: that is error:execute:ci, whatever couldn't
+# be read beside it. Merge
 # method: squash when squash is allowed, otherwise a merge commit when allowed,
 # otherwise rebase. Row 12 sees classic protection through the branch endpoint,
 # which a read-only token can see: a `protected: true` branch contributes its
@@ -142,14 +144,20 @@
 #     gh pr view <pr> --repo <repo> --json state,isDraft,mergeStateStatus,reviewDecision,headRefOid,baseRefName,changedFiles,commits
 #   Head commit date, only when the snapshot's commit list lacks headRefOid:
 #     gh api repos/<repo>/commits/<headRefOid>
-#   Checks (after rows 1-4). An exit whose stderr says "no checks reported" is
-#   zero checks; any exit (including the pending exit, 8) whose stdout is a
-#   JSON array is read as that array. The read goes through work-on's
-#   pr-checks.sh, which runs exactly this gh call and passes it through, and
+#   Checks (after rows 1-4). An exit whose stderr has a line starting "no checks
+#   reported", and none naming a failed check, is zero checks; any exit
+#   (including the pending exit, 8) whose stdout is a JSON array is read as
+#   that array. The read goes through work-on's
+#   pr-checks.sh, which asks gh for every field, judges the list by the
+#   newest run of each workflow and returns the fields asked for, and
 #   only where GitHub refuses the check read lists the Actions jobs and the
 #   commit's statuses instead (its header has the reads), with a required
-#   check neither answers in the bucket `unreadable`, counted pending here:
-#     gh pr checks <pr> --repo <repo> --json name,bucket,startedAt,workflow,link
+#   check neither answers in the bucket `unreadable`, counted failed here:
+#     gh pr checks <pr> --repo <repo> --json <every field pr-checks.sh knows>
+#   The reads that judge the list are in the header of work-on's
+#   checks-newest.sh. It tries a 5xx again after 2 and 5 s, inside each of the
+#   3 attempts, so a read that keeps failing can pass the 30-second limit: the
+#   action then leaves no verdict, and the next tick runs it again.
 #   Runs at the head, only when a cancelled check is left that no newer check of
 #   its name answers and that links to a run, then the jobs of each newest later
 #   run that passed (work-on's checks-superseded.sh, which retries only a 5xx; a
@@ -484,6 +492,8 @@ while :; do
     if is_json_array "$CHECKS_OUT"; then
         jq -e 'all(type == "object")' >/dev/null <<<"$CHECKS_OUT" \
             || status_read "the PR's checks are not a list of objects"
+        # What pr-checks.sh says of a check an older run listed.
+        relay_stderr
         # A cancelled check whose job a newer run answers (an edit to the pull
         # request's body starts one at the same head) is not the check's
         # answer: checks-superseded.sh drops it, so the newest run decides.
@@ -492,13 +502,20 @@ while :; do
         relay_stderr
         break
     fi
-    if [ "$RC" -ne 0 ] && grep -q 'no checks reported' "$TMPD/err"; then
+    # Only gh's own line, at the start: an error text can hold other lines. A
+    # check named as failed goes first.
+    if [ "$RC" -ne 0 ] && grep -q '^no checks reported' "$TMPD/err" \
+        && ! grep -q '^checks-newest: failed at this head: ' "$TMPD/err"; then
         CHECKS='[]'
         break
     fi
     echo "$PROG: gh pr checks failed (exit $RC, attempt $ATTEMPT of $READ_ATTEMPTS)" >&2
     relay_stderr
-    [ "$ATTEMPT" -ge "$READ_ATTEMPTS" ] && status_read "the PR's checks could not be read"
+    if [ "$ATTEMPT" -ge "$READ_ATTEMPTS" ]; then
+        # A failed check stays failed, whatever couldn't be read beside it.
+        grep -q '^checks-newest: failed at this head: ' "$TMPD/err" && verdict "error:execute:ci"
+        status_read "the PR's checks could not be read"
+    fi
     sleep "$ATTEMPT"
     ATTEMPT=$((ATTEMPT + 1))
 done
