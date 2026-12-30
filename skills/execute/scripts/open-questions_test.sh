@@ -15,7 +15,11 @@
 #   who asks, whom        the run or a step, to the owner or to a session above
 #                         the run: waiting=, session=, exit 3, stderr naming
 #                         who raised it and whom it waits on, and nothing
-#                         changed. Withdrawn or settled, the run is replaced
+#                         changed. Withdrawn or settled, the run is replaced.
+#                         One that waits on the run or a step of it is named
+#                         with the command that withdraws it, and no other is
+#   where it stands       koto status failing, empty or no status:
+#                         failed=waiting, exit 70, nothing changed
 #   several               every open question gets a waiting= line, once each
 #   none                  the run is replaced
 #   a rewound batch       a question of the step's first session, which the
@@ -27,11 +31,14 @@
 #                         damaged session stops nothing
 #   a coordinated plan    a question by the run and one by a dispatched step
 #                         stop it, a damaged decision is an incomplete read,
-#                         and with none open it is replaced
+#                         and with none open it is replaced. A session below
+#                         a dispatched step is looked at too
+#   the other failures    done_error and unit_ended stop as done_blocked does
 # A stalled batch given --retire-stalled:
 #   to a session above    exit 3, waiting= for each and not for the owner's, the
 #   or an anchor          batch live and every question open; closed, the
 #                         batch retires and carries the owner's
+#   by the batch itself   to a session above: stops it as a step's does
 #   to the batch itself,  the question is named on stderr and the batch is
 #   or another step       retired
 #   passed up             a question to the batch, passed up to a session
@@ -97,8 +104,12 @@ ktg_on_exit 'cd / && rm -rf "$T"'
 export SHIRABE_STATE_DIR="$T/state"
 
 # koto, failing one read. $T/broken holds `<how> <what>`: how is `fail` (exit
-# 1) or `empty` (no output, exit 0), and what is the session whose open
-# questions are asked for, or `list` for the list of sessions.
+# 1), `empty` (no output, exit 0), `junk` (JSON that is no answer, exit 0),
+# `part` (an answer with a part missing, exit 0) or `lacks` (something other
+# than the session not found, exit 2), and what is the session whose open
+# questions are asked for, `list` for the list of sessions, `sent` for the
+# sessions a run dispatched, `owners` for all of the owner's open questions, or
+# `status` for where a session stands.
 mkdir -p "$T/bin"
 ln -s "$SHIRABE" "$T/bin/shirabe"
 REAL_KOTO=$(command -v koto)
@@ -110,11 +121,20 @@ if [ -s "$T/broken" ]; then
     hit=0
     if [ "\$what" = list ]; then
         [ "\${1:-} \$#" = "workflows 1" ] && hit=1
+    elif [ "\$what" = sent ]; then
+        [ "\${1:-} \${2:-}" = "session reports" ] && hit=1
+    elif [ "\$what" = status ]; then
+        [ "\${1:-}" = status ] && hit=1
+    elif [ "\$what" = owners ]; then
+        case "\$*" in *" --at "*) ;; "decisions open"*) hit=1 ;; esac
     elif [ "\${1:-} \${2:-}" = "decisions open" ]; then
         for a in "\$@"; do [ "\$a" = "\$what" ] && hit=1; done
     fi
     if [ "\$hit" -eq 1 ]; then
         [ "\$how" = empty ] && exit 0
+        [ "\$how" = junk ] && { echo '[]'; exit 0; }
+        [ "\$how" = part ] && { echo '{"current_state":"done_blocked","questions":[]}'; exit 0; }
+        [ "\$how" = lacks ] && { echo '{"command":"status","error":"template not found"}'; exit 2; }
         echo "koto: the test fails this read" >&2
         exit 1
     fi
@@ -164,6 +184,9 @@ states:
           ready: "yes"
   spawn_and_await:
     gates:
+      other:
+        type: command
+        command: 'if [ -e "$T/unit" ]; then exit 1; fi; exit 0'
       batch_done:
         type: children-complete
       ended:
@@ -182,14 +205,24 @@ states:
         when:
           gates.batch_done.all_complete: true
           gates.ended.exit_code: 0
+      - target: unit_ended
+        when:
+          gates.ended.exit_code: 1
+          gates.other.exit_code: 1
+        context_assignments:
+          failure_reason: ended
       - target: done_blocked
         when:
           gates.ended.exit_code: 1
+          gates.other.exit_code: 0
         context_assignments:
           failure_reason: blocked
   pr_finalization:
     terminal: true
   done_blocked:
+    terminal: true
+    failure: true
+  unit_ended:
     terminal: true
     failure: true
 ---
@@ -209,6 +242,10 @@ The end.
 ## done_blocked
 
 Blocked.
+
+## unit_ended
+
+Ended.
 EOF
 cat > "$TPL/execute-coordinated.md" <<EOF
 ---
@@ -236,9 +273,14 @@ states:
     accepts:
       r:
         type: enum
-        values: [bad]
+        values: [bad, error]
         required: true
     transitions:
+      - target: done_error
+        when:
+          r: error
+        context_assignments:
+          failure_reason: error
       - target: done_blocked
         when:
           r: bad
@@ -247,11 +289,18 @@ states:
   done_blocked:
     terminal: true
     failure: true
+  done_error:
+    terminal: true
+    failure: true
 ---
 
 ## coord_setup
 
 The run.
+
+## done_error
+
+An error.
 
 ## done_blocked
 
@@ -436,7 +485,8 @@ koto init boss --template "$TPL/child.md" > "$T/boss.out" 2>&1 || { fail "init b
 # --- a blocked run: who asks, and whom ----------------------------------------------
 
 n=0
-for c in "run person:owner" "run session:boss" "step person:owner" "step session:boss"; do
+for c in "run person:owner" "run session:boss" "step person:owner" "step session:boss" \
+    "step session:execute-ask5" "step session:execute-ask6.b" "run session:execute-ask7.a"; do
     n=$((n + 1))
     s="ask$n"
     batch "$s"
@@ -451,6 +501,13 @@ for c in "run person:owner" "run session:boss" "step person:owner" "step session
     stopped "$label" "$s" "$Q"
     says "$label: stderr says who raised it and whom it waits on" "$raiser raised $Q, waiting on ${c#* }" "$ERR"
     unchanged "$label" "$before" "$Q"
+    how="shirabe question withdraw $Q --in $raiser --reason "
+    if [ "$n" -gt 4 ]; then
+        says "$label: stderr names the command that withdraws it" "$how" "$ERR"
+    else
+        case "$ERR" in *"question withdraw"*) fail "$label: stderr says how to withdraw it: [$ERR]" ;; *) pass "$label: stderr names no command to withdraw it" ;; esac
+        says "$label: stderr says it has to be answered" "$Q has to be answered" "$ERR"
+    fi
     if [ "$n" -eq 4 ]; then
         "$SHIRABE" question settle "$Q" --in boss --chosen SQLite --reason 'one file' > "$T/settle.out" 2>&1 \
             || fail "settle $Q: $(cat "$T/settle.out")"
@@ -511,12 +568,25 @@ unread() {
     says "$1: stderr names $3" "$3" "$ERR"
 }
 
+batch lost
+ask execute-lost.a session:boss "lost"
+rest lost
+block lost
+before=$(everything)
+for how in fail empty junk part lacks; do
+    echo "$how status" > "$T/broken"
+    open lost
+    : > "$T/broken"
+    unread "where the run stands, $how" waiting execute-lost
+    unchanged "where the run stands, $how" "$before" "$Q"
+done
+
 batch cut
 ask execute-cut.a session:boss "unread"
 rest cut
 block cut
 before=$(everything)
-for how in fail empty; do
+for how in fail empty junk; do
     echo "$how execute-cut.a" > "$T/broken"
     open cut
     unread "a step's read ($how)" waiting execute-cut.a
@@ -526,6 +596,9 @@ for how in fail empty; do
     echo "$how list" > "$T/broken"
     open cut
     unread "the list of steps ($how)" waiting "steps of execute-cut"
+    echo "$how sent" > "$T/broken"
+    open cut
+    unread "the list of dispatched sessions ($how)" waiting "dispatched from execute-cut"
 done
 : > "$T/broken"
 unchanged "a failed read" "$before" "$Q"
@@ -577,6 +650,16 @@ unchanged "coordinated, run and step" "$before" "$Q1" "$Q2"
 withdraw execute-co "$Q1"
 open co
 stopped "coordinated, a step alone" co "$Q2"
+koto init below --template "$TPL/child.md" --parent work-on-co-n1-1 > "$T/init.out" 2>&1 || fail "init below: $(cat "$T/init.out")"
+ask below session:boss "below a step"; Q3=$Q
+open co
+stopped "coordinated, a session below a step" co "$Q2" "$Q3"
+withdraw below "$Q3"
+ask execute-co session:work-on-co-n1-1 "to a step"; Q3=$Q
+open co
+stopped "coordinated, a question to a step" co "$Q2" "$Q3"
+says "coordinated, a question to a step: stderr names the command that withdraws it" "shirabe question withdraw $Q3 --in execute-co --reason " "$ERR"
+withdraw execute-co "$Q3"
 F=$(file_of work-on-co-n1-1 decisions)
 if [ -n "$F" ]; then cp "$F" "$T/kept"; printf 'xx' > "$F"; else fail "no decision file for work-on-co-n1-1"; fi
 open co
@@ -590,6 +673,28 @@ cp "$T/kept" "$F"
 withdraw work-on-co-n1-1 "$Q2"
 open co
 replaced "coordinated, all closed"
+
+coordinated err
+ask work-on-err-n1-1 session:boss "step"
+submit execute-err '{"r":"error"}'
+eq "a run at done_error: the state" done_error "$(state execute-err)"
+before=$(everything)
+open err
+stopped "a run at done_error" err "$Q"
+unchanged "a run at done_error" "$before" "$Q"
+
+batch unit
+ask execute-unit.a session:boss "step"
+rest unit
+: > "$T/unit"
+: > "$T/end"
+tick execute-unit
+rm -f "$T/end" "$T/unit"
+eq "a run at unit_ended: the state" unit_ended "$(state execute-unit)"
+before=$(everything)
+open unit
+stopped "a run at unit_ended" unit "$Q"
+unchanged "a run at unit_ended" "$before" "$Q"
 
 # --- --retire-stalled --------------------------------------------------------------------
 
@@ -612,6 +717,19 @@ withdraw execute-up.b "$Q3"
 open up --retire-stalled
 replaced "retiring, that question closed"
 has_line "retiring, that question closed: the owner's is carried" "carried_questions=1" "$OUT"
+
+batch self
+ask execute-self session:boss "the batch asks"
+rest self
+before=$(everything)
+open self --retire-stalled
+stopped "retiring, a question by the batch itself" self "$Q"
+says "retiring, a question by the batch itself: stderr names the batch" "execute-self raised $Q, waiting on session:boss" "$ERR"
+unchanged "retiring, a question by the batch itself" "$before" "$Q"
+eq "retiring, a question by the batch itself: the batch is still live" spawn_and_await "$(state execute-self)"
+withdraw execute-self "$Q"
+open self --retire-stalled
+replaced "retiring, the batch's own question closed"
 
 for to in execute-in1 execute-in2.b; do
     s=${to#execute-}
@@ -646,6 +764,11 @@ open blind --retire-stalled
 unread "retiring, a failed read" retire execute-blind.a
 says "retiring, a failed read: stderr says nothing was changed" "othing was changed" "$ERR"
 unchanged "retiring, a failed read" "$before" "$Q"
+echo "part owners" > "$T/broken"
+open blind --retire-stalled
+: > "$T/broken"
+unread "retiring, the owner's list lacks it" retire "$Q"
+unchanged "retiring, the owner's list lacks it" "$before" "$Q"
 F=$(file_of execute-blind.a decisions)
 if [ -n "$F" ]; then cp "$F" "$T/kept"; printf 'xx' > "$F"; else fail "no decision file for execute-blind.a"; fi
 open blind --retire-stalled

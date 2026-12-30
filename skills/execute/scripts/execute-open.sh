@@ -209,13 +209,15 @@
 # says how. Its lines are `waiting=<identity>` and `session=<name>` (exit 3),
 # `continued=waiting` before koto-open.sh's own, or `failed=waiting` (exit 70).
 #
-# A session at done_blocked, single-pr or coordinated, is replaced only when
-# neither it nor a step of it has a question open to the owner or a session.
-# With one open the lines are the same `waiting=<identity>` per question and
-# `session=<name>`, exit 3, and stderr says who raised each and whom it waits
-# on. When that can't be read in full it is `failed=waiting`, exit 70, stderr
-# naming the part. Nothing is changed in either case. The look is park-lib.sh's
-# pk_raised_open, which --retire-stalled uses too.
+# A session at done_blocked, done_error or unit_ended, single-pr or
+# coordinated, is replaced only when neither it nor a step of it has a question
+# open to the owner, a session or an anchor. With one open the lines are the
+# same `waiting=<identity>` per question and `session=<name>`, exit 3, and
+# stderr says who raised each and whom it waits on, with the command that
+# withdraws one waiting on the run or a step of it. When that can't be read in
+# full, or koto can't say where the session stands, it is `failed=waiting`,
+# exit 70, stderr naming the part. Nothing is changed in either case. The look
+# is park-lib.sh's pk_raised_open, which --retire-stalled uses too.
 #
 # Output: koto-open.sh's lines (opened=..., refused=..., failed=...), then
 # `carried=<n>` after a carry and `session=execute-<slug>` when a session was
@@ -549,35 +551,47 @@ fi
 # finalize invocation. From koto 0.17.0 (koto#355) `koto status` also answers
 # for a session koto removed at its terminal, with "removed": true and the same
 # state, so a removed pause has nothing to resume and is read as none.
+#
+# WHERE is none, removed, live or ended, and AT the state it is in. Both are
+# settled here once, so that no later read of the answer can fail and be taken
+# for "not a finished run", which would skip the look for open questions.
 STATUS=""
+WHERE=none
+AT=""
 if [ "$NAMED" -eq 1 ]; then
-    # koto answers a session it doesn't have with a nonzero exit and a
-    # `not found` error object on stdout: that is no session. Any other
-    # failure is reported here and read as no session too; the init below
-    # then decides from koto's own state.
+    # koto answers a session it doesn't have with a nonzero exit and the error
+    # `workflow '<name>' not found` on stdout: that is no session. After any
+    # other failure, or an answer that is no status, the session may be a
+    # finished run with a question open, which the init below would replace, so
+    # the open stops with nothing changed.
     STATUS=$(koto status "$SESSION")
     rc=$?
+    WHY=""
     if [ "$rc" -ne 0 ]; then
         case "$STATUS" in
-            *"not found"*) ;;
-            *) echo "$PROG: koto status $SESSION failed (exit $rc): $STATUS" >&2 ;;
+            *"workflow '$SESSION' not found"*) ;;
+            *) WHY="koto status $SESSION failed (exit $rc): $STATUS" ;;
         esac
         STATUS=""
+    elif FACTS=$(jq -er 'select(type == "object" and (.current_state | type) == "string"
+            and (.removed == true or (.is_terminal | type) == "boolean"))
+        | (if .removed == true then "removed" elif .is_terminal then "ended" else "live" end) + " " + .current_state' <<<"$STATUS"); then
+        WHERE=${FACTS%% *}
+        AT=${FACTS#* }
+    else
+        WHY="koto status $SESSION answered something other than a session's status: [$STATUS]"
     fi
-    if [ -n "$STATUS" ] && ! jq -e 'type == "object" and has("current_state")' <<<"$STATUS" >/dev/null; then
-        echo "$PROG: koto status $SESSION answered something other than a session's status: $STATUS" >&2
-        STATUS=""
+    if [ -n "$WHY" ]; then
+        printf 'failed=waiting\n'
+        echo "$PROG: $WHY" >&2
+        echo "$PROG: could not tell where $SESSION stands or whether it has a question open; nothing was changed. Run /execute again once koto can read it" >&2
+        exit 70
     fi
 fi
 RESUMING_PAUSE=0
-if [ -n "$STATUS" ] && printf '%s' "$STATUS" \
-    | jq -e '.removed != true and .is_terminal == true and .current_state == "paused_for_review"' >/dev/null; then
-    RESUMING_PAUSE=1
-fi
+[ "$WHERE" = ended ] && [ "$AT" = paused_for_review ] && RESUMING_PAUSE=1
 FINISHED=0
-if [ -n "$STATUS" ] && printf '%s' "$STATUS" | jq -e '.removed != true and .is_terminal == true' >/dev/null; then
-    FINISHED=1
-fi
+[ "$WHERE" = ended ] && FINISHED=1
 
 # A run waiting on its questions. A session at done_waiting is not replaced:
 # its children are named after it, and the steps that landed and the parked
@@ -588,7 +602,7 @@ fi
 # chained through, which sends it to spawn_and_await; the open then attaches
 # to it as to any live session and prints `continued=waiting` first. A read
 # or a rewind that fails is `failed=waiting`, exit 70, nothing changed.
-if [ "$FINISHED" -eq 1 ] && printf '%s' "$STATUS" | jq -e '.current_state == "done_waiting"' >/dev/null; then
+if [ "$FINISHED" -eq 1 ] && [ "$AT" = done_waiting ]; then
     WAITING_QS=$(printf '%s' "$STATUS" | jq -r '.result.payload.question // empty')
     [ -n "$WAITING_QS" ] || {
         printf 'failed=waiting\n'
@@ -636,32 +650,53 @@ name_questions() {
         echo "$PROG: ${by#session:} raised $q, waiting on $to" >&2
     done
 }
+# questions_at <where> <lines>: the lines of pk_raised_open that wait there.
+questions_at() {
+    local line
+    while read -r line; do
+        case "$line" in *" $1") printf '%s\n' "$line" ;; esac
+    done <<<"$2"
+}
 # stop_on_questions <lines>: the exit for open questions that stop an open.
+# Only a question that waits inside the finished run gets a command: nobody
+# there answers it any more, and withdrawing always frees the run, while an
+# answer given as the run itself is held by it and koto then refuses the
+# replace. Any other question has to be answered by whom it waits on, so no
+# line says how to withdraw one of those.
 stop_on_questions() {
+    local q by at
     printf '%s\n' "$1" | sed 's/^\([^ ]*\) .*$/waiting=\1/'
     printf 'session=%s\n' "$SESSION"
     name_questions "$1"
+    printf '%s\n' "$1" | while read -r q by _ at; do
+        if [ "$at" = inside ]; then
+            echo "$PROG: $q waits inside a run that has ended, so nobody there answers it; withdraw it with: shirabe question withdraw $q --in ${by#session:} --reason \"<why it needs no answer>\"" >&2
+        else
+            echo "$PROG: $q has to be answered by whom it waits on" >&2
+        fi
+    done
     echo "$PROG: $SESSION was left as it is; /execute goes on once each question above is answered or withdrawn" >&2
     exit 3
 }
 
-# A run at done_blocked is replaced below, and its steps go with it. A
-# question it or a step raised would lose the run its answer is for, so while
-# one is open, whoever it waits on, the open stops with done_waiting's lines
-# (see the header). Nothing is changed.
-if [ "$FINISHED" -eq 1 ] && printf '%s' "$STATUS" | jq -e '.current_state == "done_blocked"' >/dev/null; then
+# A run that ended at a failure is replaced below, and its steps go with it.
+# A question it or a step raised would lose the run its answer is for, so
+# while one is open, whoever it waits on, the open stops with done_waiting's
+# lines (see the header). Nothing is changed.
+case "$FINISHED $AT" in "1 done_blocked" | "1 done_error" | "1 unit_ended")
     # A coordinated run's steps are the sessions work-on-<slug>-<node>-<item>.
-    # A longer slug starting with this one matches too, and then an unreadable
-    # step of that run stops this open: too careful, never the other way.
-    STEP_PREFIX=""
-    [ "$COORDINATED" -eq 1 ] && STEP_PREFIX="work-on-$SLUG-"
-    QUESTIONS=$(pk_raised_open "$SESSION" "$STEP_PREFIX") || {
+    # The prefix is passed whatever the PLAN's mode is now, since the finished
+    # run may have been opened under another. A longer slug starting with this
+    # one matches too, and then an unreadable step of that run stops this
+    # open: too careful, never the other way.
+    QUESTIONS=$(pk_raised_open "$SESSION" "work-on-$SLUG-") || {
         printf 'failed=waiting\n'
         echo "$PROG: could not tell whether $SESSION or its steps have a question open; nothing was changed. Fix what is named above, then run /execute again" >&2
         exit 70
     }
     [ -z "$QUESTIONS" ] || stop_on_questions "$QUESTIONS"
-fi
+    ;;
+esac
 
 # A stalled single-pr batch (see the header): live, with nothing running or
 # waiting to be scheduled, and at least one step that ended failed, blocked
@@ -680,7 +715,7 @@ if [ "$COORDINATED" -eq 0 ] && [ "$NAMED" -eq 1 ] && [ -n "$STATUS" ] && printf 
     STALLED=1
 fi
 if [ "$RETIRE" -eq 1 ] && [ "$NAMED" -eq 1 ]; then
-    if [ -n "$STATUS" ] && printf '%s' "$STATUS" | jq -e '.removed != true and .is_terminal != true' >/dev/null; then
+    if [ "$WHERE" = live ]; then
         if [ "$STALLED" -eq 0 ]; then
             printf 'error=not-stalled\n'
             echo "$PROG: $SESSION is not stalled: a step is still running or waiting to be scheduled, or no step ended at a failure terminal such as done_blocked or done_waiting; --retire-stalled retires only a batch with nothing left to run. Nothing was changed." >&2
@@ -691,14 +726,18 @@ if [ "$RETIRE" -eq 1 ] && [ "$NAMED" -eq 1 ]; then
             echo "$PROG: could not tell whether $SESSION or its steps have a question open to a session outside the batch; nothing was changed. Fix what is named above, then run /execute with --retire-stalled again" >&2
             exit 70
         }
-        OUTSIDE=$(printf '%s\n' "$QUESTIONS" | grep ' outside$')
+        OUTSIDE=$(questions_at outside "$QUESTIONS")
         [ -z "$OUTSIDE" ] || stop_on_questions "$OUTSIDE"
-        INSIDE=$(printf '%s\n' "$QUESTIONS" | grep ' inside$')
+        INSIDE=$(questions_at inside "$QUESTIONS")
         if [ -n "$INSIDE" ]; then
             name_questions "$INSIDE"
             echo "$PROG: each question above waits inside the batch, so it isn't carried and stays with the old one; a step of the new batch raises it again if it still needs the answer" >&2
         fi
-        RETIRE_OUT=$(bash "$SELF_DIR/retire-batch.sh" retire "$SESSION" "$RETIRE_FILE" </dev/null) || {
+        # The owner's are named to it, so a list of its own that lacks one
+        # stops it before anything is changed.
+        OWNERS=$(questions_at owner "$QUESTIONS" | while read -r q _; do printf '%s\n' "$q"; done)
+        # shellcheck disable=SC2086 # one word per identity
+        RETIRE_OUT=$(bash "$SELF_DIR/retire-batch.sh" retire "$SESSION" "$RETIRE_FILE" $OWNERS </dev/null) || {
             printf 'failed=retire\n'
             if [ -e "$RETIRE_FILE" ]; then
                 echo "$PROG: could not retire $SESSION; what was done is kept in $RETIRE_FILE, and /execute with --retire-stalled again picks it up" >&2

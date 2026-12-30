@@ -273,15 +273,16 @@ done
 # The pairs the tokens become, read from a stub that keeps a copy of the vars
 # file koto would have been handed (koto-open.sh removes the original). With
 # KOTO_STUB_STATUS set, the stub answers `koto status` with it, as koto would
-# for the session the invocation names.
+# for the session the invocation names; without it there is no such session.
 PAIRS_BIN="$WORK/pairs-bin"
 mkdir -p "$PAIRS_BIN"
 cat > "$PAIRS_BIN/koto" <<'STUB'
 #!/usr/bin/env bash
 [ -n "${KOTO_STUB_LOG-}" ] && printf '%s\n' "$*" >> "$KOTO_STUB_LOG"
-if [ "${1-}" = status ] && [ -n "${KOTO_STUB_STATUS-}" ]; then
-    printf '%s\n' "$KOTO_STUB_STATUS"
-    exit 0
+if [ "${1-}" = status ]; then
+    [ -n "${KOTO_STUB_STATUS-}" ] && { printf '%s\n' "$KOTO_STUB_STATUS"; exit 0; }
+    printf '{"command":"status","error":"workflow '"'%s'"' not found"}\n' "$2"
+    exit 2
 fi
 prev=""
 for a in "$@"; do
@@ -560,7 +561,7 @@ rm -f "$FIXREPO/docs/plans/PLAN-cpairs.md"
 # A PLAN the cascade deleted takes its run's mode: the session's run/setup,
 # else the opener's snapshot, else the PLAN's last committed version. The stub
 # answers `context exists|get <s> run/setup` with KOTO_STUB_SETUP when it is
-# set, and every other call as absent or failed; the template koto would have
+# set, `status` as no such session, and every other call as absent or failed; the template koto would have
 # been handed is in the init call it logs.
 MODE_BIN="$WORK/mode-bin"
 mkdir -p "$MODE_BIN"
@@ -571,6 +572,10 @@ if [ "${1-} ${2-}" = "context exists" ] && [ "${4-}" = run/setup ] && [ -n "${KO
 if [ "${1-} ${2-}" = "context get" ] && [ "${4-}" = run/setup ] && [ -n "${KOTO_STUB_SETUP-}" ]; then
     printf '%s\n' "$KOTO_STUB_SETUP"
     exit 0
+fi
+if [ "${1-}" = status ]; then
+    printf '{"command":"status","error":"workflow '"'%s'"' not found"}\n' "$2"
+    exit 2
 fi
 exit 1
 STUB
@@ -772,7 +777,8 @@ case "${1-} ${2-}" in
         esac
         exit 0
         ;;
-    "workflows ") printf '[]\n'; exit 0 ;;
+    "workflows ") (cd "$d" && for s in *; do printf '%s\n' "$s"; done) | jq -R '{name: ., parent_workflow: null}' | jq -s .; exit 0 ;;
+    "session reports") printf '{"reports":[]}\n'; exit 0 ;;
     "decisions open") printf '{"items":[],"unread":[]}\n'; exit 0 ;;
     "context list") printf '[]\n'; exit 0 ;;
     "context exists")

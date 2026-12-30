@@ -197,11 +197,13 @@ koto	session dir	-	always
 # read back with `koto decisions show`, and the
 # stalled batch is pinned (`koto session pin --reason`) and cancelled
 # (`koto cancel`) so the replace moves it aside with its steps.
-# Before that, and before a run at done_blocked is replaced, park-lib.sh's
-# pk_raised_open reads the open questions of the run and of each step below it
-# with `koto decisions open --person owner --at <session> --format v1`, the
-# steps from `koto workflows` with no flag, which lists every session.
+# Before that, and before a run that ended at a failure is replaced,
+# park-lib.sh's pk_raised_open reads the open questions of the run and of each
+# step below it with `koto decisions open --person owner --at <session>
+# --format v1`, the steps from `koto workflows` with no flag, which lists every
+# session, and `koto session reports --json`, which names a coordinated run's.
 koto	decisions open	--person,--at,--format	always
+koto	session reports	--json	always
 koto	session pin	--reason	always
 koto	cancel	-	always
 shirabe	question precedent	--in,--label	always

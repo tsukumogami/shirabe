@@ -64,34 +64,46 @@ pk_parked() {
     done
 }
 
-# pk_sessions <run> [<prefix>]: the run's name, then every session below it by koto
-# parent, however deep and whether or not the batch still lists it: a rewound
-# batch lists only its latest round of steps (`koto workflows --children`), and
-# an earlier round's step can still hold a question. koto leaves a session
+# pk_sessions <run> [<prefix>]: the run's name and the sessions dispatched from
+# it, each with every session below it by koto parent, however deep and whether
+# or not the batch still lists it: a rewound batch lists only its latest round
+# of steps (`koto workflows --children`), and an earlier round's step can still
+# hold a question. koto leaves a session
 # whose header it can't read out of the list, exits 0 and names it on stderr
 # alone, so a step's name found there fails the call: one starting `<run>.`,
-# or <prefix> when given. A coordinated run's steps have no koto parent and
-# aren't listed; the caller passes the prefix of their names.
+# or <prefix> when given. A coordinated run's steps have no koto parent; `koto
+# session reports` names them, and the caller passes the prefix of their names
+# for the header check. Its `unverified` count isn't a failure, since a step
+# that was removed counts there too and has nothing left to ask.
 pk_sessions() {
-    local errs all rc=0 lost
+    local errs all rc=0 lost sent
     errs=$(mktemp) || return 2
     all=$(pk_json workflows 2> "$errs") || rc=2
     lost=$(tr -cs 'A-Za-z0-9._-' '\n' < "$errs" \
         | awk -v p="$1." -v q="${2:-}" '
-            ((index($0, p) == 1 && length($0) > length(p)) || (q != "" && index($0, q) == 1)) && !seen[$0]++')
+            ((index($0, p) == 1 && length($0) > length(p)) || (q != "" && index($0, q) == 1)) && !seen[$0]++') || rc=2
+    # A list the run itself is missing from isn't the whole list.
+    [ "$rc" -ne 0 ] || printf '%s\n' "$all" | jq -e --arg run "$1" '
+        type == "array" and all(.[]; (.name | type) == "string") and any(.[]; .name == $run)' > /dev/null || rc=2
     if [ "$rc" -ne 0 ]; then
         cat "$errs" >&2
         echo "park-lib.sh: could not list the steps of $1" >&2
     elif [ -n "$lost" ]; then
-        printf '%s\n' "$lost" | sed "s/^/park-lib.sh: could not read the header of a step of $1: /" >&2
+        printf '%s\n' "$lost" | sed "s/^/park-lib.sh: could not read the header of a session named like a step of $1: /" >&2
         rc=2
     fi
     rm -f -- "$errs"
     [ "$rc" -eq 0 ] || return 2
-    printf '%s\n' "$all" | jq -r --arg run "$1" '
+    sent=$(pk_json session reports --json -- "$1") \
+        && sent=$(printf '%s\n' "$sent" | jq -ce '
+            select(.stop == null and all(.reports[]; (.name | type) == "string")) | [.reports[].name]') || {
+        echo "park-lib.sh: could not list the sessions dispatched from $1" >&2
+        return 2
+    }
+    printf '%s\n' "$all" | jq -r --arg run "$1" --argjson sent "$sent" '
         (group_by(.parent_workflow) | map({key: (.[0].parent_workflow // ""), value: map(.name)}) | from_entries) as $kids
         | def below: ., ($kids[.] // [] | .[] | below);
-        $run | below'
+        [($run, $sent[]) | below] | unique[]'
 }
 
 # pk_raised_open <run> [<prefix>]: the open questions the run and its steps raised,
@@ -101,9 +113,10 @@ pk_sessions() {
 # after any passing up. An anchor is outside.
 #
 # One look per session pk_sessions names. A look at a session also finds what
-# the sessions dispatched from it raised, which is how a coordinated run's
-# steps are covered. It covers questions waiting on the owner or on a session;
-# shirabe itself raises none to anybody else.
+# the sessions dispatched from it raised. It covers questions waiting on the
+# owner, a session or an anchor; shirabe itself raises none to anybody else. With --at, `--person
+# owner` doesn't leave out the ones waiting on a session, and only the two
+# together give the `unread` list.
 #
 # 2 when a look fails or koto reports a part of it unread, with the part on
 # stderr. An answer without an `unread` list isn't a complete look either.

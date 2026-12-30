@@ -318,14 +318,15 @@ The script prints koto-open's result line and nothing else you need to parse:
   the fresh session unchanged, and warns, naming `review-round.sh`, when it
   can't.
 - `waiting=<identity>`, one line per question, then `session=execute-<plan-slug>`
-  (exit 3): the finished run at `done_blocked`, or with `--retire-stalled` the
-  stalled batch, was left as it is, because it or a step of it raised a question
-  that is still open. stderr says who raised each and whom it waits on. Report
-  those lines and stop; `/execute` goes on once each is answered or withdrawn
-  (**Resume**). A run at `done_waiting` prints the same lines.
-- `failed=waiting`, or `failed=retire` with `--retire-stalled` (exit 70), with
-  stderr saying that open questions couldn't be read: the look failed or was
-  incomplete, so nothing was changed. Report the part stderr names and stop.
+  (exit 3): the finished run at `done_blocked`, `done_error` or `unit_ended`, or
+  with `--retire-stalled` the stalled batch, was left as it is, because it or a
+  step of it raised a question that is still open. stderr says who raised each
+  and whom it waits on. Report those lines and stop; what frees the run is
+  under **Resume**. A run at `done_waiting` prints the same lines.
+- `failed=waiting`, or `failed=retire` for the look `--retire-stalled` makes
+  (exit 70), with stderr saying that the session or its open questions couldn't
+  be read: the read failed or was incomplete, so nothing was changed. Report the
+  part stderr names and stop.
 - `refused=replace_held_live` (exit 75, with a `live=` line) or
   `refused=replace_failed` (exit 74) — the finished session is held by its
   hierarchy and couldn't be moved aside, because work under it is still
@@ -823,13 +824,19 @@ Step 2's entry (`execute-open.sh`, which calls `koto init ... --attach-live
   invocation, and the run continues where it stood;
 - a finished one (a previous run retained at `done_blocked` or
   `paused_for_review` so its record would survive) is **replaced** by a fresh
-  session, except that one at `done_blocked` is replaced only when neither it
-  nor a step of it has a question open, whoever it waits on. While one is open
-  the opener prints `waiting=<identity>` for each and
-  `session=execute-<plan-slug>`, exits 3 and leaves the run and its questions
-  as they are; when it can't read them all, it prints `failed=waiting` and exits
-  70. The look covers questions waiting on the owner or on a session, and
-  shirabe itself raises none to anybody else. On a replace koto hands back the
+  session, except that one that ended at a failure (`done_blocked`,
+  `done_error`, `unit_ended`) is replaced only when neither it nor a step of it
+  has a question open, whoever it waits on. While one is open the opener prints
+  `waiting=<identity>` for each and `session=execute-<plan-slug>`, exits 3 and
+  leaves the run and its questions as they are; when it can't read them all, it
+  prints `failed=waiting` and exits 70. A question that waits on the owner, or
+  on a session or anchor outside the run, has to be answered there. One that
+  waits on the ended run or a step of it is answered by nobody any more: once
+  it needs no answer, run the `shirabe question withdraw` command stderr prints
+  for it. Don't settle it as the run itself: the run then holds the answer, and
+  koto refuses to replace it. The look covers questions waiting on the owner, a
+  session or an anchor, and shirabe itself raises none to anybody else. On a
+  replace koto hands back the
   old session's result as `replaced_result`, and a replaced session's old
   result may be printed (render it with `print-exit.sh`) before the new run
   starts. A finished session is never ticked, which would
