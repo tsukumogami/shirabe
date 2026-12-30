@@ -5,11 +5,14 @@
 # running a share of the same suite list. The workflow sets SUITE_SLICE=i/n
 # from the matrix, and the runner that walks the list pipes it through this
 # script before its loop, so every slice is chosen the same way and the n
-# slices together run every suite exactly once.
+# slices together run every suite exactly once. check-skill.sh --local-part
+# halves a skill's suites the same way on a developer's host (SUITE_SLICE=1/2
+# and 2/2). A verification run may start one half and not the other, so it
+# relies on the same list and costs always giving the same halves.
 #
 # Reads the full list on standard input, one suite path per line (blank lines
 # are ignored). With SUITE_SLICE unset or empty it prints the list unchanged:
-# a local run and any job that sets no slice run every suite. Otherwise it
+# a job or a local run that sets no slice runs every suite. Otherwise it
 # assigns the suites to n slices greedily, the costliest first, each to the
 # slice with the lowest running total (ties go to the lower slice number, and
 # suites of equal cost are taken in name order under LC_ALL=C), and prints the
