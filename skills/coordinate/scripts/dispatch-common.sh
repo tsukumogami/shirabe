@@ -384,9 +384,30 @@
 #       TERM to dc_tree (dc_with_deadline's) is passed to the whole group, so
 #       `dc_with_deadline <secs> dc_tree <command...>` stops the command's
 #       children too, such as the remote helper `git ls-remote` starts.
-#       It sets a TERM trap and toggles `set -m` in the shell that runs it,
-#       so it runs in a subshell of its own, as dc_with_deadline's command
-#       does, never in a caller's shell.
+#       It sets TERM and EXIT traps and toggles `set -m` in the shell that
+#       runs it, and can end that shell, so it's only for use under
+#       dc_with_deadline or in a subshell of its own: an EXIT trap that shell
+#       had is lost.
+#       When bash can't start the command (a failed fork, no free
+#       descriptor), nothing runs: the caller gets a sentence that says so on
+#       its stderr, and 123, a status no caller gives a meaning of its own.
+#       1 and 2 are answers to some callers, and 125 is a budget that's spent
+#       in unit-cost.sh and worker-join.sh. bash 5 retries a failed fork for
+#       about 14 seconds first. Under a shorter deadline dc_with_deadline's 124
+#       comes instead, and only once those retries are over.
+#       A shell limited to 12 descriptors or fewer (`ulimit -n`) always gets
+#       that sentence and 123, even when the command would fit: on bash 3.2
+#       it could otherwise start and lose its output.
+#       A TERM in the instant of the start can end this shell alone, and the
+#       command goes on: on bash 3.2, macOS's own, always, on bash 5 rarely.
+#       Input for the command goes to a shell around the call, as in
+#       `( dc_tree cat ) <file`: redirected onto the call itself, it's lost,
+#       and on bash 3.2 a pipe's is lost either way.
+#       What bash prints itself before the command has its own stderr, such as
+#       a line about its job control or a failed fork, goes nowhere; only when
+#       no descriptor is free does its line about that come through. What the
+#       command prints arrives whole. bash's "command not found" arrives too,
+#       and so does its notice that a signal killed the command.
 #
 #   dc_job_finished <claude-home> <job-id> <listing-row-json>
 #       0 when the Claude Code background job is finished, by evidence that
@@ -1262,15 +1283,93 @@ dc_with_deadline() {
 # command's own children running; `set -m` is here only to give the command
 # its own process group, so `kill -- -<pid>` reaches all of it. The trap kills
 # and returns; it never waits on a child.
+#
+# Under `set -m` bash's new child can print a line about its process group, and
+# it does so before it applies the command's redirections (shirabe#3546). So
+# the shell's own stderr is /dev/null while the command starts, and the command
+# gets the caller's from a spare descriptor, which `2>&N-` also closes. No
+# { } group here takes a redirection: bash keeps a copy of the caller's stderr
+# for one, which a process the command leaves behind then holds open, and after
+# one the command loses its stdin. A function run as the command sees these
+# locals, so they have names one is unlikely to use.
+#
+# After a failed fork bash leaves the shell at once, so no line after the start
+# can say that it failed. An EXIT trap set for the start alone does. By then
+# this function's locals are gone, so the trap's text holds their values, and
+# bash 5.2 has given the shell an outer stderr back, so the trap points it away
+# again. A TERM that lands once the command has started runs the trap too, but
+# not on bash 3.2: there the shell ends at once, and the command goes on. One
+# that lands while bash 5 retries a failed fork ends a subshell, such as
+# dc_with_deadline's, without the trap and with nothing started.
 # shellcheck disable=SC2329 # run through dc_with_deadline's "$@"
 dc_tree() {
-    local p
-    set -m 2>/dev/null
-    "$@" &
+    local p dc_tree_err=3 dc_tree_old
+    # Before a shell's first job, `set -u` makes even ${!-} an error on
+    # bash 3.2. A subshell would need a fork, so it's turned off and on again.
+    case $- in
+        *u*) set +u; dc_tree_old=$!; set -u ;;
+        *) dc_tree_old=$! ;;
+    esac
+    # The start needs descriptors: opening one file tells whether any is left.
+    # It's opened as 12 because bash keeps a redirected stream at 10 or above
+    # until the command is over, two of them below. bash 3.2 goes on without a
+    # word in its status when it can't, and the stream is lost.
+    if ! true 12</dev/null; then dc_tree_no_descriptor; fi
+    # `true`, not `:`, whose failed redirection ends a shell in POSIX mode.
+    if true >&2; then
+        # shellcheck disable=SC2261 # the second one is stdout's
+        while true 2>/dev/null >&"$dc_tree_err"; do dc_tree_err=$((dc_tree_err + 1)); done
+        # bash 3.2 has no {name}>, so eval puts the number in.
+        eval "exec $dc_tree_err>&2 2>/dev/null" || dc_tree_no_descriptor
+    else # no stderr for bash to print to, or for the command
+        dc_tree_err=
+    fi
+    # shellcheck disable=SC2064 # the values are the ones it has now
+    trap "dc_tree_unstarted '$dc_tree_err' '$dc_tree_old' '$BASH_SUBSHELL' 2>/dev/null" EXIT
+    set -m
+    if [ -n "$dc_tree_err" ]; then "$@" 2>&"$dc_tree_err"- & else "$@" & fi
     p=$!
-    set +m 2>/dev/null
+    set +m
+    # An unchanged number is an older job's, never this call's to wait for or
+    # to stop. On bash 3.2 and 5.2 a failed fork never gets here, but another
+    # bash may go on, and would then watch somebody else's job. A new process
+    # that got that very number again reads the same: it goes on unwatched, and
+    # the caller is told that it never ran. That's the smaller risk.
+    [ "$p" != "$dc_tree_old" ] || exit 123
+    # The TERM trap comes first, so that one of the two is always set.
     trap 'kill -TERM -- "-$p" >/dev/null 2>&1; kill -TERM "$p" >/dev/null 2>&1; exit 143' TERM
+    trap - EXIT
+    [ -z "$dc_tree_err" ] || exec 2>&"$dc_tree_err"-
     wait "$p"
+}
+
+# dc_tree_unstarted <stderr's spare descriptor> <$! before the start> <shell
+# level>: dc_tree's EXIT trap while it starts the command. A changed $! means
+# a TERM ended the shell once the command had started, so the command is
+# stopped. The level keeps it out of a child that ends before it has dropped
+# this trap. `disown -a` comes before anything else: after a failed fork
+# bash 5.2 takes the newest older job for the next command's own process and
+# waits for it.
+# shellcheck disable=SC2329 # dc_tree's trap
+dc_tree_unstarted() {
+    disown -a
+    [ "$BASH_SUBSHELL" = "$3" ] || exit 143
+    set +u # as in dc_tree, for $!
+    if [ "$!" != "$2" ]; then
+        kill -TERM -- "-$!"
+        kill -TERM "$!"
+        exit 143
+    fi
+    [ -z "$1" ] || echo "dispatch-common.sh: bash could not start the command, so it never ran" >&"$1"
+    exit 123
+}
+
+# dc_tree_no_descriptor: ends dc_tree's shell when it has no descriptor for
+# the start. A redirection would need one too, so bash's own message for an
+# argument that's missing carries the sentence.
+dc_tree_no_descriptor() {
+    trap 'exit 123' EXIT
+    : "${1:?bash could not start the command, so it never ran: no free file descriptor}"
 }
 
 # dc_valid_branch <name>: 0 when a branch name is one dc_branch_ahead puts in
