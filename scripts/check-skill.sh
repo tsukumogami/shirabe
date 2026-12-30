@@ -92,13 +92,12 @@
 #              part that had passed is carried over without running those of
 #              its half. SHIRABE_VERIFY_FULL=1 makes the gate run everything.
 #              A `local-parts` row of the skill's check-skill.tsv declares the
-#              split. Without
-#              one, part 1 is the whole check and part 2 is refused (exit 2),
-#              so the map's `check-skill` row can ask for part 1 of every
-#              skill. With SKILL_GATE_PART or SUITE_SLICE set the option is
-#              refused, since those split the check for CI. The last line says
-#              which part ran and what it left out. With --list, the part's
-#              list.
+#              split. Without one, part 1 is the whole check and part 2 is
+#              refused (exit 2), so the map's `check-skill` row can ask for
+#              part 1 of every skill. With SKILL_GATE_PART or SUITE_SLICE set
+#              the option is refused, since those split the check for CI. The
+#              last line says which part ran and what it left out. With --list,
+#              the part's list.
 #
 # Selecting suites (--changed). The changed paths are `git diff --name-only
 # --no-renames <merge-base>` plus untracked files, where the merge-base is

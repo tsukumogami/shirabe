@@ -84,13 +84,19 @@ and **fails closed** (never reads as "verified").
   would ask for part 2 of skills that have none, which is refused.
   `verification-hosted-coverage_test.sh` fails until the rows and the split agree. It
   checks for `/coordinate` alone that the parts' lists together are exactly the undivided
-  one, so another split skill needs that case too. By hand, run both parts, or leave the
-  option out for the whole check.
+  one, so another split skill needs that case too. On the pull request that adds or removes
+  a split, run the check by hand without the option: the gate reads the map at the
+  merge-base, so with a new split it asks for part 1 alone and passes on half of the
+  suites. By hand, run both parts, or leave the option out for the whole check.
 
   In a fix round, a part of a split skill selects its suites from the whole branch's
   changes, not from the round's alone, so a round that touches `/coordinate` runs as many of
   its suites as the first run. The gate can give the round's base to one part and not to
-  the other, and suites would then be in neither.
+  the other, and suites would then be in neither. One limit is left: when one part passed,
+  the other failed and the fix lies only in another skill, the part that passed isn't run
+  again, so suites the fix newly selects in its half don't run locally. No suite that
+  failed is among them. `SHIRABE_VERIFY_FULL=1` runs everything again, and the hosted
+  skill gate runs every suite.
 
   No model-graded scenario runs, here or anywhere else. A pull request that changes a skill
   writes or updates the scenarios in `evals/evals.json`; the description cases describe the

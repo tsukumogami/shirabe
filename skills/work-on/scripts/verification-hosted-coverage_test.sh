@@ -61,10 +61,13 @@
 #      the map's own commands put together are exactly the list of the
 #      undivided check, no suite or script case missing or twice, whatever the
 #      change: some of its suites, a new one, another skill, shared code, none.
-#      A fix round can run the two parts on different terms: one that passed
-#      before is narrowed to the round's changes or carried over without a run,
-#      while one that failed runs on the branch's. Then too no suite may be left
-#      to neither part.
+#      In a fix round the gate treats each part by its own record: one that
+#      passed before is offered the round's base, or is carried over without a
+#      run, and one that failed gets no base. The parts ignore the base, so
+#      where both run, no suite the round selects is in neither. Where one is
+#      carried over, the other still runs every suite it had; what a fix in
+#      another skill newly selects in the carried half doesn't run (the known
+#      limit in check-skill.sh's header).
 #
 # What such a job can still leave out is an entry signed off locally; that is
 # checked when the job is read (verification-route.sh's vr_signed_off).
@@ -75,9 +78,9 @@
 # `runs` carrying --changed, a gate passing --changed, a map without the row for
 # part 2, a part that drops a suite) must fail it.
 #
-# check-skill.sh needs koto and python3 even for --list, so the cases that
-# call it (5, and the exit-2 assertion in 3) skip, saying so, where koto is
-# missing; the macOS floor leg has none.
+# Two needs differ. Case 5 and the exit-2 assertion in 3 skip, saying so, where
+# koto or python3 is missing; the macOS floor leg has no koto. Case 8 only
+# lists, and check-skill.sh --list needs python3 but no koto, so it runs there.
 #
 # Usage: verification-hosted-coverage_test.sh
 # Exit codes: 0 all pass, 1 any failed, 2 the harness could not run.
@@ -715,8 +718,8 @@ same_lists() {
     return 1
 }
 
-# in_neither <wanted> <list> <list>: every line wanted is in one of the lists.
-in_neither() {
+# all_in_either <wanted> <list> <list>: every line wanted is in one list or both.
+all_in_either() {
     local left
     left=$(LC_ALL=C comm -23 <(printf '%s\n' "$1" | LC_ALL=C sort -u) <(printf '%s\n%s\n' "$2" "$3" | LC_ALL=C sort -u))
     [ -n "$1" ] && [ -z "$left" ] && return 0
@@ -771,9 +774,7 @@ elif is_split coordinate; then
     COPY="$WORKDIR/copy"
     NEW=skills/coordinate/scripts/zz-parts-probe_test.sh
     HOLDING=skills/coordinate/scripts/state-holding.sh
-    mkdir "$COPY" && (cd "$ROOT" && git ls-files -z --cached --others --exclude-standard -- skills scripts references koto-templates \
-        | while IFS= read -r -d '' f; do [ -f "$f" ] && printf '%s\0' "$f"; done \
-        | tar --null -T - -cf -) | (cd "$COPY" && tar -xf -) || exit 2
+    mkdir "$COPY" && cp -R "$ROOT/skills" "$ROOT/scripts" "$ROOT/references" "$ROOT/koto-templates" "$COPY/" || exit 2
     printf '#!/usr/bin/env bash\nexit 0\n' > "$COPY/$NEW"
     commit_copy() {
         (cd "$COPY" && git add -A && git -c user.name=t -c user.email=t@example.com commit -qm "$1") >/dev/null 2>&1 || exit 2
@@ -826,8 +827,8 @@ EOF
 
     # A fix round, one part passed before and one not. Inside coordinate both
     # run again: the gate gives the one that passed the round's base
-    # (SHIRABE_VERIFY_BASE) and the other none. The branch changed the map, which
-    # selects every suite; the round changed one script.
+    # (SHIRABE_VERIFY_BASE) and the other none. The branch changed the skill's
+    # check-skill.tsv, which selects every suite; the round changed one script.
     (cd "$COPY" && git checkout -q -b topic && printf '# more\n' >> skills/coordinate/check-skill.tsv) >/dev/null 2>&1 || exit 2
     commit_copy branch
     BASE=$(git -C "$COPY" rev-parse HEAD) || exit 2
@@ -848,9 +849,9 @@ EOF
         && pass "a fix round's own change selects some of coordinate's suites ($n)" \
         || fail "a fix round's own change selects $n of coordinate's suites, not some"
     expect_ok "a fix round, part 1 passed before and part 2 not: every suite the round selects is in a part" \
-        in_neither "$wanted" "$based1" "$free2"
+        all_in_either "$wanted" "$based1" "$free2"
     expect_ok "a fix round, part 2 passed before and part 1 not: every suite the round selects is in a part" \
-        in_neither "$wanted" "$free1" "$based2"
+        all_in_either "$wanted" "$free1" "$based2"
 
     # A fix in another skill alone starts neither part again, so the one that
     # passed is carried over with the suites it had; the one that failed runs
@@ -865,15 +866,19 @@ skills/execute/SKILL.md" $P1 --list coordinate)
 skills/execute/SKILL.md" $P2 --list coordinate)
     }
     expect_ok "a fix in another skill, part 1 failed before: it runs all the suites it had" \
-        in_neither "$before1" "$after1" ""
+        all_in_either "$before1" "$after1" ""
     expect_ok "a fix in another skill, part 2 failed before: it runs all the suites it had" \
-        in_neither "$before2" "$after2" ""
+        all_in_either "$before2" "$after2" ""
     first=$(printf '%s\n' "$before1" | sed -n 1p)
     expect_refused "negative: a suite in neither part fails, naming it" "in neither: 1: $first" \
-        in_neither "$before1" "$(printf '%s\n' "$before1" | sed 1d)" "$before2"
+        all_in_either "$before1" "$(printf '%s\n' "$before1" | sed 1d)" "$before2"
 fi
 expect_refused "negative: a map without the row for part 2 asks for too little" "ask for [1], not [1 2]" \
     parts_asked_ok "$WORKDIR/one-part.json" coordinate
+# The map as it was before the split, one undivided row for every skill.
+jq '.commands["check-skill"].run = ["scripts/check-skill.sh", "--changed"]' "$WORKDIR/one-part.json" > "$WORKDIR/undivided.json"
+expect_refused "negative: a map with one undivided row fails, naming the hour" "has every suite in one hour" \
+    parts_asked_ok "$WORKDIR/undivided.json" coordinate
 jq '.commands["check-skill-2"].each = "skills/*"' "$MAP" > "$WORKDIR/part-too-many.json"
 expect_refused "negative: a map that asks for part 2 of a skill that isn't split fails" "ask for [1 2], not [1]" \
     parts_asked_ok "$WORKDIR/part-too-many.json" plan

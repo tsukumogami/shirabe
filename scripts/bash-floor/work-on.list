@@ -131,8 +131,9 @@ skills/work-on/scripts/probe-routes_test.sh
 skills/work-on/scripts/verification-map-schema_test.sh
 # The map's hosted declaration against the workflow, skill-gate.sh's plan
 # and the loader's selection over git fixtures: needs git and jq. Its
-# suite-list cases call check-skill.sh, which needs koto and python3 even
-# for --list, and skip cleanly without them.
+# cases on the hosted suite sets skip where koto or python3 is missing, as
+# koto is here. Its cases on the parts of a split check only list, which
+# needs python3 alone, so they run here.
 skills/work-on/scripts/verification-hosted-coverage_test.sh
 # The hosted-of-record route script against git fixtures: needs git and
 # jq, stubs koto and gh, and runs no engine, so every case runs on the
@@ -277,7 +278,7 @@ cost: skills/work-on/scripts/closing-keyword-gate_test.sh 33
 cost: skills/work-on/scripts/panel-retry-budget_test.sh 30
 cost: skills/work-on/scripts/check-branch-output_test.sh 30
 cost: skills/work-on/scripts/ci-cancel-after-merge_test.sh 26
-cost: skills/work-on/scripts/verification-hosted-coverage_test.sh 20
+cost: skills/work-on/scripts/verification-hosted-coverage_test.sh 45
 cost: skills/work-on/scripts/stale-hosted-record_test.sh 20
 cost: skills/work-on/scripts/verification-map-sections_test.sh 17
 cost: skills/work-on/scripts/fix-kind_test.sh 13
