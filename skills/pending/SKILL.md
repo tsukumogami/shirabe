@@ -313,11 +313,12 @@ presented and with nobody there to answer too. Take it again when step 4 has rec
 a review question, after every reply of that prompt is recorded:
 
 ```bash
-shirabe question provisional [--in <session>]
+shirabe question provisional --in <at>
 ```
 
-It lists the provisional decisions made at this session's place in its tree or
-below, and no others. koto doesn't tell the session that decided what became of
+`<at>` is the listing's `at`, in both commands of this step. For a run it's the
+anchor above the run, so decisions made beside the run are covered too. The
+command lists the provisional decisions made there or below, and no others. koto doesn't tell the session that decided what became of
 its review, so pass on each decision whose `outcome` is `overturned` or
 `answered in the owner's words`. Send the session named in `session` a message
 that names the decision (`what` and `chosen`), gives the owner's reply word for
@@ -347,11 +348,15 @@ know whether a decision was overturned, naming the decision when the entry has
 one, and never that none was. When a message can't be delivered, say which
 session hasn't heard what. The next pass looks again.
 
+A decision with `still_open` has an answer of the owner's and another review
+question that still waits. Pass the answer on all the same, and step 4 presents
+that question.
+
 **The reviews.** Then raise the review question of each decision still
 `awaiting`, so step 4 covers it with the rest.
 
 ```bash
-shirabe question provisional --review <session>:<id> [--in <session>]
+shirabe question provisional --review <session>:<id> --in <at>
 ```
 
 While the review question is open, a second `--review` of the same decision
@@ -408,7 +413,11 @@ away. So this step is one bounded pass, never a wait for the queue to empty:
   prompt. When it is met, don't present it: withdraw it as moot (step 2) when this session
   raised it or sits on its raiser's dispatcher chain, and otherwise send its
   raiser (`raised_by`) a message saying it is met, so the raiser withdraws
-  it. Either way it leaves the pass.
+  it. Either way it leaves the pass. The review question of a provisional
+  decision is the exception: never withdraw it because the owner already decided
+  it elsewhere, since the next pass would only raise it again. Present it, with
+  what the owner is on record as having said in the message before the prompt, so
+  that confirming takes one pick.
 - **Stop.** The pass ends when the person stops answering: they dismiss a
   prompt without answering, type something other than an answer, or say they're done. It also
   ends when the items they came for are answered, or when nothing is left. Don't render again to carry the pass past that. Say

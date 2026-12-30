@@ -2216,9 +2216,8 @@ doesn't carry). It lists the provisional decisions an unattended run
 recorded at and below the session, most recent last, and with
 `--awaiting-review` only those no person has reviewed yet.
 
-When koto calls a decision reviewed, or the review question it names is closed,
-two more `koto decisions list --kind=escalate` reads look for later review
-questions, however many decisions there are (below).
+When a decision has a review question, two more `koto decisions list
+--kind=escalate` reads look for others, however many decisions there are (below).
 
 Output: `at`, `awaiting_review`, `decisions` and `unreadable`. Each decision
 carries `entry` (`<session>:<id>`), `session` (the session that decided it),
@@ -2275,7 +2274,9 @@ cite the decision, raised in the session `--in` names, below it, or in the
 session that raised the one koto names. A review question raised in any other
 session isn't found. The owner's own answer, one koto checked or a close with the
 mark, counts before a close on their quoted intent, whichever is newer. Of
-several own answers in one session's log the last counts. Two in different logs
+several own answers in one session's log the last counts. When the owner answered
+one review question and another is still open, the answer counts, and
+`still_open` names the open one. Two in different logs
 that say the same are one answer; two that differ are `can't be told`, since
 clocks on different machines don't give an order.
 
