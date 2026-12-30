@@ -1141,13 +1141,33 @@ done
     export -f set
     export TRACED="$T/traced"
     export PS4="dispatch-common.sh: child setpgid (52793 to 52793): Operation not permitted "
+    tl warns hurt
+    cat "$T/tq.out" "$T/tq.err" >"$T/warns.said"
+    mv "$TRACED" "$T/traced.warns"
     tl plain hurt
     exit "$RC"
 )
 RC=$?
+[ -e "$T/traced.warns" ] && grep -qF "$READ says something may be left out: koto: 1 entry was left out , so" "$T/warns.said" && ! grep -qF setpgid "$T/warns.said" \
+    && pass "a line of bash's own beside a warning of koto's: the refusal names koto's alone" || fail "bash's own line and koto's warning: $(cat "$T/warns.said")"
 [ "$RC" -eq 0 ] && [ -e "$T/traced" ] && grep -qxF "left $QP waiting on person:owner: $STAYS" "$T/tq.out" \
     && pass "a line of bash's own as koto starts doesn't refuse a whole listing" || fail "bash's own line, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
 carried_to "$QS" coord || fail "$QS after a whole listing: $(cat "$T/history.json")"
+# A listing bash couldn't start says nothing, so it's a read that failed and
+# koto isn't the one quoted. The `set` fails the listing's start alone.
+(
+    # shellcheck disable=SC2329 # called by the script, through dc_tree
+    set() {
+        case "$1 ${FUNCNAME[*]}" in "-m "*" listed_whole "*) exit 254 ;; esac
+        builtin set "$@"
+    }
+    export -f set
+    tl plain hurt
+    exit "$RC"
+)
+RC=$?
+[ "$RC" -eq 1 ] && [ ! -s "$T/links" ] && grep -qF "koto decisions list coord --format v1 failed (exit 125): dispatch-common.sh: bash could not start the command, so it never ran" "$T/tq.out" \
+    && pass "a listing bash can't start refuses, and isn't taken for koto's answer" || fail "a listing bash can't start, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
 jq -c 'del(.written_by, .basis, .evidence, .authority.level, .subject.need, .subject.need_kind, .subject.packet, .subject.label)' "$T/hurt.saved" >"$HF"
 tq hurt
 [ "$RC" -eq 0 ] && grep -qxF "left $QP waiting on person:owner: $STAYS" "$T/tq.out" \
