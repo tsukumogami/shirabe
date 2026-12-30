@@ -480,9 +480,9 @@ steps the brief doesn't hand it, which come back to you in a report.>
   `skills/` in the base directory a shirabe skill shows when it loads);
   run it with no arguments for its usage; it leaves out `.claude` and
   `.niwa`; a test that needs them uses a tracked worktree. If it refuses
-  to remove a copy, leave the folder and report the path; put this line,
-  with the script's full path, into the prompt of a helper who makes a
-  copy.
+  to remove a copy, do what the refusal says; if it names no step, leave
+  the folder and report the path; put this line, with the script's full
+  path, into the prompt of a helper who makes a copy.
 
 ## Reporting
 

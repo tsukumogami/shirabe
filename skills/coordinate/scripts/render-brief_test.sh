@@ -201,7 +201,7 @@ has "min: no pointers line"       "$M" "Nothing beyond the entry point's own inp
 has "min: scratch copies only with the script" "$M" 'Make and delete a scratch copy of a repository only with `skills/work-on/scripts/scratch-copy.sh`'
 [ -x "$HERE/../../work-on/scripts/scratch-copy.sh" ] && ok "min: and that script is there" || bad "min: and that script is there"
 has "min: a test that needs the settings folders" "$M" 'it leaves out `.claude` and `.niwa`; a test that needs them uses a tracked worktree.'
-has "min: a refused copy stays" "$M" "If it refuses to remove a copy, leave the folder and report the path;"
+has "min: a refused copy stays" "$M" "If it refuses to remove a copy, do what the refusal says; if it names no step, leave the folder and report the path;"
 has "min: the line goes to helpers" "$M" "into the prompt of a helper who makes a copy."
 lacks "min: no precedence line without workspace rules" "$M" "This section wins over the Workspace rules"
 has "min: no surfaces"            "$M" "no discipline coordinator is named for any surface"

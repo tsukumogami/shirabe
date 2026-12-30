@@ -72,9 +72,10 @@ line() { tr '\n' ' '; }
 
 echo "--- make"
 BEFORE=$(cksum < .git/index)
-run make HEAD
-C=$OUT
+C=$("$SCRATCH" make HEAD 2> "$W/said"); RC=$?
 eq "make: exit 0" 0 "$RC"
+eq "make: stdout is the copy's path and nothing else" "$(find "$TMPDIR" -mindepth 2 -maxdepth 2 -name copy)" "$C"
+has "make: says on stderr where other files go" "keep other files somewhere else, not beside the copy" "$(cat "$W/said")"
 has "make: the copy is under TMPDIR" "$TMPDIR/shirabe-scratch-copy." "$C"
 [ -d "$C" ] || { no "make: the copy is a folder"; exit 1; }
 eq "make: the files of the commit, export-ignore or not" "$(tracked HEAD)" "$(files "$C")"
@@ -147,9 +148,9 @@ eq "make: the commit's line endings for a single file" 3 "$(wc -c < "$C/a.txt" |
 run remove "$C"
 
 NOTHING=$(git commit-tree -m nothing "$(git mktree < /dev/null)")
-run make "$NOTHING"
-eq "make: a commit without files gives an empty copy" "0 " "$RC $(files "$OUT")"
-run remove "$OUT"
+C=$("$SCRATCH" make "$NOTHING"); RC=$?
+eq "make: a commit without files gives an empty copy" "0 " "$RC $(files "$C")"
+run remove "$C"
 
 ln -s "$TMPDIR" "$W/tmplink"
 C=$(TMPDIR="$W/tmplink/" "$SCRATCH" make HEAD)
@@ -168,6 +169,7 @@ eq "neither make nor remove" 64 "$RC"
 OUT=$(env -u HOME -u XDG_STATE_HOME "$SCRATCH" 2>&1); RC=$?
 eq "usage without a HOME" 64 "$RC"
 has "usage without a HOME: the text is there" "usage: scratch-copy.sh make" "$OUT"
+has "usage: what to do when remove refuses" "do what the refusal says; if it names no step, leave the folder and report the" "$OUT"
 OUT=$(env -u HOME -u XDG_STATE_HOME "$SCRATCH" make HEAD 2>&1); RC=$?
 eq "make: without a HOME for the record it is refused" 2 "$RC"
 mkdir "$R/tmp-inside"
@@ -181,7 +183,8 @@ eq "make: a TMPDIR of / is refused" 2 "$RC"
 eq "make: what failed or was refused left nothing" "" "$(left)"
 
 echo "--- list"
-eq "list: neither folder in the commit" "$(tracked HEAD)" "$("$SCRATCH" make --list HEAD | sort)"
+eq "list: neither folder in the commit" "$(tracked HEAD)" "$("$SCRATCH" make --list HEAD 2> "$W/said" | sort)"
+eq "list: nothing on stderr, since there is no copy" "" "$(cat "$W/said")"
 # A commit with the folders, in the index and objects only.
 ODD="odd/[x] 'é\""
 SETTINGS=$(
@@ -404,7 +407,7 @@ echo "--- the skill"
 SECTION=$(sed -n '/^### Scratch Copies/,/^### Scripts/p' "$HERE/../SKILL.md" | line)
 has "SKILL.md: the script to make a copy with" "scripts/scratch-copy.sh" "$SECTION"
 has "SKILL.md: a test that needs the settings folders" "git worktree add" "$SECTION"
-has "SKILL.md: a copy that can't be removed" "leave the folder and report the path" "$SECTION"
+has "SKILL.md: a copy that can't be removed" "do what the refusal says; if it names no step, leave the folder and report the path" "$SECTION"
 has "SKILL.md: what a helper is given" "Give a helper you ask to make a copy" "$SECTION"
 
 echo

@@ -68,7 +68,8 @@ tracked worktree (git worktree add, or the way your workspace makes one).
 --list prints the files and makes no copy.
 remove deletes a copy, given the path make printed. It refuses a copy that holds
 a .claude, .niwa or .git by then, so don't run git init in one. If it refuses,
-leave the folder and report the path. A removal that was cut off can be run again.
+do what the refusal says; if it names no step, leave the folder and report the
+path. A removal that was cut off can be run again.
 EOF
     exit 64
 }
@@ -207,6 +208,7 @@ make_copy() {
     # remove reads these lines in this order.
     printf '%s\n%s\n%s\n%s\n' "$BOX/copy" "$box_id" "$copy_id" "$token" >"$RECORD" || fail "can't write the record $RECORD"
 
+    say "keep other files somewhere else, not beside the copy: remove refuses while one is there"
     printf '%s\n' "$BOX/copy" || fail "can't print the path"
     trap - EXIT
 }
@@ -278,7 +280,7 @@ remove_copy() {
     fi
 
     found=$(find "$BOX" -mindepth 1 -maxdepth 1 ! -name copy ! -name mark) || doubt "can't look through $BOX"
-    [ -z "$found" ] || refuse "something else is beside the copy: $found"
+    [ -z "$found" ] || refuse "something else is beside the copy; if you made this file, move it out and run remove again; if you didn't, leave the folder and report the path: $found"
     # make never writes these, so somebody put them there: settings, or a
     # repository or worktree whose work may exist nowhere else.
     if present "$copy"; then
