@@ -347,8 +347,9 @@
 #   takeover             outcome=continued
 #   takeover-refused     outcome=refused from a takeover
 #   takeover-unfinished  failed=takeover_unfinished
-#   import               every --import that isn't refused before the import
-#                        starts, before anything else it prints on stdout
+#   import               every --import that passes the checks of its flags,
+#                        the store and the dispatcher, before anything else it
+#                        prints on stdout
 #   import-template      refused=import_template_unavailable, the refusal
 #                        that names --trust-template
 #   import-legs          imported=
