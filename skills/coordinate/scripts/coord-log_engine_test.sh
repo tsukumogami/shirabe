@@ -364,12 +364,15 @@ else
 fi
 # Both ends of the label a session is told to offer: shirabe question raise
 # takes it, and the plugin of the stuck run counts the answer that picks it.
-# That plugin can be an older one. testdata/coord-log-0.72.0.sh is the first
+# That plugin can be an older one. testdata/coord-log-0.72.0 is the first
 # script that counts such an answer, a fixed copy nobody updates; every one up
 # to 0.85.0 compares the answer in the same way. It counts the exact name and
 # not the name with spaces, which is why coordinate.md has the exact name
-# offered for a run that may be on one of them.
-OLDCL="$HERE/testdata/coord-log-0.72.0.sh"
+# offered for a run that may be on one of them. It has no `.sh` ending because
+# koto-minimum-consistency_test.sh and check-tool-diagnostic-discards.sh read
+# every script with one: this copy names the koto minimum of its own release,
+# and its discarded errors are that release's too.
+OLDCL="$HERE/testdata/coord-log-0.72.0"
 both_ends() { # both_ends <n> <label> <0: the older script counts the answer, 1: it doesn't>
     local s=coordinate-ends$1-20260101T000031Z
     opened "$s" && q_attempt "$T/work" "$s" \
