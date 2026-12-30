@@ -335,7 +335,8 @@ with every part a question must contain:
   recommendation first. `reason` says why someone would choose the option, and
   `next` what happens once they have, both for a reader who sees only the
   prompt. The prompt shows `next` on a line of its own under the reason;
-- `ground`: why the session may not settle it;
+- `ground`: why the session may not settle it. The person reads this too, and
+  `raise` doesn't check its words, so keep it as plain as the rest;
 - `waiting`: the work items waiting on it (may be empty);
 - `label`: a short subject label, the key earlier answers are read by;
 - optionally `standing` (on the question or an option) and `depends_on`

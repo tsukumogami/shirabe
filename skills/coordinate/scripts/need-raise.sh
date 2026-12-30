@@ -167,7 +167,7 @@ case "$NK:$NSTEP" in
     access:*) GROUND="Access the coordinator can't grant: only a person with rights on $NARG can." ;;
     *:merge|*:release|*:close) GROUND="The workspace reserves a $NSTEP for a person; the coordinate skill sends it to a person or a dispatcher, never takes it itself." ;;
     *:teardown) GROUND="The coordinate skill sends a worker's teardown to a person; the coordinator doesn't take it on its own." ;;
-    *:transition) GROUND="A wedged run's way forward skips a step, so the coordinate skill sends it to the escalation target, here a person; the coordinator doesn't take it on its own." ;;
+    *:transition) GROUND="Skipping a step for good is a person's decision, so the coordinator doesn't do it on its own." ;;
     *) GROUND="The coordinate skill sends a host change to a person; the coordinator doesn't make it on its own." ;;
 esac
 
@@ -197,14 +197,14 @@ raise() {
     ID=$(printf '%s' "$OUT" | jq -r '.identity // empty | strings' 2> /dev/null)
     OPEN=$(printf '%s' "$OUT" | jq -r 'select(.error.field == "key") | .error.open // empty | strings' 2> /dev/null)
 }
-# without_name: put what the name stands for in its place, in the parts whose
-# words `raise` checks. The name itself is in `needed`, shown with the need.
+# without_name: put what the name stands for in its place, everywhere but in
+# `needed`, which is shown with the need and gives the name.
 without_name() {
     local said="the repository"
     [ "$NK" = credential ] && said="the credential"
     jq --arg n "$NARG" --arg said "$said" '
         def plain: split($said + " " + $n) | join($said) | split($n) | join($said);
-        .context |= plain | .problem |= plain | .question |= plain
+        .context |= plain | .problem |= plain | .question |= plain | .ground |= plain
         | .options |= map(map_values(plain))' "$T/content.json" > "$T/plain.json" \
         && mv "$T/plain.json" "$T/content.json"
 }

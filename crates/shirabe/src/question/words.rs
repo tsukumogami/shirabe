@@ -112,10 +112,14 @@ const OTHER_ENDINGS: [&str; 20] = [
     "cfg", "conf", "jq", "csv", "xml", "tsv",
 ];
 /// Sites whose names end as a file's does.
-const SITES: [&str; 8] = [
+const SITES: [&str; 12] = [
     "docs.rs",
     "lib.rs",
     "crates.rs",
+    "serde.rs",
+    "starship.rs",
+    "tokio.rs",
+    "astral.sh",
     "brew.sh",
     "formulae.brew.sh",
     "bun.sh",
@@ -176,6 +180,13 @@ fn bare(s: &str) -> &str {
         .trim_end_matches(|c| is_mark(c) || c == '.')
 }
 
+/// `word` without the `'s` that makes it a possessive.
+fn owner(word: &str) -> &str {
+    word.strip_suffix("'s")
+        .or_else(|| word.strip_suffix("\u{2019}s"))
+        .unwrap_or(word)
+}
+
 /// The ending of a file's name: what follows its last full stop, when
 /// something stands before it.
 fn ending(name: &str) -> Option<String> {
@@ -184,18 +195,22 @@ fn ending(name: &str) -> Option<String> {
 }
 
 /// Whether `s` is lowercase hex with both a digit and a letter, of a length
-/// a hash or its short form has. A number with an exponent and a day of
-/// December or February read the same and aren't one.
+/// a hash or its short form has. A number with an exponent, a day of
+/// December or February and the key type `ed25519` read the same and aren't one.
 fn is_hash(s: &str) -> bool {
     matches_re!(r"^[0-9a-f]{7,64}$", s)
         && s.contains(|c: char| c.is_ascii_digit())
         && s.contains(|c: char| c.is_ascii_lowercase())
-        && !matches_re!(r"^(\d+e\d+|\d*(dec|feb)\d*)$", s)
+        && !matches_re!(r"^(\d+e\d+|\d*(dec|feb)\d*|ed25519)$", s)
 }
 
 /// What `w`, a word with the marks around it taken off, is when it is refused.
 fn kind_of(w: &str) -> Option<Kind> {
-    if w.is_empty() || matches_re!(r"^([\w.-]+/)?[\w.-]*#\d+$", w) {
+    if w.is_empty()
+        || matches_re!(r"^([\w.-]+/)?[\w.-]*#\d+$", w)
+        // A mail address.
+        || matches_re!(r"^[\w.+-]+@[\w-]+(\.[\w-]+)*\.[A-Za-z]+$", w)
+    {
         return None;
     }
     if matches_re!(r"([/:]\d{12}|^0\d{11})$", w)
@@ -243,7 +258,11 @@ fn kind_of(w: &str) -> Option<Kind> {
     if ends_in(&FILE_ENDINGS) {
         return Some(if folders > 0 { Kind::Path } else { Kind::File });
     }
-    if folders > 1 && ends_in(&OTHER_ENDINGS) {
+    // `React/Vue/Next.js` is a list of names, not a path.
+    let names = segments
+        .iter()
+        .all(|s| s.starts_with(|c: char| c.is_ascii_uppercase()));
+    if folders > 1 && ends_in(&OTHER_ENDINGS) && !(names && ends_in(&["js"])) {
         return Some(Kind::Path);
     }
 
@@ -268,7 +287,8 @@ fn kind_of(w: &str) -> Option<Kind> {
 /// The refused words of `text`, in the order they stand.
 fn in_text(text: &str) -> Vec<(String, Kind)> {
     static EXIT: OnceLock<Regex> = OnceLock::new();
-    let mut out: Vec<(usize, String, Kind)> = re(&EXIT, r"(?i)\bexit (code|status) \d+\b")
+    // Zero says that nothing went wrong.
+    let mut out: Vec<(usize, String, Kind)> = re(&EXIT, r"(?i)\bexit (code|status) [1-9]\d*\b")
         .find_iter(text)
         .map(|m| (m.start(), m.as_str().to_string(), Kind::Error))
         .collect();
@@ -278,7 +298,7 @@ fn in_text(text: &str) -> Vec<(String, Kind)> {
         if token.contains("://") {
             continue;
         }
-        for word in token.split(joins).map(bare) {
+        for word in token.split(joins).map(|w| owner(bare(w))) {
             if let Some(kind) = kind_of(word) {
                 out.push((at, word.to_string(), kind));
             }
@@ -309,8 +329,10 @@ pub fn check<'a>(parts: impl IntoIterator<Item = (String, &'a str)>) -> Vec<Foun
     out
 }
 
-/// What the refusal says: each word, its part, and how to put it.
-pub fn message(found: &[Found]) -> String {
+/// What the refusal says: each word, its part, and how to put it. `carries`
+/// says that the caller named a stored question; one that didn't is told that
+/// it can.
+pub fn message(found: &[Found], carries: bool) -> String {
     let named: Vec<String> = found
         .iter()
         .take(MOST_NAMED)
@@ -327,8 +349,13 @@ pub fn message(found: &[Found]) -> String {
             advice.push(line);
         }
     }
+    let again = if carries {
+        ""
+    } else {
+        " A question that was already asked can be raised again as it stands: name it with `--carries`."
+    };
     format!(
-        "The person sees only the prompt and can't look these up: {}{more}. Say what each thing is, not its code: {}. A link to a pull request or an issue, `#123` and `owner/repo#123` are fine, and a command to run goes in `command`.",
+        "The person sees only the prompt and can't look these up: {}{more}. Say what each thing is, not its code: {}. A link to a pull request or an issue, `#123` and `owner/repo#123` are fine, and a command to run goes in `command`.{again}",
         named.join(", "),
         advice.join("; ")
     )
@@ -420,6 +447,8 @@ mod tests {
                 "It says state=ready_to_merge",
                 "state=ready_to_merge",
             ),
+            (Kind::Script, "It is run-all.sh's output", "run-all.sh"),
+            (Kind::Hash, "It is 9f3c2ab\u{2019}s test", "9f3c2ab"),
             (Kind::Error, "The build stops at E0432", "E0432"),
             (Kind::Error, "The server says ECONNREFUSED", "ECONNREFUSED"),
             (
@@ -453,13 +482,17 @@ mod tests {
             // Numbers, versions and dates.
             "v0.62.0, 1.94.1, 24.04, 1.0.0-rc.1 and 1234567",
             "2026-12-15 at 13:16Z, 12dec2026, 1e100000 and 123456789012",
+            "acme/widgets.rs#12's worker, acme/deploy.sh#3\u{2019}s and Node.js's",
+            "john_doe@example.com, astral.sh and starship.rs",
             // Hyphenated, joined and hex-like words.
+            "an ed25519 key, ssh-ed25519 and React/Vue/Next.js",
             "follow-up-run, x86-64, x86_64, defaced, a decade, and/or, w/o, n/a, read/write/run",
             // The same words as a person writes them.
             "the retry limit is reached, and it is ready to merge",
             // Tools, endings and commands' names.
             "Node.js, vercel/next.js, socket.io, docs.rs, brew.sh, .deb and .md files",
             "GITHUB_TOKEN, NPM_TOKEN, HTTP 404, the /work-on skill and --auto",
+            "it ends with exit code 0, and exit status 0 means it passed",
             // Branch-like phrases.
             "feature/3314-app-answers, fix/issue-12, release/v1.2",
             // Prose with marks around words.
@@ -492,8 +525,8 @@ mod tests {
             ("options[0].reason".to_string(), "run-all.sh passes"),
         ]);
         assert_eq!(
-            message(&found),
-            "The person sees only the prompt and can't look these up: `9f3c2ab` in `context` (a hash), `run-all.sh` in `options[0].reason` (a script's name). Say what each thing is, not its code: for a hash, what the change does; for a script's name, what the script does. A link to a pull request or an issue, `#123` and `owner/repo#123` are fine, and a command to run goes in `command`."
+            message(&found, false),
+            "The person sees only the prompt and can't look these up: `9f3c2ab` in `context` (a hash), `run-all.sh` in `options[0].reason` (a script's name). Say what each thing is, not its code: for a hash, what the change does; for a script's name, what the script does. A link to a pull request or an issue, `#123` and `owner/repo#123` are fine, and a command to run goes in `command`. A question that was already asked can be raised again as it stands: name it with `--carries`."
         );
     }
 
@@ -504,18 +537,115 @@ mod tests {
             "The retry_limit is too low, so the check stops with exit code 2.",
         )]);
         assert_eq!(
-            message(&found),
-            "The person sees only the prompt and can't look these up: `retry_limit` in `problem` (a name from the code), `exit code 2` in `problem` (an error code). Say what each thing is, not its code: for an error code, what went wrong; for a name from the code, what it stands for. A link to a pull request or an issue, `#123` and `owner/repo#123` are fine, and a command to run goes in `command`."
+            message(&found, false),
+            "The person sees only the prompt and can't look these up: `retry_limit` in `problem` (a name from the code), `exit code 2` in `problem` (an error code). Say what each thing is, not its code: for an error code, what went wrong; for a name from the code, what it stands for. A link to a pull request or an issue, `#123` and `owner/repo#123` are fine, and a command to run goes in `command`. A question that was already asked can be raised again as it stands: name it with `--carries`."
         );
         let kinds: Vec<_> = found.iter().map(|f| f.to_json()["kind"].clone()).collect();
         assert_eq!(kinds, [json!("code-name"), json!("error-code")]);
+    }
+
+    /// `--carries` is named only to a caller that didn't use it.
+    #[test]
+    fn only_a_caller_without_carries_is_told_of_it() {
+        let found = check([("problem".to_string(), "run-all.sh fails")]);
+        let (without, with) = (message(&found, false), message(&found, true));
+        assert_eq!(
+            without,
+            format!("{with} A question that was already asked can be raised again as it stands: name it with `--carries`.")
+        );
+        assert!(!with.contains("--carries"), "{with}");
+    }
+
+    /// One sentence for each kind, so none can lose its name or its advice.
+    #[test]
+    fn every_kind_has_its_own_name_and_advice() {
+        for (word, key, name, instead) in [
+            (
+                "acme_widgets_issue_12",
+                "run-id",
+                "a run's or session's id",
+                "whose work it is and what it is about",
+            ),
+            (
+                "manager-k/000000000012",
+                "decision-id",
+                "a decision's id",
+                "what was asked or decided",
+            ),
+            ("9f3c2ab", "hash", "a hash", "what the change does"),
+            (
+                "docs/install.md",
+                "file-path",
+                "a file path",
+                "what the file holds",
+            ),
+            (
+                "README.md",
+                "file-name",
+                "a file's name",
+                "what the file holds",
+            ),
+            (
+                "run-all.sh",
+                "script-name",
+                "a script's name",
+                "what the script does",
+            ),
+            ("E0432", "error-code", "an error code", "what went wrong"),
+            (
+                "retry_limit",
+                "code-name",
+                "a name from the code",
+                "what it stands for",
+            ),
+        ] {
+            let found = check([("problem".to_string(), word)]);
+            assert_eq!(
+                found[0].to_json(),
+                json!({"part": "problem", "word": word, "kind": key})
+            );
+            let m = message(&found, false);
+            assert!(
+                m.contains(&format!("`{word}` in `problem` ({name}).")),
+                "{m}"
+            );
+            assert!(
+                m.contains(&format!("not its code: for {name}, {instead}. A link")),
+                "{m}"
+            );
+        }
+    }
+
+    /// The person reads a script's `ground` too, which `raise` doesn't check.
+    #[test]
+    fn the_grounds_the_coordinators_scripts_give_hold_no_refused_word() {
+        let need = include_str!("../../../../skills/coordinate/scripts/need-raise.sh");
+        let hold = include_str!("../../../../skills/coordinate/scripts/origin-hold.sh");
+        let of = |script: &str, pattern: &str| -> Vec<String> {
+            Regex::new(pattern)
+                .unwrap()
+                .captures_iter(script)
+                .map(|c| {
+                    c[1].replace("$NARG", "NPM_TOKEN")
+                        .replace("$NSTEP", "merge")
+                })
+                .collect()
+        };
+        let mut grounds = of(need, r#"\bGROUND="([^"]+)""#);
+        assert_eq!(grounds.len(), 6, "{grounds:?}");
+        grounds.extend(of(hold, r#"\bground: "([^"]+)""#));
+        assert_eq!(grounds.len(), 7, "{grounds:?}");
+        for ground in grounds {
+            assert!(!ground.contains('$'), "{ground}");
+            assert_eq!(kinds(&ground), vec![], "{ground}");
+        }
     }
 
     #[test]
     fn a_long_refusal_counts_the_words_it_leaves_out() {
         let text: Vec<String> = (0..12).map(|n| format!("step{n}.sh")).collect();
         let text = text.join(" ");
-        let m = message(&check([("context".to_string(), text.as_str())]));
+        let m = message(&check([("context".to_string(), text.as_str())]), false);
         assert!(m.contains("`step9.sh` in `context`"), "{m}");
         assert!(m.contains(", and 2 more. Say what"), "{m}");
         assert!(!m.contains("step10.sh"), "{m}");

@@ -1114,7 +1114,7 @@ fn raised_to_owner(v: &Value) -> (Option<i32>, Value, Vec<String>) {
 #[test]
 fn a_released_scripts_text_reaches_the_owner_with_the_names_it_carries() {
     let texts = released_texts();
-    assert_eq!(texts.len(), 24);
+    assert_eq!(texts.len(), 25);
     for v in texts {
         let (code, out, writes) = raised_to_owner(&v);
         assert_eq!(code, Some(0), "{v} gave {out}");

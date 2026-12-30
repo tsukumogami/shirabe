@@ -126,6 +126,27 @@
   "ground": "The coordinate skill sends a worker's teardown to a person; the coordinator doesn't take it on its own."
  },
  {
+  "plugin": "0.71.0 and older",
+  "context": "Coordinated work is held: the run {0} is stuck and needs a forced `koto next {0} --to <state>`.",
+  "problem": "The skill reserves a forced transition for a person, so the coordinator can't move the run.",
+  "question": "Will you move {0} with a forced transition?",
+  "options": [
+   {
+    "label": "I moved it",
+    "reason": "You ran the forced transition; the coordinator reads {0} at its next pass and goes on."
+   },
+   {
+    "label": "Leave it",
+    "reason": "{0} stays where it is, and the coordinator reports it as stuck."
+   },
+   {
+    "label": "Do it another way",
+    "reason": "Say how in your own words; the coordinator follows that instead."
+   }
+  ],
+  "ground": "The coordinate skill sends a forced transition to a person; the coordinator doesn't take it on its own."
+ },
+ {
   "plugin": "0.84.0 and older",
   "context": "Coordinated work is held: the run {0} can't go on, since its workflow refuses every next step it offers at {1}.",
   "problem": "The way forward moves {0} past {1}, so that step is skipped and never done for this run. Skipping a step is not the coordinator's own call.",

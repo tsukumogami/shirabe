@@ -438,7 +438,7 @@ pub fn parse_raised(bytes: &[u8]) -> Result<Given, Refusal> {
     let content = parse(bytes, source)?;
     let released = words::released::released(&value);
     if released.is_none() {
-        check_words(&content)?;
+        check_words(&content, false)?;
     }
     Ok(Given {
         content,
@@ -469,7 +469,7 @@ pub fn parse_carried(bytes: &[u8], stored: &Content) -> Result<Given, Refusal> {
         }
         _ => {
             let content = parse_input(bytes)?;
-            check_words(&content)?;
+            check_words(&content, true)?;
             Ok(Given {
                 content,
                 let_off: false,
@@ -482,8 +482,9 @@ pub fn parse_carried(bytes: &[u8], stored: &Content) -> Result<Given, Refusal> {
 /// look up ([`words`]). `command` and `needed` aren't read: a command is what
 /// the first holds, and the second is where a need gives an exact name.
 /// [`parse_input`] doesn't ask for this, since the review of a provisional
-/// decision goes through it and quotes words recorded earlier.
-fn check_words(c: &Content) -> Result<(), Refusal> {
+/// decision goes through it and quotes words recorded earlier. `carries` says
+/// that the caller named a stored question, whose text this one doesn't match.
+fn check_words(c: &Content, carries: bool) -> Result<(), Refusal> {
     let mut parts = vec![
         ("context".to_string(), c.context.as_str()),
         ("problem".to_string(), c.problem.as_str()),
@@ -503,7 +504,7 @@ fn check_words(c: &Content) -> Result<(), Refusal> {
         None => Ok(()),
         Some(first) => Err(Refusal {
             words: found.clone(),
-            ..refuse(&first.part, words::message(&found))
+            ..refuse(&first.part, words::message(&found, carries))
         }),
     }
 }
@@ -2241,6 +2242,15 @@ mod tests {
             let r = Content::from_stored(&stored_with(&good(), &[&key])).unwrap_err();
             assert!(r.message.contains("secret"), "{}", r.message);
             assert!(!format!("{r:?}").contains(&token), "the secret was printed");
+        }
+    }
+
+    /// `carry` and the listing show these for a need stored with no options.
+    #[test]
+    fn the_options_once_filled_in_hold_no_word_a_person_cannot_look_up() {
+        for (label, reason) in OPTIONS_ONCE_FILLED_IN {
+            let parts = [label, reason].map(|p| (String::new(), p));
+            assert_eq!(super::super::words::check(parts), []);
         }
     }
 }

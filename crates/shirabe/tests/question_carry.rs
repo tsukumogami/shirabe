@@ -127,6 +127,37 @@ fn a_carry_with_one_character_changed_is_held_to_every_rule() {
     }
 }
 
+/// A question stored before `raise` refused words a person can't look up goes
+/// on as it is, and any change brings the refusal back.
+#[test]
+fn a_stored_question_holding_a_refused_word_is_carried_only_unchanged() {
+    let long = good()["context"].as_str().unwrap().to_string();
+    let context = "The list in docs/install.md is read on every one of the runs.";
+    let old = String::from_utf8(stored_of(&good()))
+        .unwrap()
+        .replace(&long, context)
+        .into_bytes();
+    let (s, identity) = holding(&old);
+    let (code, out, bytes) = carry(&s, &taken_back(&old), &identity, &CITED);
+    assert_eq!(code, Some(0), "{out}");
+    assert_eq!(bytes, old);
+
+    let (s, identity) = holding(&old);
+    let mut v = good();
+    v["context"] = json!(context);
+    v["ground"] = json!("The owner's team operates it.");
+    let (code, out, _) = carry(&s, &v, &identity, &CITED);
+    assert_eq!(code, Some(1), "{out}");
+    assert_eq!(
+        out["error"]["words"],
+        json!([{"part": "context", "word": "docs/install.md", "kind": "file-path"}]),
+        "{out}"
+    );
+    let said = out["error"]["message"].as_str().unwrap();
+    assert!(!said.contains("A question that was already asked can be raised again as it stands: name it with `--carries`."), "{said}");
+    assert!(s.writes().is_empty(), "koto wrote {:?}", s.writes());
+}
+
 /// A need from before needs had options is carried with the three every need
 /// was once given, since koto takes no answer to one without options.
 #[test]

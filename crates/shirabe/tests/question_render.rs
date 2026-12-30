@@ -923,6 +923,28 @@ fn stored_before_the_word_check(v: &Value) -> Vec<u8> {
     stored.into_bytes()
 }
 
+#[test]
+fn a_stored_question_holding_a_refused_word_is_still_listed_and_put_to_the_owner() {
+    let s = Standin::new();
+    let mut v = good();
+    v["context"] = json!("The list in docs/my_notes.md is read on every one of the runs.");
+    let id = s.serve(
+        "solo",
+        "000000000001",
+        &stored_before_the_word_check(&v),
+        "",
+    );
+    timed_history(&s, &id, "2026-11-27T09:00:00Z");
+    owner_items(&s, &[item(&id, "solo", "this-host", "person:owner")]);
+    let out = s.cmd(&["pending", "--in", "manager"]).output().unwrap();
+    let listed = json(&out.stdout);
+    assert!(listed.to_string().contains(&id), "{listed}");
+    let r = render(&s, &["--person", "owner", "--in", "manager"]);
+    assert_eq!(r["prompts"][0]["identities"], json!([id]), "{r}");
+    let asked = r["prompts"][0]["questions"][0]["question"].as_str();
+    assert!(asked.unwrap().contains("docs/my_notes.md"), "{r}");
+}
+
 /// `v` rendered by identity as a question, and with `--need` as a need for
 /// the owner: the one prompt of each.
 fn by_identity_and_as_a_need(v: &Value) -> [Value; 2] {

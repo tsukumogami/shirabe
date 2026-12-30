@@ -80,8 +80,8 @@ pub enum Source {
     /// From another session: each part the raiser wrote is escaped and cut
     /// with [`untrusted::text`], or in a prompt's `message` escaped and left
     /// whole with [`untrusted::whole`], except the command, which is shown as stored
-    /// in a code block, while the frame around it (the heading, the option
-    /// phrases, the paragraph breaks) stays as written.
+    /// in a code block, while the frame around it (the lead of each line, the
+    /// option phrases, the paragraph breaks) stays as written.
     Untrusted,
 }
 
@@ -569,6 +569,75 @@ mod tests {
             session: "raiser".into(),
             header: "cache store".into(),
             content: Content::from_stored(stored.as_bytes()).unwrap(),
+        }
+    }
+
+    /// Every sentence shirabe puts around an ask's own words is held to the
+    /// check `raise` makes of those words.
+    #[test]
+    fn shirabes_own_sentences_hold_no_word_a_person_cannot_look_up() {
+        let mut ruled = item(Some("I set it up."), "");
+        ruled.content.standing = true;
+        if let Body::Options(opts) = &mut ruled.content.body {
+            opts[0].rule = Some("The cache is one file".into());
+        }
+        let mut alone = item(Some("I set it up."), "");
+        alone.content.waiting.clear();
+        alone.content.command = Some("make migrate".into());
+        alone.content.unknown_keys = vec!["urgency".into()];
+        let mut long = item(None, "");
+        if let Body::Options(opts) = &mut long.content.body {
+            opts[0].reason = "One file. ".repeat(MAX_DESCRIPTION / 5);
+        }
+        let need = Item {
+            content: Content::from_stored(
+                LEGACY_NEED
+                    .replace(
+                        r#","ground""#,
+                        r#","options":[{"label":"Done","reason":"I ran it."},{"label":"No","reason":"Skip it."}],"ground""#,
+                    )
+                    .as_bytes(),
+            )
+            .unwrap(),
+            ..legacy()
+        };
+        let mut marked = item(None, "");
+        marked.content.standing = true;
+        let mut seen = String::new();
+        for i in [&ruled, &marked, &alone, &long, &need, &legacy()] {
+            let mut shown = vec![message(i, Source::Stored), text(i, Source::Stored)];
+            let options = i.content.prompt_options();
+            for (n, o) in options.iter().enumerate() {
+                let marked = i.content.standing || o.standing;
+                shown.push(description(o, n == 0, marked, i.content.ruled()));
+            }
+            for s in shown {
+                let found = super::super::words::check([(String::new(), s.as_str())]);
+                assert_eq!(found, [], "{s}");
+                seen.push_str(&s);
+            }
+        }
+        // Each sentence was there to be checked.
+        for sentence in [
+            STANDING_PHRASE,
+            super::super::content::NO_RULE_PHRASE,
+            super::super::content::RECOMMENDED_PHRASE,
+            super::super::content::NEED_WITHOUT_OPTIONS,
+            "This answer sets the standing rule \"",
+            NEXT_LEAD,
+            NEED_FREE_TEXT,
+            NEED_IN_PROMPT,
+            SHORTENED,
+            ", in full: ",
+            "What is needed: ",
+            "Waiting on it: nothing is named.",
+            "Not settled by the session because: ",
+            "Not settled here because: ",
+            "Not recorded: what happens next, for ",
+            "Not shown: this ask also holds ",
+            "Reference: ",
+        ] {
+            assert!(seen.contains(sentence), "{sentence}");
         }
     }
 

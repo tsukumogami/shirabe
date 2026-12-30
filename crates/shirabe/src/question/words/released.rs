@@ -153,7 +153,7 @@ mod tests {
     #[test]
     fn every_released_text_is_known_whatever_names_it_carries() {
         let all = sent();
-        assert_eq!(all.len(), 24);
+        assert_eq!(all.len(), 25);
         for v in all {
             assert!(is_released(&v), "{v}");
         }
@@ -162,7 +162,7 @@ mod tests {
     #[test]
     fn only_the_texts_that_never_had_a_next_are_marked_as_without_one() {
         for (v, t) in sent().iter().zip(texts()) {
-            let old = t.fixed["plugin"] == json!("0.84.0 and older");
+            let old = t.fixed["plugin"] != json!("0.85.0");
             assert_eq!(released(v).unwrap().without_next, old, "{v}");
         }
     }

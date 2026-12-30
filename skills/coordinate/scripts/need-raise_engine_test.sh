@@ -10,7 +10,7 @@
 #     and a second run reuses it, whether its content can be read by then or not;
 #   - no need's words are refused, a name in them that `raise` takes for a
 #     code included: the name stays in what is needed;
-#   - need-raise.sh as plugins 0.83.0 and 0.85.0 shipped it, whose texts name a
+#   - need-raise.sh as plugins 0.71.0, 0.83.0 and 0.85.0 shipped it, whose texts name a
 #     run or a path, still gets every kind of need into the owner's list, and
 #     so does origin-hold.sh as plugins 0.84.0 and 0.85.0 shipped it;
 #   - the teardown row of #2667 and the forced `--to` and refused host
@@ -143,18 +143,21 @@ while read -r need name said; do
     "$SHIRABE" question render --need "${RK#raised }" > "$T/kind.json" 2>> "$T/raise.err" < /dev/null
     [ "$RC" = 0 ] && jq -e --arg n "$name" --arg said "$said" '.prompts[0]
             | (.questions[0].question | contains($said) and (contains($n) | not))
-                and (.message | contains($n))' "$T/kind.json" > /dev/null \
+                and (.message | split($n) | length == 2)' "$T/kind.json" > /dev/null \
         && ok "raised without its name in the question: $need $name" \
         || bad "raised without its name in the question: $need $name" "exit $RC $RK: $(cat "$T/raise.err" "$T/kind.json")"
 done << 'EOF'
 credential npm_token the credential
 access acme/deploy.sh the repository
 EOF
+RK=$(bash "$NR" --session kinds --need "reserved-step teardown acme/deploy.sh#12" 2> "$T/raise.err"); RC=$?
+eq "a repository named like a script can stand in a reference to its pull request" "0 raised" "$RC ${RK%% *}"
 
 # --- an older plugin's need-raise.sh -------------------------------------------
 # A session keeps the plugin it started with while an upgrade replaces the
 # shirabe it calls. testdata/need-raise-0.83.0.sh is that plugin's script, and
-# 0.84.0's too, and need-raise-7e94de58d.sh is 0.85.0's: fixed copies nobody
+# 0.84.0's too, need-raise-0.71.0.sh is the one of 0.68.0 to 0.71.0, whose
+# text for a held run is another, and need-raise-7e94de58d.sh is 0.85.0's: fixed copies nobody
 # updates. Each is laid beside the current need-lib.sh and phrasing-lib.sh,
 # which are the same bytes as 0.83.0's.
 lay_plugin() {
@@ -163,6 +166,7 @@ lay_plugin() {
     cp "$HERE/need-lib.sh" "$HERE/phrasing-lib.sh" "$T/plugin-$1/skills/coordinate/scripts/"
     cp "$HERE/../references/decision-phrasings.tsv" "$T/plugin-$1/skills/coordinate/references/"
 }
+lay_plugin 0.71.0 "$HERE/testdata/need-raise-0.71.0.sh"
 lay_plugin 0.83.0 "$HERE/testdata/need-raise-0.83.0.sh"
 lay_plugin 0.85.0 "$HERE/testdata/need-raise-7e94de58d.sh"
 OLDP="$T/plugin-0.83.0"
@@ -199,6 +203,16 @@ reserved-step transition acme_widgets_issue_12 origin_check
 reserved-step host /srv/ws/instance-9
 EOF
 eq "  ... and every kind was tried" 9 "$OLDKINDS"
+# Its own need-lib.sh took no step after the run's name; the current one asks
+# for it, and the script's text doesn't name it.
+koto init older71 --template "$T/two.md" > /dev/null 2> "$T/init.err" || bad "koto init older71" "$(cat "$T/init.err")"
+for need in "reserved-step transition acme_widgets_issue_12 origin_check" "reserved-step host /srv/ws/instance-9"; do
+    RK=$(bash "$T/plugin-0.71.0/skills/coordinate/scripts/need-raise.sh" --session older71 --need "$need" 2> "$T/raise.err"); RC=$?
+    "$SHIRABE" question render --need "${RK#raised }" > "$T/kind.json" 2>> "$T/raise.err" < /dev/null
+    [ "$RC" = 0 ] && jq -e '.prompts[0] | (.questions[0].options | length == 3) and (.message | contains("Not recorded: what happens next, for "))' "$T/kind.json" > /dev/null \
+        && ok "0.71.0's script gets it to the owner, with what it lacks named: $need" \
+        || bad "0.71.0's script gets it to the owner, with what it lacks named: $need" "exit $RC $RK: $(cat "$T/raise.err" "$T/kind.json")"
+done
 koto init older85 --template "$T/two.md" > /dev/null 2> "$T/init.err" || bad "koto init older85" "$(cat "$T/init.err")"
 OLDKINDS=0
 while IFS= read -r need; do
