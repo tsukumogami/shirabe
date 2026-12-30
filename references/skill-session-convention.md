@@ -261,13 +261,15 @@ the fixed parent and the checked topic, never the value of a key; for `open`
 it is the name the caller passed, refused when it names the session itself
 and checked against koto's own session-name rule before any koto call, so a
 name koto would refuse fails early with the same refusal; koto, not this
-document, defines that rule. `open` then asks koto whether it holds a session
-of that name, before it opens anything. koto writes a link to any name, and a
-session linked to a name koto doesn't hold can't pass its questions up to
-the session that dispatched it. So a name koto plainly doesn't hold, such as a
+document, defines that rule. `open` then asks koto for a session of that name,
+before it opens anything. It asks this machine's store only, never the bucket,
+so the question changes nothing about another session's run, and "not found"
+means not known on this machine. koto writes a link to any name, and a
+session linked to a name koto can't find can't pass its questions up to
+the session that dispatched it. So a name koto plainly doesn't find, such as a
 Claude session's name, is a usage error that says what to give instead, and
 nothing is opened or linked. Three cases are a notice on stderr, and the open
-goes on: a coordinator run's name koto doesn't hold here, since the run may be
+goes on: a coordinator run's name koto doesn't find here, since the run may be
 on another machine; an `anchor-` name, since the anchor may be opened later;
 and an answer that doesn't settle it, such as a store that can't be read. The
 openers below look the name up the same way. `/work-on`'s `--koto-leg` opener,
