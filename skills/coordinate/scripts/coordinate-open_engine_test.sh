@@ -260,6 +260,21 @@ eq "  ... saying what to give instead" "coordinate-open: --dispatched-by takes t
 eq "  ... nothing opened" "$BEFORE" "$(sessions)"
 eq "  ... nothing linked" "" "$(cat "$T/links")"
 eq "  ... the scope's earlier run as it was" "$LIVE_BEFORE" "$(koto status "$LIVE" | jq -r '"\(.current_state) \(.is_terminal)"')"
+# A koto without the session store's features is refused as that, before the
+# name is looked up: the name's refusal would hide it.
+cat > "$T/old-shim" <<EOF
+#!/bin/sh
+[ "\$1 \$2 \$3" = "context list --help" ] && { echo "List a session's keys"; exit 0; }
+[ "\$1" = status ] && printf '%s\n' "\$*" >> "$T/looks"
+exec "$REAL_KOTO" "\$@"
+EOF
+chmod +x "$T/old-shim"
+: > "$T/looks"
+with_role "$RMV2" > "$T/args.json"
+OUT=$(KOTO_BIN="$T/old-shim" bash "$OPEN" --plugin-root "$T/plugin" --dispatched-by lead-1a2b3c4d "$T/args.json" 2>"$T/err"); RC=$?
+eq "a koto without the store's features and a dispatcher it doesn't hold: refused for the koto, exit 2" "2 refused=store-unsupported" "$RC $(printf '%s\n' "$OUT" | grep '=')"
+eq "  ... the name not looked up" "" "$(grep '^status lead-1a2b3c4d$' "$T/looks")"
+eq "  ... nothing opened" "$BEFORE" "$(sessions)"
 sleep 1
 AWAY=coordinate-roadmap-away-20261024T000000Z
 OUT=$(open_by 0 "$AWAY" "$RMV2"); eq "a coordinator run koto doesn't hold here: the run opens" 0 $?

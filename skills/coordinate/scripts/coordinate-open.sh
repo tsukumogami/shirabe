@@ -347,7 +347,8 @@
 #   takeover             outcome=continued
 #   takeover-refused     outcome=refused from a takeover
 #   takeover-unfinished  failed=takeover_unfinished
-#   import               every --import, before anything else it prints
+#   import               every --import, before anything else it prints on
+#                        stdout
 #   import-template      refused=import_template_unavailable, the refusal
 #                        that names --trust-template
 #   import-legs          imported=
@@ -1037,13 +1038,6 @@ SLUG=$(bash "$HERE/coord-log.sh" slug --scope "$SCOPE" --name "$NAME") || usage 
 SESSION="coordinate-$SLUG-$(date -u +%Y%m%dT%H%M%SZ)"
 TEMPLATE="$PLUGIN_ROOT/skills/coordinate/koto-templates/coordinate.md"
 
-# The dispatcher is looked up before any run is opened, joined, resumed or
-# linked (see the header).
-if [ "$HAVE_DISPATCHER" -eq 1 ] && command -v "$KOTO" > /dev/null 2>&1; then
-    dl_look "$KOTO" "$DISPATCHER" || usage "$DL_SAID"
-    [ -z "$DL_SAID" ] || echo "coordinate-open: $DL_SAID" >&2
-fi
-
 refuse_import() { # refuse_import <code> <why>
     echo "refused=$1"; echo "coordinate-open: $2" >&2; exit 2
 }
@@ -1141,6 +1135,13 @@ case "$HELP" in *--prefix*) ;; *) MISSING="context list --prefix" ;; esac
 "$KOTO" session import --help < /dev/null > /dev/null 2>&1 || MISSING="$MISSING${MISSING:+, }session import"
 [ -z "$MISSING" ] || guide store-unsupported
 [ -z "$MISSING" ] || refuse_import store-unsupported "this koto lacks $MISSING, which the coordinator's session store needs; install a koto that has it"
+
+# The dispatcher is looked up before any run is opened, joined, resumed or
+# linked (see the header).
+if [ "$HAVE_DISPATCHER" -eq 1 ] && command -v "$KOTO" > /dev/null 2>&1; then
+    dl_look "$KOTO" "$DISPATCHER" || usage "$DL_SAID"
+    [ -z "$DL_SAID" ] || echo "coordinate-open: $DL_SAID" >&2
+fi
 
 # The takeover. The caller is the Claude session running this opener
 # (CLAUDE_CODE_SESSION_ID); its name, the messaging address workers report
