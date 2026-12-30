@@ -469,7 +469,8 @@ The question tool blocks the session that opens it: until the person answers
 or dismisses the prompt, nothing else runs there and no message is read. So a
 pass that presents questions is bounded. It puts decision questions before
 needs, reads each item again right before its prompt and drops one that is
-closed, settled or already met elsewhere, and ends when the person stops
+closed, settled or already met elsewhere (but never the review of a provisional
+decision for having been decided elsewhere), and ends when the person stops
 answering or has answered what they came for. What is left stays open on the
 record for the next pass. A session whose work is reacting to messages, a
 coordinator above all, never holds a prompt open as a standing wait: what
@@ -735,7 +736,9 @@ the same thing, the question is no longer needed: withdraw it in the same
 turn, with a reason that names where the claim is recorded, so the owner's
 list doesn't keep showing a question the session already acted on. A
 withdrawal records the session as decider and no chosen option, so it never
-reads as the owner's answer. A coordinator does both in one call,
+reads as the owner's answer. The review of a provisional decision stays open:
+withdrawn, it would only be raised again, so the owner confirms what they said
+in a prompt. A coordinator does both in one call,
 `state-stored-set.sh --standing <kind> ... --covers <identity>`, which writes
 the claim as a Standing row and withdraws the question citing it.
 

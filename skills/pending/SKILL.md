@@ -316,14 +316,16 @@ a review question, after every reply of that prompt is recorded:
 shirabe question provisional --in <at>
 ```
 
-`<at>` is the listing's `at`, in both commands of this step. For a run it's the
-anchor above the run, so decisions made beside the run are covered too. The
-command lists the provisional decisions made there or below, and no others. koto doesn't tell the session that decided what became of
+`<at>` is the listing's `at`. For a run it's the anchor above the run, so
+decisions made beside the run are covered too. When the listing names further
+anchors in `also_at`, run it once for each of those as well. The command lists
+the provisional decisions made there or below, and no others. koto doesn't tell the session that decided what became of
 its review, so pass on each decision whose `outcome` is `overturned` or
 `answered in the owner's words`. Send the session named in `session` a message
 that names the decision (`what` and `chosen`), gives the owner's reply word for
-word (`owner_said`) and says what `next` asks. Tell it to check the decision's
-state first: when it's already undone, nothing is left to do. When it's this
+word (`owner_said`) and says what `next` asks. For an overturn, tell it
+to check the decision's state first: when it's already undone, nothing is left
+to do. When it's this
 session, check and do it here. Skip one when this session has already passed on
 the same answer. When it passed on another answer before and the owner's answer
 is now different, pass on the new one. `stands` after an overturn has no `next`:
@@ -349,15 +351,20 @@ one, and never that none was. When a message can't be delivered, say which
 session hasn't heard what. The next pass looks again.
 
 A decision with `still_open` has an answer of the owner's and another review
-question that still waits. Pass the answer on all the same, and step 4 presents
-that question.
+question that still waits. Go by its `outcome` like any other, and step 4
+presents that question.
 
 **The reviews.** Then raise the review question of each decision still
 `awaiting`, so step 4 covers it with the rest.
 
 ```bash
-shirabe question provisional --review <session>:<id> --in <at>
+shirabe question provisional --review <session>:<id> [--in <session>]
 ```
+
+Raise it from the run when this session has one: koto up to 0.65.0 takes no
+answer in the session that asked, so a question the anchor raised can't get a
+checked one here. Only when the command refuses because the decision isn't at or
+below the run, raise it with `--in <at>`.
 
 While the review question is open, a second `--review` of the same decision
 returns it. Once it was closed without ending the review, by `--on-intent` or a
@@ -417,7 +424,7 @@ away. So this step is one bounded pass, never a wait for the queue to empty:
   decision is the exception: never withdraw it because the owner already decided
   it elsewhere, since the next pass would only raise it again. Present it, with
   what the owner is on record as having said in the message before the prompt, so
-  that confirming takes one pick.
+  that repeating it takes one pick.
 - **Stop.** The pass ends when the person stops answering: they dismiss a
   prompt without answering, type something other than an answer, or say they're done. It also
   ends when the items they came for are answered, or when nothing is left. Don't render again to carry the pass past that. Say
