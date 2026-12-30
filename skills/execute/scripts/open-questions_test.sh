@@ -51,6 +51,9 @@
 #   or another step       retired
 #   to the owner, by a    failed=retire, exit 70, naming who raised it: it
 #   session below a step  can't be carried
+#   with a session below  koto refuses the replace; once that session ended,
+#   a step still running  the next open replaces the batch and carries the
+#                         owner's question
 #   passed up             a question to the batch, passed up to a session
 #                         above, stops it
 #   failed, incomplete    failed=retire, exit 70, naming the step, the batch
@@ -837,6 +840,7 @@ for to in execute-in1 execute-in2.b; do
 done
 
 batch deep
+ask execute-deep.a person:owner "the owner, by a step"
 koto init under-deep --template "$TPL/child.md" --parent execute-deep.a > "$T/init.out" 2>&1 || fail "init under-deep: $(cat "$T/init.out")"
 ask under-deep person:owner "the owner, below a step"
 rest deep
@@ -846,8 +850,15 @@ unread "retiring, the owner's question below a step" retire "$Q is open to the o
 says "retiring, the owner's question below a step: stderr says what to do" "Once it is answered or withdrawn, run --retire-stalled again" "$ERR"
 unchanged "retiring, the owner's question below a step" "$before" "$Q"
 withdraw under-deep "$Q"
+# That session still runs, so koto doesn't move the batch aside. The batch is
+# retired by then, and the next open replaces it and carries the question.
 open deep --retire-stalled
-replaced "retiring, the owner's question below a step closed"
+eq "retiring, a session below a step still running: exit 75" 75 "$RC"
+has_line "retiring, a session below a step still running: koto refuses the replace" "refused=replace_held_live" "$OUT"
+submit under-deep '{"r":"bad"}'
+open deep
+replaced "retiring, that session ended"
+has_line "retiring, that session ended: the owner's question is carried" "carried_questions=1" "$OUT"
 
 batch pass
 ask execute-pass.a session:execute-pass "passed up"
