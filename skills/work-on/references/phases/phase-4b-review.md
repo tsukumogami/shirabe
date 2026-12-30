@@ -47,7 +47,7 @@ Delete the detail files once the round is aggregated; anything worth keeping goe
 
 ## Aggregation
 
-After every spawned run returns, record the round, passed and blocking alike, exactly as `phase-4a-scrutiny.md` describes, with `review` as the panel: one entry per run, naming its `run`, a full seat's `answers` for its own findings, and the re-verifier's `answers` by id (`holds` or `reverified`, with a reason on each `reverified`):
+After every spawned run returns, record the round, passed and blocking alike, exactly as `phase-4a-scrutiny.md` describes, with `review` as the panel: one entry per run, naming its `run`, its `agent` (the id the agent tool returned; optional), a full seat's `answers` for its own findings, and the re-verifier's `answers` by id (`holds` or `reverified`, with a reason on each `reverified`):
 
 ```bash
 ROUND=$(mktemp)

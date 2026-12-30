@@ -169,10 +169,10 @@ start() { # start <session> [koto init flags...], from the session's own directo
 }
 content() {
     jq -n --arg label "$1" --arg q "$2" '{
-        context: "The nightly jobs run on two schedulers.",
+        context: "The nightly jobs run on two schedulers, and one of them has to go.",
         problem: "Either fits, and they differ in what an operator runs.",
         question: $q,
-        options: [{label: "cron", reason: "Already on every host."}, {label: "systemd timers", reason: "Logs in the journal."}],
+        options: [{label: "cron", reason: "It is already on every host.", next: "I move the nightly jobs to cron."}, {label: "systemd timers", reason: "It keeps the logs in the journal.", next: "I move the nightly jobs to systemd timers."}],
         ground: "Picking one changes what the team operates.",
         waiting: [], label: $label}' >"$T/c.json"
 }

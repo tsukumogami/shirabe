@@ -7,6 +7,12 @@
 # marks answers seen. It makes no koto call of its own; the subcommands call
 # koto inside themselves. `--in` is optional on every one: left off, the
 # command resolves the session for the harness session.
+#
+# An older shirabe leaves a pick given in the session that asked unanswered and
+# prints no prompt `message`. Neither shows in `--help`, so this file asks for
+# `question raise --carries`, which came in the same release. /pending never
+# runs it.
+shirabe	question raise	--carries	always
 shirabe	question pending	--in	always
 shirabe	question settle	--in,--chosen,--reason,--moot,--owner-note,--on-intent,--words,--source-link	always
 shirabe	question withdraw	--in,--moot,--reason,--superseded-by	always

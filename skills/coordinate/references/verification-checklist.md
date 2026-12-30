@@ -199,8 +199,11 @@ workspace's CLAUDE.md isn't found, the workspace's rule stored in the round
 counts before the repository's, and `rule_source` in `seat_evidence` says
 `round`. Without the line, an unchecked seat lands. Either way
 `coord/land.json`'s `seat_evidence` lists the seats nobody checked, and its `notice` says when a
-round was recorded without seat evidence at all. Of such a round only the
-written models are compared with the line. Where the
+round was recorded without seat evidence at all. With the line set, by the
+workspace, by the repository or by the round itself, the land step answers
+`unready` with `no-seat-evidence` to such a round, and `why` in `seat_evidence`
+has the command that records it again. Without the line it lands with the
+notice. Where the
 land step does hand the merge over, its block names the seats nobody checked.
 
 Run it in the worker's checkout, on the branch the pull request is from: the

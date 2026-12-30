@@ -62,8 +62,10 @@ other session, person or published artifact has seen. Every other choice is
   provisional decision is no question: nobody is asked, and it is listed for
   review (`shirabe question provisional --in <session> --awaiting-review`).
   `shirabe question provisional --review <session>:<id>` puts it to the owner
-  as a question offering Confirm and Overturn; any answer but Confirm reads
-  as overturned. A document records it as an `assumed` block.
+  as a question offering Confirm and Overturn. The listing's `outcome` and
+  `next` say what the answer asks of the session that decided; an answer in the
+  owner's own words is read before anything is changed. A document records it
+  as an `assumed` block.
 - **Costly**, in an unattended run: record the attempt `undecided` with
   `--undo costly` and the reason, raise the question (step 4) and continue with
   work that does not depend on the answer.
@@ -329,13 +331,25 @@ with every part a question must contain:
 
 - `context`, `problem` and `question`: shown as three paragraphs at the top of
   the prompt, so the person needs nothing printed before it;
-- `options`: two to four, each with `label` and `reason`, the recommendation
-  first;
+- `options`: two to four, each with `label`, `reason` and `next`, the
+  recommendation first. `reason` says why someone would choose the option, and
+  `next` what happens once they have, both for a reader who sees only the
+  prompt. The prompt shows `next` on a line of its own under the reason;
 - `ground`: why the session may not settle it;
 - `waiting`: the work items waiting on it (may be empty);
 - `label`: a short subject label, the key earlier answers are read by;
 - optionally `standing` (on the question or an option) and `depends_on`
   (another question's identity).
+
+`raise` refuses a question to a person that lacks a `next`, whose `context` or
+`problem` is under ten words or whose `reason` is under five, whose parts repeat
+each other, or whose `reason` only says its label again. Give the missing part
+rather than filler: the person reads it. A question to another session may leave
+`next` out. When one is passed up to a person later, it goes, and the output's
+`without_next` names the options the prompt will show as not recorded.
+`--carries <identity>` is only for raising a stored question again, unchanged in
+every part, in another session. It isn't a way around these rules, and any
+change to the content brings them back.
 
 There is one more optional part, `command`: the one command the ask is about,
 on one line of printable ASCII, for the person to read or copy. Nothing runs
@@ -348,11 +362,10 @@ A need (a credential, or a step reserved to the owner) gives `need` and
 `needed`, takes no attempt and always goes to `person:owner`. It is still a
 fork for the person, so give it the same parts as any question: `context`,
 `problem` and `question`, and `options` naming the real ways it can go, each
-`reason` saying what happens next, your recommendation first. For a sudo
+with its `reason` and `next`, your recommendation first. For a sudo
 install a walkthrough needs, that is "I run the install myself", "run it in a
 VM on this host instead" and "skip this walkthrough", not a yes or no. A need
-raised with no `options` is stored with `Done`, `Can't do it` and `Do it
-another way`. The person can always answer in free text instead. The answer
+with no `options` is refused. The person can always answer in free text instead. The answer
 records the option picked, so read it before going on. A need never carries
 a secret.
 
@@ -407,40 +420,31 @@ after the person typed in that session. What started the turn doesn't decide
 it; whether the person is there does, and a background session they are
 attached to counts the same. A dispatched brief is not the person typing, and
 a subagent never opens a prompt. The question guard's rule decides it, and
-every form of `shirabe question render` and `shirabe question answer` apply
-the same rule and exit 9 (`no_person_turn`) where it would deny (`README.md`,
-The question guard). A program that hosts the session can say that it shows
+every form of `shirabe question render` and `shirabe question answer` but
+`answer --relayed`, which needs nobody there, apply the same rule and exit 9
+(`no_person_turn`) where it would deny (`README.md`, The question guard). A program that hosts the session can say that it shows
 prompts to a person (`docs/guides/hosted-sessions.md`), and then every turn but
 a subagent's counts. You can't tell that from the turn, so run `render` and go
 by its exit code.
 
-One question isn't put to the owner here, in a prompt or in chat: one whose
-`raised_by` is this session's current anchor (`anchor-<harness session id>`,
-or the newest `-s<n>` after that name), unless the session now drives exactly
-one workflow. koto refuses that answer until it has
-[koto#1282](https://github.com/tsukumogami/koto/issues/1282), and the owner
-would have replied for nothing. Give the owner its identity and
-have them answer it from another session on this machine, with
-`shirabe question render <identity>` (`render --need <identity>` for a need)
-and then `shirabe question answer <identity>`. When other questions wait too,
-render those by identity, since `--person owner` would print this one with
-them.
-
-List what is open with
+A question is put to the person in the session they are in, whichever session
+raised it, that same session included. List what is open with
 `shirabe question pending --in <session>` and render it with
 `shirabe question render <identity>...` or
-`shirabe question render --person owner`. Put each prompt's `questions` to
+`shirabe question render --person owner`. Print each prompt's
+`message` first, as it stands: it holds what the question tool has no field for,
+the command and the names of unknown keys included, and names any part that
+wasn't recorded. Then put its `questions` to
 the question tool as they stand, up to four at a time, and change nothing in
 them: koto compares them with the stored question when the answer is
-recorded. The question tool shows neither a prompt's `commands` nor its
-`unknown_keys`, both by identity, so print them with the question: the command
-whole and as it stands, never run, and the keys by name, saying this version
-of shirabe doesn't show what they hold. Put each command alone in a fenced code
+recorded. When you show an ask outside a prompt, as in a listing, print its
+command whole and as it stands, never run, and its unknown keys by name, saying
+this version of shirabe doesn't show what they hold. Put each command alone in a fenced code
 block, so the person sees it exactly as stored: the fence at the start of its
 own line, the command on the line between, and the fence longer than any run of
-backquotes in the command, three at least. A prompt's or request's `text`
-already holds that block: show the `text` as it is, with no other fence around
-it. A need renders with
+backquotes in the command, three at least. A prompt's `message` and `text`
+and a request's `text` already hold that block: show them as they are, with no
+other fence around it. A need renders with
 `shirabe question render --need <identity>`, whose options are the ones the
 need was raised with. An entry under `requests` holds its own `command` and
 `unknown_keys`; print them the same way. A need `pending` lists as `unanswerable` was raised before needs
@@ -465,7 +469,8 @@ The question tool blocks the session that opens it: until the person answers
 or dismisses the prompt, nothing else runs there and no message is read. So a
 pass that presents questions is bounded. It puts decision questions before
 needs, reads each item again right before its prompt and drops one that is
-closed, settled or already met elsewhere, and ends when the person stops
+closed, settled or already met elsewhere (but never the review of a provisional
+decision for having been decided elsewhere), and ends when the person stops
 answering or has answered what they came for. What is left stays open on the
 record for the next pass. A session whose work is reacting to messages, a
 coordinator above all, never holds a prompt open as a standing wait: what
@@ -499,9 +504,18 @@ record the answer and says so (`recorded_in`). Outside its `--relayed` form,
 one that raised the question: koto records an answer where it was given.
 Naming the raiser records it in this harness session's anchor instead
 (`redirected_from` names the raiser it stepped around), so a person in the
-raising session answers there too, unless the question was raised in that
-anchor itself: then koto refuses the answer (exit 4), the question stays open,
-and `next` says how the owner answers it from another session. It finds the
+raising session answers there too. When the question was raised in that anchor
+itself, a koto up to 0.65.0 refuses the answer. The pick is then kept, and:
+
+- when this session is the root of the question's tree, the command closes the
+  question at once on the owner's intent, as `answer --relayed` does. The output
+  has `relayed` true and `outcome` `settled-on-intent`. It isn't a verified
+  answer: never report it as one;
+- otherwise it exits 4 with `kept`, and the question stays open. The session
+  named in `root` closes it with the printed `relay_command`. With no
+  `relay_command`, the message says why it isn't closed now.
+
+No other refusal closes anything. The command finds the
 question-tool call in this
 harness session's record that carried the question's text and options and
 hands koto the pointer; koto checks the call against the stored question and
@@ -518,6 +532,17 @@ while a person is attached), any pick is refused when the record can't be
 read. It doesn't read koto's recorded run mode, and it can't see a skill's
 own non-interactive flag (`--auto`), so a session run that way doesn't call
 `answer` at all.
+
+When the question was the review of a provisional decision, take the look that
+`/shirabe:pending` describes at the start of its step 3 once the answer is on
+record: after a pick, whether koto recorded it or the command closed the
+question on the owner's intent, a typed reply, a retry, a relayed close or a
+`settle --on-intent`. koto doesn't tell the session that decided. The look lists
+only decisions made at this session's place or below. When it doesn't list this
+one, send the owner's answer to the session that raised the question
+(`raised_by_now`, which names its successor after a handover), or, if that one
+has ended, to the session that dispatched it. Ask it to take the look now, and
+say so in your report.
 
 When koto refuses the owner's pick on its prompt check (`prompt_unverified`,
 exit 4) for a reason about the pick itself, it would refuse the same pick
@@ -715,7 +740,9 @@ list doesn't keep showing a question the session already acted on. A
 withdrawal records the session as decider and no chosen option, so it never
 reads as the owner's answer. A coordinator does both in one call,
 `state-stored-set.sh --standing <kind> ... --covers <identity>`, which writes
-the claim as a Standing row and withdraws the question citing it.
+the claim as a Standing row and withdraws the question citing it. Neither is for
+the review of a provisional decision, which stays open: withdrawn, it would only
+be raised again. The owner repeats what they said in its prompt.
 
 ## Where the session sits
 
@@ -742,7 +769,9 @@ comes after the ones that can be presented. An owner answer given at or below
 the coordinator, or to a question raised there, is listed under `unseen`,
 with the question it answers, its
 label, the answer's text, the session it was given in and koto's `reading`,
-until a decision in its run cites it. Marking it read is
+until a decision in its run cites it. For the answer to a review of a
+provisional decision, take the look first (step 6), pass on or report what it
+asks for, and mark the answer only then. Marking it read is
 
 ```bash
 shirabe question seen <session>:<answer id> --in <coordinator>

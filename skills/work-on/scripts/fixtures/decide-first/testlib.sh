@@ -58,12 +58,12 @@ df_setup() {
     printf -- '---\nname: df-toy\nversion: "1.0"\ninitial_state: a\nstates:\n  a:\n    accepts:\n      done:\n        type: enum\n        values: [yes]\n        required: true\n    transitions:\n      - target: b\n        when:\n          done: yes\n  b:\n    terminal: true\n---\n\n## a\n\nWait.\n\n## b\n\nDone.\n' \
         > "$dir/df-toy.md"
     jq -n '{
-        context: "One acceptance criterion cannot be met in this change.",
-        problem: "Shipping without it leaves the issue open.",
+        context: "One acceptance criterion cannot be met in this change, and the rest is done.",
+        problem: "Shipping without it leaves the issue open, and holding ships nothing yet.",
         question: "Should the change ship with the criterion deferred?",
         options: [
-            {label: "Defer", reason: "The rest of the change stands on its own."},
-            {label: "Hold", reason: "The criterion is the point of the issue."}
+            {label: "Defer", reason: "The rest of the change stands on its own.", next: "I open the pull request and leave the issue open."},
+            {label: "Hold", reason: "The criterion is the point of the issue.", next: "I stop here and open no pull request."}
         ],
         ground: "Deferring a criterion is the owner of the issue to decide.",
         waiting: ["the pull request"],

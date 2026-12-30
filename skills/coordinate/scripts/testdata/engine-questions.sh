@@ -63,16 +63,19 @@ q_session() {
 
 # q_content <file> <question> <label> <option>...: a decision question's
 # content file. Each option is `<label> -- <reason>` (the record's own form)
-# or a bare label.
+# or a bare label. `raise` refuses a reason under five words, so a bare label
+# gets one and a shorter reason is made longer.
 q_content() {
     local f=$1 q=$2 l=$3
     shift 3
     printf '%s\n' "$@" | jq -R -s --arg q "$q" --arg l "$l" '
         split("\n") | map(select(length > 0) | . as $o | (index(" -- ")) as $i
-          | if $i == null then {label: $o, reason: "as the option reads"}
-            else {label: $o[:$i], reason: $o[($i + 4):]} end)
-        | {context: "The coordinator holds this question for its run.",
-           problem: "The options differ in what the run delivers.",
+          | if $i == null then {label: $o, reason: "The run goes on with \($o)."}
+            else {label: $o[:$i], reason: $o[($i + 4):]} end
+          | if [.reason | splits("\\s+")] | length < 5 then .reason += ", which is why this option is here" else . end
+          | .next = "The coordinator goes on with \(.label).")
+        | {context: "The coordinator holds this question for its run, and it waits on the answer.",
+           problem: "The options differ in what the run delivers, and nothing on record settles it.",
            question: $q, options: ., ground: "It changes what the effort delivers.",
            waiting: [], label: $l}' > "$f" 2> "$T/q.err"
 }

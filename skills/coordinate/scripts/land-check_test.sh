@@ -76,7 +76,9 @@
 # unready; without a rule an unchecked seat lands and the detail lists it. The
 # rule: the workspace's as found here, then a workspace's the round was recorded
 # under, then the repository's on the base branch, then a repository's the round
-# was recorded under. A round recorded without checks lands with a notice.
+# was recorded under. A round recorded without checks lands with a notice when
+# there is no rule. With one, wherever it comes from, it is unready, with the
+# command that records it again.
 #
 # A long record (shirabe#3587): the call is looked for among the entries written
 # since a day before the pull request was opened, however many older ones there
@@ -1380,6 +1382,7 @@ checked() {
 }
 OPUS='.seat_model = {model: "opus", from: "workspace"}'
 UNCHECKED='.seats[1] |= (.elsewhere = "ran on machine-two" | .check = {result: "unchecked", why: "elsewhere: ran on machine-two"})'
+ALLUNCHECKED='.seats |= map(.elsewhere = "ran on machine-two" | .check = {result: "unchecked", why: "elsewhere: ran on machine-two"})'
 LABEL='.seats[0] |= (del(.agent) | .check = {result: "unchecked", why: "no agent id given"})'
 ONSONNET='.seats[2] |= (.model = "sonnet" | .check.model = "claude-sonnet-5-6")'
 # seats <round> [workspace CLAUDE.md] [repository CLAUDE.md]: the token of a
@@ -1505,10 +1508,51 @@ seats "$(bt_round)"
 eq "a round recorded without checks, no rule: lands" "permit 12 $H" "$TOK"
 says "  ... with a notice on stderr" "Nobody checked who sat on these seats: this round was recorded without seat evidence."
 case "$(sev .notice)" in "Nobody checked"*) ok "  ... and in the detail" ;; *) bad "  ... and in the detail" "$(sev '')" ;; esac
+eq "  ... with no word of recording it again" null "$(sev .why)"
+# A round whose written models meet the rule, so only the evidence is missing.
+WRITTEN=$(bt_round | jq -c '.seats[].model = "opus"')
+seats "$WRITTEN" "$RULE_OPUS"
+eq "a round recorded without checks, the workspace's rule: unready" "unready 12 $H no-seat-evidence" "$TOK"
+says "  ... naming the reason and the rule" "this round was recorded without seat evidence, and reviews here have to run on opus (## Review Seat Model in the workspace's CLAUDE.md)"
+says "  ... and the command that records it again" "review-round.sh record --session issue_12 round.json"
+says "  ... and what to do about a seat whose id is gone" "(a seat whose id is gone is reviewed again)"
+says "  ... and that a round from a report needs the report again" "then it sends its report again"
+case "$(sev .why)" in *"review-round.sh record --session issue_12 round.json"*) ok "  ... and in the detail" ;; *) bad "  ... and in the detail" "$(sev '')" ;; esac
+seats "$WRITTEN" '# ws' "$RULE_OPUS"
+eq "  ... the repository's rule: unready" "unready 12 $H no-seat-evidence" "$TOK"
+says "  ... named as the repository's" "(## Review Seat Model in the repository's CLAUDE.md)"
+for FROM in workspace repository; do
+    seats "$(printf '%s' "$WRITTEN" | jq -c --arg f "$FROM" '.seat_model = {model: "opus", from: $f}')"
+    eq "  ... a rule only the round holds, the $FROM's: unready" "unready 12 $H no-seat-evidence $FROM round" \
+        "$TOK $(sev ' | "\(.rule | split(" ")[1]) \(.rule_source)"')"
+done
+# A document jury's round, which lands without a rule (the jury cases above).
+scenario "$PERMIT" "$PERMIT"
+reported "$(leveled jury:design 2 | jq -c '.seats[].model = "opus"')"
+prfiles docs/designs/DESIGN-foo.md:modified
+listing docs/designs docs/designs/DESIGN-foo.md:file
+printf '%s\n' "$RULE_OPUS" > "$T/ws/CLAUDE.md"
+eq "  ... a document jury's round: unready" "unready 12 $H" "$(token)"
+eq "  ... for the same reason" no-seat-evidence "$(reason)"
+# A report whose result block names no run.
+scenario "$PERMIT" "$PERMIT"
+bt_evidence "$S" wait "$(jq -nc --arg r "$(bt_result "$WRITTEN" | grep -v '^session=')" '{event: "report", unit: "worker-f12", report: $r}')"
+printf '%s\n' "$RULE_OPUS" > "$T/ws/CLAUDE.md"
+eq "  ... from a report that names no run: unready" "unready 12 $H" "$(token)"
+says "  ... saying what to put in the command" "The report names no run: put the worker's own in place of <its run>"
+# The round read from the worker's own session: there is no report to send again.
+NOROUND=1 scenario "$PERMIT" "$PERMIT"
+bt_leg_round req-land-check-evidence work-on issue_12 "$WRITTEN"
+printf '%s\n' "$RULE_OPUS" > "$T/ws/CLAUDE.md"
+eq "  ... from the worker's session: unready" "unready 12 $H" "$(token)"
+says "  ... with the command for that session" "review-round.sh record --session issue_12 round.json"
+eq "  ... and no word of a report" 0 "$(unsaid "sends its report again")"
 seats "$(bt_round)" "$RULE_OPUS"
-eq "  ... with a rule its written model is compared" "unready 12 $H seat-model:architect" "$TOK"
-seats "$(bt_round | jq -c '.seats[].model = "opus"')" "$RULE_OPUS"
-eq "  ... and one that meets it lands, unchecked" "permit 12 $H false 3" "$TOK $(sev ' | "\(.recorded_with_checks) \(.unchecked | length)"')"
+eq "a round recorded without checks: the refusal comes before a written model that isn't the rule's" "unready 12 $H no-seat-evidence" "$TOK"
+seats "$(printf '%s' "$WRITTEN" | jq -c '.seats |= [to_entries[] | .value + {agent: "agent0\(.key + 1)"}]')" "$RULE_OPUS"
+eq "a round recorded without checks: refused also when its seats name agents nobody looked up" "unready 12 $H no-seat-evidence" "$TOK"
+seats "$(checked "$OPUS | $ALLUNCHECKED")" "$RULE_OPUS"
+eq "a round recorded with checks, every seat unchecked, keeps its own answer" "unready 12 $H seat-unchecked:architect" "$TOK"
 # entry_seats: the line about unchecked seats in the hand-over block of the
 # round just landed.
 entry_seats() {

@@ -827,12 +827,20 @@ fn owner_need(s: &Standin) -> String {
     owner_need_with(s, None)
 }
 
-/// An owner-addressed need, stored with `options` when given (else with the
-/// default ones `raise` fills in).
+/// An owner-addressed need, stored with `options` when given.
 fn owner_need_with(s: &Standin, options: Option<Value>) -> String {
+    owner_need_stored(s, options, |stored| stored)
+}
+
+/// The same, its stored content passed through `edit`, for one an older
+/// shirabe stored.
+fn owner_need_stored(
+    s: &Standin,
+    options: Option<Value>,
+    edit: impl FnOnce(String) -> String,
+) -> String {
     let mut v = good();
     let o = v.as_object_mut().unwrap();
-    o.remove("options");
     if let Some(opts) = options {
         o.insert("options".into(), opts);
     }
@@ -841,7 +849,8 @@ fn owner_need_with(s: &Standin, options: Option<Value>) -> String {
         "needed".into(),
         json!("A deploy token for the staging account."),
     );
-    let identity = s.serve("solo", "000000000004", &stored_of(&v), "");
+    let stored = edit(String::from_utf8(stored_of(&v)).unwrap());
+    let identity = s.serve("solo", "000000000004", stored.as_bytes(), "");
     s.write(
         "open-person.json",
         json!({"v": 1, "questions": [{"identity": identity, "session": "solo", "id": "000000000004", "need": "credential", "time": "2026-11-27T09:00:00Z", "recipient": {"kind": "person", "handle": "owner"}, "addressee": {"kind": "person", "handle": "owner"}}]}).to_string(),
@@ -855,9 +864,9 @@ fn the_need_prompt_offers_the_raisers_options_with_what_happens_next() {
     let identity = owner_need_with(
         &s,
         Some(json!([
-            {"label": "I run the install", "reason": "The walkthrough goes on once it is there."},
-            {"label": "Run it in a VM", "reason": "The walkthrough moves to a VM on this host."},
-            {"label": "Skip it", "reason": "The work goes on without the walkthrough."}
+            {"label": "I run the install", "reason": "The walkthrough goes on once it is there.", "next": "I start the walkthrough."},
+            {"label": "Run it in a VM", "reason": "The walkthrough moves to a VM on this host.", "next": "I set the VM up and start there."},
+            {"label": "Skip it", "reason": "The work goes on without the walkthrough.", "next": "I leave it out and carry on."}
         ])),
     );
     let out = s
@@ -872,9 +881,9 @@ fn the_need_prompt_offers_the_raisers_options_with_what_happens_next() {
     assert_eq!(
         q["options"],
         json!([
-            {"label": "I run the install", "description": "Recommended. The walkthrough goes on once it is there."},
-            {"label": "Run it in a VM", "description": "The walkthrough moves to a VM on this host."},
-            {"label": "Skip it", "description": "The work goes on without the walkthrough."}
+            {"label": "I run the install", "description": "Recommended. The walkthrough goes on once it is there. \nWhat happens next: I start the walkthrough."},
+            {"label": "Run it in a VM", "description": "The walkthrough moves to a VM on this host. \nWhat happens next: I set the VM up and start there."},
+            {"label": "Skip it", "description": "The work goes on without the walkthrough. \nWhat happens next: I leave it out and carry on."}
         ])
     );
     let text = j["prompts"][0]["text"].as_str().unwrap();
@@ -886,10 +895,81 @@ fn the_need_prompt_offers_the_raisers_options_with_what_happens_next() {
     assert!(text.contains("Or answer in your own words."));
 }
 
+/// A need another session raised is that session's text: its message and text
+/// are made safe to print, as a question's are. The asker's own stays as
+/// stored, and so does what koto compares the answer with.
 #[test]
-fn the_need_prompt_has_the_stored_question_and_the_default_options() {
+fn a_need_from_another_session_is_printed_as_that_sessions_text() {
     let s = Standin::new();
-    let identity = owner_need(&s);
+    let mark = "<b>now</b> [x](http://e)";
+    let mut v = good();
+    v["need"] = json!("credential");
+    v["needed"] = json!(format!("A deploy token {mark} for the staging account."));
+    let stored = String::from_utf8(stored_of(&v)).unwrap();
+    let identity = owner_need_stored(&s, None, |_| stored);
+    listed_anchor(&s);
+    let render = |held: &[&str]| {
+        holds(&s, held);
+        let out = s
+            .cmd(&["render", "--need", &identity])
+            .env("CLAUDE_CODE_SESSION_ID", HID)
+            .assert()
+            .success()
+            .get_output()
+            .clone();
+        json(&out.stdout)["prompts"][0].clone()
+    };
+    let (other, own) = (render(&[]), render(&["solo"]));
+    for part in ["message", "text"] {
+        assert!(!other[part].as_str().unwrap().contains(mark), "{other}");
+        assert!(own[part].as_str().unwrap().contains(mark), "{own}");
+    }
+    assert!(other["untrusted"].is_array(), "{other}");
+    assert!(own.get("untrusted").is_none(), "{own}");
+    assert_eq!(other["questions"], own["questions"]);
+}
+
+/// The same for a question rendered by its identity.
+#[test]
+fn a_question_of_another_session_rendered_by_identity_is_that_sessions_text() {
+    let s = Standin::new();
+    let mark = "<b>now</b> [x](http://e)";
+    let mut v = good();
+    v["ground"] = json!(format!("The two differ {mark} in what they need."));
+    let identity = s.serve("solo", "000000000003", &stored_of(&v), "");
+    listed_anchor(&s);
+    let render = |held: &[&str]| {
+        holds(&s, held);
+        let out = s
+            .cmd(&["render", &identity])
+            .env("CLAUDE_CODE_SESSION_ID", HID)
+            .assert()
+            .success()
+            .get_output()
+            .clone();
+        json(&out.stdout)["prompts"][0].clone()
+    };
+    let (other, own) = (render(&[]), render(&["solo"]));
+    for part in ["message", "text"] {
+        assert!(!other[part].as_str().unwrap().contains(mark), "{other}");
+        assert!(own[part].as_str().unwrap().contains(mark), "{own}");
+    }
+    assert!(other["untrusted"].is_array(), "{other}");
+    assert!(own.get("untrusted").is_none(), "{own}");
+    assert_eq!(other["questions"], own["questions"]);
+}
+
+#[test]
+fn a_need_stored_with_the_options_once_filled_in_is_shown_and_what_it_lacks_is_named() {
+    let s = Standin::new();
+    let identity = owner_need_stored(&s, None, |stored| {
+        // A need raised with no options was once stored with these.
+        let (head, rest) = stored.split_once(r#","options":["#).unwrap();
+        let (_, tail) = rest.split_once(r#"],"ground""#).unwrap();
+        format!(
+            r#"{head},"options":[{{"label":"Done","reason":"I did it, or supplied it, outside this prompt; the work that waits on it goes on."}},{{"label":"Can't do it","reason":"It will not be done; the work that waits on it stops or goes on without it."}},{{"label":"Do it another way","reason":"Say how in a free-text answer; the work that waits on it follows that instead."}}],"ground"{tail}"#
+        )
+    });
     let run = || {
         s.cmd(&["render", "--need", &identity])
             .assert()
@@ -909,6 +989,13 @@ fn the_need_prompt_has_the_stored_question_and_the_default_options() {
         .map(|o| o["label"].as_str().unwrap())
         .collect();
     assert_eq!(labels, ["Done", "Can't do it", "Do it another way"]);
+    let message = j["prompts"][0]["message"].as_str().unwrap();
+    assert!(
+        message.contains(
+            "Not recorded: what happens next, for \"Done\", \"Can't do it\", \"Do it another way\"."
+        ),
+        "{message}"
+    );
     assert!(q["question"]
         .as_str()
         .unwrap()
@@ -1090,20 +1177,10 @@ fn answer_from_harness(s: &Standin) -> assert_cmd::Command {
 /// `answer` in harness session HID for a question `raiser` raised, with koto
 /// refusing the write on `field` with `sentence`. The anchor is there already.
 fn answer_refused(raiser: &str, field: &str, sentence: &str) -> (String, Value, Standin) {
-    answer_refused_to(&good(), raiser, field, sentence)
-}
-
-/// `answer_refused` for a question with `content`.
-fn answer_refused_to(
-    content: &Value,
-    raiser: &str,
-    field: &str,
-    sentence: &str,
-) -> (String, Value, Standin) {
     let s = Standin::new();
     attempt(&s, &[]).assert().success();
     s.picked_in(HID);
-    let identity = s.serve(raiser, "000000000001", &stored_of(content), "");
+    let identity = s.serve(raiser, "000000000001", &stored_of(&good()), "");
     s.write(
         "fail",
         format!("decisions answer|invalid_decision|{sentence}|{field}\n"),
@@ -1116,115 +1193,6 @@ fn answer_refused_to(
         .get_output()
         .clone();
     (identity, json(&out.stdout)["error"].clone(), s)
-}
-
-#[test]
-fn an_answer_refused_in_the_session_that_asked_says_where_the_owner_can_answer() {
-    let anchor = format!("anchor-{HID}");
-    // koto's words are printed and never decide, so a reworded refusal reads
-    // the same.
-    for sentence in [
-        "an answer is recorded in the session it is given in, never in the asker's",
-        "koto says it another way",
-    ] {
-        let (identity, e, s) = answer_refused(&anchor, "in", sentence);
-        let msg = e["message"].as_str().unwrap();
-        assert!(msg.contains(sentence), "{e}");
-        assert!(msg.contains("not recorded"), "{e}");
-        assert!(msg.contains("still open"), "{e}");
-        let next = e["next"].as_str().unwrap();
-        assert!(next.contains("another session"), "{e}");
-        for command in ["render", "answer"] {
-            let line = format!("`shirabe question {command} {identity}`");
-            assert!(next.contains(&line), "{e}");
-        }
-        assert!(e.get("kept").is_none(), "{e}");
-        assert!(cleanups(&s).is_empty(), "{:?}", s.log());
-    }
-}
-
-#[test]
-fn a_refused_answer_to_a_need_names_the_command_that_prompts_a_need() {
-    let mut need = good();
-    let o = need.as_object_mut().unwrap();
-    o.remove("options");
-    o.insert("need".into(), json!("credential"));
-    o.insert("needed".into(), json!("A deploy token for staging."));
-    let (identity, e, _) =
-        answer_refused_to(&need, &format!("anchor-{HID}"), "in", "koto refuses it");
-    let next = e["next"].as_str().unwrap();
-    assert!(
-        next.contains(&format!("`shirabe question render --need {identity}`")),
-        "{e}"
-    );
-    assert!(
-        !next.contains(&format!("render {identity}")),
-        "a need named without --need has no prompt: {e}"
-    );
-}
-
-/// The words a need is told apart by can't be read when its stored content is
-/// incomplete, so the hint names `render`, whether koto refuses to print that
-/// content or shirabe finds it.
-#[test]
-fn a_refused_answer_to_a_need_with_incomplete_content_still_says_where_to_answer() {
-    let mut need = good();
-    let o = need.as_object_mut().unwrap();
-    o.remove("options");
-    o.insert("need".into(), json!("credential"));
-    o.insert("needed".into(), json!("A deploy token for staging."));
-    for how in [Broken::FoundHere, Broken::Refused] {
-        let s = Standin::new();
-        attempt(&s, &[]).assert().success();
-        s.picked_in(HID);
-        let raiser = format!("anchor-{HID}");
-        let identity = s.serve(&raiser, "000000000001", &stored_of(&need), "");
-        s.write(
-            "fail",
-            "decisions answer|invalid_decision|koto refuses it|in\n",
-        );
-        s.break_content(&identity, how);
-        let out = s
-            .cmd(&["answer", &identity, "--call", "toolu_1", "--position", "1"])
-            .env("CLAUDE_CODE_SESSION_ID", HID)
-            .assert()
-            .code(4)
-            .get_output()
-            .clone();
-        let e = json(&out.stdout)["error"].clone();
-        let next = e["next"].as_str().unwrap_or_else(|| panic!("{how:?}: {e}"));
-        assert!(
-            next.contains(&format!("`shirabe question render {identity}`")),
-            "{how:?}: {e}"
-        );
-    }
-}
-
-#[test]
-fn a_refused_answer_to_a_need_reads_its_content_again_after_not_found() {
-    let mut need = good();
-    let o = need.as_object_mut().unwrap();
-    o.remove("options");
-    o.insert("need".into(), json!("credential"));
-    o.insert("needed".into(), json!("A deploy token for staging."));
-    for (times, render) in [(Some(1), "render --need"), (None, "render")] {
-        let s = Standin::new();
-        attempt(&s, &[]).assert().success();
-        s.picked_in(HID);
-        let raiser = format!("anchor-{HID}");
-        let identity = s.serve(&raiser, "000000000001", &stored_of(&need), "");
-        s.write(
-            "fail",
-            "decisions answer|invalid_decision|koto refuses it|in\n",
-        );
-        s.content_not_found(&identity, times);
-        let mut c = s.cmd(&["answer", &identity, "--call", "toolu_1", "--position", "1"]);
-        c.env("CLAUDE_CODE_SESSION_ID", HID);
-        let e = error_of(&mut c, 4);
-        let line = format!("`shirabe question {render} {identity}`");
-        assert!(e["next"].as_str().unwrap().contains(&line), "{e}");
-        assert_eq!(s.content_reads(&identity), 2, "{:?}", s.log());
-    }
 }
 
 #[test]
@@ -4476,5 +4444,53 @@ fn adopt_refuses_unless_the_latest_turn_shows_the_owner_typed_it() {
             .any(|l| l.starts_with("session link --adopted-by top stray")),
         "{:?}",
         s.log()
+    );
+}
+
+/// The root's relay closes on the same pick, so its close carries the mark a
+/// direct one does: a review answered under another root ends too. The mark is
+/// set when the kept reply matches the prompt's record.
+#[test]
+fn the_mark_is_set_when_the_kept_reply_matches_the_prompts_record() {
+    for (reply, matches) in [("Postgres", true), ("SQLite", false)] {
+        let s = Standin::new();
+        let identity = kept_pick(&s, Some(reply));
+        relay(&s, &identity).output().unwrap();
+        let writes = s.writes();
+        let marked = writes
+            .iter()
+            .any(|l| l.contains("--agent shirabe-question-answer"));
+        assert_eq!(marked, matches, "{reply}: {writes:?}");
+    }
+}
+
+/// No command on this machine closes a question whose root runs elsewhere, so
+/// the listing prints none and says so.
+#[test]
+fn a_kept_answer_under_a_root_elsewhere_is_listed_with_no_command() {
+    let s = Standin::new();
+    kept_pick(&s, Some("Postgres"));
+    s.write(
+        "origin/solo",
+        json!({"session": "solo", "via": null, "origin": {"state": "dispatched", "dispatcher": "far"}}).to_string(),
+    );
+    s.write(
+        "session-list.json",
+        json!([{"id": "solo", "kind": null, "session_id": "sid-solo"}]).to_string(),
+    );
+    let out = s
+        .cmd(&["pending", "--in", "solo"])
+        .env("CLAUDE_CODE_SESSION_ID", HID)
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let j = json(&out.stdout);
+    let k = &j["kept"][0];
+    assert_eq!(k["root"], json!("far"), "{j}");
+    assert_eq!(k["relay_command"], Value::Null, "{j}");
+    assert!(
+        k["why"].as_str().unwrap().contains("isn't on this machine"),
+        "{j}"
     );
 }

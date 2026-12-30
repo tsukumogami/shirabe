@@ -145,7 +145,8 @@ decision_result:
 
 `question_key` holds the question in the form `shirabe question raise`
 takes (`context`, `problem`, `question`, two to four `options` each with a
-`label` and a `reason`, the recommendation first). The caller raises it from
+`label`, a `reason` and a `next`, one line on what happens once it is chosen,
+the recommendation first). The caller raises it from
 the session the attempt is recorded in, adding `ground` and `waiting` if it
 has them; the rest comes from the decider unchanged. A caller handed
 `UNDECIDED` writes no chosen option and no assumption for that question,
