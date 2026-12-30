@@ -66,7 +66,9 @@
 #    found here or comes from the round (`rule_source`: `landing` or `round`),
 #    and the one the round was recorded under. A round recorded without checks
 #    carries a `notice` there, also on stderr, that nobody checked who sat on
-#    its seats.
+#    its seats. Without a rule it lands. With one it is `unready <pr> <sha>`
+#    (`no-seat-evidence`), whatever models and agents its seats name, and `why` there, also on
+#    stderr, has the command that records it again.
 # 5. The reviewed head against <sha> (board-lib.sh's bl_reviewed_fresh): a
 #    head further from it than merge-ins of the base branch is `unready`.
 # 6. The body's mechanical checks (shirabe validate --pr-body, with the
@@ -112,7 +114,8 @@
 # pull request it is about; the pauses as read (pause-read.sh's JSON, with
 # the unit and the pause that holds it); for `unready`, the reason (no-evidence,
 # other-unit:<which>, unit-unknown, malformed:<rule>, too-few-seats, not-unanimous,
-# seat-unproven:<seat>, seat-model:<seat>, seat-unchecked:<seat>, level-mismatch, stale:<why>,
+# no-seat-evidence, seat-unproven:<seat>, seat-model:<seat>, seat-unchecked:<seat>,
+# level-mismatch, stale:<why>,
 # role-unreadable,
 # body-checks or message); the changed files, the evidence as parsed, who sat
 # on its seats and the model they had to run on (`seat_evidence`), the
@@ -409,6 +412,18 @@ if [ "$RULE" != "$RECORDED" ] && [ "$(printf '%s' "$SEATS" | jq -r .recorded_wit
     detail '.seat_evidence.rules_differ = $d' --arg d "$DIFFER"
 fi
 printf '%s' "$SEATS" | jq -r --arg p "$PROG" '.faults[] | "\($p): \(.why)"' >&2
+# With a rule, a round without seat evidence is refused before any fault of a
+# single seat: recording it again is what shows who sat there.
+if [ "$USED" != none ] && [ "$(printf '%s' "$SEATS" | jq -r .recorded_with_checks)" = false ]; then
+    AGAIN=$(printf '%s' "$EV" | jq -r --arg u "$USED" '(if .session == "" then "<its run>" else .session end) as $s
+        | ($u | split(" ")) as $m
+        | "this round was recorded without seat evidence, and reviews here have to run on \($m[0]) (## Review Seat Model in the \($m[1])\u0027s CLAUDE.md). Its worker records it again in its checkout, on the pull request\u0027s branch: `koto context get \($s) review_round.json > round.json`, then it gives each seat the id the agent tool returned for its reviewer as \"agent\" (a seat whose id is gone is reviewed again), then `skills/coordinate/scripts/review-round.sh record --session \($s) round.json` from a shirabe plugin that stores seat evidence"
+          + (if .source == "report" then "; then it sends its report again" else "" end)
+          + (if .session == "" then ". The report names no run: put the worker\u0027s own in place of <its run>" else "" end)') || exit 2
+    echo "$PROG: $AGAIN" >&2
+    detail '.seat_evidence.why = $w' --arg w "$AGAIN"
+    unready no-seat-evidence
+fi
 FAULT=$(printf '%s' "$SEATS" | jq -r '[.faults[] | select(.reason != "seat-unchecked")][0] // empty | "\(.reason):\(.seat)"') || exit 2
 [ -z "$FAULT" ] || unready "$FAULT"
 # An unchecked seat waits until everything else is read (after step 8).
