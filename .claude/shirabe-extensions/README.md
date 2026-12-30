@@ -193,9 +193,11 @@ one of the five in the table gets a unit.
 
 ### `--changed`: the suites a change touches
 
-A skill opts in with a `check-skill.tsv` beside its `SKILL.md`; a skill without one runs
-every suite under `--changed` too, short of a change only to `evals/` (below).
-`skills/coordinate/check-skill.tsv` is the only one today. For an opted-in skill, `--changed` diffs the branch against its merge-base with the
+A skill opts in with a `shared`, `all` or `walk` row in a `check-skill.tsv` beside its
+`SKILL.md`. A skill with no such row, or with no file, runs every suite under `--changed`
+too, short of a change only to `evals/` (below): `cost`, `own-slice` and `local-parts`
+rows order and split the suites and say nothing about what a suite reads. Only
+`skills/coordinate/check-skill.tsv` opts in today. For an opted-in skill, `--changed` diffs the branch against its merge-base with the
 default branch, the gate's own base, and classifies each changed path:
 
 - a suite (`scripts/<name>_test.sh`) runs itself;
@@ -226,7 +228,7 @@ default branch, the gate's own base, and classifies each changed path:
   names such a helper (two levels), and those that walk the tree (`find`, `ls -R`,
   `cp -r`, `grep -r` or `--recursive`, `git grep`, `git ls-files`, `rg`). The eval harness
   is what reads `evals/`, so a change to it alone runs few suites or none. This holds for
-  a skill without `check-skill.tsv` too, when every changed path is under an `evals/`.
+  a skill that hasn't opted in too, when every changed path is under an `evals/`.
   Not "no suite", as one might expect: some suites run the eval shims under
   `evals/fixtures/` or read `evals.json`. Unlike the rules for scripts, a miss here
   can't fall back to every suite, so a suite that reaches `evals/` another way (a third
@@ -348,8 +350,9 @@ Keeping `check-skill.tsv` current:
   check gives the suite to part 2.
 - Add a `local-parts` row (`local-parts<TAB>2`) when the skill's whole check no longer fits
   one command's hour on a developer's host, with a verification map row for each part.
-- A skill opts in by adding the file. Until it has one, its suites have never been
-  classified, so `--changed` runs them all.
+- A skill opts in by adding a `shared`, `all` or `walk` row. Until it has one, its suites
+  have never been classified, so `--changed` runs them all. A file with only `cost`,
+  `own-slice` or `local-parts` rows doesn't opt in.
 - A suite that drives a script only through a variable, never by name, can't be found by
   name. Name the script in the suite, a comment is enough, or make the script shared.
 

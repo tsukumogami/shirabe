@@ -1264,6 +1264,30 @@ skills/demo/scripts/caller.sh"
 expect_listed "  ... and an evals change beside any other runs every suite" "$ALL_DEMO" \
     "has no check-skill.tsv"
 
+# Only a shared, all or walk row opts a skill in to the narrower selection. The
+# other kinds order and split the suites, and a skill that has just them has
+# never had its suites classified.
+for c in \
+    'cost\tone_test.sh\t5' \
+    'own-slice\tone_test.sh' \
+    'local-parts\t2' \
+    'cost\tone_test.sh\t5\nown-slice\ttwo_test.sh\nlocal-parts\t2'; do
+    select_tree
+    printf '%b\n' "$c" > "$ROOT/skills/demo/check-skill.tsv"
+    run_list skills/demo/scripts/one.sh
+    expect_listed "a check-skill.tsv with only [$c] runs every suite" "$ALL_DEMO" \
+        "has no shared, all or walk row"
+done
+run_list skills/demo/evals/evals.json
+expect_listed "  ... but an evals-only change still selects its readers" "" "selects 0 of 4 suites"
+for c in 'shared\tpinned.sh' 'all\tpinned.sh' 'walk\ttwo_test.sh\tdata/*'; do
+    select_tree
+    printf 'cost\tone_test.sh\t5\n%b\n' "$c" > "$ROOT/skills/demo/check-skill.tsv"
+    run_list skills/demo/scripts/caller.sh
+    expect_listed "a [$c] row beside a cost row narrows" \
+        "skills/demo/scripts/caller_test.sh" "selects 1 of 4 suites"
+done
+
 # A Markdown file outside skills/ (a design doc) selects only the suites that
 # name it, so beside a script change it selects what the script change does.
 select_tree
