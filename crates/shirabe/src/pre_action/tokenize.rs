@@ -79,10 +79,11 @@ pub struct Segment {
     pub groups: Vec<usize>,
     /// The segment is written in ASCII letters, digits, `/._+-`, spaces and
     /// tabs alone, and stands between plain separators: at the start of the
-    /// text or of a `$(...)`, or after a `;`, `&&` or a newline that ends a
-    /// command, and before a `;`, `&&`, newline, the end of the text or the
-    /// `)` that closes its `$(`. Not inside other parentheses or backquotes.
-    /// Read from the text itself, not from the words.
+    /// text or of a `$(...)`, or after a `;`, `&&` or a newline, and before a
+    /// `;`, `&&`, newline, the end of the text or the `)` that closes its
+    /// `$(`. A newline in front doesn't count when it continues a `|`, `&&` or
+    /// `||` or follows a backslash. No parentheses or backquotes enclose the
+    /// segment, except outside the `$(...)` it is directly in.
     pub plain: bool,
 }
 
@@ -359,6 +360,8 @@ impl Level {
         }
         let opens = match before {
             [] => true,
+            // Refused whatever the backslash belongs to: a continued line, a
+            // comment or a word that ends in an escaped backslash.
             [.., b'\\', b'\n'] => false,
             [.., b';' | b'\n'] => self.last_sep == Sep::Seq,
             [.., b'&', b'&'] => self.last_sep == Sep::AndOr,
@@ -429,6 +432,7 @@ impl Scanner<'_> {
                 }
                 b'`' => {
                     let mut sc = Scanner::new(body, i, self.depth);
+                    // Only holds the substitution; it ends no segment itself.
                     let mut lv = Level::new(i, End::Eof);
                     match sc.backquote(&mut lv) {
                         Ok(()) => {

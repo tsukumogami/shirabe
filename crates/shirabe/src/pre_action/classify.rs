@@ -957,6 +957,7 @@ pub fn classify(tok: &Tokenized, cwd: Option<&Path>) -> Classified {
         c.segments.push((seg.words.clone(), dir.clone()));
 
         let kind = kind(seg);
+        // Used by the `git` arm; the other arms name their own head.
         let blocker = push_blocker_of(seg, &kind);
         match kind {
             Kind::Other => {}
@@ -1985,7 +1986,8 @@ mod tests {
     }
 
     /// One form of `ls-remote` may come before a push (#3699). Each command
-    /// here is tried as a segment of the command and inside a substitution.
+    /// in the two lists is tried before a push as it is and inside a
+    /// substitution.
     #[test]
     fn only_a_plain_ls_remote_may_come_before_a_push() {
         let both = |look: &str| {
@@ -2002,6 +2004,10 @@ mod tests {
             "git status; git ls-remote origin",
             "git status && git ls-remote origin && git status",
             "git status\n\n  git ls-remote origin\n",
+            "if true; then\ngit ls-remote origin\nfi",
+            "git status; (echo $(git ls-remote origin))",
+            "echo `echo $(git ls-remote origin)`",
+            "cat <<E\n$(git ls-remote origin)\nE\ngit status",
         ] {
             for cmd in both(look) {
                 assert_eq!(fails(&cmd), vec![], "{cmd}");
@@ -2132,6 +2138,14 @@ mod tests {
                 "a `&&` and a newline",
                 "git status &&\ngit ls-remote origin",
             ),
+            (
+                "a backslash and a newline",
+                "git status; \\\ngit ls-remote origin",
+            ),
+            (
+                "a `&>` and a `&&` in front",
+                "git status &>&& git ls-remote origin",
+            ),
             ("a `!` in front", "! git ls-remote origin"),
             ("an `if` in front", "if git ls-remote origin; then ls; fi"),
             ("a brace group", "{ git ls-remote origin; }"),
@@ -2142,11 +2156,22 @@ mod tests {
             ("a `|&` after it", "git ls-remote origin |& cat"),
             ("a `||` after it", "git ls-remote origin || git status"),
             ("a backquoted command", "echo `git ls-remote origin`"),
+            (
+                "one between two others",
+                "echo `git status; git ls-remote origin; git status`",
+            ),
+            (
+                "one in a here-document",
+                "cat <<E\n`git ls-remote origin`\nE\ngit status",
+            ),
         ] {
             for cmd in both(look) {
                 assert!(same_command(&cmd), "{what}: {cmd}: {:?}", fails(&cmd));
             }
         }
+        // A `)` that closes nothing; inside a `$(...)` it would close that.
+        let cmd = "git ls-remote origin); git push origin 0123abc:refs/heads/topic";
+        assert!(same_command(cmd), "{cmd}: {:?}", fails(cmd));
     }
 
     #[test]

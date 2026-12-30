@@ -532,14 +532,14 @@ with `status`, `log`, `diff`, `show`, `add`, `rev-parse`, `describe`,
 push would send, except `fetch`, which can only shrink it), or as the
 one form of `ls-remote` that PRD R7 case 11 gives, `git ls-remote
 <remote> [<pattern>...]`. That form is matched against the segment's own
-text and what stands beside it; `ls-remote` in any other form fails
-closed. So `git checkout other && git push` or `git commit ... && git
-push` fail closed, and so does any earlier segment with a wrapper head
-or a `gh pr checkout`. The segments inside a command substitution, at any depth and
-in an unquoted here-document too, count as earlier when the
-substitution starts before the guarded segment ends, since the shell
-runs it first: `echo $(git commit ...) && git push` fails closed the
-same way.
+text and what stands beside it; any other segment read as `git
+ls-remote` fails closed. So `git checkout other && git push` or `git
+commit ... && git push` fail closed, and so does any earlier segment
+with a wrapper head or a `gh pr checkout`. The segments inside a command
+substitution, at any depth and in an unquoted here-document too, count
+as earlier when the substitution starts before the guarded segment ends,
+since the shell runs it first: `echo $(git commit ...) && git push`
+fails closed the same way.
 
 Every read is bounded. A `--body-file` must not be a symlink (`lstat`),
 is opened with `O_NONBLOCK | O_NOFOLLOW` so a FIFO or a symlink swapped

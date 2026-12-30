@@ -405,11 +405,13 @@ These terms mean the same thing everywhere below.
       digits and `/._+-` and doesn't start with `-`, and only spaces and
       tabs stand between the words. Nothing else belongs to the segment:
       no option, quote, variable, redirection or `NAME=value`. Spaces
-      and tabs aside, it starts the command or follows a `;`, `&&` or a
-      newline that ends a command, and it ends the command or is
-      followed by a `;`, `&&` or newline. Inside a `$(...)`, the `$(`
-      and its `)` count as the start and the end. It isn't inside other
-      parentheses or backquotes. Any other form of `ls-remote` is
+      and tabs aside, it starts the command or follows a `;`, `&&` or
+      newline, and it ends the command or is followed by a `;`, `&&` or
+      newline. A newline in front doesn't count when it continues a `|`,
+      `&&` or `||` or follows a backslash. Inside a `$(...)`, the `$(`
+      and its `)` count as the start and the end, and what encloses the
+      `$(...)` doesn't matter; no other parentheses or backquotes
+      enclose the segment. Any other segment read as `git ls-remote` is
       refused before a push and can be run as a command of its own;
   12. the hook input is larger than 4 MiB while its raw text names a
       guarded action.
