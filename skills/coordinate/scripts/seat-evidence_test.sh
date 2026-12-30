@@ -38,11 +38,19 @@ log() {
     done
 }
 # look <agent> [head]: the exit code and what it printed, stopped after ten
-# seconds (142 then).
+# seconds (137 then). With set -m the script and the watchdog each get a process
+# group of their own, so stopping one takes what it started with it.
 look() {
-    local out rc
-    out=$(perl -e 'alarm 10; exec @ARGV' bash "$SE" --agent "$1" --head "${2:-$H}" 2> "$T/err"); rc=$?
-    printf '%s %s' "$rc" "$out"
+    local rc
+    (
+        set -m
+        bash "$SE" --agent "$1" --head "${2:-$H}" < /dev/null > "$T/out" 2> "$T/err" & run=$!
+        { sleep 10; kill -KILL -- "-$run"; } < /dev/null > /dev/null 2>&1 & dog=$!
+        wait "$run"; rc=$?
+        kill -KILL -- "-$dog"; wait "$dog"
+        exit "$rc"
+    ) 2> /dev/null; rc=$?
+    printf '%s %s' "$rc" "$(cat "$T/out")"
 }
 # field <jq> <answer>: a field of what look printed.
 field() { printf '%s' "${2#* }" | jq -r "$1"; }
@@ -106,13 +114,13 @@ if [ "$(id -u)" != 0 ]; then
     SHUT="$T/config/projects/other/session-shut"
     mkdir "$SHUT" && chmod 000 "$SHUT"
     GOT=$(CLAUDE_CODE_SESSION_ID=session-bare look nobody01)
-    chmod 700 "$SHUT" && rmdir "$SHUT"
+    chmod 700 "$SHUT" && rm -r "$SHUT"
     eq "a folder with logs that can't be read: unchecked, not missing" "0 unchecked some folders with agent logs couldn't be read here" \
         "${GOT%% *} $(field '"\(.result) \(.why)"' "$GOT")"
     for SHUT in "$OTHER/workflows/wf-shut" "$T/config/projects/other/session-three/subagents/workflows"; do
         mkdir -p "$SHUT" && chmod 000 "$SHUT"
         GOT=$(look nobody01)
-        chmod 700 "$SHUT" && rmdir "$SHUT"
+        chmod 700 "$SHUT" && rm -r "$SHUT"
         eq "a workflow's folder that can't be read (${SHUT##*/}): unchecked" "0 unchecked some folders with agent logs couldn't be read here" \
             "${GOT%% *} $(field '"\(.result) \(.why)"' "$GOT")"
     done
