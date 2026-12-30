@@ -372,8 +372,8 @@ mod tests {
             ),
             (
                 Kind::Path,
-                "It is in ~/.config/widgets now",
-                "~/.config/widgets",
+                "It is in ~/widgets/settings now",
+                "~/widgets/settings",
             ),
             (Kind::Path, "Look at ./build first", "./build"),
             (Kind::Path, "Look at ../widgets first", "../widgets"),

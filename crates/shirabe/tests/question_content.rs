@@ -1192,7 +1192,7 @@ fn a_command_and_what_is_needed_may_hold_exact_names() {
     let mut v = good();
     v["command"] = json!("scripts/run-all.sh --at 9f3c2ab");
     v["need"] = json!("credential");
-    v["needed"] = json!("write access for deploy_token in ~/.config/widgets");
+    v["needed"] = json!("write access for deploy_token in ~/widgets/settings");
     let (code, out, _) = raised(&v, &[]);
     assert_eq!(code, Some(0), "{out}");
 }

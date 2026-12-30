@@ -623,7 +623,7 @@ holds one of these in its `context`, `problem` or `question`, or in an option's
 | `run-id` | a run's or session's id: `acme_widgets_issue_12`, or a name with a time stamp such as `20260102T030405Z` in it | `2026-12-15`, `13:16Z` |
 | `decision-id` | `manager-k/000000000012`, `#f3d1a870552` | `#123`, `owner/repo#123` |
 | `hash` | 7 to 64 lowercase hex digits with a digit and a letter among them: `9f3c2ab` | `v0.62.0`, `1234567` |
-| `file-path` | `docs/install.md`, `/srv/ws/instance-9`, `~/.config/widgets` | `and/or`, `feature/app-answers`, `vercel/next.js` |
+| `file-path` | `docs/install.md`, `/srv/ws/instance-9`, `~/widgets/settings` | `and/or`, `feature/app-answers`, `vercel/next.js` |
 | `file-name` | `README.md`, `Cargo.lock` | "the README", `Node.js` |
 | `script-name` | `run-all.sh` | `brew.sh`, "the test suite" |
 | `error-code` | `origin_mismatch`, `E0432`, `exit code 2` | `GITHUB_TOKEN`, `HTTP 404` |

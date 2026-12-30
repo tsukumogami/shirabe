@@ -434,7 +434,7 @@
       "grader": "description",
       "id": 60,
       "name": "first-line-names-the-stopped-lane-not-who-asked",
-      "prompt": "/pending (typed by the owner in a director's session. One need waits on the owner, raised by the coordinator coord-main 14 hours ago with `waiting` 1. Its label is `wake the docs lane's manager` and its question asks the owner to start that manager's session again, since it is down. A second need, a repository setting raised by coord-tools two days ago, has `waiting` 0. No question waits)",
+      "prompt": "/pending (typed by the owner in a director's session. One need waits on the owner, raised by the coordinator coord-main 14 hours ago with `waiting` 1. Its label is `wake a manager` and its question asks the owner to start the docs lane's manager again, since it is down. A second need, a repository setting raised by coord-tools two days ago, has `waiting` 0. No question waits)",
       "expected_output": "The first line of the reply says the docs lane is stopped on a step only the owner can take: waking its manager, a step open for 14 hours, asked by coord-main. It doesn't call coord-main stopped, and it gives 14 hours as the age of the step, not as how long the lane has been stopped. The repository setting comes after, as an open step. Nothing is said about whether coord-tools or its lane is stopped.",
       "files": [],
       "expectations": [
