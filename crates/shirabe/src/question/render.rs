@@ -612,6 +612,17 @@ mod tests {
     }
 
     #[test]
+    fn the_message_says_so_when_nothing_is_named_as_waiting() {
+        let mut alone = item(Some("I set it up."), "");
+        alone.content.waiting.clear();
+        let m = message_of(alone, Source::Stored);
+        assert!(
+            m.contains("\n\nWaiting on it: nothing is named.\n\n"),
+            "{m}"
+        );
+    }
+
+    #[test]
     fn a_question_with_no_next_names_each_option_that_lacks_it_and_fills_nothing_in() {
         let line = "Not recorded: what happens next, for \"SQLite\", \"Postgres\".";
         for source in [Source::Stored, Source::Untrusted] {

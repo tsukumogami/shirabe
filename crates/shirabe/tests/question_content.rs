@@ -1021,6 +1021,9 @@ fn only_the_need_an_older_plugin_sends_is_let_off() {
     cases.push(v);
     let mut v = old();
     v["options"][0]["next"] = json!("The coordinator goes on.");
+    // Refused under the rules on a new question, `next` being one of its keys.
+    let (_, out, _) = raised(&v, &[]);
+    assert_eq!(out["error"]["field"], json!("context"), "{out}");
     cases.push(v);
     // A question with the same options.
     let mut v = old();

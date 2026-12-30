@@ -1598,6 +1598,8 @@ mod tests {
             (r#""field":"in"}"#, r#""field":"in","scope":"tree"}"#),
             (r#""field":"in"}"#, r#""field":"in","reason":null}"#),
             (r#""command":"decisions answer","#, ""),
+            // Four fields, one of them another.
+            (r#""command":"#, r#""scope":"#),
             (r#""field":"in""#, r#""field":"by""#),
             (r#""field":"in""#, r#""field":null"#),
             ("invalid_decision", "agent_session_unknown"),

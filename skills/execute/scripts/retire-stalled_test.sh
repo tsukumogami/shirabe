@@ -263,7 +263,7 @@ FIXREPO="$T/repo"
 mkdir -p "$FIXREPO/docs/plans"
 (cd "$FIXREPO" && git init -q . && git config user.email t@example.com && git config user.name t \
     && git commit -q --allow-empty -m init) > /dev/null 2>&1
-for s in t u v w x fresh; do
+for s in o t u v w x fresh; do
     printf -- '---\nschema: plan/v1\nstatus: Active\nexecution_mode: single-pr\n---\n\n# PLAN: %s\n' "$s" \
         > "$FIXREPO/docs/plans/PLAN-$s.md"
 done
@@ -607,15 +607,16 @@ eq "old questions: withdrawn, each still reads as it was stored" "false false sa
 # The flag finds no stalled run any more. It refuses, and what the retire still
 # owes stays for the plain open.
 cp "$SNAP" "$T/snapshot.json"
+OPEN_BEFORE=$(owner_open)
 open '["docs/plans/PLAN-o.md","--retire-stalled"]'
 eq "old questions: the flag once more is refused, and the snapshot stays" "64 error=not-stalled same" \
     "$RC $(grep -x 'error=not-stalled' <<<"$OUT") $(cmp -s "$SNAP" "$T/snapshot.json" && echo same)"
-eq "old questions: that refusal carried nothing" "" "$(owner_open | tr ' ' '\n' | grep '^execute-o' | tr '\n' ' ')"
+eq "old questions: that refusal carried nothing" "$OPEN_BEFORE" "$(owner_open)"
 
 # One character changed in what the snapshot holds is another question.
 jq -c '.questions[].content.options[0].reason = "One file!"' "$T/snapshot.json" > "$SNAP"
 open '["docs/plans/PLAN-o.md"]'
-eq "old questions: a snapshot changed by one character carries nothing" "70 " "$RC $(owner_open | tr ' ' '\n' | grep '^execute-o' | tr '\n' ' ')"
+eq "old questions: a snapshot changed by one character carries nothing" "70 $OPEN_BEFORE" "$RC $(owner_open)"
 cp "$T/snapshot.json" "$SNAP"
 
 open '["docs/plans/PLAN-o.md"]'

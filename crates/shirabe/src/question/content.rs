@@ -1609,7 +1609,7 @@ mod tests {
         v["options"][0]["reason"] = serde_json::json!("use the SQLite store, now.");
         let r = refusal(&v);
         assert_eq!(r.field, "options[0].reason");
-        assert!(r.message.contains("label"), "{}", r.message);
+        assert!(r.message.contains("the option's label"), "{}", r.message);
         v["options"][0]["reason"] = serde_json::json!("use the SQLite store, it's faster.");
         assert!(parse_input(v.to_string().as_bytes()).is_ok());
     }
@@ -1701,6 +1701,11 @@ mod tests {
             v[key] = g[from].clone();
             assert_eq!(refusal(&v).field, field, "{key} from {from}");
         }
+        // The later part says all of the earlier one again, and more.
+        let mut v = good();
+        let context = g["context"].as_str().unwrap();
+        v["problem"] = serde_json::json!(format!("{context} Nobody has decided."));
+        assert_eq!(refusal(&v).field, "problem");
         // Said again inside a longer part.
         let mut v = good();
         v["problem"] = serde_json::json!(

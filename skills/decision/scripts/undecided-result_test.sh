@@ -543,6 +543,10 @@ edited "an option that writes the lead of its next itself" "question: an option 
     'jq ".options[1].reason += \" what happens next: I add it.\"" "$E/question.json" > "$E/q" && mv "$E/q" "$E/question.json"'
 edited "an option too long for its description" "question: an option's reason and next in work/decision-1/question.json are over 1,024 bytes together" \
     'jq ".options[1].next = (\"n\" * 1000)" "$E/question.json" > "$E/q" && mv "$E/q" "$E/question.json"'
+edited "a first option too long once raise opens it with its phrase" "question: an option's reason and next in work/decision-1/question.json are over 1,024 bytes together" \
+    'jq ".options[0] |= (.next = (\"n\" * (1024 - (.reason + \" \\nWhat happens next: \" | utf8bytelength))))" "$E/question.json" > "$E/q" && mv "$E/q" "$E/question.json"'
+edited "two options whose reasons differ in case, spaces and the full stop" "question: two options in work/decision-1/question.json give the same reason" \
+    'jq ".options[1].reason = (.options[0].reason | ascii_upcase | gsub(\" \"; \"  \") | rtrimstr(\".\"))" "$E/question.json" > "$E/q" && mv "$E/q" "$E/question.json"'
 edited "two options with one reason" "question: two options in work/decision-1/question.json give the same reason" \
     'jq ".options[1].reason = .options[0].reason" "$E/question.json" > "$E/q" && mv "$E/q" "$E/question.json"'
 edited "a reason of four words" "question: an option's reason in work/decision-1/question.json is under five words" \

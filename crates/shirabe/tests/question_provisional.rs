@@ -274,6 +274,11 @@ fn review_raises_one_owner_question_with_confirm_and_overturn() {
         .map(|o| o["label"].as_str().unwrap())
         .collect();
     assert_eq!(labels, ["Confirm", "Overturn"]);
+    for o in stored["options"].as_array().unwrap() {
+        let reason = o["reason"].as_str().unwrap();
+        let next = reason.split_once(" \nWhat happens next: ");
+        assert!(next.is_some_and(|(_, n)| !n.is_empty()), "{o}");
+    }
     let text = stored.to_string();
     assert!(
         text.contains("table name") && text.contains("cache_entries"),

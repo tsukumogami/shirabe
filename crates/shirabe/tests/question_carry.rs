@@ -172,6 +172,8 @@ fn a_carry_naming_a_question_that_cant_be_read_is_refused_and_writes_nothing() {
     );
     let (code, out, _) = carry(&s, &taken_back(&old), missing, &CITED);
     assert!(code.is_some_and(|c| c != 0), "{out}");
+    // Refused for that, and not as a new question with no `next`.
+    assert_eq!(out["error"]["code"], json!("decision_not_found"), "{out}");
     assert!(s.writes().is_empty(), "koto wrote: {:?}", s.writes());
     s.break_content(&identity, Broken::Refused);
     let (code, out, _) = carry(&s, &taken_back(&old), &identity, &CITED);

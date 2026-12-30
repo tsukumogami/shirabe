@@ -1003,11 +1003,13 @@ fn a_key_this_version_does_not_know_is_reported_and_the_ask_still_presented() {
     for r in [&one, &owner] {
         let p = &r["prompts"][0];
         assert_eq!(p["unknown_keys"], json!({ identity.as_str(): ["later"] }));
-        let text = p["text"].as_str().unwrap();
-        assert!(
-            text.ends_with("Not shown: this ask also holds later, which this version of shirabe doesn't know. A newer one may show it."),
-            "{text}"
-        );
+        for part in ["text", "message"] {
+            let text = p[part].as_str().unwrap();
+            assert!(
+                text.ends_with("Not shown: this ask also holds later, which this version of shirabe doesn't know. A newer one may show it."),
+                "{part}: {text}"
+            );
+        }
     }
     assert_eq!(pending["questions"][0]["unknown_keys"], json!(["later"]));
     assert_eq!(pending["incomplete"], json!([]));

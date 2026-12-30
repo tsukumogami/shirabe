@@ -194,6 +194,8 @@ LABA=$(label_of "${LA#raised }") LABB=$(label_of "${LB#raised }")
     && ok "two long needs that differ in their last character have labels of their own" \
     || bad "two long needs that differ in their last character have labels of their own" "$LABA / $LABB"
 eq "a long need raised again, spaced differently, reuses its one question" "reused ${LA#raised }" "$(lraise "reserved-step   host  ${N129A#reserved-step host }")"
+LW=$(lraise "$(printf 'reserved-step %120s host   /srv/ws/instance-77' '')")
+eq "a need that is long only for its spaces is its own label, spaced once" "reserved-step host /srv/ws/instance-77" "$(label_of "${LW#raised }")"
 "$SHIRABE" question recheck --in kinds > "$T/recheck.json" 2>> "$T/stderr.log"
 eq "the re-check takes a shortened label for no other need: it checks nothing" "unchecked" \
     "$(jq -r --arg id "${LA#raised }" '.needs[] | select(.identity == $id) | .result' "$T/recheck.json")"

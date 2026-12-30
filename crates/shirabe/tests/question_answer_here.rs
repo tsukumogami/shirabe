@@ -246,14 +246,96 @@ fn a_pick_under_another_local_root_is_kept_for_that_session() {
 /// this machine closes the question.
 #[test]
 fn a_pick_under_a_root_elsewhere_is_kept_with_no_command() {
+    let absent = json!([{"id": anchor(), "kind": "anchor", "session_id": "sid-a"}]);
+    // koto also lists a session held only elsewhere, and gives it no id.
+    let mut no_id = absent.clone();
+    let row = json!({"id": "manager", "kind": null, "session_id": null});
+    no_id.as_array_mut().unwrap().push(row);
+    for list in [absent, no_id] {
+        let s = asked(asked_here(), 2);
+        dispatched(&s, &anchor(), "manager");
+        s.write("session-list.json", list.to_string());
+        let e = kept_open(&s);
+        assert_eq!(e["root"], json!("manager"), "{e}");
+        assert!(e.get("relay_command").is_none(), "{e}");
+        assert!(says(&e).contains("isn't on this machine"), "{e}");
+        assert!(!says(&e).contains("--relayed"), "{e}");
+    }
+}
+
+/// The root is another session this harness session drives, so it is this
+/// session that closes the question, and in the root's name.
+#[test]
+fn a_pick_under_a_root_this_session_drives_closes_the_question() {
     let s = asked(asked_here(), 2);
     dispatched(&s, &anchor(), "manager");
-    listed(&s, &[&anchor()]);
-    let e = kept_open(&s);
-    assert_eq!(e["root"], json!("manager"), "{e}");
-    assert!(e.get("relay_command").is_none(), "{e}");
-    assert!(says(&e).contains("isn't on this machine"), "{e}");
-    assert!(!says(&e).contains("--relayed"), "{e}");
+    listed(&s, &[&anchor(), "manager", "worker"]);
+    // Two of them, so neither stands for this session by itself.
+    let members: Vec<Value> = ["manager", "worker"]
+        .iter()
+        .map(|n| {
+            json!({"name": n, "kind": "koto_session", "alive": true,
+                "joined_by": [{"via": "held-by link", "holder": n, "target": anchor()}]})
+        })
+        .collect();
+    s.write(
+        &format!("hierarchy/{}", anchor()),
+        json!({"members": members}).to_string(),
+    );
+    let (code, v) = answer(&s);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["in"], json!("manager"), "{v}");
+    let settles = settles(&s);
+    assert_eq!(settles.len(), 1, "{settles:?}");
+    let head = format!("decisions settle-on-intent {} {ID} --in manager", anchor());
+    assert!(settles[0].starts_with(&head), "{settles:?}");
+    assert_eq!(kept(&s), None);
+}
+
+/// A pick that can't be kept closes nothing either: were the close to fail,
+/// the owner's words would be gone.
+#[test]
+fn a_pick_that_cannot_be_kept_closes_nothing() {
+    let s = asked(asked_here(), 2);
+    // A file where the folder of kept answers belongs.
+    std::fs::create_dir_all(s.root.join("state/shirabe")).unwrap();
+    std::fs::write(s.root.join("state/shirabe/kept-answers"), "").unwrap();
+    let (code, v) = answer(&s);
+    assert_eq!(code, 4, "{v}");
+    let e = &v["error"];
+    assert!(says(e).contains("so it is not kept"), "{e}");
+    assert!(says(e).contains("still open"), "{e}");
+    assert!(e.get("kept").is_none(), "{e}");
+    assert_eq!(settles(&s), Vec::<String>::new(), "{e}");
+}
+
+/// What the owner typed after the pick is stored beside the close too.
+#[test]
+fn words_typed_after_the_pick_are_kept_with_the_close() {
+    let s = asked(asked_here(), 2);
+    let log = s
+        .root
+        .join(format!("account/.claude/projects/answer-here/{HID}.jsonl"));
+    let mut text = std::fs::read_to_string(&log).unwrap();
+    let later = json!({"type": "user", "isSidechain": false, "uuid": "m4",
+        "timestamp": stamp(now_ms() - 500), "promptId": "P2", "turnPromptId": "P2",
+        "turnPosition": {"promptIndex": 2, "turnIndex": 2},
+        "turnOrigin": "human", "origin": {"kind": "human"}, "promptSource": "typed",
+        "message": {"role": "user", "content": "run the tests"}});
+    text.push_str(&format!("{later}\n"));
+    std::fs::write(&log, text).unwrap();
+    // A pick from an earlier turn needs koto to say it left nothing unread.
+    let history = format!("history/{}", identity().replace('/', "_"));
+    let mut h = json(&std::fs::read(s.data.join(&history)).unwrap());
+    h["unread"] = json!([]);
+    s.write(&history, h.to_string());
+    let id = identity();
+    let call = ["answer", &id, "--call", CALL, "--position", "1"];
+    let (code, v) = run(&s, &[&call[..], &["--unrelated-through", "m4"]].concat());
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["outcome"], json!("settled-on-intent"), "{v}");
+    assert_eq!(v["typed_since_kept"]["kept"], json!(true), "{v}");
+    assert_eq!(v["typed_since_kept"]["session"], json!(anchor()), "{v}");
 }
 
 /// The walk up the tree, who holds the root, and the list of sessions: each
