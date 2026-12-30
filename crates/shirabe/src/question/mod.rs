@@ -510,6 +510,14 @@ struct RaiseArgs {
     /// stays open.
     #[arg(long, value_name = "URL")]
     about: Option<String>,
+    /// The stored question this one raises again, by identity: for carrying a
+    /// question over to another session. When the content is what that
+    /// question stores, unchanged in every part, the rules on how much a new
+    /// question has to say don't apply, and an option that doesn't say what
+    /// happens next is named and not refused. Refused when that question
+    /// can't be read.
+    #[arg(long, value_name = "IDENTITY")]
+    carries: Option<String>,
 }
 
 #[derive(Args)]
@@ -2148,21 +2156,52 @@ fn about_arg(a: &RaiseArgs) -> Result<Option<about::Link>, Failure> {
 
 /// What `raise` can check before it knows its session: koto's version, the
 /// form of `--about` and, for content read from a file, that the content
-/// parses. Content on standard input is read once, by `raise` itself.
+/// parses. Content on standard input is read once, by `raise` itself, and so
+/// is content that carries a question over, which takes a read of koto's.
 fn raise_pre(a: &RaiseArgs) -> Result<(), Failure> {
     koto::check_version()?;
     about_arg(a)?;
-    if a.content != "-" {
-        content::parse_input(&read_content(&a.content)?)?;
+    if a.content != "-" && a.carries.is_none() {
+        content::parse_raised(&read_content(&a.content)?)?;
     }
     Ok(())
+}
+
+/// The content `raise` was given, held to the rules on a new question or, with
+/// `--carries`, compared with the question it names.
+fn raise_content(a: &RaiseArgs) -> Result<content::Given, Failure> {
+    let bytes = read_content(&a.content)?;
+    let Some(old) = &a.carries else {
+        return Ok(content::parse_raised(&bytes)?);
+    };
+    check_identity(old)?;
+    let h = History::read(old)?;
+    let stored = match read_stored(old, h.packet().as_deref())? {
+        Stored::Good(c) => c,
+        _ => {
+            return Err(Failure::refused(
+                "carries",
+                format!("--carries {old}: that question's stored content is missing or can't be used, so nothing can be compared with it; ask the question afresh, without --carries"),
+            ))
+        }
+    };
+    content::parse_carried(&bytes, &stored).map_err(|r| not_the_same(r, old))
+}
+
+/// `r`, a refusal under the rules on a new question, of content `--carries`
+/// was given with: it says why those rules apply.
+fn not_the_same(mut r: Refusal, old: &str) -> Failure {
+    r.message = format!(
+        "{}. This isn't, part for part, what {old} stores, so it is held to the rules on a new question",
+        r.message.trim_end_matches('.')
+    );
+    r.into()
 }
 
 fn raise(a: &RaiseArgs, in_: &str) -> Result<Value, Failure> {
     check_name("in", "--in", in_)?;
     koto::check_version()?;
-    let bytes = read_content(&a.content)?;
-    let content = content::parse_input(&bytes)?;
+    let content::Given { content, let_off } = raise_content(a)?;
     if let Some(s) = &a.state {
         if !state_ok(s) {
             return Err(Failure::refused(
@@ -2188,6 +2227,12 @@ fn raise(a: &RaiseArgs, in_: &str) -> Result<Value, Failure> {
         None => default_recipient(in_, Instead::Raise)?,
     };
     check_recipient_resolves(&recipient)?;
+    if recipient.starts_with("person:") && !let_off {
+        content.require_next().map_err(|r| match &a.carries {
+            Some(old) => not_the_same(r, old),
+            None => r.into(),
+        })?;
+    }
     let basis = if is_need {
         if a.attempt.is_some() {
             return Err(Failure::refused(
@@ -2236,6 +2281,13 @@ fn raise(a: &RaiseArgs, in_: &str) -> Result<Value, Failure> {
         Err(_) => None,
     };
     if let Some(out) = out {
+        let without_next = content.without_next();
+        if !without_next.is_empty() {
+            out.insert("without_next".into(), json!(without_next));
+        }
+        if let Some(old) = &a.carries {
+            out.insert("carries".into(), json!(old));
+        }
         if let Some(l) = &about {
             out.insert("about".into(), json!(l.url()));
         }

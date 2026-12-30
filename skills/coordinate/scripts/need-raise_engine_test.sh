@@ -8,6 +8,8 @@
 #     question, and two different blockers never share one;
 #   - a question left open with its content not confirmed is reported raised,
 #     and a second run reuses it, whether its content can be read by then or not;
+#   - need-raise.sh as plugin 0.83.0 shipped it, whose options say nothing of
+#     what happens next, still gets every kind of need into the owner's list;
 #   - the teardown row of #2667 and the forced `--to` and refused host
 #     change of #2633 are each raised, listed under `needs`, and the table's
 #     row names the question pending lists;
@@ -127,6 +129,49 @@ eq "  ... where the options say it without the name" '["Go on past that step","S
     "$(jq -c '[.prompts[0].questions[0].options[].label]' "$T/kind.json" 2> /dev/null)"
 jq -e --arg r "$LONG_RUN" --arg s "$LONG_STATE" '.prompts[0].questions[0].question | contains($r) and contains($s)' "$T/kind.json" > /dev/null \
     && ok "  ... and the question still gives it in full" || bad "  ... and the question still gives it in full" "$(cat "$T/kind.json")"
+
+# --- an older plugin's need-raise.sh -------------------------------------------
+# A session keeps the plugin it started with while an upgrade replaces the
+# shirabe it calls. testdata/need-raise-0.83.0.sh is that plugin's script, a
+# fixed copy nobody updates. It is laid beside the current need-lib.sh and
+# phrasing-lib.sh, which are the same bytes as 0.83.0's.
+OLDP="$T/plugin-0.83.0"
+mkdir -p "$OLDP/skills/coordinate/scripts" "$OLDP/skills/coordinate/references"
+cp "$HERE/testdata/need-raise-0.83.0.sh" "$OLDP/skills/coordinate/scripts/need-raise.sh"
+cp "$HERE/need-lib.sh" "$HERE/phrasing-lib.sh" "$OLDP/skills/coordinate/scripts/"
+cp "$HERE/../references/decision-phrasings.tsv" "$OLDP/skills/coordinate/references/"
+sha256_of() { if command -v sha256sum > /dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d ' ' -f 1; }
+while read -r sum lib; do
+    if [ "$(sha256_of "$HERE/$lib")" = "$sum" ]; then ok "$lib is the one plugin 0.83.0 shipped"; else
+        bad "$lib is the one plugin 0.83.0 shipped" "it changed since; add 0.83.0's copy as testdata/${lib%.sh}-0.83.0.sh and lay that one beside the old need-raise.sh here"
+    fi
+done << EOF
+4e4b3ae6b660660c4ef7aad99210041172d883d383ffe3c0148056ac2ea33b6a need-lib.sh
+29f5d6394b3edda2602131b3fdd04f3bcd0968f0b38d2b1b8da26cbc02c3ed1b phrasing-lib.sh
+EOF
+koto init older --template "$T/two.md" > /dev/null 2> "$T/init.err" || bad "koto init older" "$(cat "$T/init.err")"
+OLDKINDS=0
+while IFS= read -r need; do
+    OLDKINDS=$((OLDKINDS + 1))
+    RK=$(bash "$OLDP/skills/coordinate/scripts/need-raise.sh" --session older --need "$need" 2> "$T/raise.err"); RC=$?
+    IDK=${RK#raised }
+    "$SHIRABE" question pending --in older > "$T/older.json" 2>> "$T/raise.err" < /dev/null
+    "$SHIRABE" question render --need "$IDK" > "$T/kind.json" 2>> "$T/raise.err" < /dev/null
+    [ "$RC" = 0 ] && jq -e --arg id "$IDK" 'any(.needs[]; .identity == $id)' "$T/older.json" > /dev/null \
+        && jq -e '.prompts[0] | (.questions[0].options | length == 3) and (.message | contains("Not recorded: what happens next, for "))' "$T/kind.json" > /dev/null \
+        && ok "0.83.0's script gets it to the owner, with what it lacks named: $need" \
+        || bad "0.83.0's script gets it to the owner, with what it lacks named: $need" "exit $RC $RK: $(cat "$T/raise.err" "$T/kind.json")"
+done << EOF
+credential NPM_TOKEN
+access acme/widgets
+reserved-step merge https://github.com/acme/widgets/pull/21
+reserved-step release https://github.com/acme/widgets/releases/tag/v1.2.0
+reserved-step close https://github.com/acme/widgets/issues/22
+reserved-step teardown https://github.com/acme/widgets/pull/23
+reserved-step transition manager-k review
+reserved-step host /srv/ws/instance-9
+EOF
+eq "  ... and every kind was tried" 8 "$OLDKINDS"
 
 # --- the question's label ---------------------------------------------------
 # The label is the need word for word, which is where the re-check reads what

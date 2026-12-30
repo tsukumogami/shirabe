@@ -239,7 +239,7 @@ koto	context history	-	always
 koto	init	--template,--vars-file,--continues,--supersede,--carry,--expect-state	mode:continue-waiting
 shirabe	question precedent	--in,--label,--help	always
 shirabe	question attempt	--in,--state,--result,--basis,--chosen,--what,--undo,--undo-reason	always
-shirabe	question raise	--in,--attempt,--state	always
+shirabe	question raise	--in,--attempt,--state,--carries	always
 shirabe	question render	-	always
 shirabe	question answer	-	always
 shirabe	question withdraw	--in,--reason	always

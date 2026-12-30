@@ -49,6 +49,16 @@
 #                       stops too, and never calls the question incomplete.
 #                       So is an empty answer for the content (the reason
 #                       `empty`): no snapshot, and nothing changed.
+#   an old snapshot     execute-o, whose two questions were raised under older
+#                       rules: no option says what happens next, and the parts
+#                       are shorter than a new question's may be. The retire is
+#                       interrupted, so the snapshot stands as an older
+#                       plugin's does, and the next open finishes it: both
+#                       questions carried, stored byte for byte as they were,
+#                       and shown to the owner with what they lack named. The
+#                       old ones still read after they are withdrawn, which is
+#                       what `--carries` compares with. A snapshot changed by
+#                       one character carries nothing
 #   renamed             execute-v, given its tasks twice so that koto 0.59.0
 #                       and later name step a's child execute-v.a-2: its
 #                       question is carried to step a
@@ -116,13 +126,18 @@ chmod +x "$T/bin/shirabe"
 # koto, refusing the content of the question named in $T/refused, if any, as
 # koto refuses incomplete content, for the reason in $T/refused-why, or, when that
 # is `empty`, answering with nothing and exit 0. While $T/unread exists every
-# content read answers that way. Every other call goes to the real one.
+# content read answers that way, but for a question named in it. Every other
+# call goes to the real one.
 REAL_KOTO=$(command -v koto)
 : > "$T/refused"
 echo content_mismatch > "$T/refused-why"
 cat > "$T/bin/koto" <<EOF
 #!/usr/bin/env bash
-if [ "\${1:-} \${2:-} \${3:-}" = "decisions content read" ] && [ -e "$T/unread" ]; then exit 0; fi
+if [ "\${1:-} \${2:-} \${3:-}" = "decisions content read" ] && [ -e "$T/unread" ]; then
+    known=no
+    for a in "\$@"; do ! grep -qxF -- "\$a" "$T/unread" || known=yes; done
+    [ "\$known" = yes ] || exit 0
+fi
 if [ "\${1:-} \${2:-} \${3:-}" = "decisions content read" ] && [ -s "$T/refused" ]; then
     for a in "\$@"; do
         if [ "\$a" = "\$(cat "$T/refused")" ]; then
@@ -301,6 +316,27 @@ ask() {
         > "$T/raise.out" 2>&1 || { fail "raise in $in: $(cat "$T/raise.out")"; return 1; }
     Q=$(jq -r '.identity // empty' "$T/raise.out")
 }
+# ask_old <session> <label>: a question to the owner in <session> as an older
+# shirabe raised one, straight through koto, since `raise` takes it no more:
+# the stored form, with no `next` in it. Its identity in $Q.
+ask_old() {
+    local in="$1" att id
+    jq -cnj --arg label "$2" '{
+        context: "The cache is lost.", problem: "Two stores fit.", ask: "Which store?",
+        question: "The cache is lost.\n\nTwo stores fit.\n\nWhich store?",
+        options: [{label: "SQLite", reason: "One file."}, {label: "Postgres", reason: "Shared."}],
+        ground: "It is the team'"'"'s to run.", waiting: [], label: $label
+    }' > "$T/old.json"
+    att=$("$SHIRABE" question attempt --in "$in" --what "$2" --result undecided 2> "$T/old.err" | jq -r '.id // empty')
+    koto decisions record --kind=escalate --outcome=escalated --subject=question=q "--subject=text=Which store?" \
+        --subject=recipient=person:owner "--subject=label=$2" --subject=need=decision \
+        "--subject=packet=sha256:$(sha256_of "$T/old.json")" "--basis=$in:$att" --by=session -- "$in" > "$T/old.rec" 2>> "$T/old.err"
+    id=$(jq -r '.id // empty' "$T/old.rec")
+    koto decisions content write "--file=$T/old.json" -- "$in" "$id" >> "$T/old.err" 2>&1 \
+        && Q=$(jq -r '"\(.decision.session.id)/\(.id)"' "$T/old.rec") || Q=
+    [ -n "$Q" ] || { fail "an old question in $in: $(cat "$T/old.err" "$T/old.rec")"; return 1; }
+}
+sha256_of() { if command -v sha256sum > /dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d ' ' -f 1; }
 # about <session> <identity>: the pointers koto holds for a question.
 about() { koto decisions show "$1" "${2##*/}" | jq -r '[.decision.evidence[]? | .value] | join(" ")'; }
 owner_open() { koto decisions open --person owner | jq -r '[.questions[].identity] | sort | join(" ")'; }
@@ -311,15 +347,16 @@ question_open() { koto decisions history -- "$1" 2> /dev/null | jq -r '.open'; }
 # batch raises one and parks b on it. c is left at work: finish it with
 # `submit execute-<slug>.c '{"r":"ok"}'` and a tick of the batch. QA and QB
 # are the two questions; a's names the pull request $ABOUT, the batch's none.
+# `stall <slug> old` raises both as an older shirabe did, a's with no $ABOUT.
 ABOUT=https://github.com/acme/widgets/pull/12
 stall() {
     local s="execute-$1"
     open "[\"docs/plans/PLAN-$1.md\"]"
     has_line "$s opens" "opened=new" "$OUT"
     submit "$s" '{"tasks":[{"name":"a","waits_on":[]},{"name":"b","waits_on":["a"]},{"name":"c","waits_on":[]}]}'
-    ask "$s.a" "step a store" --about "$ABOUT" || return 1
+    if [ "${2:-}" = old ]; then ask_old "$s.a" "step a store"; else ask "$s.a" "step a store" --about "$ABOUT"; fi || return 1
     QA=$Q
-    ask "$s" "step b store" || return 1
+    if [ "${2:-}" = old ]; then ask_old "$s" "step b store"; else ask "$s" "step b store"; fi || return 1
     QB=$Q
     printf '%s' "$QB" | koto context add "$s" parked/b > /dev/null
     printf 'yes' | koto context add "$s" parked_ever > /dev/null
@@ -465,6 +502,10 @@ open '["docs/plans/PLAN-x.md","--retire-stalled"]'
 rm -f "$T/raise-fails"
 eq "unread: the carry is left for the next open" "70 failed=retire" "$RC $(grep -x 'failed=retire' <<<"$OUT")"
 : > "$T/unread"
+OPEN_BEFORE=$(owner_open)
+open '["docs/plans/PLAN-x.md"]'
+eq "unread, the old questions too: nothing is raised, and the carry is left again" "70 $OPEN_BEFORE" "$RC $(owner_open)"
+printf '%s\n' "$QA" "$QB" > "$T/unread"
 open '["docs/plans/PLAN-x.md"]'
 rm -f "$T/unread"
 eq "unread: exit 0" 0 "$RC"
@@ -540,6 +581,49 @@ eq "incomplete: once it is withdrawn, exit 0" 0 "$RC"
 has_line "incomplete: and the batch is replaced" "opened=replaced" "$OUT"
 has_line "incomplete: and the other question is carried" "carried_questions=1" "$OUT"
 : > "$T/refused"
+
+# --- a snapshot of questions an older shirabe raised --------------------------------------------
+
+stall o old || finish
+submit execute-o.c '{"r":"ok"}'
+koto next execute-o --no-cleanup > /dev/null 2>&1
+content "$T/q.json" "step a store"
+jq 'del(.options[].next)' "$T/q.json" > "$T/q.old.json"
+"$SHIRABE" question attempt --in execute-o --what "a new one" --result undecided > "$T/att.out" 2>&1
+"$SHIRABE" question raise --in execute-o --content "$T/q.old.json" --attempt "$(jq -r '.id' "$T/att.out")" --to person:owner > "$T/raise.out" 2> "$T/raise.err"
+eq "old questions: raised as a new one, a question with no \`next\` is refused" "1 options[0].next" "$? $(jq -r '.error.field' "$T/raise.out")"
+koto decisions content read "$QA" > "$T/old-a.json"
+koto decisions content read "$QB" > "$T/old-b.json"
+SNAP="$SHIRABE_STATE_DIR/execute-carry/execute-o.retire.json"
+: > "$T/raise-fails"
+open '["docs/plans/PLAN-o.md","--retire-stalled"]'
+rm -f "$T/raise-fails"
+eq "old questions: the carry is left for the next open" "70 failed=retire" "$RC $(grep -x 'failed=retire' <<<"$OUT")"
+eq "old questions: neither option of the snapshot's two says what happens next" "2 false" \
+    "$(jq -r '"\(.questions | length) \([.questions[].content.options[] | has("next") or (.reason | contains("What happens next"))] | any)"' "$SNAP")"
+eq "old questions: withdrawn, each still reads as it was stored" "false false same same" \
+    "$(question_open "$QA") $(question_open "$QB") $(koto decisions content read "$QA" | cmp -s - "$T/old-a.json" && echo same) $(koto decisions content read "$QB" | cmp -s - "$T/old-b.json" && echo same)"
+
+# One character changed in what the snapshot holds is another question.
+cp "$SNAP" "$T/snapshot.json"
+jq -c '.questions[].content.options[0].reason = "One file!"' "$T/snapshot.json" > "$SNAP"
+open '["docs/plans/PLAN-o.md"]'
+eq "old questions: a snapshot changed by one character carries nothing" "70 " "$RC $(owner_open | tr ' ' '\n' | grep '^execute-o' | tr '\n' ' ')"
+cp "$T/snapshot.json" "$SNAP"
+
+open '["docs/plans/PLAN-o.md"]'
+eq "old questions: the next open finishes the retire" 0 "$RC"
+has_line "old questions: two questions carried" "carried_questions=2" "$OUT"
+bash "$P/skills/execute/scripts/park.sh" list execute-o > "$T/park.out" 2>&1
+eq "old questions: a and b are parked, open" "a open b open" "$(awk '{ printf "%s%s %s", (NR > 1 ? " " : ""), $1, $3 }' "$T/park.out")"
+OA=$(awk '$1 == "a" { print $2 }' "$T/park.out")
+OB=$(awk '$1 == "b" { print $2 }' "$T/park.out")
+eq "old questions: each stored byte for byte as it was" "same same" \
+    "$(koto decisions content read "$OA" | cmp -s - "$T/old-a.json" && echo same) $(koto decisions content read "$OB" | cmp -s - "$T/old-b.json" && echo same)"
+"$SHIRABE" question render "$OA" > "$T/old.render.json" 2> "$T/old.err"
+eq "old questions: the owner sees it, with what it lacks named" 'true ["SQLite","Postgres"]' \
+    "$(jq -r '"\(.prompts[0].message | contains("Not recorded: what happens next, for \"SQLite\", \"Postgres\".")) \([.prompts[0].questions[0].options[].label] | tojson)"' "$T/old.render.json")"
+if [ ! -e "$SNAP" ]; then pass "old questions: the snapshot is gone"; else fail "old questions: the snapshot is left behind"; fi
 
 # --- a step whose child koto named otherwise ----------------------------------------------------
 

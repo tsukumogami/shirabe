@@ -79,10 +79,14 @@ fn descriptions_carry_the_reasons_with_the_recommendation_first() {
         opts[0]["description"],
         json!(format!(
             "Recommended. {}",
-            v["options"][0]["reason"].as_str().unwrap()
+            stored_options(&v)[0]["reason"].as_str().unwrap()
         ))
     );
-    assert_eq!(opts[1]["description"], v["options"][1]["reason"]);
+    assert_eq!(
+        opts[1]["description"],
+        stored_options(&v)[1]["reason"],
+        "the reason and what happens next, each on its own line"
+    );
     let text = r["prompts"][0]["text"].as_str().unwrap();
     for part in ["context", "problem", "question", "ground"] {
         assert!(text.contains(v[part].as_str().unwrap()), "{part}");
@@ -97,7 +101,7 @@ fn a_long_reason_is_shortened_with_a_fixed_marker_and_control_characters_removed
     let s = Standin::new();
     let mut v = good();
     v["options"][1]["reason"] = json!(format!("line one\nline\ttwo {}", "r".repeat(1100)));
-    let identity = s.serve("solo", "000000000003", &stored_of(&v), "");
+    let identity = s.serve("solo", "000000000003", &stored_without_next(&v), "");
     let r = render(&s, &[&identity]);
     let d = r["prompts"][0]["questions"][0]["options"][1]["description"]
         .as_str()

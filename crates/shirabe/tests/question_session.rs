@@ -864,9 +864,9 @@ fn the_need_prompt_offers_the_raisers_options_with_what_happens_next() {
     let identity = owner_need_with(
         &s,
         Some(json!([
-            {"label": "I run the install", "reason": "The walkthrough goes on once it is there."},
-            {"label": "Run it in a VM", "reason": "The walkthrough moves to a VM on this host."},
-            {"label": "Skip it", "reason": "The work goes on without the walkthrough."}
+            {"label": "I run the install", "reason": "The walkthrough goes on once it is there.", "next": "I start the walkthrough."},
+            {"label": "Run it in a VM", "reason": "The walkthrough moves to a VM on this host.", "next": "I set the VM up and start there."},
+            {"label": "Skip it", "reason": "The work goes on without the walkthrough.", "next": "I leave it out and carry on."}
         ])),
     );
     let out = s
@@ -881,9 +881,9 @@ fn the_need_prompt_offers_the_raisers_options_with_what_happens_next() {
     assert_eq!(
         q["options"],
         json!([
-            {"label": "I run the install", "description": "Recommended. The walkthrough goes on once it is there."},
-            {"label": "Run it in a VM", "description": "The walkthrough moves to a VM on this host."},
-            {"label": "Skip it", "description": "The work goes on without the walkthrough."}
+            {"label": "I run the install", "description": "Recommended. The walkthrough goes on once it is there. \nWhat happens next: I start the walkthrough."},
+            {"label": "Run it in a VM", "description": "The walkthrough moves to a VM on this host. \nWhat happens next: I set the VM up and start there."},
+            {"label": "Skip it", "description": "The work goes on without the walkthrough. \nWhat happens next: I leave it out and carry on."}
         ])
     );
     let text = j["prompts"][0]["text"].as_str().unwrap();

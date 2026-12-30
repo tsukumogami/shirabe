@@ -395,6 +395,9 @@ enum Source {
     /// have to say enough to be answered ([`check_parts`]), and the keys of
     /// [`DECLARED_KEYS`] are refused.
     Input,
+    /// A caller's, a need as plugin 0.83.0 and older sends it
+    /// ([`sent_by_an_older_plugin`]): how many words a part has isn't asked.
+    OldNeed,
     /// A caller's again, holding the parts of a stored question as they were
     /// read back ([`parse_carried`]): the reasons are the stored ones, and
     /// what [`check_parts`] asks for isn't asked.
@@ -412,17 +415,65 @@ pub fn parse_input(bytes: &[u8]) -> Result<Content, Refusal> {
     parse(bytes, Source::Input)
 }
 
-/// Parse a caller's content that carries over the question `stored`. When it
-/// asks the same thing, part for part, it is taken as it was stored, whatever
-/// the rules on a new question's parts say; with one character changed it is
-/// a new question and they all apply ([`parse_input`]). The secret scan and
-/// the size limits apply either way.
-#[allow(dead_code)] // `raise` takes it up with the option that names `stored`.
-pub fn parse_carried(bytes: &[u8], stored: &Content) -> Result<Content, Refusal> {
+/// What `raise` was given, and whether it may lack a `next` for a person.
+pub struct Given {
+    pub content: Content,
+    /// It is a stored question carried over, or an older plugin's need: an
+    /// option without a `next` is named and not refused.
+    pub let_off: bool,
+}
+
+/// [`parse_input`] for `raise`, which also takes the need an older plugin
+/// sends ([`sent_by_an_older_plugin`]).
+pub fn parse_raised(bytes: &[u8]) -> Result<Given, Refusal> {
+    let old = serde_json::from_slice(bytes).is_ok_and(|v| sent_by_an_older_plugin(&v));
+    let source = if old { Source::OldNeed } else { Source::Input };
+    parse(bytes, source).map(|content| Given {
+        content,
+        let_off: old,
+    })
+}
+
+/// Parse a caller's content that carries over the question `stored`. When
+/// what would be stored is what is stored, byte for byte, it is taken as it
+/// is, whatever the rules on a new question's parts say; with one character
+/// changed it is a new question and they all apply. The secret scan and the
+/// size limits apply either way.
+pub fn parse_carried(bytes: &[u8], stored: &Content) -> Result<Given, Refusal> {
     match parse(bytes, Source::Carried) {
-        Ok(c) if c.asks_the_same(stored) => Ok(c),
-        _ => parse_input(bytes),
+        Ok(content) if content.stored() == stored.stored() => Ok(Given {
+            content,
+            let_off: true,
+        }),
+        _ => parse_input(bytes).map(|content| Given {
+            content,
+            let_off: false,
+        }),
     }
+}
+
+/// The third option of every need `need-raise.sh` of plugin 0.83.0 and older
+/// sends, word for word.
+const OLD_NEED_OPTION: (&str, &str) = (
+    "Do it another way",
+    "Say how in your own words; the coordinator follows that instead.",
+);
+
+/// Whether `v` is a need as plugin 0.83.0 and older sends it: no option gives
+/// a `next`, and the third is [`OLD_NEED_OPTION`]. A session keeps the plugin
+/// it started with, while the command it calls is replaced by an upgrade, and
+/// a need it can't raise would never reach the owner. Never a question. This
+/// can go once no running session uses plugin 0.83.0 or older.
+fn sent_by_an_older_plugin(v: &Value) -> bool {
+    let Some(options) = v.get("options").and_then(Value::as_array) else {
+        return false;
+    };
+    let (label, reason) = OLD_NEED_OPTION;
+    v.get("need").is_some()
+        && v.get("needed").is_some()
+        && options.iter().all(|o| o.get("next").is_none())
+        && options.len() == 3
+        && options[2] == serde_json::json!({"label": label, "reason": reason})
 }
 
 /// [`parse_input`], for content from `source`.
@@ -629,8 +680,8 @@ fn parse(bytes: &[u8], source: Source) -> Result<Content, Refusal> {
         unknown: String::new(),
     };
     check_prompt_limits(&content)?;
-    if source == Source::Input {
-        check_parts(&content)?;
+    if matches!(source, Source::Input | Source::OldNeed) {
+        check_parts(&content, source == Source::Input)?;
     }
     let stored = content.stored();
     if stored.len() > MAX_STORED {
@@ -740,7 +791,7 @@ fn parse_option(
     }
     let label = plain_text(o, "label", &format!("{path}.label"))?;
     let mut reason = text_field(o, "reason", &format!("{path}.reason"))?;
-    if source == Source::Input {
+    if matches!(source, Source::Input | Source::OldNeed) {
         reason = join_next(o, &path, reason)?;
     }
     let standing = standing_mark(o, &format!("{path}.standing"))?;
@@ -892,7 +943,8 @@ fn says_again(whole: &[String], part: &[String]) -> bool {
 /// What a new question's parts have to say for the person to answer it from
 /// the prompt alone. A stored question is never held to this: one raised
 /// before these rules reads back and is shown.
-fn check_parts(c: &Content) -> Result<(), Refusal> {
+/// `counted` is whether a part's number of words is held to its minimum.
+fn check_parts(c: &Content, counted: bool) -> Result<(), Refusal> {
     let (context, problem, ask) = (words(&c.context), words(&c.problem), words(&c.ask));
     for (field, part, what) in [
         (
@@ -907,7 +959,7 @@ fn check_parts(c: &Content) -> Result<(), Refusal> {
         ),
     ] {
         let count = word_count(part);
-        if count < MIN_PART_WORDS {
+        if counted && count < MIN_PART_WORDS {
             return Err(refuse(
                 field,
                 format!(
@@ -933,7 +985,7 @@ fn check_parts(c: &Content) -> Result<(), Refusal> {
     for (i, o) in opts.iter().enumerate() {
         let path = format!("options[{i}].reason");
         let count = word_count(o.parts().0);
-        if count < MIN_REASON_WORDS {
+        if counted && count < MIN_REASON_WORDS {
             return Err(refuse_option(
                 &path,
                 format!(
@@ -1059,7 +1111,6 @@ impl Content {
 
     /// Refuse a question for a person when an option doesn't say what happens
     /// next.
-    #[allow(dead_code)] // `raise` calls it once it has the addressee.
     pub fn require_next(&self) -> Result<(), Refusal> {
         match self
             .prompt_options()
@@ -1072,16 +1123,6 @@ impl Content {
                 format!("`options[{i}].next` is missing: say what happens next when the person chooses it"),
             )),
         }
-    }
-
-    /// Whether this asks what `other` asks: the same context, problem and
-    /// question, and the same options or need, part for part.
-    fn asks_the_same(&self, other: &Content) -> bool {
-        self.context == other.context
-            && self.problem == other.problem
-            && self.ask == other.ask
-            && self.standing == other.standing
-            && self.body == other.body
     }
 
     /// Whether anything in the question carries the standing mark.
@@ -1662,7 +1703,9 @@ mod tests {
         for stored in [old.to_vec(), new] {
             let was = Content::from_stored(&stored).unwrap();
             let v = read_back(&stored);
-            let c = parse_carried(v.to_string().as_bytes(), &was).unwrap();
+            let given = parse_carried(v.to_string().as_bytes(), &was).unwrap();
+            assert!(given.let_off);
+            let c = given.content;
             assert_eq!(c.stored(), stored);
             // As a new question it is refused.
             assert!(parse_input(v.to_string().as_bytes()).is_err());
@@ -1674,7 +1717,9 @@ mod tests {
         let stored = parse_input(need().to_string().as_bytes()).unwrap().stored();
         let was = Content::from_stored(&stored).unwrap();
         let v = read_back(&stored);
-        let c = parse_carried(v.to_string().as_bytes(), &was).unwrap();
+        let given = parse_carried(v.to_string().as_bytes(), &was).unwrap();
+        assert!(given.let_off);
+        let c = given.content;
         assert_eq!(c.stored(), stored);
         // Another kind, or another thing needed, is a new need.
         for (key, val) in [("need", "credential"), ("needed", "Something else.")] {
@@ -1717,7 +1762,7 @@ mod tests {
         let was = Content::from_stored(&stored).unwrap();
         let mut v = read_back(&stored);
         v["ground"] = serde_json::json!(format!("ghp_{}", "a".repeat(36)));
-        let r = parse_carried(v.to_string().as_bytes(), &was).unwrap_err();
+        let r = parse_carried(v.to_string().as_bytes(), &was).err().unwrap();
         assert!(r.message.contains("secret"), "{}", r.message);
     }
 

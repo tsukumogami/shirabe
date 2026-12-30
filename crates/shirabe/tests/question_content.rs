@@ -466,7 +466,7 @@ fn a_need_stores_its_options_and_is_refused_without_them() {
     raise_value(&s, &need(), &[]).success();
     let c: serde_json::Value = serde_json::from_slice(&stored_content(&s)).unwrap();
     assert_eq!(c["need"], json!("credential"));
-    assert_eq!(c["options"], good()["options"]);
+    assert_eq!(c["options"], stored_options(&good()));
 
     // Nothing fills them in: the person would pick from options that say
     // nothing about this need.
@@ -499,10 +499,12 @@ fn standing_mark_refuses_what_would_need_shortening() {
     let long = format!("One word after another {}", "r".repeat(1100));
     let mut v = good();
     v["options"][1]["reason"] = json!(long);
-    // Unmarked, the long reason is accepted (render shortens it).
+    // Unmarked and with no `next`, as between sessions, the long reason is
+    // accepted (render shortens it).
     let s = Standin::new();
     undecided_attempt(&s, "solo");
-    raise_value(&s, &v, &["--attempt", "000000000001"]).success();
+    let to = ["--attempt", "000000000001", "--to", "session:lead"];
+    raise_value(&s, &no_next(v.clone()), &to).success();
     // Marked on the question, or on that option, it is refused naming the mark.
     let mut q = v.clone();
     q["standing"] = json!(true);
@@ -613,7 +615,7 @@ fn stored_form_has_the_keys_in_order_and_no_insignificant_whitespace() {
 /// restore of every question already stored.
 #[test]
 fn golden_input_stores_the_golden_bytes_and_hash() {
-    let bytes = stored_bytes(
+    let bytes = stored_without_next(
         &serde_json::from_slice(&std::fs::read(fixture("golden-input.json")).unwrap()).unwrap(),
     );
     assert_eq!(bytes, std::fs::read(fixture("golden-stored.json")).unwrap());
@@ -716,7 +718,7 @@ fn an_options_rule_is_stored_after_its_reason_and_round_trips() {
     let mut reordered = ruled();
     let o = reordered["options"][0].as_object().unwrap().clone();
     let mut back = serde_json::Map::new();
-    for k in ["rule", "reason", "label"] {
+    for k in ["rule", "next", "reason", "label"] {
         back.insert(k.to_string(), o[k].clone());
     }
     reordered["options"][0] = Value::Object(back);
@@ -731,7 +733,7 @@ fn an_option_marked_on_its_own_takes_a_rule() {
     let stored: Value = serde_json::from_slice(&stored_bytes(&v)).unwrap();
     let want = json!({
         "label": "Postgres",
-        "reason": v["options"][1]["reason"],
+        "reason": stored_options(&v)[1]["reason"],
         "rule": "Run the build cache on Postgres.",
         "standing": true
     });
@@ -875,4 +877,190 @@ fn raise_refuses_a_secret_in_the_command_without_printing_it() {
     assert!(!all.contains(&token), "the secret was printed");
     assert!(all.contains("secret"));
     assert!(s.writes().is_empty());
+}
+
+/// The need `need-raise.sh` of plugin 0.83.0 and older sends for `kind`.
+fn old_need(kind: &str, first: (&str, &str), second: (&str, &str)) -> Value {
+    json!({
+        "context": "Coordinated work is held.",
+        "problem": "The coordinator can't take this step.",
+        "question": "Will you take it?",
+        "need": kind,
+        "needed": "merge o/r#7, reserved for a person",
+        "options": [
+            {"label": first.0, "reason": first.1},
+            {"label": second.0, "reason": second.1},
+            {"label": "Do it another way", "reason": "Say how in your own words; the coordinator follows that instead."}
+        ],
+        "ground": "The workspace reserves it for a person.",
+        "waiting": [],
+        "label": "reserved-step merge o/r#7"
+    })
+}
+
+/// A raise of `v` by `solo`: the exit code, the output and what koto wrote.
+fn raised(v: &Value, extra: &[&str]) -> (Option<i32>, Value, Vec<String>) {
+    let s = Standin::new();
+    undecided_attempt(&s, "solo");
+    let out = raise_value(&s, v, extra).get_output().clone();
+    (out.status.code(), json(&out.stdout), s.writes())
+}
+
+const CITED: [&str; 2] = ["--attempt", "000000000001"];
+
+#[test]
+fn a_question_for_a_person_without_next_is_refused_with_an_example_and_nothing_written() {
+    let mut v = good();
+    v["options"][1].as_object_mut().unwrap().remove("next");
+    for extra in [
+        &CITED[..],
+        &["--attempt", "000000000001", "--to", "person:owner"][..],
+    ] {
+        let (code, out, writes) = raised(&v, extra);
+        assert_eq!(code, Some(1), "{out}");
+        assert_eq!(out["error"]["field"], json!("options[1].next"));
+        let said = out["error"]["message"].as_str().unwrap();
+        assert!(said.contains("what happens next"), "{said}");
+        assert!(said.contains(r#""next": "#), "no example: {said}");
+        assert!(writes.is_empty(), "koto wrote: {writes:?}");
+    }
+}
+
+#[test]
+fn a_need_without_next_is_refused_with_nothing_written() {
+    let mut v = no_next(good());
+    v["need"] = json!("credential");
+    v["needed"] = json!("the deploy key");
+    let (code, out, writes) = raised(&v, &[]);
+    assert_eq!(code, Some(1), "{out}");
+    assert_eq!(out["error"]["field"], json!("options[0].next"));
+    assert!(writes.is_empty(), "koto wrote: {writes:?}");
+}
+
+#[test]
+fn a_question_between_sessions_without_next_is_raised_and_the_options_are_named() {
+    let mut v = good();
+    v["options"][1].as_object_mut().unwrap().remove("next");
+    let to = ["--attempt", "000000000001", "--to", "session:lead"];
+    let (code, out, _) = raised(&v, &to);
+    assert_eq!(code, Some(0), "{out}");
+    assert_eq!(out["without_next"], json!(["Postgres"]));
+    let (code, out, _) = raised(&good(), &to);
+    assert_eq!(code, Some(0), "{out}");
+    assert!(out.get("without_next").is_none(), "{out}");
+}
+
+#[test]
+fn a_need_an_older_plugin_sends_is_raised_and_what_it_lacks_is_named() {
+    for (kind, first, second) in [
+        (
+            "credential",
+            ("I supplied it", "You put K where the worker reads it."),
+            ("I won't supply it", "The work stops."),
+        ),
+        (
+            "credential",
+            ("I granted it", "The worker goes on with o/r."),
+            ("I won't grant it", "The work stops."),
+        ),
+        (
+            "reserved-step",
+            ("I merged it", "The coordinator goes on."),
+            ("Don't merge it", "o/r#7 stays as it is."),
+        ),
+        (
+            "reserved-step",
+            ("I tore it down", "The slot is freed."),
+            ("Keep it", "The worker stays."),
+        ),
+        (
+            "reserved-step",
+            ("Go on past review", "The run is moved."),
+            ("Stop run-7", "run-7 stays where it is."),
+        ),
+        (
+            "reserved-step",
+            ("I changed it", "Teardown runs again."),
+            ("Leave it", "The instance is kept."),
+        ),
+    ] {
+        let (code, out, writes) = raised(&old_need(kind, first, second), &[]);
+        assert_eq!(code, Some(0), "{out}");
+        assert_eq!(
+            out["without_next"],
+            json!([first.0, second.0, "Do it another way"])
+        );
+        assert!(!writes.is_empty());
+    }
+}
+
+#[test]
+fn only_the_need_an_older_plugin_sends_is_let_off() {
+    let old = || {
+        old_need(
+            "reserved-step",
+            ("I merged it", "The coordinator goes on."),
+            ("Don't merge it", "o/r#7 stays as it is."),
+        )
+    };
+    let mut cases = Vec::new();
+    for (key, val) in [
+        ("label", "Do it another way."),
+        (
+            "reason",
+            "Say how in your own words; the coordinator follows that instead!",
+        ),
+    ] {
+        let mut v = old();
+        v["options"][2][key] = json!(val);
+        cases.push(v);
+    }
+    // The option anywhere but third, and beside one that gives a `next`.
+    let mut v = old();
+    v["options"].as_array_mut().unwrap().swap(1, 2);
+    cases.push(v);
+    let mut v = old();
+    v["options"][0]["next"] = json!("The coordinator goes on.");
+    cases.push(v);
+    // A question with the same options.
+    let mut v = old();
+    v.as_object_mut().unwrap().remove("need");
+    v.as_object_mut().unwrap().remove("needed");
+    cases.push(v);
+    for v in cases {
+        let extra = if v.get("need").is_some() {
+            &[][..]
+        } else {
+            &CITED[..]
+        };
+        let (code, out, writes) = raised(&v, extra);
+        assert_eq!(code, Some(1), "{v} gave {out}");
+        assert!(writes.is_empty(), "koto wrote: {writes:?}");
+    }
+}
+
+#[test]
+fn an_older_plugins_need_keeps_the_secret_scan_and_the_size_limits() {
+    let old = || {
+        old_need(
+            "credential",
+            ("I supplied it", "The worker goes on."),
+            ("I won't supply it", "The work stops."),
+        )
+    };
+    let mut v = old();
+    v["context"] = json!(format!("The key is ghp_{}.", "a".repeat(36)));
+    let (code, out, writes) = raised(&v, &[]);
+    assert_eq!(code, Some(1), "{out}");
+    assert!(
+        out["error"]["message"].as_str().unwrap().contains("secret"),
+        "{out}"
+    );
+    assert!(writes.is_empty(), "koto wrote: {writes:?}");
+    let mut v = old();
+    v["label"] = json!("x".repeat(129));
+    let (code, out, writes) = raised(&v, &[]);
+    assert_eq!(code, Some(1), "{out}");
+    assert_eq!(out["error"]["field"], json!("label"));
+    assert!(writes.is_empty(), "koto wrote: {writes:?}");
 }
