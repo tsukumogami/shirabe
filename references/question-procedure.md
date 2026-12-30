@@ -736,11 +736,11 @@ the same thing, the question is no longer needed: withdraw it in the same
 turn, with a reason that names where the claim is recorded, so the owner's
 list doesn't keep showing a question the session already acted on. A
 withdrawal records the session as decider and no chosen option, so it never
-reads as the owner's answer. The review of a provisional decision stays open:
-withdrawn, it would only be raised again, so the owner confirms what they said
-in a prompt. A coordinator does both in one call,
+reads as the owner's answer. A coordinator does both in one call,
 `state-stored-set.sh --standing <kind> ... --covers <identity>`, which writes
-the claim as a Standing row and withdraws the question citing it.
+the claim as a Standing row and withdraws the question citing it. Neither is for
+the review of a provisional decision, which stays open: withdrawn, it would only
+be raised again. The owner repeats what they said in its prompt.
 
 ## Where the session sits
 

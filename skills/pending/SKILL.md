@@ -308,9 +308,10 @@ This step opens no prompt.
 
 ## 3. Look for overturned decisions, then raise the provisional reviews
 
-**The look.** Take it once in every pass whose listing worked, before anything is
-presented and with nobody there to answer too. Take it again when step 4 has recorded an answer to
-a review question, after every reply of that prompt is recorded:
+**The look.** Take it once in every pass whose listing worked, before anything
+is presented and with nobody there to answer too. Take it again when step 4 has
+recorded an answer to a review question, after every reply of that prompt is
+recorded:
 
 ```bash
 shirabe question provisional --in <at>
@@ -318,20 +319,20 @@ shirabe question provisional --in <at>
 
 `<at>` is the listing's `at`. For a run it's the anchor above the run, so
 decisions made beside the run are covered too. When the listing names further
-anchors in `also_at`, run it once for each of those as well. The command lists
-the provisional decisions made there or below, and no others. koto doesn't tell the session that decided what became of
-its review, so pass on each decision whose `outcome` is `overturned` or
-`answered in the owner's words`. Send the session named in `session` a message
-that names the decision (`what` and `chosen`), gives the owner's reply word for
-word (`owner_said`) and says what `next` asks. For an overturn, tell it
-to check the decision's state first: when it's already undone, nothing is left
-to do. When it's this
-session, check and do it here. Skip one when this session has already passed on
-the same answer. When it passed on another answer before and the owner's answer
-is now different, pass on the new one. `stands` after an overturn has no `next`:
-say that the owner confirmed the decision after all, and that what was undone
-because of the earlier answer has to be put back. Name each session you told in
-your report.
+anchors in `also_at`, run it once for each of those as well; an answer any of
+them finds counts for all. The command lists the provisional decisions made
+there or below, and no others. koto doesn't tell the session that decided what
+became of its review, so pass on each decision whose `outcome` is `overturned`
+or `answered in the owner's words`. Send the session named in `session` a
+message that names the decision (`what` and `chosen`), gives the owner's reply
+word for word (`owner_said`) and says what `next` asks. For an overturn, tell
+it to check the decision's state first: when it's already undone, nothing is
+left to do. When it's this session, check and do it here. Skip one when this
+session has already passed on the same answer. When it passed on another answer
+before and the owner's answer is now different, pass on the new one. `stands`
+after an overturn has no `next`: say that the owner confirmed the decision
+after all, and that what was undone because of the earlier answer has to be put
+back. Name each session you told in your report.
 
 With `outcome` `answered in the owner's words`, don't call the decision
 overturned: read the words, and go by `next`. A `review_state` of `reviewed on
@@ -339,11 +340,12 @@ the owner's intent` is a review koto didn't check: say it that way. One still
 `awaiting` has no review yet, whatever words of the owner's were quoted with
 `--on-intent`.
 
-With `outcome` `can't be told`, the owner gave two answers that differ and their
-order isn't known. Give it one line in your closing report, from `next`: both
-answers with their sessions, and that the decision stays as it is until the
-owner says in the deciding session which one holds. Pass on neither answer, and
-never put it in a prompt.
+With `outcome` `can't be told`, the owner gave two answers that differ and
+their order isn't known. Give it one line in your closing report, from `next`:
+both answers with their sessions, and that the decision stays as it is until
+the owner says in the deciding session which one holds. Pass on neither answer,
+and never raise a prompt for it. A review question of it named in `still_open`
+is presented like any other.
 
 When the command fails or names anything under `unreadable`, say that you don't
 know whether a decision was overturned, naming the decision when the entry has
@@ -355,7 +357,7 @@ question that still waits. Go by its `outcome` like any other, and step 4
 presents that question.
 
 **The reviews.** Then raise the review question of each decision still
-`awaiting`, so step 4 covers it with the rest.
+`awaiting` in every look, so step 4 covers it with the rest.
 
 ```bash
 shirabe question provisional --review <session>:<id> [--in <session>]
@@ -363,13 +365,13 @@ shirabe question provisional --review <session>:<id> [--in <session>]
 
 Raise it from the run when this session has one: koto up to 0.65.0 takes no
 answer in the session that asked, so a question the anchor raised can't get a
-checked one here. Only when the command refuses because the decision isn't at or
-below the run, raise it with `--in <at>`.
+checked one here. Only when the command refuses because the decision isn't at
+or below the run, raise it with `--in` the anchor whose look listed it.
 
 While the review question is open, a second `--review` of the same decision
 returns it. Once it was closed without ending the review, by `--on-intent` or a
-withdrawal, `--review` raises a new one. It is refused once it finds the owner's
-own answer, and when an earlier review question can't be read. The
+withdrawal, `--review` raises a new one. It is refused once it finds the
+owner's own answer, and when an earlier review question can't be read. The
 review records this session's own undecided attempt first and cites it, since
 koto refuses a question to a person that cites none. A run holds at most twenty
 open needs waiting on a person, every kind counted: past that, the review is
