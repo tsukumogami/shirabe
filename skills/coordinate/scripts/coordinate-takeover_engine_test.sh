@@ -218,7 +218,7 @@ if [ "$TAKEOVER_FLAGS" = 0 ]; then
     eq "0:   ... and cancelling nothing" 0 "$(jq -s '[.[] | select(.type == "workflow_cancelled")] | length' "$ALOG")"
     eq "0:   ... and A's keys are as they were" "$BEFORE" "$(keyset "$A" "$WD")"
 fi
-needs_takeover "1-7: B takes the run over, and every case after it" || {
+needs_takeover "16 and 1-7: a dispatcher koto doesn't hold, B takes the run over, and every case after it" || {
     echo; echo "coordinate-takeover engine: $PASS passed, $FAIL failed (this koto has no init --supersede: only the refusal ran)"
     [ "$FAIL" -eq 0 ]; exit
 }
@@ -243,13 +243,20 @@ put "$A" telemetry/cuts-sent "$A_ID:1 1795946700"
 (cd "$WD" && koto context get "$A" telemetry/cuts-sent) > "$T/ledger-a" 2>/dev/null
 
 # ---- 16. a dispatcher koto doesn't hold stops the takeover before it starts ------
-whole() { # whole <session>: a digest of the run's log and of every key it holds, read from A's directory
-    (cd "$WD" && cat "$(koto session dir "$1")/koto-$1.state.jsonl" && koto context list "$1" | jq -r '.[]' | while read -r k; do
-        printf '%s\n' "$k"; koto context get "$1" "$k" < /dev/null
-    done) | $SHA256 | cut -d' ' -f1
+whole() { # whole <session>: a digest of the run's log and of every key it holds, read from A's directory; `unread` when any read fails or it holds no key
+    (
+        cd "$WD" && cat "$(koto session dir "$1")/koto-$1.state.jsonl" > "$T/whole" || exit 1
+        keys=$(koto context list "$1" | jq -r '.[]') && [ -n "$keys" ] || exit 1
+        while read -r k; do
+            printf '%s\n' "$k" && koto context get "$1" "$k" < /dev/null || exit 1
+        done <<< "$keys" >> "$T/whole"
+    ) || { echo unread; return; }
+    $SHA256 < "$T/whole" | cut -d' ' -f1
 }
 export CLAUDE_CODE_SESSION_ID=$B_ID
 A_WHOLE=$(whole "$A"); RUNS=$(koto session list | jq -r '.[].id' | sort)
+eq "16: A's log and keys can be read, and the run list names A" "read 1" \
+    "$([ "$A_WHOLE" = unread ] && echo unread || echo read) $(grep -Fxc -- "$A" <<< "$RUNS")"
 printf '["docs/roadmaps/ROADMAP-takeover.md","--role","manager"]' > "$T/args.json"
 OUT=$(cd "$T/work2" && bash "$PS/coordinate-open.sh" --plugin-root "$PR" --dispatched-by lead-1a2b3c4d "$T/args.json" 2>"$T/open.err"); ORC=$?
 eq "16: a takeover naming a dispatcher koto doesn't hold: exit 64, nothing on stdout" "64 " "$ORC $OUT"

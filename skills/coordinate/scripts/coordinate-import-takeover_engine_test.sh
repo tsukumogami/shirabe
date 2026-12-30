@@ -81,9 +81,9 @@
 #      again finishes it; one cut short before the fence finishes on a re-run
 #      that leaves the copy's log one session_imported event.
 #  11. an import naming a dispatcher koto doesn't hold is refused, exit 64,
-#      with nothing on stdout: `second` lists no new session, and A's log and
-#      every key it holds in `work` are as they were. It runs before case 1, on
-#      the run that case imports.
+#      with nothing on stdout: `second` lists no new session and holds no copy
+#      of A, and A's log and every key it holds in `work` are as they were. It
+#      runs before case 1, on the run that case imports.
 # On a koto older than 0.32.0, whose cloud backend can't fence, the import
 # resumes the copy as before (imported=, resumed=1, no outcome=), and only
 # that is checked.
@@ -203,24 +203,41 @@ if ! koto_keeps_source; then
     importer imp "$A"
     eq "old koto: the import is resumed" "0 $A 1 $A" "$ORC $(line imported) $(line resumed) $(line session)"
     eq "  ... with no takeover" "" "$(line outcome)"
-    echo "left out 1-7: this koto is older than 0.32.0, whose cloud backend can't fence an imported run"
+    echo "left out 1-11: this koto is older than 0.32.0, whose cloud backend can't fence an imported run"
     done_tests coordinate-import-takeover-engine; exit
 fi
 
 # ---- 11. a dispatcher koto doesn't hold stops the import before it starts ----------
-whole() { # whole <session>: a digest of the run's log and of every key it holds, read in `work`
-    (cd "$W1" && cat "$(koto session dir "$1")/koto-$1.state.jsonl" && koto context list "$1" | jq -r '.[]' | while read -r k; do
-        printf '%s\n' "$k"; koto context get "$1" "$k" < /dev/null
-    done) | $SHA256 | cut -d' ' -f1
+whole() { # whole <session>: a digest of the run's log and of every key it holds, read in `work`; `unread` when any read fails or it holds no key
+    (
+        cd "$W1" && cat "$(koto session dir "$1")/koto-$1.state.jsonl" > "$T/whole" || exit 1
+        keys=$(koto context list "$1" | jq -r '.[]') && [ -n "$keys" ] || exit 1
+        while read -r k; do
+            printf '%s\n' "$k" && koto context get "$1" "$k" < /dev/null || exit 1
+        done <<< "$keys" >> "$T/whole"
+    ) || { echo unread; return; }
+    $SHA256 < "$T/whole" | cut -d' ' -f1
 }
-runs_in_second() { (cd "$W2" && koto session list) | jq -r '.[].id' | sort; }
+runs_in_second() { # every session `second` lists, sorted; `unread` when the list can't be read
+    (cd "$W2" && koto session list) > "$T/runs.json" && jq -r '[.[].id] | sort | .[]' "$T/runs.json" || echo unread
+}
+copies() { # copies <run>: the run a copy in `second` was imported from (its koto/imported-from), none for no copy
+    local x
+    # Listed first, as the opener reads it: the listing reads `second`'s
+    # part of the bucket, and the get then finds the key the listing names.
+    x=$( (cd "$W2" && koto context list "$1" --prefix koto/imported-from > /dev/null 2>&1 \
+        && koto context get "$1" koto/imported-from 2>/dev/null) | jq -r '.from_session // empty' 2>/dev/null)
+    printf '%s' "${x:-none}"
+}
 A_WHOLE=$(whole "$A"); RUNS=$(runs_in_second)
+eq "11: A's log and keys can be read, and so can the list of second" "read read" \
+    "$([ "$A_WHOLE" = unread ] && echo unread || echo read) $([ "$RUNS" = unread ] && echo unread || echo read)"
 printf '["docs/roadmaps/ROADMAP-imp.md", "--import", "%s", "--from", "%s"]' "$A" "$W1" > "$T/args.json"
 OUT=$(cd "$W2" && CLAUDE_CODE_SESSION_ID=$B_ID bash "$PS/coordinate-open.sh" --plugin-root "$PR" --dispatched-by lead-1a2b3c4d "$T/args.json" 2>"$T/open.err"); ORC=$?
 eq "11: an import naming a dispatcher koto doesn't hold: exit 64, nothing on stdout" "64 " "$ORC $OUT"
 grep -q "koto finds no session named lead-1a2b3c4d on this machine" "$T/open.err" && ok "11:   ... refused for the name" || bad "11:   ... refused for the name" "$(cat "$T/open.err")"
 eq "11:   ... A's log and keys as they were" "$A_WHOLE" "$(whole "$A")"
-eq "11:   ... no new session listed in second" "$RUNS" "$(runs_in_second)"
+eq "11:   ... no new session listed in second, and no copy of A there" "$RUNS|none" "$(runs_in_second)|$(copies "$A")"
 
 # A's agent still has its watch armed in `work`.
 (cd "$W1" && exec koto request watch --session "$A" --timeout-secs 120) > "$T/watch.out" 2>&1 &
@@ -343,14 +360,6 @@ ientry() { (cd "$W2" && bash "$PS/state-entry.sh" --session "$1" --list 2>/dev/n
 # refused_clean <label> <run> <state before>: nothing landed: no copy here (no
 # session `second` didn't list before, and none holding koto/imported-from),
 # no marker on the source, which is as it was.
-copies() { # copies <run>: the run a copy in `second` was imported from (its koto/imported-from), none for no copy
-    local x
-    # Listed first, as the opener reads it: the listing reads `second`'s
-    # part of the bucket, and the get then finds the key the listing names.
-    x=$( (cd "$W2" && koto context list "$1" --prefix koto/imported-from > /dev/null 2>&1 \
-        && koto context get "$1" koto/imported-from 2>/dev/null) | jq -r '.from_session // empty' 2>/dev/null)
-    printf '%s' "${x:-none}"
-}
 refused_clean() {
     eq "$1:   ... no session under this workspace's prefix" "$HERE_BEFORE|none" "$(here "$2")|$(copies "$2")"
     eq "$1:   ... no migration marker beside the source" "" "$(migrated "$2")"
