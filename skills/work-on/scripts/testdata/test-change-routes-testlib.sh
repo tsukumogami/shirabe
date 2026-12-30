@@ -126,8 +126,11 @@ RESP=""
 STATE=""
 tick() {
     if [ -n "${2:-}" ]; then
-        printf '%s' "$2" > "$WORKDIR/evidence.json"
-        RESP=$(koto next "$1" --with-data @"$WORKDIR/evidence.json" --no-cleanup 2>/dev/null)
+        case "$2" in
+            @*) EVIDENCE=${2#@} ;;
+            *) EVIDENCE="$WORKDIR/evidence.json"; printf '%s' "$2" > "$EVIDENCE" ;;
+        esac
+        RESP=$(koto next "$1" --with-data @"$EVIDENCE" --no-cleanup 2>/dev/null)
     else
         RESP=$(koto next "$1" --no-cleanup 2>/dev/null)
     fi
