@@ -581,7 +581,7 @@ if [ "$NAMED" -eq 1 ]; then
         case "$STATUS" in
             *"workflow '$SESSION' not found"*) ;;
             *)
-                if jq -e 'type == "object" and .code == "session_unlocated" and .reason == "no_local_copy"' <<<"$STATUS" >/dev/null 2>&1; then
+                if jq -e 'type == "object" and .code == "session_unlocated" and .reason == "no_local_copy"' <<<"$STATUS" >/dev/null; then
                     echo "$PROG: another directory holds a run named $SESSION, and this one has no copy of it. That run is left as it is, and one of its own is opened here" >&2
                     echo "$PROG: to read the other run without changing it, run \`koto --workspace <the directory $SESSION was started in> status $SESSION\`; to go on with it instead, run /execute in that directory" >&2
                 else

@@ -168,6 +168,7 @@ koto	session cleanup	-	always
 # `koto context exists`/`get` read each one's start, counted_head and rules copy, all
 # under the records above. The `-n` the scan finds there is tail's, in the
 # messages that quote koto's stderr.
+#not-a-call-site	skills/execute/scripts/execute-open.sh	koto	--workspace	The message about a run only another directory holds prints the command for reading it; the script never passes --workspace.
 #not-a-call-site	skills/execute/scripts/ci-fix-tests.sh	koto	-n	The -n is tail's, in error messages quoting koto's stderr; koto itself is called without it.
 # The lead shape's groups (scripts/step-group.sh): `cut` sets a step's child to
 # run in the step's own worktree with `koto session update --execution-dir`,
