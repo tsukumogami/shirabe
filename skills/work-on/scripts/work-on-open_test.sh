@@ -53,6 +53,15 @@
 #     without --koto-leg; a free issue, the login's own, and one whose closing
 #     pull request is the login's open as before; --continue-waiting reads
 #     nothing
+#     --dispatched-by: one link call after the open, run once more when it
+#     fails, with a warning printed and recorded after a second failure, and
+#     none without the flag or after a refused open; the name looked up once,
+#     before the open: a session koto holds is linked with nothing said, a
+#     coordinator run's or an anchor's name it doesn't hold and a lookup that
+#     fails are linked with a notice, and any other name it doesn't hold is
+#     refused with exit 64, nothing opened, linked or written, on
+#     --continue-waiting too; a malformed or repeated name, and the run's own,
+#     are refused before any koto call
 #
 #   engine-backed (the real koto; skipped, loudly, when koto is absent):
 #     an issue-backed run opened under --koto-leg is bound to the leg, driven
@@ -825,7 +834,7 @@ eq "--dispatched-by an anchor that isn't open yet: the notice" \
 link_open 0 --dispatched-by lookup-down
 eq "--dispatched-by a name whose lookup failed: linked" "0 session link issue_7 --dispatched-by lookup-down" "$RC $LINKS"
 eq "--dispatched-by a name whose lookup failed: the notice" \
-    "work-on-open: koto couldn't say whether it holds lookup-down: failed to open state file. This doesn't stop the start." "$(said)"
+    "work-on-open: koto couldn't say whether it holds lookup-down: failed to open state file. This doesn't stop the start. If the name is wrong, questions this session passes up may not reach its dispatcher." "$(said)"
 
 link_open 0 --dispatched-by lead-1a2b3c4d
 eq "--dispatched-by a name koto doesn't hold: refused, exit 64" "64 error=usage" "$RC $OUT"

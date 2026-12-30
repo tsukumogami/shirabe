@@ -80,7 +80,8 @@ dl_valid_dispatcher() {
 dl_status() { KOTO_SESSION_BACKEND=local "$1" status "$2" 2>&1 </dev/null; }
 
 # dl_answer <name> <exit code>: what a failed dl_status said, on stdin. Prints
-# none or unknown, and for unknown a second line, koto's words for it.
+# none or unknown, and for unknown a second line, koto's words for it. The same
+# not-found reply is read in scripts/skill-session.sh; change both together.
 dl_answer() {
     jq -Rrn --arg n "$1" --arg rc "$2" '
         [inputs | select(test("[^[:space:]]"))] as $lines
@@ -112,7 +113,7 @@ dl_look() {
     if [ "$answer" != none ]; then
         why="its answer (exit $rc) can't be read"
         case "$answer" in unknown$'\n'*) why=${answer#*$'\n'} ;; esac
-        DL_SAID="koto couldn't say whether it holds $name: $why. This doesn't stop the $use."
+        DL_SAID="koto couldn't say whether it holds $name: $why. This doesn't stop the $use. $wrong"
         return 0
     fi
     if [[ "$name" =~ $DL_RE_COORDINATOR ]]; then

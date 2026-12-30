@@ -670,7 +670,7 @@ unsettled() { # unsettled <what> <topic> <koto's words in the notice>
     run_link open brief "$2" --dispatched-by "deliver-$2"
     link_goes_on "$1" "$2"
     assert_eq "$1: the notice" \
-        "skill-session: koto couldn't say whether it holds deliver-$2: $3. This doesn't stop the start." "$(said)"
+        "skill-session: koto couldn't say whether it holds deliver-$2: $3. This doesn't stop the start. If the name is wrong, questions this session passes up may not reach its dispatcher." "$(said)"
 }
 link_fresh
 link_answer deliver-lk17 2 '{"command":"status","code":"some_code","error":"workflow '"'"'deliver-lk17'"'"' not found"}'
@@ -688,13 +688,24 @@ unsettled "an answer with no words" lk20 "koto status exited 1"
 link_fresh
 link_answer deliver-lk21 1 '{"command":"status","error":"workflow '"'"'deliver-lk21'"'"' not found"}'
 unsettled "the not-found text with another exit code" lk21 "koto status exited 1"
+# A jq that fails on koto's answer leaves it unread. The name is one koto
+# plainly doesn't hold, so only the unread answer keeps it from a refusal.
+mkdir -p "$T/failing-jq"
+cat >"$T/failing-jq/jq" <<EOF
+#!/bin/sh
+[ "\$1" = -Rrn ] && exit 5
+exec "$(command -v jq)" "\$@"
+EOF
+chmod +x "$T/failing-jq/jq"
+link_fresh
+TOOLS="$T/failing-jq:$TOOLS" unsettled "an answer jq can't read" lk24 "its answer (exit 2) can't be read"
 # A coordinator-form name gets the same notice when the answer settles nothing.
 link_fresh
 link_answer "$AWAY" 1 '{"command":"status","error":"failed to open state file"}'
 run_link open brief lk22 --dispatched-by "$AWAY"
 link_goes_on "a coordinator run koto can't read" lk22
 assert_eq "a coordinator run koto can't read: the notice" \
-    "skill-session: koto couldn't say whether it holds $AWAY: failed to open state file. This doesn't stop the start." "$(said)"
+    "skill-session: koto couldn't say whether it holds $AWAY: failed to open state file. This doesn't stop the start. If the name is wrong, questions this session passes up may not reach its dispatcher." "$(said)"
 
 # A name koto plainly doesn't hold is refused before anything is opened, also
 # when it only resembles a coordinator run's.
