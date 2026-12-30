@@ -19,8 +19,9 @@
 # dl_look <koto> <name> [start|join|link]
 #   asks koto, once, whether this machine knows the session a caller was given
 #   as a dispatcher, before the caller opens or links anything. koto links a
-#   run to any name, known or not, and a run linked to a name koto can't find
-#   can't pass its questions up to the session that dispatched it. The call is
+#   run to any name, known or not, and the link replaces the dispatcher koto
+#   records itself, so a wrong name can keep the run's questions from the
+#   session that dispatched it. The call is
 #   dl_status's: `<koto> status <name>` on the local store only. Not found
 #   therefore means not known on this machine, never that the run has ended or
 #   doesn't exist. Sets DL_SAID, empty or one line for the caller to print on
@@ -118,7 +119,7 @@ dl_look() {
         return 0
     fi
     if [[ "$name" =~ $DL_RE_COORDINATOR ]]; then
-        DL_SAID="koto finds no coordinator run named $name here; it may be on another machine. $goes. To check the name, run \`koto status $name\` where that coordinator runs. If the name is wrong, questions this session passes up won't reach its dispatcher."
+        DL_SAID="koto finds no coordinator run named $name here; it may be on another machine. $goes. To check the name, run \`koto status $name\` where that coordinator runs. If the name is wrong, questions this session passes up may not reach its dispatcher."
         return 0
     fi
     case "$name" in

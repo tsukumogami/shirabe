@@ -817,7 +817,7 @@ eq "--dispatched-by a coordinator run koto doesn't hold here: the open goes on" 
 session=issue_7" "$RC $OUT"
 eq "--dispatched-by a coordinator run koto doesn't hold here: linked" "session link issue_7 --dispatched-by $AWAY" "$LINKS"
 eq "--dispatched-by a coordinator run koto doesn't hold here: the notice" \
-    "work-on-open: koto finds no coordinator run named $AWAY here; it may be on another machine. The start goes on and the link is written. To check the name, run \`koto status $AWAY\` where that coordinator runs. If the name is wrong, questions this session passes up won't reach its dispatcher." "$(said)"
+    "work-on-open: koto finds no coordinator run named $AWAY here; it may be on another machine. The start goes on and the link is written. To check the name, run \`koto status $AWAY\` where that coordinator runs. If the name is wrong, questions this session passes up may not reach its dispatcher." "$(said)"
 link_open 0 --dispatched-by anchor-0a1b2c3d
 eq "--dispatched-by an anchor that isn't open yet: linked" "0 session link issue_7 --dispatched-by anchor-0a1b2c3d" "$RC $LINKS"
 eq "--dispatched-by an anchor that isn't open yet: the notice" \

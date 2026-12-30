@@ -316,8 +316,8 @@ gate; eq "a reports-to naming a session with no link and no Standing row lists r
 grep -qF 'reports-to-unsourced: state-stored-set.sh --run reports-to "director at coord-lead" --inferred "Report to coord-lead: worked out from <where>, not given in the brief" --by <you>' "$T/gate" \
     && ok "  ... its fix the --inferred write" || bad "  ... its fix the --inferred write" "$(cat "$T/gate")"
 # The address is a Claude session's name, and a dispatched-by link takes a
-# koto session's: a run linked to the address can't pass its questions up to
-# the session that dispatched it, so the fix never offers the link.
+# koto session's: a link to the address replaces the dispatcher koto records
+# itself and can keep the run's questions from it, so the fix never offers one.
 if grep -qF 'koto session link' "$T/gate"; then
     bad "  ... and the fix doesn't offer to link the run to the address" "$(cat "$T/gate")"
 else

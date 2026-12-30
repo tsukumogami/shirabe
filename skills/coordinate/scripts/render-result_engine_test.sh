@@ -83,7 +83,7 @@ koto context exists task_w0 session/link-warning; eq "  ... and no warning key" 
 worker task_w1
 link 0 task_w1 --dispatched-by coordinate-roadmap-x-20261024T000000Z
 eq "a link to a coordinator run koto doesn't hold here exits 0 and prints nothing on stdout" "0 " "$RC $OUT"
-eq "  ... with a notice on stderr" "link-dispatcher: koto finds no coordinator run named coordinate-roadmap-x-20261024T000000Z here; it may be on another machine. The link is written. To check the name, run \`koto status coordinate-roadmap-x-20261024T000000Z\` where that coordinator runs. If the name is wrong, questions this session passes up won't reach its dispatcher." "$(cat "$T/err")"
+eq "  ... with a notice on stderr" "link-dispatcher: koto finds no coordinator run named coordinate-roadmap-x-20261024T000000Z here; it may be on another machine. The link is written. To check the name, run \`koto status coordinate-roadmap-x-20261024T000000Z\` where that coordinator runs. If the name is wrong, questions this session passes up may not reach its dispatcher." "$(cat "$T/err")"
 eq "  ... written in the worker's own session" "koto/links/dispatched-by/coordinate-roadmap-x-20261024T000000Z" "$(links task_w1)"
 eq "  ... by one link call" 1 "$(wc -l < "$T/links" | tr -d ' ')"
 worker task_w2

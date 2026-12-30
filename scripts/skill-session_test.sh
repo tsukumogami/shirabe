@@ -656,7 +656,7 @@ AWAY=coordinate-roadmap-x-20261024T000000Z
 run_link open brief lk15 --dispatched-by "$AWAY"
 link_goes_on "a coordinator run koto doesn't hold here" lk15
 assert_eq "a coordinator run koto doesn't hold here: the notice" \
-    "skill-session: koto finds no coordinator run named $AWAY here; it may be on another machine. The start goes on and the link is written. To check the name, run \`koto status $AWAY\` where that coordinator runs. If the name is wrong, questions this session passes up won't reach its dispatcher." "$(said)"
+    "skill-session: koto finds no coordinator run named $AWAY here; it may be on another machine. The start goes on and the link is written. To check the name, run \`koto status $AWAY\` where that coordinator runs. If the name is wrong, questions this session passes up may not reach its dispatcher." "$(said)"
 
 link_fresh
 run_link open brief lk16 --dispatched-by anchor-0a1b2c3d
