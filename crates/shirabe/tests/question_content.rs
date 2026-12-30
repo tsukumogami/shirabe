@@ -879,7 +879,7 @@ fn raise_refuses_a_secret_in_the_command_without_printing_it() {
     assert!(s.writes().is_empty());
 }
 
-/// The need `need-raise.sh` of plugin 0.83.0 and older sends for `kind`.
+/// The need `need-raise.sh` of plugin 0.84.0 and older sends for `kind`.
 fn old_need(kind: &str, first: (&str, &str), second: (&str, &str)) -> Value {
     json!({
         "context": "Coordinated work is held.",
@@ -1066,4 +1066,133 @@ fn an_older_plugins_need_keeps_the_secret_scan_and_the_size_limits() {
     assert_eq!(code, Some(1), "{out}");
     assert_eq!(out["error"]["field"], json!("label"));
     assert!(writes.is_empty(), "koto wrote: {writes:?}");
+}
+
+/// The fixed texts of the released `need-raise.sh` and `origin-hold.sh`, with
+/// the names they carry filled in.
+fn released_texts() -> Vec<Value> {
+    let texts: Value =
+        serde_json::from_str(include_str!("../src/question/words/released.json")).unwrap();
+    texts
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| {
+            let filled = t
+                .to_string()
+                .replace("{0}", "acme_widgets_issue_12")
+                .replace("{1}", "origin_mismatch");
+            let mut v: Value = serde_json::from_str(&filled).unwrap();
+            v.as_object_mut().unwrap().remove("plugin");
+            for o in v["options"].as_array_mut().unwrap() {
+                o.as_object_mut().unwrap().remove("short");
+            }
+            v["waiting"] = json!([]);
+            v["label"] = json!("a released script's text");
+            // The needs' texts offer a third way; the question about a result
+            // has two answers.
+            if v["options"].as_array().unwrap().len() == 3 {
+                v["need"] = json!("reserved-step");
+                v["needed"] = json!("the step for acme_widgets_issue_12");
+            }
+            v
+        })
+        .collect()
+}
+
+fn raised_to_owner(v: &Value) -> (Option<i32>, Value, Vec<String>) {
+    if v.get("need").is_some() {
+        raised(v, &[])
+    } else {
+        raised(
+            v,
+            &["--attempt", "000000000001", "--to", "person:owner"][..],
+        )
+    }
+}
+
+#[test]
+fn a_released_scripts_text_reaches_the_owner_with_the_names_it_carries() {
+    let texts = released_texts();
+    assert_eq!(texts.len(), 24);
+    for v in texts {
+        let (code, out, writes) = raised_to_owner(&v);
+        assert_eq!(code, Some(0), "{v} gave {out}");
+        assert!(!writes.is_empty());
+        let options = v["options"].as_array().unwrap();
+        let lacking: Vec<&Value> = options
+            .iter()
+            .filter(|o| o.get("next").is_none())
+            .map(|o| &o["label"])
+            .collect();
+        if lacking.is_empty() {
+            assert!(out.get("without_next").is_none(), "{out}");
+        } else {
+            assert_eq!(out["without_next"], json!(lacking));
+        }
+    }
+}
+
+/// An agent can copy a released script's options, the third one above all, so
+/// a text that says anything of its own is held to every rule.
+#[test]
+fn an_agents_own_text_with_a_released_scripts_options_is_refused() {
+    for mut v in released_texts() {
+        v["problem"] =
+            json!("The step acme_widgets_issue_12 stopped at is one that only a person may take.");
+        let (code, out, writes) = raised_to_owner(&v);
+        assert_eq!(code, Some(1), "{v} gave {out}");
+        assert!(writes.is_empty(), "koto wrote: {writes:?}");
+        assert!(
+            out["error"]["words"]
+                .as_array()
+                .is_some_and(|w| w.iter().any(|w| w["part"] == json!("problem"))),
+            "{out}"
+        );
+    }
+}
+
+/// The refusal as a caller reads it: the first part in `field`, each word with
+/// its part and kind in `words`, and nothing written.
+#[test]
+fn a_word_the_person_cannot_look_up_is_refused_with_its_part_and_advice() {
+    let mut v = good();
+    v["context"] = json!("The nightly check run-all.sh has failed since Monday's change, and nothing is released until it passes again.");
+    v["options"][1]["next"] = json!("I go back to 9f3c2ab and run the check again.");
+    for extra in [
+        &CITED[..],
+        // Any question can be passed up to a person later.
+        &["--attempt", "000000000001", "--to", "session:lead"][..],
+    ] {
+        let (code, out, writes) = raised(&v, extra);
+        assert_eq!(code, Some(1), "{out}");
+        assert!(writes.is_empty(), "koto wrote: {writes:?}");
+        assert_eq!(out["error"]["field"], json!("context"));
+        assert_eq!(
+            out["error"]["words"],
+            json!([
+                {"part": "context", "word": "run-all.sh", "kind": "script-name"},
+                {"part": "options[1].next", "word": "9f3c2ab", "kind": "hash"},
+            ])
+        );
+        let said = out["error"]["message"].as_str().unwrap();
+        for part in [
+            "`run-all.sh` in `context` (a script's name)",
+            "`9f3c2ab` in `options[1].next` (a hash)",
+            "for a script's name, what the script does",
+            "for a hash, what the change does",
+        ] {
+            assert!(said.contains(part), "{part} not in {said}");
+        }
+    }
+}
+
+#[test]
+fn a_command_and_what_is_needed_may_hold_exact_names() {
+    let mut v = good();
+    v["command"] = json!("scripts/run-all.sh --at 9f3c2ab");
+    v["need"] = json!("credential");
+    v["needed"] = json!("write access for deploy_token in ~/.config/widgets");
+    let (code, out, _) = raised(&v, &[]);
+    assert_eq!(code, Some(0), "{out}");
 }

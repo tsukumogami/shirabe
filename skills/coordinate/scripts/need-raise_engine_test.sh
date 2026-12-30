@@ -8,8 +8,11 @@
 #     question, and two different blockers never share one;
 #   - a question left open with its content not confirmed is reported raised,
 #     and a second run reuses it, whether its content can be read by then or not;
-#   - need-raise.sh as plugin 0.83.0 shipped it, whose options say nothing of
-#     what happens next, still gets every kind of need into the owner's list;
+#   - no need's words are refused, a name in them that `raise` takes for a
+#     code included: the name stays in what is needed;
+#   - need-raise.sh as plugins 0.83.0 and 0.85.0 shipped it, whose texts name a
+#     run or a path, still gets every kind of need into the owner's list, and
+#     so does origin-hold.sh as plugins 0.84.0 and 0.85.0 shipped it;
 #   - the teardown row of #2667 and the forced `--to` and refused host
 #     change of #2633 are each raised, listed under `needs`, and the table's
 #     row names the question pending lists;
@@ -122,24 +125,47 @@ reserved-step close https://github.com/acme/widgets/issues/22
 reserved-step teardown https://github.com/acme/widgets/pull/23
 reserved-step transition manager-k review
 reserved-step host /srv/ws/instance-9
+reserved-step transition acme_widgets_issue_12 origin_check
 reserved-step transition $LONG_RUN $LONG_STATE
 EOF
-eq "every kind was tried, and names too long for a label" 9 "$KINDS"
-eq "  ... where the options say it without the name" '["Go on past that step","Stop the run","Do it another way"]' \
+eq "every kind was tried, with names of every length" 10 "$KINDS"
+eq "  ... and the options of a held run name neither the run nor the step" '["Skip the step","Stop the run","Do it another way"]' \
     "$(jq -c '[.prompts[0].questions[0].options[].label]' "$T/kind.json" 2> /dev/null)"
-jq -e --arg r "$LONG_RUN" --arg s "$LONG_STATE" '.prompts[0].questions[0].question | contains($r) and contains($s)' "$T/kind.json" > /dev/null \
-    && ok "  ... and the question still gives it in full" || bad "  ... and the question still gives it in full" "$(cat "$T/kind.json")"
+jq -e --arg r "$LONG_RUN" --arg s "$LONG_STATE" '.prompts[0]
+        | (.questions[0].question | contains($r) or contains($s) | not) and (.message | contains($r) and contains($s))' "$T/kind.json" > /dev/null \
+    && ok "  ... and what is needed gives both in full" || bad "  ... and what is needed gives both in full" "$(cat "$T/kind.json")"
+
+# A credential or a repository can have a name `raise` refuses. The need is
+# raised all the same: the question says what the name stands for, and what
+# is needed gives the name.
+while read -r need name said; do
+    RK=$(bash "$NR" --session kinds --need "$need $name" 2> "$T/raise.err"); RC=$?
+    "$SHIRABE" question render --need "${RK#raised }" > "$T/kind.json" 2>> "$T/raise.err" < /dev/null
+    [ "$RC" = 0 ] && jq -e --arg n "$name" --arg said "$said" '.prompts[0]
+            | (.questions[0].question | contains($said) and (contains($n) | not))
+                and (.message | contains($n))' "$T/kind.json" > /dev/null \
+        && ok "raised without its name in the question: $need $name" \
+        || bad "raised without its name in the question: $need $name" "exit $RC $RK: $(cat "$T/raise.err" "$T/kind.json")"
+done << 'EOF'
+credential npm_token the credential
+access acme/deploy.sh the repository
+EOF
 
 # --- an older plugin's need-raise.sh -------------------------------------------
 # A session keeps the plugin it started with while an upgrade replaces the
-# shirabe it calls. testdata/need-raise-0.83.0.sh is that plugin's script, a
-# fixed copy nobody updates. It is laid beside the current need-lib.sh and
-# phrasing-lib.sh, which are the same bytes as 0.83.0's.
+# shirabe it calls. testdata/need-raise-0.83.0.sh is that plugin's script, and
+# 0.84.0's too, and need-raise-7e94de58d.sh is 0.85.0's: fixed copies nobody
+# updates. Each is laid beside the current need-lib.sh and phrasing-lib.sh,
+# which are the same bytes as 0.83.0's.
+lay_plugin() {
+    mkdir -p "$T/plugin-$1/skills/coordinate/scripts" "$T/plugin-$1/skills/coordinate/references"
+    cp "$2" "$T/plugin-$1/skills/coordinate/scripts/need-raise.sh"
+    cp "$HERE/need-lib.sh" "$HERE/phrasing-lib.sh" "$T/plugin-$1/skills/coordinate/scripts/"
+    cp "$HERE/../references/decision-phrasings.tsv" "$T/plugin-$1/skills/coordinate/references/"
+}
+lay_plugin 0.83.0 "$HERE/testdata/need-raise-0.83.0.sh"
+lay_plugin 0.85.0 "$HERE/testdata/need-raise-7e94de58d.sh"
 OLDP="$T/plugin-0.83.0"
-mkdir -p "$OLDP/skills/coordinate/scripts" "$OLDP/skills/coordinate/references"
-cp "$HERE/testdata/need-raise-0.83.0.sh" "$OLDP/skills/coordinate/scripts/need-raise.sh"
-cp "$HERE/need-lib.sh" "$HERE/phrasing-lib.sh" "$OLDP/skills/coordinate/scripts/"
-cp "$HERE/../references/decision-phrasings.tsv" "$OLDP/skills/coordinate/references/"
 sha256_of() { if command -v sha256sum > /dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d ' ' -f 1; }
 while read -r sum lib; do
     if [ "$(sha256_of "$HERE/$lib")" = "$sum" ]; then ok "$lib is the one plugin 0.83.0 shipped"; else
@@ -169,9 +195,31 @@ reserved-step release https://github.com/acme/widgets/releases/tag/v1.2.0
 reserved-step close https://github.com/acme/widgets/issues/22
 reserved-step teardown https://github.com/acme/widgets/pull/23
 reserved-step transition manager-k review
+reserved-step transition acme_widgets_issue_12 origin_check
 reserved-step host /srv/ws/instance-9
 EOF
-eq "  ... and every kind was tried" 8 "$OLDKINDS"
+eq "  ... and every kind was tried" 9 "$OLDKINDS"
+koto init older85 --template "$T/two.md" > /dev/null 2> "$T/init.err" || bad "koto init older85" "$(cat "$T/init.err")"
+OLDKINDS=0
+while IFS= read -r need; do
+    OLDKINDS=$((OLDKINDS + 1))
+    RK=$(bash "$T/plugin-0.85.0/skills/coordinate/scripts/need-raise.sh" --session older85 --need "$need" 2> "$T/raise.err"); RC=$?
+    "$SHIRABE" question render --need "${RK#raised }" > "$T/kind.json" 2>> "$T/raise.err" < /dev/null
+    [ "$RC" = 0 ] && jq -e '.prompts[0] | (.questions[0].options | length == 3) and (.message | contains("Not recorded:") | not)' "$T/kind.json" > /dev/null \
+        && ok "0.85.0's script gets it to the owner: $need" \
+        || bad "0.85.0's script gets it to the owner: $need" "exit $RC $RK: $(cat "$T/raise.err" "$T/kind.json")"
+done << EOF
+credential npm_token
+access acme/deploy.sh
+reserved-step merge https://github.com/acme/widgets/pull/21
+reserved-step release https://github.com/acme/widgets/releases/tag/v1.2.0
+reserved-step close https://github.com/acme/widgets/issues/22
+reserved-step teardown https://github.com/acme/widgets/pull/23
+reserved-step transition acme_widgets_issue_12 origin_check
+reserved-step transition $LONG_RUN $LONG_STATE
+reserved-step host /srv/ws/instance-9
+EOF
+eq "  ... and every kind was tried" 9 "$OLDKINDS"
 
 # --- the question's label ---------------------------------------------------
 # The label is the need word for word, which is where the re-check reads what
@@ -203,14 +251,49 @@ eq "the re-check takes a shortened label for no other need: it checks nothing" "
 # --- the hold on an unconfirmed origin -------------------------------------
 # origin-hold.sh only writes the content, and the coordinator raises it: what
 # it writes has to be content `raise` takes.
-jq -n '{status: "not_confirmed", topic: "alpha", session: "worker-alpha", reason: "promoted by another session"}' > "$T/hold.json"
-jq '. + {request: "req-hold", leg: "work-on", phrase: "not confirmed as the delegate'"'"'s"}' "$T/hold.json" > "$T/hold.full.json"
-koto context add coord origin_hold --from-file "$T/hold.full.json" > /dev/null 2> "$T/hold.err" || bad "koto context add origin_hold" "$(cat "$T/hold.err")"
-bash "$HERE/origin-hold.sh" content --session coord --out "$T/hold.content.json" 2> "$T/hold.err"; RC=$?
-HOLDA=$("$SHIRABE" question attempt --in coord --what "whether to land the held result" --result undecided --ground reserved-step 2>> "$T/hold.err" < /dev/null | jq -r '.id // empty')
-HOLDQ=$("$SHIRABE" question raise --in coord --content "$T/hold.content.json" --key alpha/origin-hold --attempt "$HOLDA" 2>> "$T/hold.err" < /dev/null | jq -r '.identity // empty')
-[ "$RC" = 0 ] && [ -n "$HOLDQ" ] \
-    && ok "raise takes the content origin-hold.sh writes" || bad "raise takes the content origin-hold.sh writes" "exit $RC: $(cat "$T/hold.err" "$T/hold.content.json")"
+# That holds for 0.84.0's and 0.85.0's script too, which quote the reason a
+# result is held for: a coordinator keeps the plugin it started with. 0.84.0's
+# says for neither answer what happens next, and the prompt says so.
+cp "$HERE/testdata/origin-hold-0.84.0.sh" "$T/plugin-0.83.0/skills/coordinate/scripts/origin-hold.sh"
+cp "$HERE/testdata/origin-hold-7e94de58d.sh" "$T/plugin-0.85.0/skills/coordinate/scripts/origin-hold.sh"
+cp "$HERE/dispatch-common.sh" "$T/plugin-0.83.0/skills/coordinate/scripts/"
+cp "$HERE/dispatch-common.sh" "$T/plugin-0.85.0/skills/coordinate/scripts/"
+HOLDS=0
+while read -r plugin status reason; do
+    HOLDS=$((HOLDS + 1))
+    case "$plugin" in
+        current) script="$HERE/origin-hold.sh" ;;
+        0.84.0) script="$T/plugin-0.83.0/skills/coordinate/scripts/origin-hold.sh" ;;
+        0.85.0) script="$T/plugin-0.85.0/skills/coordinate/scripts/origin-hold.sh" ;;
+    esac
+    phrase="not confirmed as the delegate's"
+    [ "$status" = not_confirmed ] || phrase="origin unchecked"
+    jq -n --arg s "$status" --arg r "$reason" --arg p "$phrase" \
+        '{status: $s, topic: "queue-reader", session: "worker-alpha", reason: $r, request: "req-hold", leg: "work-on", phrase: $p}' > "$T/hold.json"
+    koto context add coord origin_hold --from-file "$T/hold.json" > /dev/null 2> "$T/hold.err" || bad "koto context add origin_hold" "$(cat "$T/hold.err")"
+    bash "$script" content --session coord --out "$T/hold.content.json" 2> "$T/hold.err" < /dev/null; RC=$?
+    HOLDA=$("$SHIRABE" question attempt --in coord --what "whether to land the held result $HOLDS" --result undecided --ground reserved-step 2>> "$T/hold.err" < /dev/null | jq -r '.id // empty')
+    HOLDQ=$("$SHIRABE" question raise --in coord --content "$T/hold.content.json" --to person:owner --key "alpha/origin-hold-$HOLDS" --attempt "$HOLDA" 2>> "$T/hold.err" < /dev/null | jq -r '.identity // empty')
+    "$SHIRABE" question render "$HOLDQ" > "$T/hold.render.json" 2>> "$T/hold.err" < /dev/null
+    [ "$RC" = 0 ] && [ -n "$HOLDQ" ] && jq -e --arg plugin "$plugin" '.prompts[0].message
+            | contains("Not recorded: what happens next, for ") == ($plugin == "0.84.0")' "$T/hold.render.json" > /dev/null \
+        && ok "raise takes for the owner what $plugin's origin-hold.sh writes: $status $reason" \
+        || bad "raise takes for the owner what $plugin's origin-hold.sh writes: $status $reason" "exit $RC: $(cat "$T/hold.err" "$T/hold.content.json" "$T/hold.render.json")"
+done << 'EOF'
+current not_confirmed id_differs
+current not_confirmed request_not_on_host
+current unchecked
+current unreadable
+0.84.0 not_confirmed id_differs
+0.84.0 not_confirmed request_not_on_host
+0.84.0 unchecked
+0.84.0 unreadable
+0.85.0 not_confirmed id_differs
+0.85.0 not_confirmed request_not_on_host
+0.85.0 unchecked
+0.85.0 unreadable
+EOF
+eq "  ... and every case was tried" 12 "$HOLDS"
 
 # --- a stable key -------------------------------------------------------------
 R2=$(raise --need "reserved-step   teardown  https://github.com/acme/widgets/pull/12"); RC=$?
@@ -325,15 +408,17 @@ HOST="reserved-step host /srv/ws/instance-3"
 RT=$(raise --need "$TO"); IDT=${RT#raised }
 RH=$(raise --need "$HOST"); IDH=${RH#raised }
 eq "a wedged run's way forward and a host change teardown refused are raised" "raised raised" "${RT%% *} ${RH%% *}"
-# A wedged run's question asks the owner for an outcome, naming the state
-# the way forward skips, and never asks them to run an engine command.
+# A wedged run's question asks the owner for an outcome and never asks them to
+# run an engine command. The run and the state the way forward skips stand in
+# what is needed, which is shown with it.
 "$SHIRABE" question render --need "$IDT" > "$T/wedged.json" 2> /dev/null
-eq "  ... the wedged run's options are outcomes" '["Go on past review","Stop manager-a","Do it another way"]' \
+eq "  ... the wedged run's options are outcomes" '["Skip the step","Stop the run","Do it another way"]' \
     "$(jq -c '[.prompts[0].questions[0].options[].label]' "$T/wedged.json" 2> /dev/null)"
 jq -e '[.prompts[0].questions[0].question, (.prompts[0].questions[0].options[].description)] | join(" ")
-        | contains("review") and contains("skip") and (test("koto|--to|`") | not)' "$T/wedged.json" > /dev/null \
-    && ok "  ... its question names the state it skips and no engine command" \
-    || bad "  ... its question names the state it skips and no engine command" "$(jq -c '.prompts[0].questions[0] | {question, options}' "$T/wedged.json")"
+        | contains("skip") and (test("koto|--to|`|manager-a") | not)' "$T/wedged.json" > /dev/null \
+    && jq -e '.prompts[0].message | contains("manager-a") and contains("review")' "$T/wedged.json" > /dev/null \
+    && ok "  ... its question says the step is skipped and holds no engine command, and what is needed names it" \
+    || bad "  ... its question says the step is skipped and holds no engine command, and what is needed names it" "$(jq -c '.prompts[0] | {message, questions}' "$T/wedged.json")"
 pending > "$T/pending.json"
 for id in "$ID1" "$ID3" "$IDT" "$IDH"; do
     jq -e --arg id "$id" '[.needs[] | select(.identity == $id)] | length == 1' "$T/pending.json" > /dev/null \

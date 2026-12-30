@@ -13,6 +13,7 @@
 //! so a question stored without it keeps its bytes; this version passes over
 //! such a key when it doesn't know it ([`MUST_KNOW`] says when it can't).
 
+use super::words::{self, Found};
 use regex::Regex;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -224,6 +225,8 @@ pub struct Refusal {
     /// The stored content holds a key only a newer shirabe knows, one it
     /// can't present the question without.
     pub needs_newer: bool,
+    /// The words a person can't look up, when that is why it is refused.
+    pub words: Vec<Found>,
 }
 
 fn refuse(field: &str, message: impl Into<String>) -> Refusal {
@@ -231,6 +234,7 @@ fn refuse(field: &str, message: impl Into<String>) -> Refusal {
         field: field.to_string(),
         message: message.into(),
         needs_newer: false,
+        words: Vec::new(),
     }
 }
 
@@ -395,7 +399,7 @@ enum Source {
     /// have to say enough to be answered ([`check_parts`]), and the keys of
     /// [`DECLARED_KEYS`] are refused.
     Input,
-    /// A caller's, a need as plugin 0.83.0 and older sends it
+    /// A caller's, a need as plugin 0.84.0 and older sends it
     /// ([`sent_by_an_older_plugin`]): how many words a part has isn't asked.
     OldNeed,
     /// A caller's again, holding the parts of a stored question as they were
@@ -418,19 +422,27 @@ pub fn parse_input(bytes: &[u8]) -> Result<Content, Refusal> {
 /// What `raise` was given, and whether it may lack a `next` for a person.
 pub struct Given {
     pub content: Content,
-    /// It is a stored question carried over, or an older plugin's need: an
-    /// option without a `next` is named and not refused.
+    /// It is a stored question carried over, or an older plugin's need or
+    /// question about an unconfirmed result: an option without a `next` is
+    /// named and not refused.
     pub let_off: bool,
 }
 
 /// [`parse_input`] for `raise`, which also takes the need an older plugin
-/// sends ([`sent_by_an_older_plugin`]).
+/// sends ([`sent_by_an_older_plugin`]) and the fixed texts of released
+/// scripts ([`words::released`]).
 pub fn parse_raised(bytes: &[u8]) -> Result<Given, Refusal> {
-    let old = serde_json::from_slice(bytes).is_ok_and(|v| sent_by_an_older_plugin(&v));
+    let value = serde_json::from_slice(bytes).unwrap_or(Value::Null);
+    let old = sent_by_an_older_plugin(&value);
     let source = if old { Source::OldNeed } else { Source::Input };
-    parse(bytes, source).map(|content| Given {
+    let content = parse(bytes, source)?;
+    let released = words::released::released(&value);
+    if released.is_none() {
+        check_words(&content)?;
+    }
+    Ok(Given {
         content,
-        let_off: old,
+        let_off: old || released.is_some_and(|r| r.without_next),
     })
 }
 
@@ -438,8 +450,8 @@ pub fn parse_raised(bytes: &[u8]) -> Result<Given, Refusal> {
 /// what would be stored is what is stored, byte for byte, it is taken as it
 /// is, whatever the rules on a new question's parts say, and only a need
 /// stored without options gets any; with one character
-/// changed it is a new question and they all apply. The secret scan and the
-/// size limits apply either way.
+/// changed it is a new question and they all apply, [`check_words`] among
+/// them. The secret scan and the size limits apply either way.
 pub fn parse_carried(bytes: &[u8], stored: &Content) -> Result<Given, Refusal> {
     match parse(bytes, Source::Carried) {
         Ok(mut content) if content.stored() == stored.stored() => {
@@ -455,9 +467,43 @@ pub fn parse_carried(bytes: &[u8], stored: &Content) -> Result<Given, Refusal> {
                 let_off: true,
             })
         }
-        _ => parse_input(bytes).map(|content| Given {
-            content,
-            let_off: false,
+        _ => {
+            let content = parse_input(bytes)?;
+            check_words(&content)?;
+            Ok(Given {
+                content,
+                let_off: false,
+            })
+        }
+    }
+}
+
+/// Refuse a question or need whose shown parts hold a word the person can't
+/// look up ([`words`]). `command` and `needed` aren't read: a command is what
+/// the first holds, and the second is where a need gives an exact name.
+/// [`parse_input`] doesn't ask for this, since the review of a provisional
+/// decision goes through it and quotes words recorded earlier.
+fn check_words(c: &Content) -> Result<(), Refusal> {
+    let mut parts = vec![
+        ("context".to_string(), c.context.as_str()),
+        ("problem".to_string(), c.problem.as_str()),
+        ("question".to_string(), c.ask.as_str()),
+    ];
+    let options = c.prompt_options();
+    for (i, o) in options.iter().enumerate() {
+        let (reason, next) = o.parts();
+        parts.push((format!("options[{i}].label"), o.label.as_str()));
+        parts.push((format!("options[{i}].reason"), reason));
+        if let Some(next) = next {
+            parts.push((format!("options[{i}].next"), next));
+        }
+    }
+    let found = words::check(parts);
+    match found.first() {
+        None => Ok(()),
+        Some(first) => Err(Refusal {
+            words: found.clone(),
+            ..refuse(&first.part, words::message(&found))
         }),
     }
 }
@@ -487,18 +533,18 @@ fn once_filled_in((label, reason): (&str, &str)) -> Opt {
     }
 }
 
-/// The third option of every need `need-raise.sh` of plugin 0.83.0 and older
+/// The third option of every need `need-raise.sh` of plugin 0.84.0 and older
 /// sends, word for word.
 const OLD_NEED_OPTION: (&str, &str) = (
     "Do it another way",
     "Say how in your own words; the coordinator follows that instead.",
 );
 
-/// Whether `v` is a need as plugin 0.83.0 and older sends it: no option gives
+/// Whether `v` is a need as plugin 0.84.0 and older sends it: no option gives
 /// a `next`, and the third is [`OLD_NEED_OPTION`]. A session keeps the plugin
 /// it started with, while the command it calls is replaced by an upgrade, and
 /// a need it can't raise would never reach the owner. Never a question. This
-/// can go once no running session uses plugin 0.83.0 or older.
+/// can go once no running session uses plugin 0.84.0 or older.
 fn sent_by_an_older_plugin(v: &Value) -> bool {
     let Some(options) = v.get("options").and_then(Value::as_array) else {
         return false;

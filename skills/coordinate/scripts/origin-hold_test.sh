@@ -11,7 +11,7 @@
 # on this host): the holding's leg from the record, reason
 # request_not_on_host, no leg-origin read, the content saying why, and a
 # settle with no leg key; a holding on the message path or none, exit 2.
-# content: valid JSON naming the topic and the phrase, refuse and
+# content: valid JSON naming the topic and why its origin is in doubt, refuse and
 # accept, waiting on the topic. answer: waiting with no question, an open
 # question, or an answer settle hasn't recorded; 0 accept and 3 refuse once
 # settled; 4 for a withdrawn question, an answer by a non-person, an
@@ -258,11 +258,13 @@ eq  "content: options refuse then accept" "refuse,accept" "$(jq -r '[.options[].
 eq  "content: each option has a reason" true "$(jq '[.options[] | (.reason | length) > 0] | all' "$T/content.json")"
 eq  "content: each option says what happens next" true "$(jq '[.options[] | (.next | length) > 0] | all' "$T/content.json")"
 eq  "content: waits on the topic" '["alpha"]' "$(jq -c .waiting "$T/content.json")"
-has "content: the question names the topic and phrase" "$(jq -r .question "$T/content.json")" "alpha, which is not confirmed as the delegate's"
+has "content: the question names the topic" "$(jq -r .question "$T/content.json")" "Should the coordinator use this result for alpha?"
+has "content: the problem says why it can't tell" "$(jq -r .problem "$T/content.json")" "doesn't match the worker the coordinator started"
+lacks "content: no reason code" "$(cat "$T/content.json")" "id_differs"
 clean "content"
 reset; key; promoted_by "$W"; bash "$S" enter --session coord >/dev/null 2>&1
 bash "$S" content --session coord --out "$T/content.json" 2>/dev/null
-has "content, unchecked: the question says origin unchecked" "$(jq -r .question "$T/content.json")" "which is origin unchecked"
+has "content, unchecked: the problem says no note was kept" "$(jq -r .problem "$T/content.json")" "the coordinator kept no note of which worker it started"
 reset
 OUT=$(bash "$S" content --session coord --out "$T/content.json" 2>"$T/err"); RC=$?
 eq  "content with no origin_hold: exit 2" 2 "$RC"
@@ -433,7 +435,7 @@ has "message held: the entry gives the reason" "$(cat "$ST/entries.log")" "not c
 clean "message held"
 OUT=$(bash "$S" content --session coord --out "$T/content.json" 2>"$T/err"); RC=$?; ERR=$(cat "$T/err")
 eq  "message held: content exit 0" 0 "$RC"
-has "message held: the content says why" "$(jq -r .problem "$T/content.json")" "doesn't hold its leg's request"
+has "message held: the content says why" "$(jq -r .problem "$T/content.json")" "the record the worker wrote its result to isn't there"
 clean "message held content"
 printf '%s' "$Q" >"$ST/ctx/origin_question"; : >"$ST/entries.log"
 rm -f "$ST/ctx/legs/req_a/work-on"

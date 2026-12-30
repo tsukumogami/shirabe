@@ -96,7 +96,7 @@ label() {
     while [ -z "$(fits 128 "$s... ${sum:0:8}" "")" ]; do s=${s%?}; done
     printf '%s... %s' "$s" "${sum:0:8}"
 }
-O3=$(option "Do it another way" "Neither way above fits, and you know a better one." \
+O3=$(option "Do it another way" "You know a better way than the two above." \
     "You say how in your own words, and the coordinator follows that instead.")
 case "$NK" in
     credential)
@@ -136,21 +136,23 @@ case "$NK" in
                 O2=$(option "Keep it" "The worker may still be needed, at the cost of the slot it holds." \
                     "The worker stays; the coordinator moves on without tearing it down and reports it as kept.") ;;
             transition)
-                CONTEXT="Coordinated work is held: the run $NTARGET can't go on, since its workflow refuses every next step it offers at $NSKIP."
-                PROBLEM="The way forward moves $NTARGET past $NSKIP, so that step is skipped and never done for this run. Skipping a step is not the coordinator's own call."
-                QUESTION="Should $NTARGET go on past $NSKIP, skipping that step, or stop?"
-                O1=$(option "$(fits 64 "Go on past $NSKIP" "Go on past that step")" "The run can finish, at the cost of never doing that step." \
-                    "The coordinator passes your answer to the session that owns $NTARGET, which moves its run past $NSKIP; the report records that the step was skipped and on whose word.")
-                O2=$(option "$(fits 64 "Stop $NTARGET" "Stop the run")" "The step matters more than finishing this run." \
-                    "$NTARGET stays where it is, and the coordinator reports it as stopped by your direction.") ;;
+                # The run and the step are named in `needed` alone, which is
+                # shown with the question and isn't held to plain words.
+                CONTEXT="Coordinated work is held: one of its runs can't go on, because every next step its workflow offers is refused."
+                PROBLEM="The only way forward skips the step it is stuck on, so that step is never done for this run. Skipping a step is not the coordinator's own call."
+                QUESTION="Should the run go on without that step, or stop?"
+                O1=$(option "Skip the step" "The run can finish, at the cost of never doing that step." \
+                    "The session that owns the run moves it past the step, and the report records that it was skipped and on whose word.")
+                O2=$(option "Stop the run" "The step matters more than finishing this run." \
+                    "The run stays where it is, and the coordinator reports it as stopped by your direction.") ;;
             host)
-                CONTEXT="Coordinated work is held: worker teardown refused to go past a change on the host path $NTARGET."
-                PROBLEM="The coordinate skill sends a host change to a person rather than making it on its own, so the teardown waits on it. If the coordinator may make it, say so with Do it another way."
-                QUESTION="Will you make the change on $NTARGET?"
-                O1=$(option "I changed it" "The teardown can finish once the path is changed." \
-                    "The coordinator runs the teardown again at its next pass.")
-                O2=$(option "Leave it" "The path matters more than taking the worker down." \
-                    "The worker's instance is kept, and the coordinator reports it as not torn down.") ;;
+                CONTEXT="Coordinated work is held: cleaning up after a finished worker stopped at something on this computer that it may not change by itself."
+                PROBLEM="A change like that is a person's to make, so the clean-up waits for it. If the coordinator may make it, say so with Do it another way."
+                QUESTION="Will you make that change yourself?"
+                O1=$(option "I changed it" "The clean-up can finish once the change is made." \
+                    "The coordinator runs the clean-up again at its next pass.")
+                O2=$(option "Leave it" "What is there matters more than removing the worker." \
+                    "The worker's copy of the work is kept, and the coordinator reports it as not cleaned up.") ;;
         esac ;;
 esac
 # The stored need kinds are credential and reserved-step only (NEED_KINDS in
@@ -195,6 +197,17 @@ raise() {
     ID=$(printf '%s' "$OUT" | jq -r '.identity // empty | strings' 2> /dev/null)
     OPEN=$(printf '%s' "$OUT" | jq -r 'select(.error.field == "key") | .error.open // empty | strings' 2> /dev/null)
 }
+# without_name: put what the name stands for in its place, in the parts whose
+# words `raise` checks. The name itself is in `needed`, shown with the need.
+without_name() {
+    local said="the repository"
+    [ "$NK" = credential ] && said="the credential"
+    jq --arg n "$NARG" --arg said "$said" '
+        def plain: split($said + " " + $n) | join($said) | split($n) | join($said);
+        .context |= plain | .problem |= plain | .question |= plain
+        | .options |= map(map_values(plain))' "$T/content.json" > "$T/plain.json" \
+        && mv "$T/plain.json" "$T/content.json"
+}
 # was_raised: the last raise left a question open under ID. Exit 11 did too:
 # its content couldn't be read back, and raising it again would be a mistake.
 was_raised() {
@@ -212,6 +225,15 @@ stamped() {
     "$SHIRABE" question recheck "$1" --in "$SESSION" > /dev/null 2>&1 < /dev/null || true
 }
 raise
+case "$NK" in
+    credential | access)
+        # A name such as `npm_token` or `acme/deploy.sh` can be one of the
+        # words `raise` refuses, and the need has to reach the person.
+        if printf '%s' "$OUT" | jq -e '.error.words | arrays' > /dev/null 2>&1; then
+            without_name || { echo "$PROG: cannot build the content" >&2; exit 2; }
+            raise
+        fi ;;
+esac
 if was_raised; then
     stamped "$ID"
     echo "raised $ID"; exit 0

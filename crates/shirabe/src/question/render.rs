@@ -179,21 +179,28 @@ fn missing_line(c: &Content, source: Source) -> Option<String> {
     ))
 }
 
-/// What the person reads before the prompt: everything recorded with the
-/// question that the question tool has no field for. It says what waits on
-/// the answer and why no session settles it, what a need asks for, the
-/// command, a reason the prompt had to cut, and each part the question lacks. The context, the problem, the
-/// question and the options are in the prompt itself and aren't said twice.
+/// The last line of what is shown: the header a typed answer names, which
+/// says nothing to the person, so it stands after everything they read. koto
+/// finds it anywhere in the text shown before the answer.
+fn reference_line(item: &Item) -> String {
+    format!("Reference: {}", item.header)
+}
+
+/// What the person reads before the prompt. It opens with the question
+/// itself, then says what the question tool has no field for: what a need
+/// asks for, what waits on the answer and why no session settles it, the
+/// command, a reason the prompt had to cut, and each part the question lacks.
+/// The context, the problem and the options are in the prompt itself and
+/// aren't said twice. The label isn't shown: it's a key, not a sentence.
 fn message(item: &Item, source: Source) -> String {
     let c = &item.content;
-    let mut parts = vec![format!(
-        "Question {}: {}",
-        item.header,
-        shown_whole(&display(&c.label), source)
-    )];
-    if let Body::Need { kind, needed, .. } = &c.body {
+    let mut parts = vec![match source {
+        Source::Stored => paragraph(&c.ask, source),
+        Source::Untrusted => shown_whole(&display(&c.ask), source),
+    }];
+    if let Body::Need { needed, .. } = &c.body {
         parts.push(format!(
-            "Needed ({kind}): {}",
+            "What is needed: {}",
             shown_whole(&display(needed), source)
         ));
     }
@@ -233,6 +240,7 @@ fn message(item: &Item, source: Source) -> String {
     if !c.unknown_keys.is_empty() {
         parts.push(unknown_line(&c.unknown_keys));
     }
+    parts.push(reference_line(item));
     parts.join(PARAGRAPH)
 }
 
@@ -317,14 +325,10 @@ fn is_tag(s: &str) -> bool {
 pub fn text(item: &Item, source: Source) -> String {
     let c = &item.content;
     let mut parts: Vec<String> = Vec::new();
-    let mut head = format!("Question {}", item.header);
-    if c.standing {
-        head = format!("{STANDING_PHRASE}{head}");
-    }
-    parts.push(head);
+    let standing = if c.standing { STANDING_PHRASE } else { "" };
+    parts.push(format!("{standing}{}", paragraph(&c.ask, source)));
     parts.push(paragraph(&c.context, source));
     parts.push(paragraph(&c.problem, source));
-    parts.push(paragraph(&c.ask, source));
     if let Some(cmd) = &c.command {
         // For the person to read, as it is stored whoever raised it: it is
         // printable ASCII on one line, checked where the content is read.
@@ -344,9 +348,9 @@ pub fn text(item: &Item, source: Source) -> String {
                 ));
             }
         }
-        Body::Need { kind, needed, .. } => {
+        Body::Need { needed, .. } => {
             parts.push(format!(
-                "Needed ({kind}): {}",
+                "What is needed: {}",
                 shown(&display(needed), source)
             ));
             if c.need_without_options() {
@@ -378,6 +382,7 @@ pub fn text(item: &Item, source: Source) -> String {
     if !c.unknown_keys.is_empty() {
         parts.push(unknown_line(&c.unknown_keys));
     }
+    parts.push(reference_line(item));
     parts.join(PARAGRAPH)
 }
 
@@ -607,7 +612,7 @@ mod tests {
         let with = item(Some("I set it up."), r#","command":"gh pr merge 12""#);
         assert_eq!(
             message_of(with, Source::Stored),
-            "Question cache store: cache store\n\nWaiting on it: issue-12\n\nNot settled by the session because: It adds a service.\n\nCommand:\n\n```\ngh pr merge 12\n```"
+            "Which one?\n\nWaiting on it: issue-12\n\nNot settled by the session because: It adds a service.\n\nCommand:\n\n```\ngh pr merge 12\n```\n\nReference: cache store"
         );
     }
 
@@ -681,7 +686,7 @@ mod tests {
         };
         let out = need_prompt(&item, Source::Stored).unwrap();
         let m = out["prompts"][0]["message"].as_str().unwrap();
-        assert!(m.contains("Needed (reserved-step): A sudo install on the host."));
+        assert!(m.contains("What is needed: A sudo install on the host."));
         assert!(m.contains("for \"Done\", \"No\"."), "{m}");
         assert!(m.contains(NEED_IN_PROMPT), "{m}");
         assert!(!m.contains(NEED_FREE_TEXT), "{m}");

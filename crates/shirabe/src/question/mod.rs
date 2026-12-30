@@ -58,6 +58,7 @@ pub mod render;
 pub mod ruling;
 pub mod session;
 pub mod untrusted;
+pub mod words;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Read, Write};
@@ -859,7 +860,12 @@ impl Failure {
 
 impl From<Refusal> for Failure {
     fn from(r: Refusal) -> Self {
-        Failure::refused(&r.field, r.message)
+        let f = Failure::refused(&r.field, r.message);
+        if r.words.is_empty() {
+            return f;
+        }
+        let words: Vec<Value> = r.words.iter().map(words::Found::to_json).collect();
+        f.with("words", json!(words))
     }
 }
 

@@ -904,18 +904,42 @@ fn a_commands_fence_is_longer_than_any_run_of_backquotes_in_it() {
     }
 }
 
+/// The bytes a question holding file names was stored as before `raise`
+/// refused them: raised with other words in their place, which are put back.
+fn stored_before_the_word_check(v: &Value) -> Vec<u8> {
+    let names = [
+        ("docs/my_notes.md", "THE_NOTES"),
+        ("~/my_notes.md", "HOME_NOTES"),
+    ];
+    let mut text = v.to_string();
+    for (name, other) in names {
+        text = text.replace(name, other);
+    }
+    let raised = stored_of(&serde_json::from_str(&text).unwrap());
+    let mut stored = String::from_utf8(raised).unwrap();
+    for (name, other) in names {
+        stored = stored.replace(other, name);
+    }
+    stored.into_bytes()
+}
+
 /// `v` rendered by identity as a question, and with `--need` as a need for
 /// the owner: the one prompt of each.
 fn by_identity_and_as_a_need(v: &Value) -> [Value; 2] {
     let s = Standin::new();
-    let identity = s.serve("solo", "000000000003", &stored_of(v), "");
+    let identity = s.serve("solo", "000000000003", &stored_before_the_word_check(v), "");
     let question = render(&s, &[&identity]);
     let mut need = v.clone();
     let o = need.as_object_mut().unwrap();
     o.insert("need".into(), json!("reserved-step"));
     o.insert("needed".into(), json!("Run the production migration."));
     let s = Standin::new();
-    let identity = s.serve("solo", "000000000004", &stored_of(&need), "");
+    let identity = s.serve(
+        "solo",
+        "000000000004",
+        &stored_before_the_word_check(&need),
+        "",
+    );
     let owner = json!({"kind": "person", "handle": "owner"});
     s.write(
         "open-person.json",
@@ -951,7 +975,11 @@ fn a_fence_or_a_tag_at_the_start_of_the_asks_text_is_shown_as_typed() {
             v["command"] = json!(command);
             for p in by_identity_and_as_a_need(&v) {
                 let text = p["text"].as_str().unwrap();
-                assert!(text.contains(&format!("\n\n{shown}\n\n")), "{part}: {text}");
+                // The question opens the text, so nothing stands before it.
+                assert!(
+                    format!("\n\n{text}").contains(&format!("\n\n{shown}\n\n")),
+                    "{part}: {text}"
+                );
                 assert_eq!(command_in_block(text), command);
                 // The question tool's input holds the part as stored.
                 let asked = p["questions"][0]["question"].as_str().unwrap();
@@ -981,7 +1009,7 @@ fn an_ordinary_sentence_in_the_asks_text_reads_as_written() {
             for p in by_identity_and_as_a_need(&v) {
                 let text = p["text"].as_str().unwrap();
                 assert!(
-                    text.contains(&format!("\n\n{sentence}\n\n")),
+                    format!("\n\n{text}").contains(&format!("\n\n{sentence}\n\n")),
                     "{part}: {text}"
                 );
                 assert_eq!(command_in_block(text), command);
@@ -1003,10 +1031,11 @@ fn a_key_this_version_does_not_know_is_reported_and_the_ask_still_presented() {
     for r in [&one, &owner] {
         let p = &r["prompts"][0];
         assert_eq!(p["unknown_keys"], json!({ identity.as_str(): ["later"] }));
+        let header = p["questions"][0]["header"].as_str().unwrap();
         for part in ["text", "message"] {
             let text = p[part].as_str().unwrap();
             assert!(
-                text.ends_with("Not shown: this ask also holds later, which this version of shirabe doesn't know. A newer one may show it."),
+                text.ends_with(&format!("Not shown: this ask also holds later, which this version of shirabe doesn't know. A newer one may show it.\n\nReference: {header}")),
                 "{part}: {text}"
             );
         }
