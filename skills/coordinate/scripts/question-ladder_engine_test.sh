@@ -77,6 +77,12 @@
 #     and a merge question on an untrue reserved-step, are refused at settle,
 #     withdrawn, raised again on an attempt with no reserved ground, and
 #     answered by the manager's settle
+#   claude name: a coordinator held by an anchor, whose reports-to names only
+#     a Claude session: once its reports-to-unsourced gap is closed with the
+#     fix the handover read prints, koto's origin names a session koto holds
+#     and a pass-up with no --to is recorded at the dispatcher's anchor
+#   late anchor: link-dispatcher.sh links a run to an anchor that isn't open
+#     yet with one notice; once it is opened the run's pass-up goes to it
 #
 # Not here: a leg whose result payload names a question identity waiting
 # until koto shows that question closed. wait-target_test.sh proves its
@@ -987,5 +993,84 @@ content "$T/c.json" lane-store "Which store should this unit's cache use?"
 corrected "a worker's changes-scope question" lane-store changes-scope outside-scope SQLite
 merge_content "$T/c.json" reserved-step
 corrected "a merge question that carried reserved-step" merge-12 reserved-step "It takes a merge the manager decides." "Merge it"
+
+# --- a reports-to that names only a Claude session -----------------------------
+#
+# Run B is a coordinator held by an anchor, itself dispatched from the leading
+# anchor. Its record's reports-to names its dispatcher by the Claude session's
+# name, which koto holds nothing for. The gap that leaves is closed the way
+# the handover read says, whatever command it prints.
+RUNB=coordinate-roadmap-runb-20261223T090000Z
+KOTO_ANCHOR=$A_WORK koto init "$RUNB" --template "$LP/skills/coordinate/koto-templates/coordinate.md" \
+    --var PLUGIN_ROOT="$LP" --var ROADMAP=docs/roadmaps/ROADMAP-runb.md > /dev/null 2> "$T/init.err" || { fail "koto init run B: $(cat "$T/init.err")"; finish; }
+koto status coord-lead > "$T/status.out" 2>&1 && fail "koto holds a session named coord-lead: $(cat "$T/status.out")"
+jq -n -c '{scope: {kind: "roadmap", name: "runb"}, store: "session", written: "2026-12-23T09:00:00Z", pending: false}' \
+    | koto context add "$RUNB" record/meta > /dev/null 2> "$T/ctx.err" || fail "run B's record/meta: $(cat "$T/ctx.err")"
+jq -n -c '{imported: true}' | koto context add "$RUNB" coord/source.json > /dev/null 2> "$T/ctx.err" || fail "run B's coord/source.json: $(cat "$T/ctx.err")"
+stored() { PATH="$T/lane-bin:$PATH" bash "$LS/state-stored-set.sh" --session "$RUNB" "$@"; }
+stored --run reports-to "director at coord-lead" --by "$RUNB" > "$T/stored.out" 2>&1 || fail "run B's reports-to: $(cat "$T/stored.out")"
+# gap: the fix the handover read prints for reports-to-unsourced, or nothing.
+gap() { PATH="$T/lane-bin:$PATH" bash "$LS/state-handover.sh" --session "$RUNB" --check 2>&1 > /dev/null | sed -n 's/^  reports-to-unsourced: //p'; }
+FIX=$(gap)
+[ -n "$FIX" ] || fail "run B's handover read names no reports-to-unsourced: $(PATH="$T/lane-bin:$PATH" bash "$LS/state-handover.sh" --session "$RUNB" --check 2>&1)"
+case "$FIX" in
+    *"koto session link"*)
+        # coord-lead did launch this run, so advice that offers the link for
+        # that case is followed as it reads. The shipped fix doesn't offer it.
+        koto session link "$RUNB" --dispatched-by coord-lead > "$T/stored.out" 2>&1 || fail "the link the fix names: $(cat "$T/stored.out")" ;;
+    'state-stored-set.sh --run reports-to "director at coord-lead" --inferred "'*'" --by <you>')
+        SENTENCE=${FIX#*--inferred \"}
+        SENTENCE=${SENTENCE%\" --by*}
+        stored --run reports-to "director at coord-lead" --inferred "${SENTENCE/<where>/the brief this run was given}" --by "$RUNB" \
+            > "$T/stored.out" 2>&1 || fail "the write the fix names: $(cat "$T/stored.out")" ;;
+    *) fail "run B's fix is neither command: $FIX" ;;
+esac
+O=$(gap)
+[ -n "$FIX" ] && [ -z "$O" ] && pass "a run whose reports-to is only a Claude session's name: the fix the handover read prints closes the gap" \
+    || fail "after the fix the gap is still there: $O"
+koto session origin "$RUNB" > "$T/origin.json" 2> "$T/origin.err" || fail "koto session origin run B: $(cat "$T/origin.err")"
+BY=$(jq -r '.origin.dispatcher // empty' "$T/origin.json")
+if [ -n "$BY" ] && koto status "$BY" > /dev/null 2> "$T/status.out"; then
+    pass "  ... after which koto's origin for it names a session koto holds"
+else
+    fail "koto's origin for run B names [$BY]: $(cat "$T/origin.json" "$T/status.out")"
+fi
+start runb-worker --dispatched-by "$RUNB"
+content "$T/c.json" runb-store "Which store should run B use?"
+undecided runb-worker "which store run B uses" || finish
+run raised question raise --in runb-worker --content "$T/c.json" --attempt "$AID"
+QID=$(jq -r '.identity // empty' "$T/raised.out")
+[ "$RC" -eq 0 ] && [ "$(addressee "$QID")" = "session:$RUNB" ] || fail "run B's worker's question exited $RC: $(cat "$T/raised.out" "$T/raised.err")"
+undecided "$RUNB" "which store run B uses" --basis "runb-worker:${QID##*/}" || finish
+LA=$AID
+up "$RUNB"
+[ "$RC" -eq 0 ] && [ "$(addressee "$QID")" = "anchor:$A_LEAD" ] \
+    && pass "  ... and its pass-up with no --to is recorded at its dispatcher's anchor" \
+    || fail "run B's pass-up exited $RC, the question waits on $(addressee "$QID"): $(said)"
+
+# --- a link to an anchor that is opened later ----------------------------------
+#
+# The link is written with a notice, and works once the anchor is there.
+KOTO_ANCHOR=$A_WORK start early
+bash "$HERE/link-dispatcher.sh" early --dispatched-by anchor-harness-late > "$T/early.out" 2> "$T/early.err"
+RC=$?
+W="link-dispatcher: koto finds no anchor named anchor-harness-late here. This doesn't stop the link. A link to it works once that anchor is opened. If the name is wrong, questions this session passes up may not reach its dispatcher."
+[ "$RC" -eq 0 ] && [ "$(cat "$T/early.out" "$T/early.err")" = "$W" ] \
+    && pass "a link to an anchor that isn't open yet is written, with one notice" \
+    || fail "the link to anchor-harness-late exited $RC: $(cat "$T/early.out" "$T/early.err")"
+A_LATE=$(anchor harness-late "$A_LEAD")
+[ "$A_LATE" = anchor-harness-late ] || fail "anchor open gave [$A_LATE]: $(cat "$T/anchor.err")"
+start early-worker --dispatched-by early
+content "$T/c.json" early-store "Which store should early use?"
+undecided early-worker "which store early uses" || finish
+run raised question raise --in early-worker --content "$T/c.json" --attempt "$AID"
+QID=$(jq -r '.identity // empty' "$T/raised.out")
+[ "$RC" -eq 0 ] || fail "early's worker's question exited $RC: $(cat "$T/raised.out" "$T/raised.err")"
+undecided early "which store early uses" --basis "early-worker:${QID##*/}" || finish
+LA=$AID
+up early
+[ "$RC" -eq 0 ] && [ "$(addressee "$QID")" = "session:anchor-harness-late" ] \
+    && pass "  ... and once the anchor is opened, the run's pass-up with no --to goes to it" \
+    || fail "early's pass-up exited $RC, the question waits on $(addressee "$QID"): $(said)"
 
 finish

@@ -313,9 +313,24 @@ seed "$(record "$told_both")"
 gate; eq "a reports-to naming a person, the human, lists neither reports-to gap" "0 " "$G"
 seed "$(with_rt "director at coord-lead")"
 gate; eq "a reports-to naming a session with no link and no Standing row lists reports-to-unsourced" "1 reports-to-unsourced" "$G"
-grep -qF 'reports-to-unsourced: state-stored-set.sh --run reports-to "director at coord-lead" --inferred "Report to coord-lead: ' "$T/gate" \
-    && grep -qF 'koto session link <this run> --dispatched-by coord-lead' "$T/gate" \
-    && ok "  ... its fix the --inferred write, or the dispatched-by link" || bad "  ... its fix the --inferred write, or the dispatched-by link" "$(cat "$T/gate")"
+grep -qF 'reports-to-unsourced: state-stored-set.sh --run reports-to "director at coord-lead" --inferred "Report to coord-lead: worked out from <where>, not given in the brief" --by <you>' "$T/gate" \
+    && ok "  ... its fix the --inferred write" || bad "  ... its fix the --inferred write" "$(cat "$T/gate")"
+# The address is a Claude session's name, and a dispatched-by link takes a
+# koto session's: a link to the address replaces the dispatcher koto records
+# itself and can keep the run's questions from it, so the fix never offers one.
+if grep -qF 'koto session link' "$T/gate"; then
+    bad "  ... and the fix doesn't offer to link the run to the address" "$(cat "$T/gate")"
+else
+    ok "  ... and the fix doesn't offer to link the run to the address"
+fi
+# coordinate.md's directives give the same advice.
+if grep -qF 'reports-to-unsourced' "$HERE/../koto-templates/coordinate.md" \
+    && ! grep -qF 'koto session link' "$HERE/../koto-templates/coordinate.md"; then
+    ok "  ... and the coordinate template doesn't offer the link either"
+else
+    bad "  ... and the coordinate template doesn't offer the link either" \
+        "$(grep -nF 'koto session link' "$HERE/../koto-templates/coordinate.md")"
+fi
 printf '{}' | koto context add "$SR" koto/links/dispatched-by/coord-lead
 gate; eq "  ... a dispatched-by link to the address clears it" "0 " "$G"
 koto context remove "$SR" koto/links/dispatched-by/coord-lead

@@ -7,7 +7,9 @@
 # session and prints nothing; a link that fails once (koto behind a shim) is
 # retried and recorded with no warning; one that fails twice prints
 # warning=link-failed, records it in session/link-warning, writes no link and
-# exits 0; a malformed or self-naming dispatcher, a missing --dispatched-by
+# exits 0; a dispatcher koto doesn't hold is refused with nothing linked, and a
+# coordinator run it doesn't hold here is linked with a notice; a malformed or
+# self-naming dispatcher, a missing --dispatched-by
 # and a session that isn't here are refused before any link. render-result.sh
 # then renders the result block: with a warning recorded it carries
 # `warning=link-failed dispatched_by=<name>`, one line per dispatcher the key
@@ -64,9 +66,24 @@ links() { koto context list "$1" --prefix koto/links/dispatched-by/ 2>/dev/null 
 result() { OUT=$(bash "$RESULT" "$@" 2>"$T/err"); RC=$?; }
 
 echo "== link-dispatcher.sh =="
+# The dispatchers koto holds in this store.
+worker coord-a; worker coord-b; worker coord-c
+worker task_w0
+link 0 task_w0 --dispatched-by coord-a
+eq "a link to a session koto holds prints nothing on stdout or stderr" "0  " "$RC $OUT $(cat "$T/err")"
+eq "  ... and is written" "koto/links/dispatched-by/coord-a" "$(links task_w0)"
+# A name koto plainly doesn't hold is refused before any link.
+link 0 task_w0 --dispatched-by lead-1a2b3c4d
+eq "a name koto doesn't hold is refused, exit 64" 64 "$RC"
+grep -qF -- "--dispatched-by takes the name of a koto session, not of a Claude session, and koto finds no session named lead-1a2b3c4d on this machine. Give the dispatcher's koto session (a coordinator's is its run, coordinate-<scope>-<time>, or its anchor, anchor-<id>), or don't run this script: koto records the dispatcher itself when it knows it. Nothing was linked." "$T/err" \
+    && pass "  ... saying what to give instead" || fail "  ... saying what to give instead" "$(cat "$T/err")"
+eq "  ... with no link call" "" "$(cat "$T/links")"
+eq "  ... and the session's links as they were" "koto/links/dispatched-by/coord-a" "$(links task_w0)"
+koto context exists task_w0 session/link-warning; eq "  ... and no warning key" 1 $?
 worker task_w1
 link 0 task_w1 --dispatched-by coordinate-roadmap-x-20261024T000000Z
-eq "a link exits 0 and prints nothing" "0 " "$RC $OUT"
+eq "a link to a coordinator run koto doesn't hold here exits 0 and prints nothing on stdout" "0 " "$RC $OUT"
+eq "  ... with a notice on stderr" "link-dispatcher: koto finds no coordinator run named coordinate-roadmap-x-20261024T000000Z here; it may be on another machine. This doesn't stop the link. To check the name, run \`koto status coordinate-roadmap-x-20261024T000000Z\` where that coordinator runs. If the name is wrong, questions this session passes up may not reach its dispatcher." "$(cat "$T/err")"
 eq "  ... written in the worker's own session" "koto/links/dispatched-by/coordinate-roadmap-x-20261024T000000Z" "$(links task_w1)"
 eq "  ... by one link call" 1 "$(wc -l < "$T/links" | tr -d ' ')"
 worker task_w2

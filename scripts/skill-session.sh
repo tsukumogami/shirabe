@@ -5,11 +5,12 @@
 #
 # The rules live in references/skill-session-convention.md; this script is
 # what a skill calls instead of restating them. Every subcommand checks its
-# arguments before any koto call, every session name is composed from a
-# checked skill and topic (or checked against the session grammar), and a
-# value read back from a key is compared against a closed set, never placed
-# on a command line. No `koto init --parent` anywhere: every session is a
-# root. Every `koto next` this script issues carries --no-cleanup.
+# arguments before any koto call, except that `open --dispatched-by` asks koto
+# for the name it was given, before it opens anything. Every session name is
+# composed from a checked skill and topic (or checked against the session
+# grammar), and a value read back from a key is compared against a closed set,
+# never placed on a command line. No `koto init --parent` anywhere: every
+# session is a root. Every `koto next` this script issues carries --no-cleanup.
 #
 # Usage:
 #   skill-session.sh name <skill> <topic>
@@ -42,7 +43,8 @@
 #               child never matches).
 #   <dispatcher>  for open --dispatched-by: the session that dispatched this
 #               one, any koto session name (^[A-Za-z0-9][A-Za-z0-9._-]*$, at
-#               most 200 bytes) other than the session being opened.
+#               most 200 bytes) other than the session being opened. koto
+#               has to find it on this machine (the look below).
 #   <key>       for get and put: under work/ or research/, at most 255 bytes,
 #               each `/`-separated component matching
 #               ^[A-Za-z0-9][A-Za-z0-9._-]*$ (koto's key grammar), and no `..`.
@@ -89,7 +91,14 @@
 #             (new, attached or replaced) it records who dispatched it: the
 #             link step below, after the lines above. Without the flag no link
 #             is written and open behaves as it always has. A refused or
-#             failed open links nothing.
+#             failed open links nothing. Before it opens anything, open asks
+#             koto for <dispatcher> on this machine (the look, dl_look in
+#             scripts/lib/dispatch-link.sh): a name koto plainly doesn't find,
+#             a Claude session's say, is a usage error (exit 64) that says
+#             what to give instead, and nothing is opened, attached or
+#             linked. A coordinator run's name or an anchor's that koto
+#             doesn't find, and an answer that settles nothing, are a notice
+#             on stderr, and the open goes on.
 #             With --koto-leg=<request-id>:<leg> (or --koto-leg <value>, at
 #             most once), the open binds the session to that request leg, as
 #             scope-open.sh and work-on-open.sh do: koto-open.sh passes it to
@@ -309,7 +318,8 @@
 #   7    has-work: koto refused the status or session/branch read; its reply
 #        line is on stdout
 #   64   usage error, a --koto-leg the skill doesn't answer among them; no
-#        koto call was made
+#        koto call was made, except an open's floor check and its look at
+#        --dispatched-by; nothing was opened
 #   69   failed=koto_below_floor: koto is older than shirabe's floor;
 #        import: failed=koto_no_import, the installed koto has no
 #        `session import`
@@ -813,6 +823,12 @@ cmd_open() {
         printf 'failed=koto_error\n'
         say "the store template is missing: $TEMPLATE"
         exit 1
+    fi
+    # The dispatcher is looked up before anything is opened or attached, so a
+    # refusal leaves a session already open under this name as it was.
+    if [ "$have_disp" -eq 1 ]; then
+        dl_look "$KOTO" "$dispatcher" || usage "$DL_SAID"
+        [ -z "$DL_SAID" ] || say "$DL_SAID"
     fi
 
     dir=$("$BASH_BIN" "$KOTO_OPEN" --alloc-dir 2>/dev/null) || dir=""
