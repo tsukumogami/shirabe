@@ -420,9 +420,9 @@ after the person typed in that session. What started the turn doesn't decide
 it; whether the person is there does, and a background session they are
 attached to counts the same. A dispatched brief is not the person typing, and
 a subagent never opens a prompt. The question guard's rule decides it, and
-every form of `shirabe question render` and `shirabe question answer` apply
-the same rule and exit 9 (`no_person_turn`) where it would deny (`README.md`,
-The question guard). A program that hosts the session can say that it shows
+every form of `shirabe question render` and `shirabe question answer` but
+`answer --relayed`, which needs nobody there, apply the same rule and exit 9
+(`no_person_turn`) where it would deny (`README.md`, The question guard). A program that hosts the session can say that it shows
 prompts to a person (`docs/guides/hosted-sessions.md`), and then every turn but
 a subagent's counts. You can't tell that from the turn, so run `render` and go
 by its exit code.
@@ -536,7 +536,10 @@ When the question was the review of a provisional decision, take the look that
 `/shirabe:pending` describes at the start of its step 3 once the answer is on
 record: after a pick, whether koto recorded it or the command closed the
 question on the owner's intent, a typed reply, a retry, a relayed close or a
-`settle --on-intent`. koto doesn't tell the session that decided.
+`settle --on-intent`. koto doesn't tell the session that decided. The look lists
+only decisions made at this session's place or below. When it doesn't list this
+one, send the owner's answer to the session that raised the question, so its own
+look finds it.
 
 When koto refuses the owner's pick on its prompt check (`prompt_unverified`,
 exit 4) for a reason about the pick itself, it would refuse the same pick
@@ -762,8 +765,8 @@ the coordinator, or to a question raised there, is listed under `unseen`,
 with the question it answers, its
 label, the answer's text, the session it was given in and koto's `reading`,
 until a decision in its run cites it. For the answer to a review of a
-provisional decision, take the look first (step 6), tell the session that
-decided, and mark the answer only then. Marking it read is
+provisional decision, take the look first (step 6), pass on or report what it
+asks for, and mark the answer only then. Marking it read is
 
 ```bash
 shirabe question seen <session>:<answer id> --in <coordinator>

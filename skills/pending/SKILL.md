@@ -308,8 +308,8 @@ This step opens no prompt.
 
 ## 3. Look for overturned decisions, then raise the provisional reviews
 
-**The look.** Take it once in every pass, before anything is presented and with
-nobody there to answer too. Take it again when step 4 has recorded an answer to
+**The look.** Take it once in every pass whose listing worked, before anything is
+presented and with nobody there to answer too. Take it again when step 4 has recorded an answer to
 a review question, after every reply of that prompt is recorded:
 
 ```bash
@@ -323,8 +323,10 @@ its review, so pass on each decision whose `outcome` is `overturned` or
 that names the decision (`what` and `chosen`), gives the owner's reply word for
 word (`owner_said`) and says what `next` asks. Tell it to check the decision's
 state first: when it's already undone, nothing is left to do. When it's this
-session, check and do it here. Skip one this session has already passed on, and
-name each session you told in your report.
+session, check and do it here. Skip one when this session has already passed on
+the same answer. When it passed on another answer before and the owner's answer
+is now different, `stands` included, pass on the new one. Name each session you
+told in your report.
 
 With `outcome` `answered in the owner's words`, don't call the decision
 overturned: read the words, and go by `next`. A `review_state` of `reviewed on
@@ -352,8 +354,8 @@ shirabe question provisional --review <session>:<id> [--in <session>]
 
 While the review question is open, a second `--review` of the same decision
 returns it. Once it was closed without ending the review, by `--on-intent` or a
-withdrawal, `--review` raises a new one. It is refused once the owner's own
-answer is on record, and when an earlier review question can't be read. The
+withdrawal, `--review` raises a new one. It is refused once it finds the owner's
+own answer, and when an earlier review question can't be read. The
 review records this session's own undecided attempt first and cites it, since
 koto refuses a question to a person that cites none. A run holds at most twenty
 open needs waiting on a person, every kind counted: past that, the review is
@@ -658,7 +660,9 @@ Anywhere else it exits 9, the refusal a prompt gets, and links nothing.
 
 Report each `unseen` answer with the question it answers. Once this session has
 acted on one, mark it. The answer to a review question is marked only after the
-look of step 3 has worked and the session that decided has been told:
+look of step 3 has worked and you have told the session that decided, or put
+the decision in your report, whichever step 3 asks for. After `stands` with
+nothing to pass on, the look is enough:
 
 ```bash
 shirabe question seen <session>:<answer id> [--in <session>]
