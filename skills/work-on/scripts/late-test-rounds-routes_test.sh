@@ -394,11 +394,113 @@ if TEMPLATE="$QUIET" two_rounds lr_count_ends test_gap panels_due; then
     record_has "both used, ended" "tests/greet_test.sh"
 fi
 
+# Uncommitted changes hold a run that has both rounds used, and give it no third.
+if TEMPLATE="$QUIET" two_rounds lr_count_dirty panels_due panels_due; then
+    echo '# dirty' >> greet.sh
+    tick "$S"
+    expect_state "both used, uncommitted changes: the run stays" pass_counting
+    exits "both used, uncommitted changes" tests_counted 2
+    says "both used, uncommitted changes" tests_counted "once they are committed the run ends"
+    for a in panels_due declined test_gap; do
+        tick "$S" "{\"counting_status\":\"$a\",\"detail\":\"a third round\"}"
+        expect_state "both used, uncommitted changes: $a is refused" pass_counting
+    done
+    git commit -q -am "fix: committed"
+    tick "$S"
+    expect_state "both used, the changes committed: the run ends as it said" done_blocked
+fi
+
 if TEMPLATE="$QUIET" two_rounds lr_count_blocked panels_due panels_due; then
     jq -n --arg d "$(gate_stdout tests_counted | head -c 2000)" '{counting_status: "blocked", detail: $d}' > "$WORKDIR/ev.json"
     tick "$S" "@$WORKDIR/ev.json"
     expect_state "both used: blocked ends the run" done_blocked
     reason_has "both used, blocked" "late rounds: 2 of 2 used"
+fi
+
+# A reader who couldn't tell leaves the test to the panels, in rounds that count, and
+# isn't asked again, not even about another edit. After the second the run ends.
+if TEMPLATE="$QUIET" judged lr_cant_tell; then
+    spend "$S"
+    due_now 1
+    reader cant_tell
+    for n in 1 2; do
+        tick "$S"
+        expect_state "a reader couldn't tell, round $n" pass_counting
+        exits "a reader couldn't tell, round $n" tests_counted 4
+        first_line "a reader couldn't tell, round $n" tests_counted "late round: counts, $((n - 1)) of 2 used"
+        "$PS" --late-plan "$S" "$WORKDIR/late.md" > "$WORKDIR/plan.out" 2>&1 \
+            && fail "a reader couldn't tell, round $n: a second reader was planned" \
+            || pass "a reader couldn't tell, round $n: no second reader"
+        tick "$S" '{"counting_status":"panels_due"}'
+        through_panel "a reader couldn't tell, round $n"
+        due_now $((n + 1))
+    done
+    expect_state "a reader couldn't tell, both rounds used: the run ends" done_blocked
+    [ "$(visits "$S" implementation)" = 3 ] && pass "a reader couldn't tell: two rounds were made" || fail "implementation was entered $(visits "$S" implementation) times"
+    # What the gate printed as it ended the run: asked now, status only says that the
+    # run has left pass_counting.
+    jq -rs '[.[] | select(.type == "gate_evaluated" and .payload.gate == "tests_counted")] | last | .payload.stdout // ""' "$(slog "$S")" > "$WORKDIR/s.out" 2>&1
+    grep -q "tests/greet_test.sh was already read in this run as cant_tell: the reader couldn't tell" "$WORKDIR/s.out" \
+        && pass "a reader couldn't tell: the end names the test and the answer" || fail "the gate ended the run with: [$(cat "$WORKDIR/s.out")]"
+fi
+
+echo "--- a late round for product code and a test edit in one commit"
+if TEMPLATE="$QUIET" judged lr_code; then
+    spend "$S"
+    echo '# one more line' >> greet.sh
+    late_edit 1
+    [ "$(git show --name-only --format= HEAD | tr '\n' ' ')" = "greet.sh tests/greet_test.sh " ] \
+        && pass "one commit has the code and the test" || fail "the commit has [$(git show --name-only --format= HEAD)]"
+    settle_verification "$S"
+    expect_state "code and test: held after the suite" pass_counting
+    exits "code and test" tests_counted 4
+    first_line "code and test" tests_counted "late round: counts, 0 of 2 used"
+    says "code and test: one reader can't settle it" tests_counted "greet.sh changed since light judged, and it is not a test"
+    tick "$S" '{"counting_status":"panels_due"}'
+    to_panel "code and test"
+    # The re-verifier reviews the code's difference as well as the test.
+    koto context get "$S" light_scope.json 2>/dev/null \
+        | jq -e '.decisions[] | select(.seat == "reverifier") | .fix_review == true and (.due_items | length) == 1' >/dev/null \
+        && pass "code and test: one re-verifier reads both" || fail "code and test: the plan is [$(koto context get "$S" light_scope.json 2>/dev/null)]"
+    record_round "$S" light "$REVERIFIED"
+    tick "$S"
+    expect_state "code and test: judged" verification_ready
+    settle_verification "$S"
+    expect_state "code and test: counted" finalization
+    retries_kept "code and test"
+    record_has "code and test" "late rounds: 1 of 2 used"
+fi
+
+echo "--- a merge round: koto's log keeps its line, and the same merged commit counts the next time"
+if judged lr_merge; then
+    spend "$S"
+    git checkout -q main
+    BEFORE_MERGE=$(git rev-parse HEAD)
+    awk '{ print } NR == 1 { print "# main says so" }' tests/greet_test.sh > "$WORKDIR/t" && cat "$WORKDIR/t" > tests/greet_test.sh
+    git commit -q -am "test: main has a line of its own"
+    MERGED=$(git rev-parse HEAD)
+    git checkout -q "case-$S"
+    git merge -q --no-edit main >/dev/null 2>&1 || fail "the merge conflicts"
+    tick "$S"
+    exits "a merge" tests_due 4
+    first_line "a merge" tests_due "late round: merge $MERGED, 0 of 2 used, at $(git rev-parse HEAD)"
+    tick "$S" '{"verification_go":"panels_due"}'
+    expect_state "a merge: the run goes back" implementation
+    jq -r 'select(.type == "gate_evaluated" and .payload.gate == "tests_due") | .payload.stdout | split("\n")[0]' "$(slog "$S")" 2>/dev/null \
+        | grep "^late round: merge $MERGED, " >/dev/null && pass "a merge: koto's log has the line" || fail "a merge: koto's log has no such line"
+    record_has "a merge" "late rounds: 0 of 2 used"
+    record_has "a merge" "not counted, after the merge of $MERGED, from verification_ready"
+    # Back at the check with no panel having judged it in between.
+    koto rewind "$S" >/dev/null 2>&1
+    tick "$S"
+    expect_state "a merge: rewound to the check" verification_ready
+    first_line "the same merged commit again" tests_due "late round: counts, 0 of 2 used"
+    # A directed move to implementation is a round like any other.
+    koto next "$S" --to implementation --by check:late-rounds --no-cleanup >"$WORKDIR/to.out" 2>&1 || fail "--to implementation: $(cat "$WORKDIR/to.out")"
+    [ "$(jq -rs '[.[] | select(.type == "directed_transition")] | length' "$(slog "$S")")" = 1 ] \
+        && pass "a directed move is in koto's log" || fail "koto's log has no directed move"
+    record_has "a directed move" "late rounds: 1 of 2 used"
+    git branch -q -f main "$BEFORE_MERGE"
 fi
 
 echo "--- a late round grants no retry: a blocking finding in it ends the run"
@@ -625,6 +727,29 @@ if [ -f "$OLD" ]; then
         reader corrects
         settle_verification "$S"
         expect_state "the older template: a reader's corrects after the further lap" finalization
+    fi
+
+    # `cant_tell` gives the older template no lap beyond that one.
+    if TEMPLATE="$OLD" two_rounds lr_old_cant_tell declined declined; then
+        old_extra_lap
+        late_edit 4
+        reader cant_tell
+        settle_verification "$S"
+        expect_state "the older template: a reader's cant_tell after the further lap ends the run" done_blocked
+        [ "$(visits "$S" implementation)" = 4 ] && pass "the older template, cant_tell: two rounds and one further lap" || fail "implementation was entered $(visits "$S" implementation) times"
+    fi
+    # Nor do uncommitted changes: they hold the run, with no way out but `blocked`.
+    if TEMPLATE="$OLD" two_rounds lr_old_dirty declined declined; then
+        echo '# dirty' >> greet.sh
+        tick "$S"
+        exits "the older template, uncommitted changes" tests_counted 2
+        tick "$S" '{"counting_status":"declined"}'
+        expect_state "the older template, uncommitted changes: declined is refused" pass_counting
+        git checkout -q -- greet.sh
+        tick "$S" '{"counting_status":"declined"}'
+        through_panel "the older template, undone: the one further lap"
+        due_now 4
+        expect_state "the older template, undone: due once more, the run ends" done_blocked
     fi
 
     TEMPLATE="$OLD" ci_fixture "$WORKDIR/ci-old.md"

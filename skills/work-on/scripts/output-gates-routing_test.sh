@@ -1178,6 +1178,11 @@ holds "override does not pass a tests_still_counted hold" pr_precheck tests_stil
 set_rc test-change.shstatus 3
 drive pr_precheck "" '{"precheck_status":"recount"}' on_feature_branch_pr=0
 expect "precheck_status: recount on the decline limit (exit 3)" pass_counting
+set_rc test-change.shstatus 2
+drive pr_precheck "" "" on_feature_branch_pr=0
+holds "tests_still_counted exit 2" pr_precheck tests_still_counted
+drive pr_precheck "" '{"precheck_status":"recount"}' on_feature_branch_pr=0
+expect "precheck_status: recount when status can't decide (exit 2)" pass_counting
 reset_rc
 
 # pr_creation: the body check holds the created edge.

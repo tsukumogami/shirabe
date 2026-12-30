@@ -187,6 +187,23 @@ gate_said pass_counting "counted: nothing"
 moved rewound pass_counting analysis
 now_at pass_counting
 asks "nor does a rewind to a counting state" 3 none "$LATE"
+# However the run got back to implementation, the panels are reached again.
+for how in directed_transition rewound; do
+    for from in verification_ready pass_counting ci_pass_counting; do
+        log_starts
+        moved transitioned elsewhere "$from"
+        gate_said "$from" "$(counted 0)"
+        moved "$how" "$from" implementation
+        now_at pass_counting
+        asks "a $how from $from to implementation counts" 4 "late round: counts, 1 of 2 used" "$LATE"
+        log_starts
+        moved transitioned elsewhere "$from"
+        gate_said "$from" "$(counted 0)"
+        moved "$how" "$from" analysis
+        now_at pass_counting
+        asks "a $how from $from to another state doesn't" 4 "late round: counts, 0 of 2 used" "$LATE"
+    done
+done
 
 # The other two lines about rounds never pass for one.
 for words in "$USED_UP" "late rounds: 1 of 2 used" "late rounds: not known, koto's log could not be read"; do
@@ -208,6 +225,7 @@ broken() {
         says "$1${flag:+, $flag}: and that it is read again" "held: not decided: koto's log could not be read, so the run stays here; the next status will read again"
         says_not "$1${flag:+, $flag}: it claims no number" "of 2 used"
         says_not "$1${flag:+, $flag}: it names no way to the panels" "panels_due"
+        says_not "$1${flag:+, $flag}: nor any other answer" "submit"
         says_not "$1${flag:+, $flag}: it doesn't call the budget the end" "no further panel round can clear"
     done
 }
@@ -313,17 +331,71 @@ ledger '.findings["0123456789abcdef"].records += [{kind: "reverified", commit: $
 asks "a finding repaired and judged again" 4 "late round: counts, 0 of 2 used" "$LATE"
 says_not "the finding is closed" "an open finding"
 
-for j in weakens cant_tell; do
-    case_of "reader_$j"
+case_of reader_weakens
+late_edit
+log_starts
+now_at pass_counting
+judged_as weakens
+closed "a reader said weakens" "no way back to the panels: $T was already read in this run as weakens"
+printf '# reworked\n' >> "$T"
+commit_all "test: reworked"
+now_at pass_counting
+closed "a reader said weakens, and the test was reworked" "no way back to the panels: $T was already read in this run as weakens"
+
+# `cant_tell` is no verdict on the test, so the panels may still judge it, in a
+# round that counts. No second reader is asked, whatever is edited since, and with
+# both rounds used the run ends naming the test and what the reader said.
+# no_second_reader <name>: --late-plan is refused, and the stored plan stays.
+no_second_reader() {
+    local before
+    before=$(cksum < "$STORE/$S/late_edit_scope.json")
+    if ! "$PS" --late-plan "$S" "$W/second" > "$W/out" 2>&1 \
+        && [ "$before" = "$(cksum < "$STORE/$S/late_edit_scope.json")" ] \
+        && grep -Fq "closed: $T was already read in this run as cant_tell" "$W/out"; then
+        ok "$1: no second reader"
+    else
+        bad "$1: no second reader" "$(cat "$W/out")"
+    fi
+}
+# Each lap leaves the test unjudged, the worst a lap can do.
+for edited in "" ", edited since"; do
+    case_of "reader_cant_tell${edited:+_edited}"
     late_edit
     log_starts
     now_at pass_counting
-    judged_as "$j"
-    closed "a reader said $j" "no way back to the panels: $T was already read in this run as $j"
-    printf '# reworked\n' >> "$T"
-    commit_all "test: reworked"
+    judged_as cant_tell
+    for n in 0 1; do
+        name="a reader couldn't tell$edited, $n rounds used"
+        asks "$name" 1 "late round: counts, $n of 2 used"
+        asks "$name" 4 "late round: counts, $n of 2 used" "$LATE"
+        says "$name: the way is named" "counting_status: panels_due"
+        no_second_reader "$name"
+        lap pass_counting "$OUT"
+        if [ -n "$edited" ]; then
+            printf '# reworked %s\n' "$n" >> "$T"
+            commit_all "test: reworked $n"
+        fi
+        now_at pass_counting
+    done
+    name="a reader couldn't tell$edited, both rounds used"
+    no_second_reader "$name"
+    for flag in "$LATE" "" "$BEFORE"; do
+        asks "$name" 3 none "$flag"
+        says "$name${flag:+, $flag}: the test and the answer" "held: can't be judged in place: $T was already read in this run as cant_tell: the reader couldn't tell"
+        says "$name${flag:+, $flag}: and the rounds" "no way back to the panels: both late rounds are used"
+    done
+done
+
+# A test with both answers has a verdict, whichever came first.
+for order in "weakens cant_tell" "cant_tell weakens"; do
+    case_of "both_answers_${order%% *}_first"
+    late_edit
+    log_starts
     now_at pass_counting
-    closed "a reader said $j, and the test was reworked" "no way back to the panels: $T was already read in this run as $j"
+    judged_as "${order%% *}"
+    ledger '.late_edits += [.late_edits[0] | .run = "late-r2" | .items[0].judgment = $j]' --arg j "${order#* }"
+    fixture_eq "the record has both answers" "$order" "$(jq -r '[.late_edits[].items[0].judgment] | join(" ")' "$STORE/$S/verdict_ledger.json")"
+    closed "a reader said $order" "no way back to the panels: $T was already read in this run as weakens"
 done
 
 # The light panel judges no more once the run's level was raised (shirabe#3068).
@@ -530,6 +602,12 @@ git checkout -q -- greet.sh
 late_edit
 echo '# dirty' >> greet.sh
 asks "uncommitted changes beside a due test" 1 "late round: counts, 0 of 2 used" "$LATE"
+says "uncommitted changes beside a due test: they come first" "commit or undo the uncommitted changes first, then tick"
+says_not "uncommitted changes beside a due test: no answer yet" "submit"
+retry_left
+asks "uncommitted changes beside a due test, a retry left" 1 none "$LATE"
+says "uncommitted changes, a retry left: they come first" "commit or undo the uncommitted changes first, then tick"
+no_retry_left
 git checkout -q -- greet.sh
 mv "$STORE/$S/test_change_ledger.jsonl" "$W/header"
 asks "no header" 1 none "$LATE"
@@ -550,6 +628,144 @@ for args in "$LATE $BEFORE" "--other" "$LATE more"; do
     bash "$TC" status "$S" $args >"$W/out" 2>&1
     fixture_eq "status with [$args] is a usage error" 64 "$?"
 done
+
+# The held lines name the answer of the state the run stands at. The plain question
+# is asked at two more, and each of them goes back to pass_counting first.
+case_of answers
+late_edit
+ship
+for at in "pr_precheck precheck_status: recount" "pr_creation pr_status: shared"; do
+    log_starts
+    now_at "${at%% *}"
+    asks "at ${at%% *}" 1 "late round: counts, 0 of 2 used"
+    says "at ${at%% *}: its own answer is named" "submit \`${at#* }\`"
+    says "at ${at%% *}: and where that leads" "goes back to pass_counting"
+    says_not "at ${at%% *}: no answer it doesn't take" "counting_status"
+done
+log_starts
+now_at elsewhere
+asks "at a state that isn't known" 1 "late round: counts, 0 of 2 used"
+says "at a state that isn't known: the counting answers" "counting_status: panels_due"
+
+# The way is open, but whether one reader could settle it can't be read.
+case_of no_answer_yet
+late_edit
+log_starts
+now_at ci_pass_counting
+rm "$GH_ANSWERS/checks"
+for flag in "$LATE" ""; do
+    asks "the checks can't be read" 2 "late round: counts, 0 of 2 used" "$flag"
+    says "the checks can't be read${flag:+, $flag}: it is read again" "the next status will read again"
+    says_not "the checks can't be read${flag:+, $flag}: no answer is offered" "submit"
+done
+echo '[{"name":"test","bucket":"fail"}]' > "$GH_ANSWERS/checks"
+asks "an open pull request whose checks failed" 4 "late round: counts, 0 of 2 used" "$LATE"
+says "an open pull request whose checks failed: no reader" "not every check of the pull request passed at HEAD"
+
+# ------------------------------------------------------- uncommitted changes ---
+
+# waits <name> <words> [<flag>]: the run stays, no lap is open to it (exit 2), and
+# the words say what committing the changes leads to.
+waits() {
+    asks "$1" 2 none "${3:-}"
+    says "$1: what to do" "commit or undo"
+    says "$1: what follows" "$2"
+    says "$1: what keeps the run going" "puts the test back as it was judged"
+    says_not "$1: no answer is offered" "submit"
+}
+ENDS="once they are committed the run ends, unless"
+ENDS_ANYWAY="once they are committed or undone the run ends, unless"
+UNDONE="once they are undone, one judgment here can clear this"
+case_of uncommitted
+late_edit
+log_starts
+both_used
+now_at pass_counting
+echo '# dirty' >> greet.sh
+for flag in "$LATE" ""; do
+    waits "both used, uncommitted changes${flag:+, $flag}" "$ENDS" "$flag"
+    says "both used, uncommitted changes${flag:+, $flag}: undoing them" "$UNDONE"
+done
+cp -R "$STORE/$S" "$W/kept"
+commit_all "fix: committed"
+asks "and once they are committed" 3 none "$LATE"
+git reset -q --hard HEAD~1
+asks "and once they are undone" 5 none "$LATE"
+echo scratch > scratch.txt
+waits "both used, an untracked file" "$ENDS" "$LATE"
+rm scratch.txt
+git show "$JUDGED:$T" > "$T"
+waits "both used, the test put back and not committed" "$ENDS" "$LATE"
+commit_all "test: as it was judged"
+asks "and once that is committed" 0 none "$LATE"
+git reset -q --hard HEAD~1
+# The older template's one further lap: uncommitted changes neither add one nor
+# end the run.
+rm -rf "${STORE:?}/$S" && mv "$W/kept" "$STORE/$S"
+lap pass_counting "$USED_UP$HELD_T"
+now_at pass_counting
+echo '# dirty' >> greet.sh
+waits "sent back once since, uncommitted changes" "$ENDS_ANYWAY"
+git checkout -q -- greet.sh
+asks "sent back once since, undone" 3 none
+
+# No reader could settle it on a clean tree either.
+case_of uncommitted_no_reader
+late_edit
+ship
+log_starts
+both_used
+now_at pass_counting
+echo '# dirty' >> greet.sh
+for flag in "$LATE" ""; do
+    waits "both used, no reader, uncommitted changes${flag:+, $flag}" "$ENDS_ANYWAY" "$flag"
+    says_not "both used, no reader${flag:+, $flag}: no judgment is promised" "$UNDONE"
+done
+now_at pr_precheck
+asks "at pr_precheck the recount comes first" 3 none
+git checkout -q -- greet.sh
+now_at pass_counting
+asks "both used, no reader, undone" 3 none "$LATE"
+
+# A way that is shut for good stays shut, clean tree or not.
+case_of uncommitted_weakens
+late_edit
+log_starts
+now_at pass_counting
+judged_as weakens
+echo '# dirty' >> greet.sh
+closed "a reader said weakens, uncommitted changes" "$T was already read in this run as weakens"
+git checkout -q -- greet.sh
+
+# What a commit leads to depends on what vouches for the head.
+case_of uncommitted_hosted
+late_edit
+log_starts
+jq -nc '{type: "workflow_initialized", payload: {variables: {VERIFICATION: "hosted-ci"}}}' > "$LOG"
+both_used
+moved transitioned elsewhere pass_counting
+echo '# dirty' >> "$T"
+waits "verification left to hosted CI" "once they are committed the run ends, unless the commit changes tests alone and one judgment can still be made here" "$LATE"
+commit_all "test: one more line"
+asks "and a commit of tests alone" 5 none "$LATE"
+case_of uncommitted_ci
+late_edit
+log_starts
+both_used
+now_at ci_pass_counting
+echo '# dirty' >> greet.sh
+waits "after CI" "every check of the pull request has passed" "$LATE"
+commit_all "fix: committed"
+asks "and a commit that isn't pushed" 3 none "$LATE"
+case_of uncommitted_before
+late_edit
+log_starts
+both_used
+now_at verification_ready
+echo '# dirty' >> greet.sh
+waits "before verification" "one judgment here can clear this only when the commit changes tests alone" "$BEFORE"
+git checkout -q -- greet.sh
+asks "before verification, undone" 5 none "$BEFORE"
 
 # ------------------------------------------- both ways, and which comes first ---
 
@@ -598,6 +814,22 @@ for at in pass_counting ci_pass_counting; do
     judged_as corrects
     asks "$at: a judgment that clears the test comes first" 0 none
 done
+
+# A reader who couldn't tell adds no lap to the one the older template gets.
+case_of used_up_cant_tell
+late_edit
+log_starts
+both_used
+now_at pass_counting
+asks "both used, the reader's turn" 1 "$USED_UP"
+cp -R "$STORE/$S" "$W/kept"
+judged_as cant_tell
+asks "both used, the reader couldn't tell" 3 none
+rm -rf "${STORE:?}/$S" && mv "$W/kept" "$STORE/$S"
+lap pass_counting "$USED_UP$HELD_T"
+now_at pass_counting
+judged_as cant_tell
+asks "sent back once since, the reader couldn't tell" 3 none
 
 # At ci_pass_counting `declined` goes to ci_monitor, which is no lap back.
 case_of used_up_waits
@@ -716,6 +948,28 @@ rm "$STORE/$S/verification_results.json"
 asks "a later head and no verification at the judged one" 3 none
 now_at verification_ready
 asks "a later head before verification: due again" 3 none "$BEFORE"
+
+# Putting the judged content back is the way on that needs no panel.
+# put_back <name> <exit>: held so at verification_ready, and passes once the test
+# is as it was judged, in a commit of its own.
+put_back() {
+    asks "$1" "$2" none "$BEFORE"
+    git show "$JUDGED:$T" > "$T"
+    commit_all "test: as it was judged"
+    asks "$1, the test put back" 0 none "$BEFORE"
+}
+for how in reader ship weakens cant_tell; do
+    case_of "put_back_$how"
+    late_edit
+    log_starts
+    both_used
+    now_at verification_ready
+    case "$how" in
+        reader) put_back "both used, the reader left" 5 ;;
+        ship) ship; put_back "both used, no reader" 3 ;;
+        *) judged_as "$how"; put_back "both used, a reader said $how" 3 ;;
+    esac
+done
 
 case_of before_with_observation
 late_edit

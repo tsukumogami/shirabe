@@ -199,7 +199,8 @@
 #                                (red-first.md, A late edit, judged once in
 #                                place). Exit 0 open, 1 closed, 2 can't decide,
 #                                3 can't decide because a read of the pull
-#                                request failed; all but 0 print
+#                                request failed, 4 closed by uncommitted
+#                                changes alone; all but 0 print
 #                                `closed: <reason>`, and 1 a line for each other
 #                                test a merge sends to the panels.
 #   --late-way <session> <due-file>

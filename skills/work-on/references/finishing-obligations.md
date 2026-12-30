@@ -47,7 +47,8 @@ was, 2 it can't be read) and
 `tests_due` (`verification_ready`: `test-change.sh status --before-verification`, 0 no
 edited test is due for a panel, 4 one is and the panels can judge it, 5 only one judgment
 made there can clear it, 3 nothing can, 2 it can't be told) decide a route rather than judge output, so their non-zero
-exits are answers, and none prints a `::koto-finding::` line.
+exits are answers, and none prints a `::koto-finding::` line, except `tests_due`,
+whose held lines carry one.
 The evidence values that used to restate them (`staleness_signal: fresh`,
 `stale_requires_introspection` and `unavailable`, and the root-or-child field
 `ci_monitor` asked for) are gone: koto routes on the exit status, so there is

@@ -235,6 +235,7 @@ stateDiagram-v2
     pr_precheck --> probe_near : gates.branch_docs_visibility.exit_code: 0, gates.on_feature_branch_pr.exit_code: 1, gates.probe_value_absent.exit_code: 0, gates.tests_still_counted.exit_code: 0, precheck_status: override, vars.UNIT_ENDED: {"is_set":false}
     pr_precheck --> pass_counting : gates.tests_still_counted.exit_code: 1, precheck_status: recount, vars.UNIT_ENDED: {"is_set":false}
     pr_precheck --> pass_counting : gates.tests_still_counted.exit_code: 3, precheck_status: recount, vars.UNIT_ENDED: {"is_set":false}
+    pr_precheck --> pass_counting : gates.tests_still_counted.exit_code: 2, precheck_status: recount, vars.UNIT_ENDED: {"is_set":false}
     pr_precheck --> release_issue : gates.on_feature_branch_pr.exit_code: 1, precheck_status: blocked, vars.UNIT_ENDED: {"is_set":false}
     pr_precheck --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
     probe_arm_far --> fix_determination : vars.UNIT_ENDED: {"is_set":false}

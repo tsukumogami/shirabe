@@ -214,7 +214,8 @@ the default branch made necessary isn't counted, once for each merged commit.
 progress rules stay as they are, and `panel-retry-budget.sh` grants and refuses as
 before. A blocking finding in a late round gets no retry, so it ends the run. A
 late round adds no line to `panel_retries`. Any open blocking
-finding, on whatever file, or a single reader's `weakens` or `cant_tell`, closes the way to one.
+finding, on whatever file, or a single reader's `weakens`, closes the way to one. A
+reader's `cant_tell` doesn't, since it finds no fault with the test.
 
 **Why.** The cap counts blocking rounds, because those are what a stuck run repeats.
 A late test edit isn't a sign of a stuck run: a CI failure, a merge or a gap the

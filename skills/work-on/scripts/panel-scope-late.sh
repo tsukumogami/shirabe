@@ -8,12 +8,14 @@
 #
 # Serves five modes of panel-scope.sh:
 #
-#   --late-open <session>    0 open; 1 closed, 2 can't decide and 3 can't
-#                            decide because a read of the pull request failed,
+#   --late-open <session>    0 open; 1 closed, 2 can't decide, 3 can't
+#                            decide because a read of the pull request failed
+#                            and 4 closed by uncommitted changes alone,
 #                            each with a `closed: <reason>` line. A closed
 #                            one adds a line for each other test a merge sends
-#                            to the panels (late_closed). Writes nothing to
-#                            the session.
+#                            to the panels (late_closed), and 1 to 3 add one
+#                            for uncommitted changes. 4 adds `basis: <kind>`,
+#                            what HEAD rests on. Writes nothing to the session.
 #   --late-way <session> <due-file>
 #                            whether the run may go back to the panels for the
 #                            items in <due-file>, the lines --due-items printed
@@ -167,22 +169,23 @@ late_judged() {
     LC_ALL=C awk -F '\t' 'FILENAME == ARGV[1] { held[$1]; next } !($1 in held)' "$WORK/late.held" "$WORK/late.corrects"
 }
 
-# late_held <ledger-file>: the tests that take the usual way for the rest of
+# late_held <ledger-file>: the tests that get no second reader for the rest of
 # the run, whatever their content: each one a reader answered weakens or
 # cant_tell for, under every name git has seen it renamed to between the read's
 # head and HEAD, as `<path>\t<judgment>\t<path it was read at>` rows in
 # $WORK/late.held. Returns 1 when a read's head isn't in HEAD's history, and 2
 # when git or jq fails or a renamed path can't be carried in a row. It is
-# worked out once per call of the script.
+# worked out once per call of the script. late_held_read <ledger-file> <rows-file>
+# [<judgment>] does the work, for that one judgment when it is given.
 LATE_HELD=""
 late_held() {
-    [ -n "$LATE_HELD" ] || { LATE_HELD=0; late_held_read "$1" || LATE_HELD=$?; }
+    [ -n "$LATE_HELD" ] || { LATE_HELD=0; late_held_read "$1" "$WORK/late.held" || LATE_HELD=$?; }
     return "$LATE_HELD"
 }
 late_held_read() {
     local at item judgment got rc
-    : > "$WORK/late.held" || return 2
-    jq -r '[(.late_edits // [])[] | . as $e | .items[] | select(.judgment != "corrects")
+    : > "$2" || return 2
+    jq -r --arg only "${3:-}" '[(.late_edits // [])[] | . as $e | .items[] | select(.judgment != "corrects" and ($only == "" or .judgment == $only))
             | "\($e.head)\t\(.item)\t\(.judgment)"] | unique | .[]' "$1" > "$WORK/late.adverse" || return 2
     while IFS=$'\t' read -r at item judgment; do
         case "$at" in *[!0-9a-f]*|"") return 1 ;; esac
@@ -213,7 +216,7 @@ late_held_read() {
                     for (i = 1; i <= n; i++) if ((from[i] in name) && !(to[i] in name)) { name[to[i]]; grew = 1 }
                 } while (grew)
                 for (p in name) print p "\t" ENVIRON["JUDGMENT"] "\t" ENVIRON["ITEM"]
-            }' "$WORK/late.moves" >> "$WORK/late.held" || return 2
+            }' "$WORK/late.moves" >> "$2" || return 2
     done < "$WORK/late.adverse" || return 2
 }
 
@@ -1091,21 +1094,30 @@ late_panel() {
     done < "$WORK/late.due.$p" || { late_doubt "the tests due for $p could not be read"; return; }
 }
 
-# late_answered <due-rows>: closes when a reader answered weakens or cant_tell for
-# one of the tests, which each row names first, or when that can't be followed to
-# HEAD.
+# late_answered <due-rows> [weakens]: closes when a reader answered weakens or
+# cant_tell for one of the tests, which each row names first, or when that can't be
+# followed to HEAD. With `weakens` only that answer closes. A test with both answers
+# is named with weakens, the one that is a verdict.
 late_answered() {
-    local item rc=0
-    late_held "$WORK/ledger.json" || rc=$?
+    local item rc=0 rows="$WORK/late.held" which="weakens or cant_tell"
+    if [ -n "${2:-}" ]; then
+        rows="$WORK/late.verdicts" which=$2
+        late_held_read "$WORK/ledger.json" "$rows" "$2" || rc=$?
+    else
+        late_held "$WORK/ledger.json" || rc=$?
+    fi
     case "$rc" in
         0) ;;
-        1) late_no "a commit a reader answered weakens or cant_tell at is no longer in HEAD's history"; return ;;
-        *) late_doubt "the tests a reader answered weakens or cant_tell for could not be followed to HEAD"; return ;;
+        1) late_no "a commit a reader answered $which at is no longer in HEAD's history"; return ;;
+        *) late_doubt "the tests a reader answered $which for could not be followed to HEAD"; return ;;
     esac
     item=$(LC_ALL=C awk -F '\t' '
-        FILENAME == ARGV[1] { said[$1] = $2; as[$1] = $3; next }
-        $1 in said { print $1 " was already read in this run as " said[$1] ($1 == as[$1] ? "" : ", under the name " as[$1]); exit }' \
-        "$WORK/late.held" "$1") || { late_doubt "the tests already read could not be listed"; return; }
+        FILENAME == ARGV[1] { if (said[$1] != "weakens") { said[$1] = $2; as[$1] = $3 }; next }
+        $1 in said {
+            print $1 " was already read in this run as " said[$1] ($1 == as[$1] ? "" : ", under the name " as[$1]) \
+                (said[$1] == "cant_tell" ? ": the reader couldn\047t tell" : "")
+            exit
+        }' "$rows" "$1") || { late_doubt "the tests already read could not be listed"; return; }
     [ -z "$item" ] || { late_no "$item"; return; }
 }
 
@@ -1113,7 +1125,11 @@ late_answered() {
 # is due for, with $WORK/late.items (the items of the scope) written; 1 closed
 # and 2 or 3 (the pull request could not be read) undecided, with LATE_WHY set.
 # The pull request is read last, so a run closed on anything else makes no call
-# to GitHub.
+# to GitHub. Uncommitted changes close it too, but everything here reads commits,
+# so the rest is asked first: 4 then says that they alone are in the way, and
+# LATE_DIRTY that there are some.
+LATE_DIRTY=""
+LATE_DIRTY_WHY="the work tree has uncommitted changes"
 late_question() {
     local panels p n used=0 item at blob bases
     late_where || { late_doubt "koto's log of the session could not be read"; return; }
@@ -1122,7 +1138,7 @@ late_question() {
         *) late_no "the run stands at [${LATE_STATE:-no state}], not at verification_ready, pass_counting or ci_pass_counting"; return ;;
     esac
     p=$(git status --porcelain --untracked-files=normal) || { late_doubt "the work tree could not be read"; return; }
-    [ -z "$p" ] || { late_no "the work tree has uncommitted changes"; return; }
+    [ -z "$p" ] || LATE_DIRTY=1
     [ -n "$IMPL_BASE" ] && git rev-parse -q --verify "$IMPL_BASE^{commit}" >/dev/null \
         || { late_no "no impl_base is recorded"; return; }
     late_get review_level_rules.tsv "$WORK/late.rules" && [ -s "$WORK/late.rules" ] \
@@ -1199,6 +1215,7 @@ late_question() {
     [ "$used" -le "$TEST_HUNKS_CAP" ] || { late_no "the differences are $used bytes, too large to show a reader whole"; return; }
 
     late_basis || return
+    [ -z "$LATE_DIRTY" ] || { LATE_WHY=$LATE_DIRTY_WHY; return 4; }
     jq -Rn --slurpfile l "$WORK/ledger.json" '
         [inputs | split("\t") | {panel: .[0], item: .[1], content: .[2], judged_at: .[3], from_content: .[4]}
             + (if .[5] == "-" then {} else {merged: (.[5] | split(" ") | {from: .[0], to: .[1]})} end)
@@ -1211,12 +1228,18 @@ late_question() {
 }
 
 # late_closed <exit>: the `closed:` lines for late_question's answer: LATE_WHY,
+# uncommitted changes when something else closed the way first,
 # and when the way is closed, the reason of every other test a merge sends to the
 # panels, once for each test. late_question stops at the first reason it meets,
 # and each of those tests needs its own. A default branch that may be behind gets a
 # line that says what to do about it.
 late_closed() {
     printf 'closed: %s\n' "$LATE_WHY"
+    if [ "$1" -eq 4 ]; then
+        echo "basis: $LATE_BASIS"
+    elif [ -n "$LATE_DIRTY" ]; then
+        echo "closed: $LATE_DIRTY_WHY"
+    fi
     [ "$1" -eq 1 ] && [ -s "$WORK/late.merged" ] || return 0
     WHY=$LATE_WHY LC_ALL=C awk -F '\t' '
         $3 != "no" { next }
@@ -1260,7 +1283,9 @@ late_way() {
         $2 != "due" { print $1 " is held as " $2 " for " $3; exit }' "$LATE_FILE") \
         || { late_doubt "the held items could not be read"; return; }
     [ -z "$item" ] || { late_no "$item"; return; }
-    late_answered "$LATE_FILE" || return
+    # weakens is a verdict on the test, which the panels' round isn't to overturn.
+    # cant_tell is none, so the panels may still judge the test.
+    late_answered "$LATE_FILE" weakens || return
     # The route goes to the panels of the run's level, so one that was raised
     # reaches the light panel no more (shirabe#3068).
     item=$(LC_ALL=C awk -F '\t' '$3 == "light" { print $1; exit }' "$LATE_FILE") \

@@ -62,7 +62,8 @@
 #             the retry record or koto's log can't be read, or --due-items
 #             can't decide, and when, with no retry left, a read of the pull
 #             request failed: the held lines name the read, and the next status
-#             reads again. A failed read never passes. A pass
+#             reads again. A failed read never passes. Uncommitted changes can
+#             give 2 as well (below). A pass
 #             (exit 0) stores the commit it classified
 #             at, 40 hex, as the context key `counted_head`, the one write a
 #             pass makes (none with --before-verification); /execute's
@@ -97,8 +98,9 @@
 # merged commit. references/red-first.md (A late edit with no retry left) is the
 # rule. With no retry left these close the way whatever the count: any open
 # blocking finding, on whatever file and of whichever panel, a reader who
-# answered weakens or cant_tell for the test, a test due for the light panel after
+# answered weakens for the test, a test due for the light panel after
 # the level was raised (panel-scope.sh --late-way), and a merged pull request.
+# A reader's cant_tell is no verdict, so it leaves the way open.
 # While koto's log can't be read whole, or --late-way can't decide, the way is shut
 # and no number is claimed, but the run doesn't end over it: with no retry left
 # and no judgment to make here status exits 2, and the next one reads again.
@@ -112,8 +114,8 @@
 #   --late-rounds          pass_counting and ci_pass_counting
 #   --before-verification  verification_ready: the edited tests alone, since the
 #                          observation pair's after half is recorded later.
-#                          Uncommitted changes don't matter to it, and it never
-#                          writes counted_head
+#                          Uncommitted changes matter to it only at exit 2
+#                          (below), and it never writes counted_head
 #
 #   exit  no flag                --late-rounds          --before-verification
 #   0     nothing held           nothing held           no edited test due
@@ -129,6 +131,16 @@
 #   5     never                  no way back, or one that can't be told, but one
 #                                judgment here can clear it
 #
+# Two holds are 3 without fitting its row: one no panel has judged, when the run
+# already went back once for it, though a retry is left; and, with no flag, one a
+# judgment here could clear, when the older template's further lap (below) is used.
+#
+# Uncommitted changes shut the judgment here. With no retry left and no way back the
+# exit is then 2 when nothing else shuts it, and whenever both late rounds are used:
+# the run stays, and the held lines say what follows once they are committed. It isn't
+# 1, on which the templates go back to implementation: that lap would be past the last
+# round. At pr_precheck and pr_creation it stays 3, since pass_counting asks again.
+#
 # With no flag the last two are 1. An older template sends the run back on that,
 # so with both rounds used and only the reader left it is 1 once, under the first
 # line `late rounds used up, 2 of 2 used`, and 3 once koto's log shows that the run
@@ -138,7 +150,8 @@
 #   late round: counts, <n> of 2 used, at <HEAD>
 #   late round: merge <commit>, <n> of 2 used, at <HEAD>
 # and koto keeps it in its log, since it keeps the first 64 KiB of what a gate
-# prints. A used round is a move to implementation from verification_ready (gate
+# prints. A used round is a move to implementation, a directed one or a rewind
+# included, from verification_ready (gate
 # tests_due), pass_counting or ci_pass_counting (gate tests_counted) whose last
 # check there printed such a line, whatever the run answered. No other line may
 # start with `late round: `. With the way closed the held lines list each used
@@ -206,7 +219,8 @@
 #       listing that fails or doesn't parse, a session bound to a work tree
 #       that isn't the run's work, or, in status with no retry left, a pull
 #       request, koto's log or another record that could not be read, so that
-#       the way back can't be told (with the `held:` lines and the finding)
+#       the way back can't be told, or uncommitted changes with no way back
+#       (with the `held:` lines and the finding)
 #   3   status only: an item is held, no further lap can clear it and no
 #       judgment made here can either
 #   4   status with a flag only: a test is due and the run may go back to the
@@ -980,8 +994,10 @@ budget_spent() {
 # `counts|merge<TAB><merged commit or -><TAB><state><TAB><head or -><TAB><tests>`
 # row for each round to $TMP/rounds. Returns 1, claiming no number, when the log
 # isn't there or can't be read whole: every line has to be an event, and one has
-# to open the run. A later rewind or directed move takes nothing back: only
-# entering a state again forgets what its last visit's check printed.
+# to open the run. A directed move or a rewind to implementation counts like any
+# other move there, since the panels are reached again all the same. One to another
+# state takes nothing back: only entering a state again forgets what its last
+# visit's check printed.
 RUN_STATE="" ROUNDS_USED="" SENT_BACK="" ROUNDS_BAD=""
 rounds_read() {
     local dir log
@@ -1008,7 +1024,7 @@ rounds_read() {
               then .said[$p.state] = (if ($p.stdout | type) == "string" then $p.stdout else "" end)
               elif $e.type == "transitioned" or $e.type == "directed_transition" or $e.type == "rewound"
               then ($p.from // .to) as $from | (.said[$from] // "") as $said
-                | (if $e.type == "transitioned" and $p.to == "implementation"
+                | (if $p.to == "implementation"
                       and ($said | startswith("late round: ") or startswith("late rounds used up"))
                    then .rounds += [$said | round($from)] else . end)
                 | .to = ($p.to // "") | .said[.to] = ""
@@ -1069,6 +1085,7 @@ way_back_on_retry() {
 # WAY_READ is `pull request` when that could not be read and `record` when koto's
 # log or what --late-way asks could not.
 WAY="" WAY_LINE="" WAY_WHY="" WAY_READ="" WAY_MERGE=""
+ROUNDS_GONE="both late rounds are used"
 way_back() {
     local rc=0 merge line
     if ! rounds_read "$1"; then
@@ -1088,7 +1105,7 @@ way_back() {
     if [ -n "$merge" ] && ! grep -q "^merge	$merge	" "$TMP/rounds"; then
         line="late round: merge $merge" WAY_MERGE=$merge
     elif [ "$ROUNDS_USED" -ge "$LATE_ROUNDS" ]; then
-        WAY_WHY="both late rounds are used"
+        WAY_WHY=$ROUNDS_GONE
         return 0
     else
         line="late round: counts"
@@ -1105,11 +1122,14 @@ way_back() {
     WAY=1 WAY_LINE=$line
 }
 
-# way_lines <question> <retries left>: what the held lines say of the way back.
-# <question> is plain, counting (--late-rounds) or before (--before-verification).
+# way_lines <question> <retries left> <exit> <dirty>: what the held lines say of the
+# way back. <question> is plain, counting (--late-rounds) or before
+# (--before-verification). An answer is named only where the state the run stands at
+# takes it now: not at exit 2, and not while uncommitted changes (<dirty>) keep the
+# exit off 4.
 # shellcheck disable=SC2016  # the backquotes are for the reader
 way_lines() {
-    local cost answer
+    local cost answer how
     if [ -n "$WAY" ]; then
         if [ -n "$NO_PANEL" ]; then
             cost="which it does once for a test no panel has judged"
@@ -1120,20 +1140,62 @@ way_lines() {
         else
             cost="which uses one of the run's two late rounds ($ROUNDS_USED used so far)"
         fi
-        if [ "$1" = before ]; then
-            answer='`verification_go: panels_due`'
+        if [ "$3" -eq 2 ]; then
+            how="not yet, since the next status has to read again first"
+        elif [ "$1" != plain ] && [ -n "$4" ]; then
+            how="commit or undo the uncommitted changes first, then tick"
+        elif [ "$1" = before ]; then
+            how='submit `verification_go: panels_due`'
         else
-            answer='`counting_status: panels_due` (on a run whose template has no such answer, `declined` at pass_counting, `test_gap` at ci_pass_counting)'
+            case "$1 $RUN_STATE" in
+                "plain pr_precheck") answer='`precheck_status: recount`' ;;
+                "plain pr_creation") answer='`pr_status: shared`' ;;
+                *) answer="" ;;
+            esac
+            if [ -n "$answer" ]; then
+                how="submit $answer, which goes back to pass_counting, where the round is asked for"
+            else
+                how='submit `counting_status: panels_due` (on a run whose template has no such answer, `declined` at pass_counting, `test_gap` at ci_pass_counting)'
+            fi
         fi
-        echo "the run can go back to the panels, $cost: submit $answer"
+        echo "the run can go back to the panels, $cost: $how"
         [ "$2" -eq 1 ] || echo "a late round grants no retry: a blocking finding in it ends the run"
         return 0
     fi
     [ -z "$WAY_WHY" ] || echo "no way back to the panels: $WAY_WHY"
     if [ "$1" = before ]; then
         if [ -n "$NO_PANEL" ]; then answer="as it was before the edit"; else answer="as it was judged"; fi
-        echo "to go on without the panels, put the test back $answer and commit; otherwise submit \`verification_go: blocked\` with these held lines in \`detail\`"
+        how="; otherwise submit \`verification_go: blocked\` with these held lines in \`detail\`"
+        [ "$3" -ne 2 ] || how=""
+        echo "to go on without the panels, put the test back $answer and commit$how"
     fi
+}
+
+# dirty_lines: why the run stays over uncommitted changes, and what follows once
+# they are gone, so that nobody commits without knowing that the run ends then.
+# SHORT_DIRTY is `alone` when one judgment here would be open without them, and
+# SHORT_BASIS what that judgment would rest on.
+dirty_lines() {
+    local back="puts the test back as it was judged"
+    echo "not decided: the work tree has uncommitted changes, so the run stays here: commit or undo them, then tick"
+    if [ "$SHORT_DIRTY" != alone ]; then
+        echo "once they are committed or undone the run ends, unless a commit $back or leaves an edit that one judgment here can clear"
+        return 0
+    elif [ "$ask" = plain ] && [ -n "$SENT_BACK" ]; then
+        # An older template's one further lap is used, whatever a reader could settle.
+        echo "once they are committed or undone the run ends, unless a commit $back"
+        return 0
+    fi
+    case "$SHORT_BASIS" in
+        before_verification)
+            echo "once they are committed, one judgment here can clear this only when the commit changes tests alone; otherwise the run ends, unless the commit $back" ;;
+        hosted_ci)
+            echo "once they are committed the run ends, unless the commit changes tests alone and one judgment can still be made here, or it $back" ;;
+        pull_request)
+            echo "once they are committed the run ends, unless the commit $back, or changes tests alone, is pushed, and every check of the pull request has passed at it" ;;
+        *) echo "once they are committed the run ends, unless the commit $back" ;;
+    esac
+    echo "once they are undone, one judgment here can clear this"
 }
 
 # short_way <session>: asks panel-scope.sh --late-open whether one judgment,
@@ -1141,8 +1203,10 @@ way_lines() {
 # due for (red-first.md, A late edit, judged once in place). Sets SHORT_OPEN
 # when it may, and otherwise adds each reason to the held lines. An answer that
 # isn't a plain yes is a no, and SHORT_UNREAD is set when it is no answer at
-# all, because the pull request could not be read.
-SHORT_OPEN="" SHORT_UNREAD=""
+# all, because the pull request could not be read. SHORT_DIRTY says that there are
+# uncommitted changes: `alone` when nothing else closes it, with SHORT_BASIS then
+# what HEAD rests on, and `too` otherwise.
+SHORT_OPEN="" SHORT_UNREAD="" SHORT_DIRTY="" SHORT_BASIS=""
 short_way() {
     local rc=0 why
     ( cd "$H_WORKTREE" && "$HERE/panel-scope.sh" --late-open "$1" ) > "$TMP/late" 2>>"$ERRLOG" || rc=$?
@@ -1151,6 +1215,11 @@ short_way() {
         return 0
     fi
     [ "$rc" != 3 ] || SHORT_UNREAD=1
+    if [ "$rc" = 4 ]; then
+        SHORT_DIRTY=alone SHORT_BASIS=$(sed -n 's/^basis: //p' "$TMP/late")
+    elif grep -Fxq "closed: the work tree has uncommitted changes" "$TMP/late"; then
+        SHORT_DIRTY=too
+    fi
     grep -q '^closed: .' "$TMP/late" || echo "closed: could not decide" > "$TMP/late"
     while IFS= read -r why; do
         echo "can't be judged in place: $(clean "$why")" >> "$TMP/held"
@@ -1250,7 +1319,7 @@ cmd_status() {
         fi
         status_code
         # With a retry left the plain question says what it always did.
-        [ "$ask" = plain ] && [ "$left" -eq 1 ] || way_lines "$ask" "$left" >> "$TMP/held"
+        [ "$ask" = plain ] && [ "$left" -eq 1 ] || way_lines "$ask" "$left" "$code" "$dirty" >> "$TMP/held"
         if [ -z "$WAY" ] && [ -z "$NO_PANEL" ] && [ "$left" -eq 0 ]; then
             rounds_lines >> "$TMP/held"
         fi
@@ -1280,13 +1349,14 @@ only_tests() {
 
 # status_code: sets cmd_status's `code` and `first` for held items, from what it
 # found out: the question asked (ask), the retries left (left), the way back (WAY,
-# WAY_READ), the judgment in place (SHORT_OPEN, SHORT_UNREAD) and the work tree
-# (dirty).
+# WAY_READ), the judgment in place (SHORT_OPEN, SHORT_UNREAD, SHORT_DIRTY) and the
+# work tree (dirty).
 status_code() {
     local unread=""
     [ -z "$WAY" ] || first=$WAY_LINE
     if [ "$WAY_READ" = "pull request" ]; then unread=1; fi
-    if [ "$left" -eq 0 ] && [ -n "$SHORT_UNREAD" ]; then unread=1; fi
+    # With the way open, uncommitted changes come before the read.
+    if [ "$left" -eq 0 ] && [ -n "$SHORT_UNREAD" ] && { [ -z "$WAY" ] || [ -z "$SHORT_DIRTY" ]; }; then unread=1; fi
     if [ -n "$unread" ]; then
         # Only a read that answered may end the run.
         code=2
@@ -1307,6 +1377,11 @@ status_code() {
         code=2
         if [ -n "$ROUNDS_BAD" ]; then unread="koto's log could not be read"; else unread="whether the run may go back to the panels could not be told"; fi
         echo "not decided: $unread, so the run stays here; the next status will read again" >> "$TMP/held"
+    elif [ "$left" -eq 0 ] && { [ "$SHORT_DIRTY" = alone ] || { [ -n "$SHORT_DIRTY" ] && [ "$WAY_WHY" = "$ROUNDS_GONE" ]; }; }; then
+        # Uncommitted changes don't end a run. 2 and not 1, because the templates go
+        # back to implementation on 1, which would be a lap past the last round.
+        code=2
+        dirty_lines >> "$TMP/held"
     elif [ -n "$NO_PANEL" ] || [ "$left" -eq 0 ]; then
         code=3
     fi

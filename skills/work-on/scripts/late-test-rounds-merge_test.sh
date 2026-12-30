@@ -228,6 +228,22 @@ at_pass_counting
 ends "reader_weakens: and reworked"
 case_done
 
+# `cant_tell` is no verdict on the test, so the merge keeps its uncounted round,
+# once for the merged commit as ever.
+case_of reader_cant_tell
+git checkout -q main
+line_after 1 "# main says so" "$T"
+on_main "a line in the test"
+merged
+at_pass_counting
+judged_as cant_tell
+due_round "reader_cant_tell: the merge's own round" "merge $MAIN"
+after_rounds "late round: merge $MAIN"
+due_round "reader_cant_tell: the merged state already had its round" "counts, 0 of 2 used"
+after_rounds "late round: merge $MAIN" "late round: counts" "late round: counts"
+ends "reader_cant_tell: every round used"
+case_done
+
 echo
 echo "late-test-rounds-merge: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

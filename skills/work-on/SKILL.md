@@ -422,13 +422,15 @@ the rules; this is the route.
   conditions. When `panel-retry-budget.sh --remaining` reports no retry left, the
   run can still go back for an edited test at most twice: two **late rounds**, which
   give no retry back, so a blocking finding in one ends the run, and any blocking finding
-  still open closes them. The first line of
+  still open closes them. So does a reader's `weakens`; a `cant_tell` leaves them open. The first line of
   the gate's output says whether going back uses one; it doesn't when only a merge
   of the default branch made the test due. With both used and no way to judge the
   edit in place, or when the run already went back once and still
   no panel has recorded, `status` exits 3 and the run ends at `done_blocked`.
   When no retry is left and the pull request's checks or head couldn't be read,
-  `status` exits 2 instead: the run stays, and the next tick reads again. A run
+  `status` exits 2 instead: the run stays, and the next tick reads again. It exits 2
+  as well over uncommitted changes when both rounds are used, and says what follows
+  once they are committed. A run
   that finds a
   gap in its own tests while held submits `counting_status: test_gap`, naming
   the gap: it returns to implementation for a test-only fix, which the first

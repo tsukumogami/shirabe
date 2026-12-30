@@ -496,14 +496,22 @@ case_done
 
 # ---------------------------------------------------------- the answers --------
 
-for j in weakens cant_tell; do
-    case_of "reader_says_$j"
-    main_line
-    at_pass_counting
-    judged_as "$j"
-    ends_here "reader_says_no: $j sends the test to the panels" "$T was already read in this run as $j"
-    case_done
-done
+# Neither gets a second reader. `weakens` is a verdict on the test and ends the
+# run; `cant_tell` is none, so the panels may still judge it.
+case_of reader_says_weakens
+main_line
+at_pass_counting
+judged_as weakens
+ends_here "reader_says_no: weakens leaves no way back" "$T was already read in this run as weakens"
+case_done
+
+case_of reader_says_cant_tell
+main_line
+at_pass_counting
+judged_as cant_tell
+sent_back "reader_says_no: cant_tell leaves it to the panels" "$T was already read in this run as cant_tell"
+fixture_has "reader_says_no: cant_tell, in the merge's uncounted round" "late round: merge $(git rev-parse main)" "$OUT"
+case_done
 
 # ----------------------------------------------------- ci_pass_counting --------
 

@@ -371,12 +371,21 @@ The reader answers `corrects`, `weakens` or `cant_tell` for each test, each with
 a reason of at most 1000 bytes. Only `corrects` counts. `weakens` and `cant_tell` close the short way
 for that test for the rest of the run, whatever its content becomes, with no
 second try, and the run goes back the usual way (`declined` or `test_gap`) while a
-panel retry is left. With none left the run ends, since no late round is open for
-such a test. An earlier `corrects` for the test stops counting too. A renamed test is the same
+panel retry is left. With none left the two part. `weakens` is a verdict on the test, so no
+late round is open for it and the run ends. `cant_tell` is none, so the panels may still judge
+the test in a late round; with both rounds used the run ends, and the `held:` line
+names the test and says the reader couldn't tell. When a test has had both answers,
+`weakens` decides. An earlier `corrects` for the test stops counting after either. A renamed test is the same
 test when git sees the rename between the commit it was read at and HEAD, in the
 whole difference or in any commit of it; a commit that is no longer in HEAD's
-history closes the short way. When the short way is closed, the panel
+history closes the short way, and the late rounds too when the answer there was `weakens`. When the short way is closed, the panel
 retry budget is spent and no late round can be used, `status` exits 3 and the run ends.
+
+Uncommitted changes close the short way as well, but they don't end a run by themselves. When
+they're all that closes it, or both late rounds are used, `status` exits 2 with no retry left
+and no late round open. The run stays, and the `held:` line says what follows once the changes
+are committed: often the run ends then, and putting the test back as it was
+judged is what keeps it going.
 
 A read is one run. Planning it again before its answer is recorded, for the same
 tests with the same content at the same HEAD, writes the packet anew under the same
@@ -396,8 +405,9 @@ and the panels and seats it stood in for, with the commit each had judged at.
 
 A later change to the test makes it due again. A later commit that leaves the
 test alone undoes the judgment too while it rests on verification run here and
-the run hasn't reached `pr_precheck`; on a shared branch it always does. So does one
-after a judgment made at `verification_ready`: it counts at that commit alone.
+the run hasn't reached `pr_precheck`; on a shared branch it always does. A judgment
+made at `verification_ready` counts at that commit alone until verification has passed
+there. From then on it counts as one made after verification does.
 
 ### A late edit with no retry left
 
@@ -428,11 +438,13 @@ line only while no retry is left and the way is open:
 **The count** is read from koto's log of the session: each move to `implementation` from
 `verification_ready`, `pass_counting` or `ci_pass_counting` whose last read of the gate
 printed one of those lines. The answer the run gave (`panels_due`, `declined`,
-`test_gap`) makes no difference, and neither does a rewind. No context key holds the
+`test_gap`) makes no difference, and a directed move or a rewind to `implementation` counts
+as well. A rewind to any other state uses no round and gives none back. No context key holds the
 count, so none can change it. When the log can't be read, `status`
 says so and claims no number. With no retry left it then exits 5 while one judgment here
 can clear the test, and 2 otherwise: the run holds, and the next tick reads the log again.
-At `ci_pass_counting`, `declined` goes to `ci_monitor` and isn't a round.
+At `ci_pass_counting`, `declined` goes to `ci_monitor` and isn't a round. Neither is
+`finalization_status: issues_found`, though it leads from `finalization` to `implementation`.
 
 **The early check.** The `tests_due` gate at `verification_ready`
 (`test-change.sh status --before-verification`) asks before the suite starts what
@@ -445,8 +457,8 @@ stays, because a commit can land while it runs.
 
 - both are used, and the due tests aren't there only for a merge that hasn't been used;
 - any blocking finding is open, on whatever file, a `weakens` or `not_shown` one included;
-- one reader has answered `weakens` or `cant_tell` for a due test, whatever was done
-  to the test since;
+- one reader has answered `weakens` for a due test, whatever was done to the test since,
+  a merge of the default branch included;
 - the test is due for the light panel while the run's review level is higher;
 - the pull request has merged, so nothing can follow in it. Only `ci_pass_counting` asks;
 - no panel has judged anything in this run.
@@ -474,8 +486,8 @@ the summary says so.
 |------|-------|--------|
 | 0 | Nothing is held. | Goes on. |
 | 1 | Held for another reason: uncommitted changes (also when the panels could clear a test), no ledger header, an open finding on a test that isn't due while a retry is left, or a merged pull request with a retry left and no judgment open here. | Clears it, or answers as the directive says. |
-| 2 | It can't be decided; the output says what couldn't be read. With no retry left that includes the pull request, and, while no judgment here is open, koto's log or whether the way back is open. | Fixes that and ticks again. |
-| 3 | Nothing can clear it: no retry is left, or no panel has judged the run and its one lap back is used. | Ends at `done_blocked`. |
+| 2 | It can't be decided; the output says what couldn't be read. With no retry left that includes the pull request, and, while no judgment here is open, koto's log or whether the way back is open. Also uncommitted changes with no retry left and no late round open, when they alone close the short way or both rounds are used. | Fixes that, or commits or undoes the changes once it has read what follows, and ticks again. |
+| 3 | Nothing can clear it: no retry is left and neither the panels nor one judgment here can be asked, or no panel has judged the run and its one lap back is used. | Ends at `done_blocked`. |
 | 4 | The panels can clear it: a retry is left and a panel has recorded, a late round is open, or no panel has judged the run and it hasn't gone back yet with a retry left. | `panels_due`, `declined` or `test_gap`. |
 | 5 | One judgment here can clear it, and the panels can't: no retry is left and the way back is shut or can't be told, or the pull request has merged. | Has it judged, or puts the test back. |
 

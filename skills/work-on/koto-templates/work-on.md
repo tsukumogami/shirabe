@@ -3192,7 +3192,9 @@ states:
     #                                       holds: put the test back as it
     #                                       was judged, or blocked
     #     2  the ledger has no header, or a record can't be read: koto's log
-    #        counts only with no retry left and no judgment to make here
+    #        counts only with no retry left and no judgment to make here.
+    #        Uncommitted changes count then too, when they alone shut that
+    #        judgment or both late rounds are used
     #                                       holds (blocked ends it)
     #    -1  koto could not run it          holds (blocked ends it)
     #        pass_counting asks again, since a commit can still land while
@@ -3969,7 +3971,9 @@ states:
     #                    2  it can't be decided: a record the verdict rests on
     #                       can't be read, or, with no retry left, the pull
     #                       request, or koto's log or the way back while no
-    #                       judgment here is open
+    #                       judgment here is open. Uncommitted changes too,
+    #                       when no way back is left and they alone shut the
+    #                       judgment here, or both late rounds are used
     #                    3  nothing: no retry and no late round is left and
     #                       the edit can't be judged in place, or no panel
     #                       has judged the test and no lap back is left
@@ -4931,6 +4935,14 @@ states:
         when:
           precheck_status: recount
           gates.tests_still_counted.exit_code: 3
+          vars.UNIT_ENDED:
+            is_set: false
+      # One that can't be decided (status exit 2) does as well: pass_counting
+      # asks again and has a way on for each answer, `blocked` included.
+      - target: pass_counting
+        when:
+          precheck_status: recount
+          gates.tests_still_counted.exit_code: 2
           vars.UNIT_ENDED:
             is_set: false
       - target: release_issue
@@ -7658,7 +7670,8 @@ this same turn. None of these waits for a person or for the host's turn:
   the test due (`late round: merge <commit>, ...`). When one judgment made here could
   clear the test too, the output has those commands. They cost no round, so use them
   first and tick. When the reader doesn't say `corrects`, act on the exit you get then:
-  4 while a retry is left, 3 when none is.
+  4 while a retry is left. With none left it's 3 after `weakens`, and after `cant_tell`
+  still 4 as long as a late round is open.
 - **exit 5**: no retry is left, the panels can't be reached any more or the output says
   that can't be told, and one judgment made here can still clear the test. Run the commands the `held: one judgment here can clear this`
   lines give, in their order, and tick. After `corrects` the exit is 0 and the go
@@ -7672,7 +7685,12 @@ this same turn. None of these waits for a person or for the host's turn:
 - **exit 2**, or -1: it can't be told whether a test is due or whether the panels can
   still judge it, and the output says what couldn't be read, koto's log of the run
   included. That isn't "nothing due", and the run stays here. Fix the cause and tick again, or submit
-  `blocked` with that line in `detail` when it can't be fixed.
+  `blocked` with that line in `detail` when it can't be fixed. When it names uncommitted
+  changes, read what it says follows once they are committed before you commit or undo them.
+
+At exit 4 or 5 a go you gave earlier stays in force, so the tick that finds the test
+cleared starts the suite. Take the host's turn again before that tick, and put the job
+limit (`--tick-env CARGO_BUILD_JOBS=<n>`) on it where the host sets one.
 
 `pass_counting` asks once more after the suite, since a commit can land while it runs.
 
@@ -8017,7 +8035,9 @@ Its exit says what can clear a hold:
 - **2**: it can't be decided, and the run stays here. The output says what couldn't be
   read: fix that and tick, and the gate reads it again. That includes koto's log of the
   run when no retry is left and no judgment here is open, since the late rounds used are
-  counted from it. Submit `blocked` only when it can't be fixed.
+  counted from it. Submit `blocked` only when it can't be fixed. With no way back left it
+  can name uncommitted changes instead. The `held:` lines then say what follows once they
+  are committed, often that the run ends, so read them before you commit or undo anything.
 - **3**: nothing can clear it any more, and the next tick ends the run.
 - **4**: the panels can. While a panel retry is left that's so whatever a reader
   answered. Submit `panels_due`, `declined` or `test_gap`, as below.
@@ -8061,8 +8081,10 @@ this (1)` to `(4)`; run them in that order:
 
 Commit nothing between the first step and the tick: the judgment is of HEAD. A
 `weakens` or `cant_tell` answer stands for that test for the rest of the run, with no
-second reader whatever is edited after it, and it closes the late rounds for the run
-too: the run goes back as below while a panel retry is left, and ends otherwise.
+second reader whatever is edited after it. The run goes back as below while a panel
+retry is left. With none left `weakens` closes the late rounds too, and the run ends.
+`cant_tell` is no verdict on the test, so the panels may still judge it in a late round,
+and the run ends once both are used.
 When the edit can't be
 judged here, the line `held: can't be judged in place: ...` says why. After a merge
 of the default branch it names the file and what differs: your own change to it is
@@ -8123,7 +8145,8 @@ a test edit as `docs` or `task` reaches. The run ends at `done_blocked` on the n
 koto can't put the gate's lines into that ending, so name the late rounds the run used
 and their test files in your final report. `test-change.sh record` lists them.
 `held: uncommitted changes`
-means the work tree has changes the gate can't classify: commit them. `held: no
+means the work tree has changes the gate can't classify: commit them, at exit 2 only
+after reading what follows. `held: no
 header` means the ledger `test_change_ledger.jsonl` was never started at
 `fix_determination`; that can't be fixed here. `pr_precheck` runs the same status
 again before a pull request opens, so a commit made after this count that edits a
@@ -8382,7 +8405,7 @@ One more gate checks what the branch carries, and holds the state until it passe
 
 An exit 2 means the check could not decide (a missing `shirabe` or `jq`, an unreadable range); run the command by hand, through `{{PLUGIN_ROOT}}/skills/work-on/scripts/check-branch-output.sh`, for the reason. On `SHARED_BRANCH` it passes at once: this child opens no pull request, and `/execute` checks the shared branch before it finalizes its own.
 
-`tests_still_counted` re-runs `"{{PLUGIN_ROOT}}/skills/work-on/scripts/test-change.sh" status "{{SESSION_NAME}}"`, the gate `pass_counting` passed. A commit made since then that edits a test, or changes one the panels judged, holds here (`held:` lines name the file and the panel it is due for). Submit `precheck_status: recount` to go back to `pass_counting`, which sends it back through the panels as before; nothing else moves the run past this gate while it holds. A hold the gate exits 3 on (`held: budget spent` or `held: no panel reached`) also takes `recount`, and `pass_counting` then ends the run at `done_blocked`.
+`tests_still_counted` re-runs `"{{PLUGIN_ROOT}}/skills/work-on/scripts/test-change.sh" status "{{SESSION_NAME}}"`, the gate `pass_counting` passed. A commit made since then that edits a test, or changes one the panels judged, holds here (`held:` lines name the file and the panel it is due for). Submit `precheck_status: recount` to go back to `pass_counting`, which sends it back through the panels as before; nothing else moves the run past this gate while it holds. A hold the gate exits 3 on (`held: budget spent` or `held: no panel reached`) also takes `recount`, and `pass_counting` then ends the run at `done_blocked`. An exit 2 means it couldn't be decided: fix what the output says couldn't be read and tick again, or submit `recount` when it can't be fixed here, and `pass_counting` asks again.
 
 The branch name is delivered to `pr_creation` and `ci_monitor` as `BRANCH`, so neither recovers it again.
 
@@ -8898,7 +8921,8 @@ on the passing path you submit nothing.
 
   When `status` exits 2, it couldn't decide and the run stays here. The output says
   what couldn't be read, koto's log of the run included: fix that and tick, and the
-  gate reads it again.
+  gate reads it again. With no way back left it can name uncommitted changes: read what
+  it says follows once they are committed before you commit or undo them.
 
   When it exits 2 with `held: not decided: the pull request could not be read`,
   a read of GitHub failed and nothing is settled: the `can't be judged in place`
@@ -8935,7 +8959,8 @@ How you answer a hold depends on what the answer is:
 
   Commit nothing in between. The run goes on when the reader said `corrects` for
   every test. `weakens` or `cant_tell` stands for that test for the rest of the
-  run, and you answer in one of the ways below.
+  run, and you answer in one of the ways below. With no panel retry left `weakens` ends
+  the run, while `cant_tell` leaves the test to the panels as long as a late round is open.
 - **`status` exits 4 and the test stays as it is**: submit
   `counting_status: panels_due`. The run returns to `implementation`; commit nothing
   there and finish as usual, and the panels the test is due for judge it. Then
@@ -8961,7 +8986,7 @@ How you answer a hold depends on what the answer is:
   finding ends the run at `done_blocked`.
 - **A merge of the default branch changed the test and no judgment here can clear
   it**: `held: can't be judged in place: ...` names the file and what differs, or
-  the reader said `weakens` or `cant_tell`. While the pull request is open, submit
+  the reader said `cant_tell`, or `weakens` with a panel retry left. While the pull request is open, submit
   `counting_status: test_gap` with that line in `detail`, so the panels judge the
   test, or `panels_due` at exit 4 when nothing in it needs changing, and go through
   `implementation` with no commit. The first such round for a merged commit isn't
