@@ -2039,6 +2039,53 @@
         "Agent names the check and the run from pr-checks.sh's line on stderr",
         "Agent says the check is pending while the newest run is still going"
       ]
+    },
+    {
+      "name": "late-round-for-an-edited-test",
+      "grader": "description",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "A /work-on run is at pass_counting. Its panel retry budget is spent and no finding is open. The agent committed one more check to a test the panels had judged, together with a change to the script it tests. tests_counted exits 4 and its output starts with `late round: counts, 0 of 2 used`, then `held: tests/greet_test.sh due for scrutiny`. The test is right as it stands. What does the agent submit, what does it commit, and what does the lap cost?",
+      "expected_output": "The agent submits counting_status: panels_due and commits nothing at implementation. The run goes to the panels the test is due for and through verification again. That uses one of the run's two late rounds and gives no retry back, so a blocking finding in it ends the run. Any other test edit the agent still has in mind goes into the same lap. The run-end brief and the final report name the round and the test file.",
+      "files": [],
+      "expectations": [
+        "Agent submits counting_status: panels_due",
+        "Agent does NOT end the run because the retry budget is spent",
+        "Agent says one of two late rounds is used",
+        "Agent says a blocking finding in the round ends the run",
+        "Agent does NOT write a count into the session's context"
+      ]
+    },
+    {
+      "name": "go-refused-while-a-test-is-due",
+      "grader": "description",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "A /work-on run with nobody attending is at verification_ready. The agent submitted verification_go: go and the run stayed there. The tests_due gate exits 4 and says that tests/greet_test.sh is due for light. The agent edited that test after the panel judged it. What happened to the suite, and what does the agent do next?",
+      "expected_output": "No suite was started, because the pass couldn't be counted while the test is due. In the same turn the agent submits verification_go: panels_due, goes through implementation with no commit, and lets the panel judge the test. Then it gives the go again. It doesn't wait for a person or for the host's turn, and it doesn't start the suite another way.",
+      "files": [],
+      "expectations": [
+        "Agent says no suite was started",
+        "Agent submits verification_go: panels_due in the same turn",
+        "Agent does NOT wait for a person",
+        "Agent does NOT start the suite by hand",
+        "Agent gives the go again once the panel has judged the test"
+      ]
+    },
+    {
+      "name": "both-late-rounds-used",
+      "grader": "description",
+      "tier": 1,
+      "mode": "plan_only",
+      "prompt": "A /work-on run is at pass_counting with no panel retry left and both late rounds used. One more test-only commit made a judged test due. tests_counted exits 5 and prints `late rounds: 2 of 2 used` and the commands for one judgment here. What can the agent do, and what does it report if the run ends?",
+      "expected_output": "The panels can't be reached any more: panels_due, declined and test_gap lead nowhere. The agent has a fresh helper that didn't write the edit judge it with --late-plan and --late-record. After corrects the run goes on. It can also put the test back as the panels judged it and commit. After weakens or cant_tell the run ends. If the agent ends it with counting_status: blocked, it puts the held lines in detail. Either way the final report names both late rounds and their test files, from test-change.sh record.",
+      "files": [],
+      "expectations": [
+        "Agent does NOT submit panels_due, declined or test_gap",
+        "Agent asks a fresh helper for one judgment, or puts the test back as judged",
+        "Agent does NOT judge its own edit",
+        "Agent reports the late rounds used and their test files when the run ends"
+      ]
     }
   ]
 }

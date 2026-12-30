@@ -125,7 +125,7 @@ export NTH_BIN="$W/failbin" NTH_ENV="$W/caller.sh" NTH_STATUS="$TC" NTH_STORE="$
 UNDONE="late_undone due_items main"
 
 # none_passes <name> <function>: with no failure status sends the test to the panels
-# (exit 3), and with any one git call of that function failing it neither counts the
+# (exit 1, a late round to use), and with any one git call of that function failing it neither counts the
 # test nor offers it to a reader. Four at a time: each run has a store of its own.
 none_passes() {
     local calls k passed="" asked=0
@@ -133,7 +133,7 @@ none_passes() {
     [ -z "${LATE_EDIT_EVERY_GIT_CALL:-}" ] || NTH_IN=""
     mkdir -p "$NTH_TOP"
     sh "$W/one.sh" 0
-    fixture_eq "with no failure the test is sent to the panels" 3 "$(cat "$NTH_TOP/0/rc")"
+    fixture_eq "with no failure the test is sent to the panels" 1 "$(cat "$NTH_TOP/0/rc")"
     fixture_has "for what the merge did" "one reader can't stand in" "$(cat "$NTH_TOP/0/out")"
     calls=$(wc -l < "$NTH_TOP/0/calls" | tr -d ' ')
     [ "$calls" -gt 0 ] || fixture_bad "$2 calls git" ""
@@ -242,7 +242,7 @@ not_passed() {
     local object
     object=".git/objects/$(printf '%s' "$2" | cut -c1-2)/$(printf '%s' "$2" | cut -c3-)"
     status "$S"
-    fixture_eq "with every commit there the test is sent to the panels" 3 "$RC"
+    fixture_eq "with every commit there the test is sent to the panels" 1 "$RC"
     mv "$object" "$W/object" || fixture_bad "the commit is an object of its own" "$object"
     [ "$FIXTURE_BAD" -eq 0 ] || return
     status "$S"

@@ -17,7 +17,7 @@
 #   test-change.sh init     <session> [--entry] [--shared-branch <name>]
 #   test-change.sh classify <session>
 #   test-change.sh note     <session> --file <path> --reason <text>
-#   test-change.sh status   <session>
+#   test-change.sh status   <session> [--late-rounds | --before-verification]
 #   test-change.sh covered  <session> <item>...
 #   test-change.sh record   <session>
 #
@@ -44,7 +44,8 @@
 #             the red ran is `edited` too.
 #   note      records why the run edited a test, while implementing; the
 #             panels' packets carry it beside the test's hunks.
-#   status    pass_counting's, pr_precheck's and ci_pass_counting's gate.
+#   status    verification_ready's, pass_counting's, pr_precheck's and
+#             ci_pass_counting's gate.
 #             The items are the unit's edited tests and, when red_first.json
 #             holds one, its observation pair. Exit 0 when none is held; exit
 #             1 holding, one `held: <reason>` line each, then finding
@@ -53,26 +54,20 @@
 #             `<path> weakens: an open finding of <panel>`, `observation due
 #             for <panel>`, `observation not shown: an open finding of
 #             <panel>`, and, while no panel has recorded a seat for the unit,
-#             `<item> due: no panel has judged it`. Exit 3 when an item is
-#             held, panel-retry-budget.sh --remaining reports no retry left,
-#             so no further panel round can clear it, and panel-scope.sh
-#             --late-open says no single judgment made here may either, or
-#             when no panel
-#             has recorded and koto's log shows the run already submitted
-#             `counting_status: declined` once (a unit routed as docs or
-#             task that went back and still reached no panel); the template
-#             routes that to done_blocked. Exit 2 when the verdict record,
+#             `<item> due: no panel has judged it`. The held lines then say what
+#             may clear it: a round of the panels, one judgment made here
+#             (panel-scope.sh --late-open, with the commands to run), or
+#             neither, and why. How the exit tells these apart is under Going
+#             back to the panels, below. Exit 2 when the verdict record,
 #             the retry record or koto's log can't be read, or --due-items
-#             can't decide, and when, with no retry left, --late-open could
-#             not read the pull request (its exit 3): the held lines name the
-#             read, and the next status reads again. A failed read never
-#             passes and never ends the run. While --late-open says one judgment may clear the
-#             hold, the exit is 1 whatever the budget, and the held lines name
-#             the commands to run; otherwise one line says why not. A pass
+#             can't decide, and when, with no retry left, a read of the pull
+#             request failed: the held lines name the read, and the next status
+#             reads again. A failed read never passes. A pass
 #             (exit 0) stores the commit it classified
 #             at, 40 hex, as the context key `counted_head`, the one write a
-#             pass makes; /execute's ci-fix-tests.sh reads it to tell which
-#             commits the panels' record covers. A write that fails is 66.
+#             pass makes (none with --before-verification); /execute's
+#             ci-fix-tests.sh reads it to tell which commits the panels' record
+#             covers. A write that fails is 66.
 #   covered   read-only: exit 0 when no named item is held. red-first.sh
 #             check-green asks it for an observation pair
 #             (`observation:before`, `observation:after`), which is held with
@@ -84,12 +79,70 @@
 #             edited, the notes and relocations with their times, and the
 #             unit's state as status reads it from the panels, and each late
 #             edit judged in place with the helper that judged it and the seats
-#             it stood in for. Seat, accept,
+#             it stood in for, and each late round the run used. Seat, accept,
 #             decline, refuse and overrule lines a run wrote before the panels
 #             took over are listed as legacy history; nothing counts them. It
 #             works while the unit is held and after the run finished, and
 #             reports the state as undecided when the run's work tree is gone.
 #             Control characters are shown escaped.
+#
+# Going back to the panels. An edited test that is due waits for the panels, and
+# the way back to them is open while the panel retry budget has a retry left,
+# whatever else is open, answered or unreadable. Only a pull request that is merged
+# closes it then: nothing can follow in it. That is asked at ci_pass_counting
+# alone, and while a retry is left a read that fails counts as not merged.
+# With none left the run may still go back in at most two late rounds
+# (LATE_ROUNDS), counted from koto's log of the session. A round that is needed
+# only because the default branch was merged in isn't counted, once for each
+# merged commit. references/red-first.md (A late edit with no retry left) is the
+# rule. With no retry left these close the way whatever the count: any open
+# blocking finding, on whatever file and of whichever panel, a reader who
+# answered weakens or cant_tell for the test, a test due for the light panel after
+# the level was raised (panel-scope.sh --late-way), and a merged pull request.
+# While koto's log can't be read whole, or --late-way can't decide, the way is shut
+# and no number is claimed, but the run doesn't end over it: with no retry left
+# and no judgment to make here status exits 2, and the next one reads again.
+# A test no panel has judged gets no late round: with a retry left the run goes
+# back once, as koto's log shows, and otherwise status exits 3. status asks one of
+# three questions:
+#
+#   (no flag)              pr_precheck, pr_creation, and pass_counting and
+#                          ci_pass_counting in a run opened on an older template,
+#                          which knows no exit past 3
+#   --late-rounds          pass_counting and ci_pass_counting
+#   --before-verification  verification_ready: the edited tests alone, since the
+#                          observation pair's after half is recorded later.
+#                          Uncommitted changes don't matter to it, and it never
+#                          writes counted_head
+#
+#   exit  no flag                --late-rounds          --before-verification
+#   0     nothing held           nothing held           no edited test due
+#   1     held, and not 2 or 3   held, and no other     never
+#                                row fits
+#   2     undecided, or no       undecided, or no       undecided, no header, or
+#         retry left and a       retry left and a       a record that can't be
+#         record that can't be   record that can't be   read, and no judgment
+#         read, and no           read, and no           here
+#         judgment here          judgment here
+#   3     held, no retry left, no way back and no judgment here (all three)
+#   4     never                  due, the way is open   due, the way is open
+#   5     never                  no way back, or one that can't be told, but one
+#                                judgment here can clear it
+#
+# With no flag the last two are 1. An older template sends the run back on that,
+# so with both rounds used and only the reader left it is 1 once, under the first
+# line `late rounds used up, 2 of 2 used`, and 3 once koto's log shows that the run
+# left such a check for implementation.
+#
+# With no retry left and the way open, whatever the exit, the first line is one of
+#   late round: counts, <n> of 2 used, at <HEAD>
+#   late round: merge <commit>, <n> of 2 used, at <HEAD>
+# and koto keeps it in its log, since it keeps the first 64 KiB of what a gate
+# prints. A used round is a move to implementation from verification_ready (gate
+# tests_due), pass_counting or ci_pass_counting (gate tests_counted) whose last
+# check there printed such a line, whatever the run answered. No other line may
+# start with `late round: `. With the way closed the held lines list each used
+# round and its tests, and record prints the same list (rounds_lines).
 #
 # A moved work tree. The run's work tree is the latest relocate line's `to`,
 # else the header's. Every call that reads the work tree to decide (classify,
@@ -152,10 +205,14 @@
 #       budget that can't decide, a koto older than the floor, a session
 #       listing that fails or doesn't parse, a session bound to a work tree
 #       that isn't the run's work, or, in status with no retry left, a pull
-#       request that could not be read (with the `held:` lines and the finding)
-#   3   status only: an item is held and no further lap can clear it (the
-#       panel retry budget is spent and the edit can't be judged in place, or the run went back once and still no
-#       panel has recorded)
+#       request, koto's log or another record that could not be read, so that
+#       the way back can't be told (with the `held:` lines and the finding)
+#   3   status only: an item is held, no further lap can clear it and no
+#       judgment made here can either
+#   4   status with a flag only: a test is due and the run may go back to the
+#       panels for it
+#   5   status with a flag only: the run may not, but one judgment made here can
+#       clear the hold
 #   64  usage
 #   66  a koto context read or write failed: a ledger write that read back
 #       without its line, or not as written
@@ -180,6 +237,9 @@ ITEMS_HEAD=""
 KIND_KEY=fix_kind.jsonl
 RULES_KEY=review_level_rules.tsv
 TEXT_MAX=300
+# How many late rounds a run may use. The first line of status and the held lines
+# say it as a number and in words.
+LATE_ROUNDS=2
 READBACK_TRIES=${TEST_CHANGE_READBACK_TRIES:-3}
 case $READBACK_TRIES in '' | *[!0-9]* | 0) READBACK_TRIES=3 ;; esac
 READBACK_DELAY=${TEST_CHANGE_READBACK_DELAY:-2}
@@ -204,7 +264,7 @@ usage() {
 usage: test-change.sh init     <session> [--entry] [--shared-branch <name>]
        test-change.sh classify <session>
        test-change.sh note     <session> --file <path> --reason <text>
-       test-change.sh status   <session>
+       test-change.sh status   <session> [--late-rounds | --before-verification]
        test-change.sh covered  <session> <item>...
        test-change.sh record   <session>
 EOF
@@ -863,8 +923,10 @@ judge_items() {
 NO_PANEL=""
 
 # went_back_unjudged <session>: 0 when the run has already submitted
-# `counting_status: declined` at pass_counting or ci_pass_counting while no
-# panel had recorded. A unit routed as docs or task that edits a test reaches
+# `counting_status: declined` or `panels_due` at pass_counting or
+# ci_pass_counting, or `verification_go: panels_due` at verification_ready, while
+# no panel had recorded. `test_gap` at ci_pass_counting, the way back of an older
+# template, counts when the check there held an item no panel had judged. A unit routed as docs or task that edits a test reaches
 # no panel, and going back once is its chance to route as code; a second hold
 # with still no panel on record means it didn't, and no lap on that route can
 # clear the items, so status ends the run (exit 3) rather than loop. The
@@ -875,16 +937,25 @@ went_back_unjudged() {
     dir=$(koto session dir "$1" 2>>"$ERRLOG") || undecided "koto session dir $1 failed, so the run's earlier counting laps can't be read"
     log="$dir/koto-$1.state.jsonl"
     [ -f "$log" ] || return 1
-    # A lap counts once it has left: a `declined` submission at a counting
-    # state followed by the transition out of that state. The submission
+    # A lap counts once it has left: such a submission at one of these
+    # states followed by the transition out of that state. The submission
     # this gate is being evaluated for has no transition yet, so it never
     # counts against itself.
-    n=$(jq -Rn 'reduce (inputs | fromjson? | select(type == "object")) as $e ({pending: {}, n: 0};
-            if $e.type == "evidence_submitted"
-               and (($e.payload.state // "") == "pass_counting" or ($e.payload.state // "") == "ci_pass_counting")
-            then .pending[$e.payload.state] = (($e.payload.fields.counting_status // "") == "declined")
-            elif $e.type == "transitioned" and (.pending[$e.payload.from // ""] // false)
-            then .n += 1 | .pending[$e.payload.from] = false
+    n=$(jq -Rn 'reduce (inputs | fromjson? | select(type == "object")) as $e ({pending: {}, unjudged: {}, n: 0};
+            ($e.payload.state // "") as $at
+            | if $e.type == "gate_evaluated"
+              then .unjudged[$at] = ((.unjudged[$at] // false)
+                  or (($e.payload.stdout // "") | tostring | contains("due: no panel has judged it")))
+            elif $e.type == "evidence_submitted" and ($at == "pass_counting" or $at == "ci_pass_counting")
+            then ($e.payload.fields.counting_status // "") as $said
+                | .pending[$at] = ($said == "declined" or $said == "panels_due"
+                    or ($said == "test_gap" and $at == "ci_pass_counting" and (.unjudged[$at] // false)))
+            elif $e.type == "evidence_submitted" and $at == "verification_ready"
+            then .pending[$at] = (($e.payload.fields.verification_go // "") == "panels_due")
+            elif $e.type == "transitioned"
+            then ($e.payload.from // "") as $left
+                | (if .pending[$left] // false then .n += 1 else . end)
+                | .pending[$left] = false | .unjudged[$left] = false
             else . end) | .n' "$log" 2>>"$ERRLOG") \
         || undecided "koto's log of $1 could not be read"
     [ "${n:-0}" -ge 1 ]
@@ -900,6 +971,169 @@ budget_spent() {
     left=${left%%$'\n'*}
     [ -n "$left" ] || undecided "panel-retry-budget.sh --remaining printed no count: [$(clean "$out")]"
     [ "$left" -eq 0 ]
+}
+
+# rounds_read <session>: the late rounds the run has used, from koto's log of the
+# session (Going back to the panels, in the header), and where it stands. Sets
+# RUN_STATE, ROUNDS_USED (those that count) and SENT_BACK (1 when the run left a
+# check that printed `late rounds used up` for implementation), and writes one
+# `counts|merge<TAB><merged commit or -><TAB><state><TAB><head or -><TAB><tests>`
+# row for each round to $TMP/rounds. Returns 1, claiming no number, when the log
+# isn't there or can't be read whole: every line has to be an event, and one has
+# to open the run. A later rewind or directed move takes nothing back: only
+# entering a state again forgets what its last visit's check printed.
+RUN_STATE="" ROUNDS_USED="" SENT_BACK="" ROUNDS_BAD=""
+rounds_read() {
+    local dir log
+    RUN_STATE="" ROUNDS_USED="" SENT_BACK="" ROUNDS_BAD=1
+    : > "$TMP/rounds"
+    dir=$(koto session dir "$1" 2>>"$ERRLOG") || return 1
+    log="$dir/koto-$1.state.jsonl"
+    [ -f "$log" ] || return 1
+    jq -rn '
+        def gate_of: {verification_ready: "tests_due", pass_counting: "tests_counted", ci_pass_counting: "tests_counted"}[.];
+        def round($from): split("\n") as $lines | $lines[0] as $first
+            | [ (if $first | startswith("late rounds used up") then "sent_back"
+                 elif $first | test("^late round: merge [0-9a-f]{40,64}([^0-9a-f]|$)") then "merge"
+                 else "counts" end),
+                (($first | capture("^late round: merge (?<c>[0-9a-f]{40,64})").c) // "-"),
+                $from,
+                (($first | capture(", at (?<c>[0-9a-f]{40,64})$").c) // "-"),
+                ([$lines[] | capture("^held: (?<p>.+) due for [a-z]+$").p] | unique | join(", ")) ] | join("\t");
+        reduce inputs as $e ({opened: false, to: "", said: {}, rounds: []};
+            if ($e | type) != "object" then error("not an event") else . end
+            | ($e.payload // {}) as $p
+            | if $e.type == "workflow_initialized" then .opened = true
+              elif $e.type == "gate_evaluated" and ($p.state | type) == "string" and $p.gate == ($p.state | gate_of)
+              then .said[$p.state] = (if ($p.stdout | type) == "string" then $p.stdout else "" end)
+              elif $e.type == "transitioned" or $e.type == "directed_transition" or $e.type == "rewound"
+              then ($p.from // .to) as $from | (.said[$from] // "") as $said
+                | (if $e.type == "transitioned" and $p.to == "implementation"
+                      and ($said | startswith("late round: ") or startswith("late rounds used up"))
+                   then .rounds += [$said | round($from)] else . end)
+                | .to = ($p.to // "") | .said[.to] = ""
+              else . end)
+        | if .opened then "state\t\(.to)", .rounds[] else error("no event opens the run") end' \
+        "$log" > "$TMP/rounds.read" 2>>"$ERRLOG" || return 1
+    RUN_STATE=$(sed -n '1s/^state	//p' "$TMP/rounds.read")
+    ! grep -q '^sent_back	' "$TMP/rounds.read" || SENT_BACK=1
+    grep -e '^counts	' -e '^merge	' "$TMP/rounds.read" > "$TMP/rounds"
+    ROUNDS_USED=$(grep -c '^counts	' "$TMP/rounds")
+    ROUNDS_BAD=""
+}
+
+# rounds_lines: the late rounds rounds_read found, a line for each under a line
+# with the number, or nothing when the run used none. The tests are the ones the
+# check that sent the run back held as due.
+rounds_lines() {
+    local kind merged from head tests
+    if [ -n "$ROUNDS_BAD" ]; then
+        echo "late rounds: not known, koto's log could not be read"
+        return 0
+    fi
+    [ -s "$TMP/rounds" ] || return 0
+    echo "late rounds: $ROUNDS_USED of $LATE_ROUNDS used"
+    while IFS=$'\t' read -r kind merged from head tests; do
+        [ "$head" = - ] && head="" || head=" at $head"
+        case "$kind" in
+            merge) echo "  not counted, after the merge of $merged, from $from$head: $tests" ;;
+            *) echo "  counted, from $from$head: $tests" ;;
+        esac
+    done < "$TMP/rounds"
+}
+
+# pr_state: the state of the run's pull request, or nothing when it can't be read.
+pr_state() {
+    ( cd "$H_WORKTREE" && gh pr view --json state --jq .state 2>>"$ERRLOG" </dev/null ) || true
+}
+PR_MERGED="the pull request is merged, so no commit can be added to it"
+
+# way_back_on_retry <session>: way_back while a panel retry is left. What is due
+# goes back as it always could, so only a merged pull request closes the way. The
+# log is read for nothing but where the run stands, and one that can't be read
+# leaves the way open.
+way_back_on_retry() {
+    # An open finding with nothing due is not for this to send back.
+    grep -q '	due	' "$TMP/due" || return 0
+    rounds_read "$1" || ROUNDS_BAD=""
+    if [ "$RUN_STATE" = ci_pass_counting ] && [ "$(pr_state)" = MERGED ]; then
+        WAY_WHY=$PR_MERGED
+        return 0
+    fi
+    WAY=1
+}
+
+# way_back <session>: whether the run, with no panel retry left, may go back to the
+# panels for what is due ($TMP/due). Sets WAY when it may, and WAY_LINE to the
+# first line that says what going back uses. Otherwise WAY_WHY says why not, and
+# WAY_READ is `pull request` when that could not be read and `record` when koto's
+# log or what --late-way asks could not.
+WAY="" WAY_LINE="" WAY_WHY="" WAY_READ="" WAY_MERGE=""
+way_back() {
+    local rc=0 merge line
+    if ! rounds_read "$1"; then
+        WAY_READ=record WAY_WHY="koto's log could not be read, so the late rounds used can't be counted"
+        return 0
+    fi
+    ( cd "$H_WORKTREE" && "$HERE/panel-scope.sh" --late-way "$1" "$TMP/due" ) > "$TMP/way" 2>>"$ERRLOG" || rc=$?
+    if [ "$rc" != 0 ]; then
+        [ "$rc" = 1 ] || WAY_READ=record
+        WAY_WHY=$(sed -n 's/^closed: //p' "$TMP/way" | sed -n 1p)
+        [ -n "$WAY_WHY" ] || WAY_WHY="could not decide"
+        WAY_WHY=$(clean "$WAY_WHY")
+        return 0
+    fi
+    merge=$(sed -n 's/^merge: \([0-9a-f][0-9a-f]*\)$/\1/p' "$TMP/way")
+    # Each state of the default branch gives one round that isn't counted.
+    if [ -n "$merge" ] && ! grep -q "^merge	$merge	" "$TMP/rounds"; then
+        line="late round: merge $merge" WAY_MERGE=$merge
+    elif [ "$ROUNDS_USED" -ge "$LATE_ROUNDS" ]; then
+        WAY_WHY="both late rounds are used"
+        return 0
+    else
+        line="late round: counts"
+    fi
+    line="$line, $ROUNDS_USED of $LATE_ROUNDS used, at $ITEMS_HEAD"
+    # Asked last, and only where the pull request may be merged already.
+    if [ "$RUN_STATE" = ci_pass_counting ]; then
+        case "$(pr_state)" in
+            OPEN|CLOSED) ;;
+            MERGED) WAY_WHY=$PR_MERGED; return 0 ;;
+            *) WAY_READ="pull request" WAY_WHY="could not decide: the pull request's state could not be read"; return 0 ;;
+        esac
+    fi
+    WAY=1 WAY_LINE=$line
+}
+
+# way_lines <question> <retries left>: what the held lines say of the way back.
+# <question> is plain, counting (--late-rounds) or before (--before-verification).
+# shellcheck disable=SC2016  # the backquotes are for the reader
+way_lines() {
+    local cost answer
+    if [ -n "$WAY" ]; then
+        if [ -n "$NO_PANEL" ]; then
+            cost="which it does once for a test no panel has judged"
+        elif [ "$2" -eq 1 ]; then
+            cost="which uses no late round while a panel retry is left"
+        elif [ -n "$WAY_MERGE" ]; then
+            cost="which uses no late round: the panels are due only for what merging the default branch at $WAY_MERGE brought in"
+        else
+            cost="which uses one of the run's two late rounds ($ROUNDS_USED used so far)"
+        fi
+        if [ "$1" = before ]; then
+            answer='`verification_go: panels_due`'
+        else
+            answer='`counting_status: panels_due` (on a run whose template has no such answer, `declined` at pass_counting, `test_gap` at ci_pass_counting)'
+        fi
+        echo "the run can go back to the panels, $cost: submit $answer"
+        [ "$2" -eq 1 ] || echo "a late round grants no retry: a blocking finding in it ends the run"
+        return 0
+    fi
+    [ -z "$WAY_WHY" ] || echo "no way back to the panels: $WAY_WHY"
+    if [ "$1" = before ]; then
+        if [ -n "$NO_PANEL" ]; then answer="as it was before the edit"; else answer="as it was judged"; fi
+        echo "to go on without the panels, put the test back $answer and commit; otherwise submit \`verification_go: blocked\` with these held lines in \`detail\`"
+    fi
 }
 
 # short_way <session>: asks panel-scope.sh --late-open whether one judgment,
@@ -923,22 +1157,30 @@ short_way() {
     done < <(sed -n 's/^closed: //p' "$TMP/late")
 }
 
-# short_way_commands <session>: what clears the hold in place, in order, as
-# commands to run from the work tree.
+# short_way_commands <session> [<flag>]: what clears the hold in place, in order, as
+# commands to run from the work tree. The last asks status the question it was
+# asked now, <flag> included.
 # shellcheck disable=SC2016  # ${TMPDIR} is for the shell that runs them
 short_way_commands() {
     local ps="$HERE/panel-scope.sh" f='${TMPDIR:-/tmp}'"/$1-late"
     printf 'one judgment here can clear this (1): "%s" --late-plan %s "%s-packet.md"\n' "$ps" "$1" "$f"
     printf 'one judgment here can clear this (2): a fresh helper on Opus that did not write the change reads that packet; save its JSON answer as "%s-answer.json"\n' "$f"
     printf 'one judgment here can clear this (3): "%s" --late-record %s "%s-answer.json" --reader "<the id of the helper that answered>"\n' "$ps" "$1" "$f"
-    printf 'one judgment here can clear this (4): "%s/test-change.sh" status %s, which passes when the answer is corrects\n' "$HERE" "$1"
+    printf 'one judgment here can clear this (4): "%s/test-change.sh" status %s%s, which passes when the answer is corrects\n' "$HERE" "$1" "${2:+ $2}"
 }
 
 # ----------------------------------------------------------------- status ----
 
 cmd_status() {
-    [ $# -eq 1 ] || usage "status takes <session>"
-    local s="$1"
+    local s="${1:-}" flag="${2:-}" ask=plain
+    [ $# -ge 1 ] && [ $# -le 2 ] || usage "status takes <session> and at most one flag"
+    if [ $# -eq 2 ]; then
+        case "$flag" in
+            --late-rounds) ask=counting ;;
+            --before-verification) ask=before ;;
+            *) usage "status: unknown argument [$flag]" ;;
+        esac
+    fi
     valid_session "$s" || usage "bad session name [$s]"
     # shellcheck source=../../../scripts/lib/rule-findings.sh
     . "$PLUGIN_ROOT_SELF/scripts/lib/rule-findings.sh" || undecided "cannot load scripts/lib/rule-findings.sh"
@@ -947,17 +1189,35 @@ cmd_status() {
     : > "$TMP/held"
     : > "$TMP/items"
     : > "$TMP/item_held"
+    : > "$TMP/due"
+    local no_header="" dirty=""
     if ! load_header; then
+        no_header=1
         echo "no header: the ledger has no header line, so nothing it holds can count (test-change.sh init writes it at fix_determination)" > "$TMP/held"
     else
         follow_move "$s" write
         compute_items "$s"
-        uncommitted >> "$TMP/held"
+        if [ "$ask" = before ]; then
+            only_tests "$TMP/items" '^observation:'
+        else
+            uncommitted >> "$TMP/held"
+            [ ! -s "$TMP/held" ] || dirty=1
+        fi
         judge_items "$s"
+        if [ "$ask" = before ]; then
+            only_tests "$TMP/due" '^observation$'
+            only_tests "$TMP/item_held" '^observation$'
+            # Asked is whether a test is due. An open finding on one that isn't
+            # is the counting gates' to hold.
+            [ -n "$NO_PANEL" ] || grep -q '	due	' "$TMP/due" || : > "$TMP/item_held"
+        fi
         cut -f 2- "$TMP/item_held" >> "$TMP/held"
     fi
     if [ ! -s "$TMP/held" ]; then
-        if [ -s "$TMP/items" ]; then
+        if [ "$ask" = before ]; then
+            echo "not due: no edited test waits for a panel's judgment"
+            exit 0
+        elif [ -s "$TMP/items" ]; then
             echo "counted: the panels judged every edited test and the observation pair at their content now"
         else
             echo "counted: no edited test or observation needs a panel's judgment"
@@ -965,47 +1225,91 @@ cmd_status() {
         record_counted_head "$s"
         exit 0
     fi
-    local spent=0 unread=0
-    if [ -s "$TMP/item_held" ]; then
+    # The exit, and the first line when it says something of the late rounds.
+    local code=1 left=1 first=""
+    if [ -n "$no_header" ]; then
+        [ "$ask" != before ] || code=2
+    elif [ -s "$TMP/item_held" ]; then
         [ -n "$NO_PANEL" ] || short_way "$s"
-        if budget_spent "$s"; then
-            echo "budget spent: panel-retry-budget.sh --remaining reports no retry left, so no further panel round can clear these items" >> "$TMP/held"
-            # Only a read that answered may end the run.
-            if [ -n "$SHORT_OPEN" ]; then
+        ! budget_spent "$s" || left=0
+        if [ -n "$NO_PANEL" ]; then
+            if [ "$left" -eq 0 ]; then
                 :
-            elif [ -z "$SHORT_UNREAD" ]; then
-                spent=1
+            elif went_back_unjudged "$s"; then
+                echo "no panel reached: the run already went back once with these items held and still no panel has recorded, so its route reaches no panel that can clear them" >> "$TMP/held"
             else
-                unread=1
-                echo "not decided: the pull request could not be read, so the run stays here; the next status will read again" >> "$TMP/held"
+                WAY=1
             fi
-        elif [ -n "$NO_PANEL" ] && went_back_unjudged "$s"; then
-            spent=1
-            echo "no panel reached: the run already went back once with these items held and still no panel has recorded, so its route reaches no panel that can clear them" >> "$TMP/held"
+        elif [ "$left" -eq 0 ]; then
+            way_back "$s"
+        elif [ "$ask" != plain ]; then
+            way_back_on_retry "$s"
+        fi
+        if [ "$left" -eq 0 ] && [ -z "$WAY" ] && [ -z "$WAY_READ" ]; then
+            echo "budget spent: panel-retry-budget.sh --remaining reports no retry left, so no further panel round can clear these items" >> "$TMP/held"
+        fi
+        status_code
+        # With a retry left the plain question says what it always did.
+        [ "$ask" = plain ] && [ "$left" -eq 1 ] || way_lines "$ask" "$left" >> "$TMP/held"
+        if [ -z "$WAY" ] && [ -z "$NO_PANEL" ] && [ "$left" -eq 0 ]; then
+            rounds_lines >> "$TMP/held"
         fi
     fi
-    [ -z "$SHORT_OPEN" ] || short_way_commands "$s" >> "$TMP/held"
+    [ -z "$SHORT_OPEN" ] || [ "$code" -eq 3 ] || short_way_commands "$s" "$flag" >> "$TMP/held"
+    [ -z "$first" ] || printf '%s\n' "$first"
     sed 's/^/held: /' "$TMP/held"
     rf_finding test-change/held "$(paste -sd ';' "$TMP/held" | sed 's/;/; /g')"
-    if [ "$spent" -eq 1 ]; then
-        rf_dispute_hint
-        rf_deliver
-        exit 3
-    fi
-    # No dispute hint: the hold rests on a failed read, which another tick
+    # No dispute hint on 2: the hold rests on a failed read, which another tick
     # settles and a dispute wouldn't.
-    if [ "$unread" -eq 1 ]; then
-        rf_deliver
-        exit 2
-    fi
-    if [ "$RF_COUNTED" -eq 1 ]; then
-        rf_dispute_hint
-        rf_deliver
-        exit 1
-    fi
+    if [ "$code" -eq 3 ] || { [ "$code" -ne 2 ] && [ "$RF_COUNTED" -eq 1 ]; }; then rf_dispute_hint; fi
     rf_deliver
-    record_counted_head "$s"
+    case "$code" in
+        2|3) exit "$code" ;;
+    esac
+    [ "$RF_COUNTED" -ne 1 ] || exit "$code"
+    [ "$ask" = before ] || record_counted_head "$s"
     exit 0
+}
+
+# only_tests <file> <pattern>: the file without the rows whose first field matches,
+# those of the observation pair.
+only_tests() {
+    OBS="$2" LC_ALL=C awk -F '\t' '$1 !~ ENVIRON["OBS"]' "$1" > "$1.tests" && mv "$1.tests" "$1" \
+        || undecided "could not list the unit's edited tests"
+}
+
+# status_code: sets cmd_status's `code` and `first` for held items, from what it
+# found out: the question asked (ask), the retries left (left), the way back (WAY,
+# WAY_READ), the judgment in place (SHORT_OPEN, SHORT_UNREAD) and the work tree
+# (dirty).
+status_code() {
+    local unread=""
+    [ -z "$WAY" ] || first=$WAY_LINE
+    if [ "$WAY_READ" = "pull request" ]; then unread=1; fi
+    if [ "$left" -eq 0 ] && [ -n "$SHORT_UNREAD" ]; then unread=1; fi
+    if [ -n "$unread" ]; then
+        # Only a read that answered may end the run.
+        code=2
+        echo "not decided: the pull request could not be read, so the run stays here; the next status will read again" >> "$TMP/held"
+    elif [ -n "$WAY" ]; then
+        code=4
+        [ "$ask" != plain ] && [ -z "$dirty" ] || code=1
+    elif [ -n "$SHORT_OPEN" ]; then
+        code=5
+        [ "$ask" = plain ] || return 0
+        code=1
+        # An older template goes back on 1, and no panel round is left there: so
+        # that happens once, and then only a judgment clears the test.
+        if [ "$left" -eq 0 ] && [ "${ROUNDS_USED:-0}" -ge "$LATE_ROUNDS" ]; then
+            if [ -n "$SENT_BACK" ]; then code=3; else first="late rounds used up, $LATE_ROUNDS of $LATE_ROUNDS used"; fi
+        fi
+    elif [ -n "$WAY_READ" ]; then
+        code=2
+        if [ -n "$ROUNDS_BAD" ]; then unread="koto's log could not be read"; else unread="whether the run may go back to the panels could not be told"; fi
+        echo "not decided: $unread, so the run stays here; the next status will read again" >> "$TMP/held"
+    elif [ -n "$NO_PANEL" ] || [ "$left" -eq 0 ]; then
+        code=3
+    fi
 }
 
 # ---------------------------------------------------------------- covered ----
@@ -1189,6 +1493,8 @@ cmd_record() {
             echo "  (nothing recorded)"
         fi
         late_edits_view "$s"
+        rounds_read "$s"
+        rounds_lines
         if [ -n "$VIEW_REASONS" ]; then
             echo "state: $VIEW_STATE: $VIEW_REASONS"
         else

@@ -204,22 +204,26 @@ recorded, so shorten it and run the command again. A reason is stored whole
 or not at all.
 
 A held run whose late edit can't be judged in place (below) submits
-`counting_status: declined`: it returns to implementation,
+`counting_status: panels_due` when the test is right as it stands, and
+`counting_status: declined` when it needs work: it returns to implementation,
 where a weakening edit is reworked or reverted, and goes through the panels
 again, whose re-verifier judges what is due. A unit routed as `docs` or `task`
 runs no panel, so an edit it makes to a test is held as due until the run is
-routed as `code`. Nothing waits for a person. `status` exits 3 when an item is
+routed as `code`. Once a panel has recorded in the run, that needs no answer: while
+an edited test is due, `issue_type_routing` takes the code route by itself,
+whatever the type hint. Nothing waits for a person. `status` exits 3 when an item is
 held and no further lap can clear it, and the run ends at `done_blocked`: when
-`panel-retry-budget.sh --remaining` reports no retry left and the edit can't be
-judged in place, and when the run
-already went back once (`counting_status: declined`, read from koto's log of
+`panel-retry-budget.sh --remaining` reports no retry left, no late round can be
+used (below) and the edit can't be judged in place, and when the run
+already went back once (whatever answer took it back, read from koto's log of
 the session) and still no panel has recorded, the docs or task route that
-never reaches one.
+never reaches one. A run no panel has judged gets no late round, so with no retry
+left it ends at once.
 
 ### A late edit, judged once in place
 
 A test edited after the panels judged is due for every one of them again. While
-the run stands at `pass_counting` or `ci_pass_counting`, one judgment can stand
+the run stands at `verification_ready`, `pass_counting` or `ci_pass_counting`, one judgment can stand
 in for the panels that are due, so the run needn't go back through them: a fresh
 reader judges the edit there, the run records the answer, and the same gate is
 read again. `status` prints the commands while this is open, and one line saying
@@ -366,12 +370,13 @@ a pass, and only a read that answered ends the run.
 The reader answers `corrects`, `weakens` or `cant_tell` for each test, each with
 a reason of at most 1000 bytes. Only `corrects` counts. `weakens` and `cant_tell` close the short way
 for that test for the rest of the run, whatever its content becomes, with no
-second try, and the run goes back the usual way (`declined` or `test_gap`). An
-earlier `corrects` for the test stops counting too. A renamed test is the same
+second try, and the run goes back the usual way (`declined` or `test_gap`) while a
+panel retry is left. With none left the run ends, since no late round is open for
+such a test. An earlier `corrects` for the test stops counting too. A renamed test is the same
 test when git sees the rename between the commit it was read at and HEAD, in the
 whole difference or in any commit of it; a commit that is no longer in HEAD's
-history closes the short way. When the short way is closed and the panel
-retry budget is spent, `status` exits 3 and the run ends.
+history closes the short way. When the short way is closed, the panel
+retry budget is spent and no late round can be used, `status` exits 3 and the run ends.
 
 A read is one run. Planning it again before its answer is recorded, for the same
 tests with the same content at the same HEAD, writes the packet anew under the same
@@ -391,7 +396,96 @@ and the panels and seats it stood in for, with the commit each had judged at.
 
 A later change to the test makes it due again. A later commit that leaves the
 test alone undoes the judgment too while it rests on verification run here and
-the run hasn't reached `pr_precheck`; on a shared branch it always does.
+the run hasn't reached `pr_precheck`; on a shared branch it always does. So does one
+after a judgment made at `verification_ready`: it counts at that commit alone.
+
+### A late edit with no retry left
+
+A panel retry pays for a blocking finding. A test edited after the panels judged needs
+their judgment even when no finding is open, and a run that has spent its retries would
+otherwise end over a test nobody found fault with. Such a run may go back to the panels
+for the edited test at most twice. Each time is a **late round**.
+
+It's a full lap: `implementation`, each panel the test is due for, verification, and
+the count again. Only the re-verifier of each such panel runs when nothing else changed.
+A late round gives no retry back. A blocking finding in it goes to
+`panel-retry-budget.sh` like any other, which has none to grant, so the run ends. The
+last retry, when it's granted, says so too: what the panels find after it ends the run,
+and a test edited after them can use a late round. Make every test edit you still have
+in mind before you go back, so that one round covers them all.
+
+`status` says on the first line of its output what going back costs, and prints that
+line only while no retry is left and the way is open:
+
+- `late round: counts, <n> of 2 used, at <commit>`: this round is counted.
+- `late round: merge <commit>, <n> of 2 used, at <commit>`: this one isn't. Every due test is due
+  only because the default branch was merged in: the merge changed the test, and no
+  commit of this branch did since the panel judged it. The first commit named is the
+  default branch's, the one that was merged; the last is where the run stands. One such commit gives one uncounted round; a second
+  round for the same commit counts, and so does a round for a merge together with an
+  edit of this branch's own.
+
+**The count** is read from koto's log of the session: each move to `implementation` from
+`verification_ready`, `pass_counting` or `ci_pass_counting` whose last read of the gate
+printed one of those lines. The answer the run gave (`panels_due`, `declined`,
+`test_gap`) makes no difference, and neither does a rewind. No context key holds the
+count, so none can change it. When the log can't be read, `status`
+says so and claims no number. With no retry left it then exits 5 while one judgment here
+can clear the test, and 2 otherwise: the run holds, and the next tick reads the log again.
+At `ci_pass_counting`, `declined` goes to `ci_monitor` and isn't a round.
+
+**The early check.** The `tests_due` gate at `verification_ready`
+(`test-change.sh status --before-verification`) asks before the suite starts what
+`tests_counted` asks after it, for edited tests alone. A go starts the suite only when
+none is due. Otherwise the run goes back with `verification_go: panels_due`, or has the
+edit judged there, and the suite isn't run twice for one test. The count after the suite
+stays, because a commit can land while it runs.
+
+**What stays blocked.** With no retry left, no late round is open when:
+
+- both are used, and the due tests aren't there only for a merge that hasn't been used;
+- any blocking finding is open, on whatever file, a `weakens` or `not_shown` one included;
+- one reader has answered `weakens` or `cant_tell` for a due test, whatever was done
+  to the test since;
+- the test is due for the light panel while the run's review level is higher;
+- the pull request has merged, so nothing can follow in it. Only `ci_pass_counting` asks;
+- no panel has judged anything in this run.
+
+One judgment in place may still clear the test, as when both rounds are used or the pull
+request has merged. `status` then exits 5 and gives the commands. A `corrects` lets the
+run go on. After any other answer the way stays shut: put the test back, or the run ends.
+
+While a retry is left and a panel has recorded, none of these but the merged pull
+request matters: a due test gives exit 4 and the run goes back as it always could. A log
+or a pull request that can't be read doesn't change that. After a merge it's exit 5 while
+a judgment here is open, and 1 otherwise.
+
+At exit 5 `pass_counting` takes no answer but `blocked`. A fix whose own check fails
+there has its test cleared first; then `status` exits 0 and `green_failed` takes the
+run back, one already submitted included. That lap isn't a late round, since no test is due.
+
+**A test put back at `pass_counting`.** That commit lands after the local verification,
+unlike one made at `verification_ready`. The suite here didn't run on it, and no state
+before the pull request asks for a local result at the new head. The pull request's
+checks verify it. In a repository that declares it has no hosted CI, nothing does, and
+the summary says so.
+
+| Exit of `status --late-rounds` | What it means | What the run does |
+|------|-------|--------|
+| 0 | Nothing is held. | Goes on. |
+| 1 | Held for another reason: uncommitted changes (also when the panels could clear a test), no ledger header, an open finding on a test that isn't due while a retry is left, or a merged pull request with a retry left and no judgment open here. | Clears it, or answers as the directive says. |
+| 2 | It can't be decided; the output says what couldn't be read. With no retry left that includes the pull request, and, while no judgment here is open, koto's log or whether the way back is open. | Fixes that and ticks again. |
+| 3 | Nothing can clear it: no retry is left, or no panel has judged the run and its one lap back is used. | Ends at `done_blocked`. |
+| 4 | The panels can clear it: a retry is left and a panel has recorded, a late round is open, or no panel has judged the run and it hasn't gone back yet with a retry left. | `panels_due`, `declined` or `test_gap`. |
+| 5 | One judgment here can clear it, and the panels can't: no retry is left and the way back is shut or can't be told, or the pull request has merged. | Has it judged, or puts the test back. |
+
+A plain `status`, which `pr_precheck`, `pr_creation` and runs opened under an older
+template use, gives 1 for 4 and 5. A run already open under an older template can get
+one further round while one reader could still settle the test in place.
+
+`test-change.sh record <session>` lists the rounds a run used, the test files each was
+for, and each uncounted one with the merged commit. A run that ends held gives those
+lines in its report, and a run that finishes gives them in its run-end brief.
 
 ### The ledger
 
@@ -428,7 +522,8 @@ header's. `classify` and `covered` use it without writing anything, and
 `record` reads only the relocate lines, each with its HEAD, never the
 directory it's run from.
 
-The same gate runs three times: at `pass_counting`, again at `pr_precheck`
+The same script also answers `tests_due` at `verification_ready`, before the suite
+(above). The gate itself runs three times: at `pass_counting`, again at `pr_precheck`
 (`tests_still_counted`, so a commit made after counting is held again before
 the pull request opens), and at `ci_pass_counting` after CI passes on the open
 pull request (below).
@@ -439,7 +534,7 @@ Nothing here writes to a pull request, its body or its comments. The record
 reads back through `test-change.sh record <session>`, which prints, for a
 person or a coordinator, the fix source, the red and green or the
 observations, each test file as added or edited, every note and relocation
-with its time, any legacy lines, and the unit's state as the panels' record
+with its time, the late rounds used, any legacy lines, and the unit's state as the panels' record
 gives it. It works while the unit is held and after the run finished, and says
 the state is undecided when the run's work tree is gone.
 
@@ -465,7 +560,8 @@ again.
 | `kind_unchanged` | `fix_determination` | `fix-kind.sh agree` | none; it prints a `hold:` line |
 | `red_recorded` | `reproduce` | `red-first.sh check-red` | `red-first/no-red` |
 | `fix_green` | `pass_counting`, `ci_pass_counting` | `red-first.sh check-green` | `red-first/no-green` |
-| `tests_counted` | `pass_counting`, `ci_pass_counting` | `test-change.sh status` | `test-change/held` |
+| `tests_due` | `verification_ready` | `test-change.sh status --before-verification` | `test-change/held` |
+| `tests_counted` | `pass_counting`, `ci_pass_counting` | `test-change.sh status --late-rounds` | `test-change/held` |
 | `tests_still_counted` | `pr_precheck` | `test-change.sh status` | `test-change/held` |
 | `shared_tests_counted` | `pr_creation`, on a shared branch | `test-change.sh status` | `test-change/held` |
 

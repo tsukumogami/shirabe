@@ -40,10 +40,13 @@ this table exists.
 
 `is_root`, `staleness_fresh`, `verification_route`,
 `verification_route_plan` (`verification_plan`: `run-verification.sh --plan`, 0
-hosted CI, 1 something runs here, 2 could not decide, 3 nothing verifies, 5 held) and
+hosted CI, 1 something runs here, 2 could not decide, 3 nothing verifies, 5 held),
 `plan_fits` (`verification_ready`: `run-verification.sh --plan-fits`, 0 the plan fits
 or there is none, 3 it was made for another commit, 4 it fits and replaced one that
-was, 2 it can't be read) decide a route rather than judge output, so their non-zero
+was, 2 it can't be read) and
+`tests_due` (`verification_ready`: `test-change.sh status --before-verification`, 0 no
+edited test is due for a panel, 4 one is and the panels can judge it, 5 only one judgment
+made there can clear it, 3 nothing can, 2 it can't be told) decide a route rather than judge output, so their non-zero
 exits are answers, and none prints a `::koto-finding::` line.
 The evidence values that used to restate them (`staleness_signal: fresh`,
 `stale_requires_introspection` and `unavailable`, and the root-or-child field

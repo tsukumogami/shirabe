@@ -105,6 +105,16 @@ short_poll() {
         { print }'
 }
 
+# no_test_due: the block with verification_ready's tests_due gate passing. The
+# sessions here have no test-change ledger; late-test-rounds-routes_test.sh
+# drives that gate with the real script.
+no_test_due() {
+    awk '
+        /^      [a-z_]+:$/ { gate = $1 }
+        gate == "tests_due:" && /^        command:/ { print "        command: \"exit 0\""; next }
+        { print }'
+}
+
 # A plugin root holding the real scripts; scripts/ is the real one, since
 # check-verification.sh sources scripts/lib/rule-findings.sh through it.
 ROOT="$WORKDIR/plugin"
@@ -121,7 +131,7 @@ write_fixture() {
     local out=$1 first=$2 st t blocks="" targets shipped=" "
     shift 2
     for st in "$@"; do
-        t=$(extract_state "$st" | short_poll)
+        t=$(extract_state "$st" | short_poll | no_test_due)
         [ -n "$t" ] || { echo "$st not found in $TEMPLATE" >&2; return 1; }
         blocks="$blocks$t
 "

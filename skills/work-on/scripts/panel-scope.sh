@@ -193,7 +193,8 @@
 #                                can't be read.
 #   --late-open <session>        test-change.sh status, with a test held: whether
 #                                one judgment, made while the run stands at
-#                                pass_counting or ci_pass_counting, may stand in
+#                                verification_ready, pass_counting or
+#                                ci_pass_counting, may stand in
 #                                for the panels the late edit is due for
 #                                (red-first.md, A late edit, judged once in
 #                                place). Exit 0 open, 1 closed, 2 can't decide,
@@ -201,6 +202,20 @@
 #                                request failed; all but 0 print
 #                                `closed: <reason>`, and 1 a line for each other
 #                                test a merge sends to the panels.
+#   --late-way <session> <due-file>
+#                                test-change.sh status, with a test held: whether
+#                                the run may go back to the panels for the items
+#                                in <due-file>, the lines --due-items printed
+#                                (red-first.md, A late edit with no retry left).
+#                                Any open blocking finding of the run closes it.
+#                                Exit 0 when nothing in the panels' record closes
+#                                the way, 1 when something does and 2 when it
+#                                can't tell, both with a `closed: <reason>` line.
+#                                With 0, a `merge: <commit>` line when every item
+#                                is due only for what a merge of the default
+#                                branch brought in, the commit being the one
+#                                merged. Reads only, and counts no round: status
+#                                does that.
 #   --late-plan <session> <packet-file>
 #                                the agent, when it is open: mints the read's
 #                                run id (or keeps it and counts one more plan,
@@ -220,7 +235,7 @@
 #                                own in it that has none after a merge. Reads
 #                                only, holds nothing, and exits 0 either way;
 #                                65 when git could not say.
-#                                panel-scope-late.sh holds all four.
+#                                panel-scope-late.sh holds all five.
 #
 # Usage: panel-scope.sh --plan    <panel> <koto-session-name>
 #        panel-scope.sh --carried <panel> <koto-session-name>
@@ -233,6 +248,7 @@
 #        panel-scope.sh --promote <panel> <koto-session-name> <id> <reason>
 #        panel-scope.sh --due-items <koto-session-name>
 #        panel-scope.sh --late-open <koto-session-name>
+#        panel-scope.sh --late-way <koto-session-name> <due-file>
 #        panel-scope.sh --late-plan <koto-session-name> <packet-file>
 #        panel-scope.sh --late-record <koto-session-name> <file> --reader <id>
 #        panel-scope.sh --late-gone <koto-session-name>
@@ -388,8 +404,8 @@
 #                          "judgments": {"<panel>": [{item, content, judgment,
 #                          by, run, judged_at}]},
 #                          "late_edits": [{run, plans, reader, head, state,
-#                          basis: {kind: verification|hosted_ci|pull_request,
-#                          head},
+#                          basis: {kind: before_verification|
+#                          verification|hosted_ci|pull_request, head},
 #                          items: [{item, content, judgment, reason,
 #                          stands_in_for: [{panel, seats, judged_at,
 #                          from_content, merged?: {from, to},
@@ -534,7 +550,7 @@ SESSION="${3:-}"
 LATE_FILE=""
 LATE_ARGS=("$@")
 case "$MODE" in
-    --due-items|--late-open|--late-plan|--late-record|--late-gone)
+    --due-items|--late-open|--late-way|--late-plan|--late-record|--late-gone)
         SESSION="${2:-}"
         PANEL=""
         LATE_FILE="${3:-}"
@@ -549,15 +565,15 @@ refuse() {
     case "$MODE" in
         --carried|--recorded) echo "panel-scope: $2" >&2; exit 1 ;;
         --verdict|--open-count|--open-ids|--due-items|--escalated) echo "panel-scope: $2" >&2; exit 2 ;;
-        --late-open) echo "closed: could not decide: $2"; echo "panel-scope: $2" >&2; exit 2 ;;
+        --late-open|--late-way) echo "closed: could not decide: $2"; echo "panel-scope: $2" >&2; exit 2 ;;
     esac
     die "$1" "$2"
 }
 
 case "$MODE" in
-    --plan|--carried|--recorded|--verdict|--open-count|--open-ids|--record|--mark-fixed|--promote|--due-items|--late-open|--late-plan|--late-record|--late-gone|--escalated) ;;
-    "") die 67 "missing mode: expected --plan, --carried, --recorded, --verdict, --open-count, --open-ids, --record, --mark-fixed, --promote, --due-items, --late-open, --late-plan, --late-record, --late-gone or --escalated" ;;
-    *)  die 67 "unrecognised mode [$MODE]: expected --plan, --carried, --recorded, --verdict, --open-count, --open-ids, --record, --mark-fixed, --promote, --due-items, --late-open, --late-plan, --late-record, --late-gone or --escalated" ;;
+    --plan|--carried|--recorded|--verdict|--open-count|--open-ids|--record|--mark-fixed|--promote|--due-items|--late-open|--late-way|--late-plan|--late-record|--late-gone|--escalated) ;;
+    "") die 67 "missing mode: expected --plan, --carried, --recorded, --verdict, --open-count, --open-ids, --record, --mark-fixed, --promote, --due-items, --late-open, --late-way, --late-plan, --late-record, --late-gone or --escalated" ;;
+    *)  die 67 "unrecognised mode [$MODE]: expected --plan, --carried, --recorded, --verdict, --open-count, --open-ids, --record, --mark-fixed, --promote, --due-items, --late-open, --late-way, --late-plan, --late-record, --late-gone or --escalated" ;;
 esac
 
 # seats_of <panel>: the panel's real seats, or nothing for a panel that isn't
@@ -572,7 +588,7 @@ seats_of() {
 }
 SEATS=""
 case "$MODE" in
-    --due-items|--late-open|--late-plan|--late-record|--late-gone) ;;
+    --due-items|--late-open|--late-way|--late-plan|--late-record|--late-gone) ;;
     *)
         [ -n "$PANEL" ] || refuse 67 "missing panel"
         SEATS=$(seats_of "$PANEL")

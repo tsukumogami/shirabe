@@ -88,17 +88,21 @@
 # --remaining is read-only, for test-change.sh status at the counting gates: it
 # reads the record and prints `remaining=<n> used=<u> ceiling=<CEILING>`, where
 # <n> is CEILING less the retries the run has used, never below 0. It writes
-# nothing and reads no count. A unit held on a due item or an adverse judgment
-# with no retry left can't be cleared by another panel round, so the counting
-# gate ends the run (exit 3) instead of sending it back. Past the floor a retry
+# nothing and reads no count. With no retry left, status sends a unit held on a
+# due item back to the panels in at most two late rounds, which use no retry and
+# grant none (test-change.sh, Going back to the panels); past those, and for an
+# open adverse judgment, no panel round can clear the hold. Past the floor a retry
 # also needs progress, which only the next blocking round can show, so a
 # remaining retry is one the ceiling still allows, not one that is sure to be
 # granted. Exit 0 with the line, 64 when the record can't be read or holds a
 # line this script didn't write, 67 on bad arguments.
 #
-# Prints one line on stdout:
+# Prints one line on stdout, first:
 #   verdict=retry retry=<n> ceiling=<CEILING>
 #   verdict=escalate reason=<why>
+# The grant of the run's last retry adds a second line: a test edited from then on
+# still needs a panel's judgment, and no retry is left to get it with. It says how
+# the run gets one (references/red-first.md, A late edit with no retry left).
 #
 # Exit codes:
 #   0  -- retry granted and recorded; submit blocking_retry through the retry loop
@@ -330,4 +334,6 @@ fi
     || echo "panel-retry-budget: the write reported a failure, but the retry record ($KEY) holds this round's line, so the retry stands" >&2
 
 echo "verdict=retry retry=$((USED + 1)) ceiling=$CEILING"
+[ $((USED + 1)) -lt "$CEILING" ] \
+    || echo "last retry: a test edited from now on still needs a panel's judgment. The run gets it by going back to the panels in at most two late rounds, or by one judgment in place; test-change.sh status says which is open. Finish the test edits before the panels run again."
 exit 0

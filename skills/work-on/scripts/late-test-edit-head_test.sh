@@ -3,8 +3,9 @@
 # judgment in place may clear a late test edit (references/red-first.md, A late
 # edit, judged once in place): verification run here at HEAD, a deferral to
 # hosted CI off a shared branch, or a pull request at HEAD whose checks passed.
-# Anything else sends the run back: with its panel retry budget spent,
-# test-change.sh status exits 3, and a held line says why. A read of the pull
+# Anything else sends the run back to the panels: with its panel retry budget
+# spent, test-change.sh status exits 1 with a late round to use, and a held line
+# says why. A read of the pull
 # request that failed is no answer: status exits 2 and the run stays put.
 #
 # Usage: bash skills/work-on/scripts/late-test-edit-head_test.sh

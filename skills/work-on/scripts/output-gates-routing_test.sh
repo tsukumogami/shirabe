@@ -993,7 +993,8 @@ RR_SUP=""
 
 GO_DIR="$WORKDIR/go-fixture"
 mkdir -p "$GO_DIR"
-GO_READY=$(stub_block "$(extract_state verification_ready)")
+# The session has no test-change ledger, so whether a test is due is stubbed.
+GO_READY=$(stub_block "$(extract_state verification_ready)" tests_due=0)
 GO_VER=$(stub_block "$(extract_state verification)")
 GO_TARGETS=$(printf '%s\n%s\n' "$GO_READY" "$GO_VER" | awk '/^      - target:/ && $3 != "unit_ended" { print $3; if ($3 == "release_issue") print "done_blocked" }' | sort -u)
 {
@@ -1041,7 +1042,7 @@ if [ "$GO_OK" -eq 1 ]; then
     GO_RESP=$(cd "$GO_REPO" && command koto next "$GOS" --no-cleanup 2>/dev/null)
     GO_STATE=$(printf '%s' "$GO_RESP" | jq -r '.state // "none"' 2>/dev/null)
     eq "the go: the first tick stops at verification_ready" verification_ready "$GO_STATE"
-    eq "the go: the response asks for verification_go" '["blocked","go"]' \
+    eq "the go: the response asks for verification_go" '["blocked","go","panels_due"]' \
         "$(printf '%s' "$GO_RESP" | jq -c '.expects.fields.verification_go.values | sort' 2>/dev/null)"
     eq "the go: no action runs at verification_ready" "" \
         "$(printf '%s' "$GO_RESP" | jq -r '[.blocking_conditions[]? | select(.name == "__action__" or .name == "__pool__")][0].name // ""' 2>/dev/null)"

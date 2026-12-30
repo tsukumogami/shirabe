@@ -3064,11 +3064,15 @@
         "skills/work-on/scripts/late-test-edit-git-fails_test.sh",
         "skills/work-on/scripts/late-test-edit-merge_test.sh",
         "skills/work-on/scripts/late-test-edit-undone_test.sh",
+        "skills/work-on/scripts/late-test-rounds-merge_test.sh",
+        "skills/work-on/scripts/late-test-rounds_test.sh",
+        "skills/work-on/scripts/late-test-rounds-routes_test.sh",
         "skills/work-on/scripts/late-test-edit-doubts_test.sh",
         "skills/work-on/scripts/late-test-edit-forms_test.sh"
       ],
       "level": "gate",
       "timing": [
+        "work-on:verification_ready",
         "work-on:pass_counting",
         "work-on:pr_precheck",
         "work-on:pr_creation",
@@ -3080,6 +3084,7 @@
       "stage": "block",
       "stage_since": "2026-10-23",
       "gates": [
+        "work-on:verification_ready:tests_due",
         "work-on:pass_counting:tests_counted",
         "work-on:pr_precheck:tests_still_counted",
         "work-on:pr_creation:shared_tests_counted",

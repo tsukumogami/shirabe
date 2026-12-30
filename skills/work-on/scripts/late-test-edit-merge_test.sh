@@ -4,9 +4,9 @@
 # which go back to the panels, and which aren't holds at all
 # (references/red-first.md, A late edit, judged once in place).
 #
-# In every case the panel retry budget is spent, so a hold only the panels can
-# settle exits 3 with its reason, and one a reader may settle exits 1 with the
-# commands. The comparison of the branch's own change before and after the merge
+# In every case the panel retry budget is spent, so a hold exits 1 with a late
+# round to use: with the reason when only the panels can settle it, and with the
+# commands when a reader may. Where the way back is closed too it exits 3. The comparison of the branch's own change before and after the merge
 # has its own cases in scripts/lib/default-merge_test.sh. A late edit with no
 # merge in between is late-test-edit_test.sh's.
 #
@@ -205,7 +205,7 @@ finding_on "$T" closed
 at_pass_counting
 is_open "closed_finding: a settled finding on the test doesn't take the reader away"
 finding_on "$T" open
-sent_back "closed_finding: an open one does" "$T has a blocking finding"
+ends_here "closed_finding: an open one does" "$T has a blocking finding"
 case_done
 
 # A red's reproducing test is held once its content isn't the red's, whoever
@@ -399,7 +399,7 @@ at_ci
 sent_back "two_reasons: the same at ci_pass_counting" "${WHY_T#*place: }"
 says "two_reasons: for the other test too" "$WHY_P" <(printf '%s\n' "$OUT")
 finding_on "$T" open
-sent_back "two_reasons: a finding on one closes the way first" "$T has a blocking finding"
+ends_here "two_reasons: a finding on one closes the way first" "$T has a blocking finding"
 says "two_reasons: and the other's reason is still there" "$WHY_P" <(printf '%s\n' "$OUT")
 case_done
 
@@ -501,7 +501,7 @@ for j in weakens cant_tell; do
     main_line
     at_pass_counting
     judged_as "$j"
-    sent_back "reader_says_no: $j sends the test to the panels" "$T was already read in this run as $j"
+    ends_here "reader_says_no: $j sends the test to the panels" "$T was already read in this run as $j"
     case_done
 done
 

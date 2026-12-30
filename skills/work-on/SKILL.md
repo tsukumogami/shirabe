@@ -103,7 +103,7 @@ that can start the suite carries it too: a tick after the `suite` pool queued
 it, the tick after a launch failed, and a `rerun`. On a host with no such rule
 the agent submits `go` at once, which costs one tick.
 `blocked`, with the reason in `detail`, ends the run at `done_blocked`. A run that
-never submits either stays at `verification_ready`. Nothing verifies the change
+submits nothing stays at `verification_ready`. Nothing verifies the change
 there, and nothing passes. The run comes back to `verification_ready` for each new
 suite: after a fix round, after a review or QA round, and when the head moved with
 nothing running for it. A go counts only for a plan made at the current commit: when
@@ -113,7 +113,12 @@ run back to `verification_plan` in the same tick, which plans again. Back at
 `verification_ready` the gate's message says the plan was out of date and names both
 commits, and the agent gives the go again. A branch that moves after the go, while the suite waits in the
 pool, is caught by `--start` and takes the same way back. A plan that can't be read
-isn't out of date: a go holds until it can be read, or `blocked` ends the run. A re-run asked for at `verification` itself
+isn't out of date: a go holds until it can be read, or `blocked` ends the run. A go
+also starts nothing while an edited test is due for a review panel, since the count after the
+suite would hold the run for it. The `tests_due` gate (`test-change.sh status
+--before-verification`) names the test, and the agent acts on it in the same turn, with nobody to
+wait for: `verification_go: panels_due` takes the run back to the panels, and where one
+judgment made here can clear the test, the gate prints its commands. A re-run asked for at `verification` itself
 (`verification_status: rerun`) is its own go, so the agent takes the host's turn
 before submitting it, as before the go.
 
@@ -399,22 +404,28 @@ the rules; this is the route.
 - **`pass_counting`**, after every passing check (verification's exit 0, or a
   deferral to hosted CI). A fix needs its green, the red's command re-run at HEAD
   with `red-first.sh green` and exiting 0, before `fix_green` lets it finalize.
-  `tests_counted` (`scripts/test-change.sh status`) holds a unit whose committed
+  `tests_counted` (`scripts/test-change.sh status --late-rounds`) holds a unit whose committed
   diff edits a test (removes a line, deletes it, renames it with a change) or
   that rests on observations, until the review panels have judged each such item
   at its content now. It reads the panels' record through
   `panel-scope.sh --due-items`: an item is due for a panel that has no judgment
   of it at its current content (before any panel has recorded, every item is
   due), and a `weakens` or `not_shown` judgment is an open blocking finding. A
-  held run submits `counting_status: declined` and goes back through
+  held run submits `counting_status: panels_due`, or `declined` when the test
+  needs work, and goes back through
   implementation to the panels, whose re-verifier judges what is due; nothing
   waits for a person. A test edited after the panels judged can be cleared in
   place instead: while `status` prints the commands for it, a fresh helper that
   didn't write the edit judges it once (`panel-scope.sh --late-plan`, then
   `--late-record`), and a `corrects` stands in for every panel it is due for.
   `references/red-first.md` (A late edit, judged once in place) has the
-  conditions. When `panel-retry-budget.sh --remaining` reports no retry left and
-  the edit can't be judged in place, or the run already went back once and still
+  conditions. When `panel-retry-budget.sh --remaining` reports no retry left, the
+  run can still go back for an edited test at most twice: two **late rounds**, which
+  give no retry back, so a blocking finding in one ends the run, and any blocking finding
+  still open closes them. The first line of
+  the gate's output says whether going back uses one; it doesn't when only a merge
+  of the default branch made the test due. With both used and no way to judge the
+  edit in place, or when the run already went back once and still
   no panel has recorded, `status` exits 3 and the run ends at `done_blocked`.
   When no retry is left and the pull request's checks or head couldn't be read,
   `status` exits 2 instead: the run stays, and the next tick reads again. A run
@@ -433,6 +444,10 @@ the rules; this is the route.
   edit can be judged in place here too, when the pull request's checks passed at
   HEAD; `declined` returns the run to `ci_monitor`. The record reads back from the
   session with `test-change.sh record`; nothing is written to the pull request.
+
+`verification_ready` asks about edited tests before the suite starts (**Starting the
+suite**, above). A run that ends held names the late rounds it used and their test
+files in its report, from `test-change.sh record`.
 
 ### Finalization and No Silent Deferral
 
@@ -1090,6 +1105,9 @@ make a copy the script's full path and this rule.
   `scripts/late-test-edit-git-fails_test.sh`,
   `scripts/late-test-edit-merge_test.sh`,
   `scripts/late-test-edit-undone_test.sh`,
+  `scripts/late-test-rounds-merge_test.sh`,
+  `scripts/late-test-rounds_test.sh`,
+  `scripts/late-test-rounds-routes_test.sh`,
   `scripts/late-test-edit-doubts_test.sh` and
   `scripts/late-test-edit-forms_test.sh` are its harnesses.
 - `scripts/review-level.sh init|set|set-from-facts|facts|check|slice|report|level` — the run's
@@ -1129,7 +1147,9 @@ make a copy the script's full path and this rule.
   `red-first/no-red` and `red-first/no-green`. `scripts/red-first_test.sh` and
   `scripts/red-first-routes_test.sh` are its harnesses.
 - `scripts/issue-type-route.sh <session> <hint>` — `issue_type_routing`'s
-  `code_route` gate, run by koto: 0 when the hint (`ISSUE_TYPE`) is `code` and
+  `code_route` gate, run by koto: 0 when a panel has recorded in this run and an
+  edited test is due for one, whatever the hint and the paths, or when the hint
+  (`ISSUE_TYPE`) is `code` and
   `changed_paths.txt` names a path `review-level.sh classify` doesn't class as
   plain documentation, so the state takes the code route on entry with nothing
   asked; 1 otherwise, and the agent answers `issue_type`. Bad arguments also
@@ -1140,8 +1160,9 @@ make a copy the script's full path and this rule.
   `test_change_ledger.jsonl` context key. A passing `status` also records
   the head it counted at as `counted_head`, which `/execute`'s
   `ci-fix-tests.sh` reads with the run's `impl_base`. koto runs `init --entry` in
-  `fix_determination`'s action and `status` as `pass_counting`'s and
-  `ci_pass_counting`'s `tests_counted` gate and `pr_precheck`'s
+  `fix_determination`'s action, `status --before-verification` as
+  `verification_ready`'s `tests_due` gate, `status --late-rounds` as
+  `pass_counting`'s and `ci_pass_counting`'s `tests_counted` gate, and `status` as `pr_precheck`'s
   `tests_still_counted`, and `pr_creation`'s `shared_tests_counted` on a shared
   branch (finding `test-change/held`); the agent runs `note` while
   implementing, and anyone runs `record` to read the ledger back. `status` and

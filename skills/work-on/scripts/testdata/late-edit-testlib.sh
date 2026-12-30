@@ -1,8 +1,9 @@
 # late-edit-testlib.sh -- sourced, never run: what the late-test-edit suites
 # share. Callers: late-test-edit_test.sh, late-test-edit-sent-back_test.sh,
 # late-test-edit-head_test.sh, late-test-edit-git-fails_test.sh,
-# late-test-edit-doubts_test.sh, late-test-edit-merge_test.sh and
-# late-test-edit-undone_test.sh, each of which sources
+# late-test-edit-doubts_test.sh, late-test-edit-merge_test.sh,
+# late-test-edit-undone_test.sh, late-test-rounds_test.sh and
+# late-test-rounds-merge_test.sh, each of which sources
 # scripts/lib/koto-test-guard.sh first.
 #
 # It builds a throwaway repository and a session in a koto stand-in. The
@@ -94,7 +95,8 @@ case "$2" in
     *) echo "shim: unsupported $*" >&2; exit 2 ;;
 esac
 SHIM
-# gh answers from two files, $GH_ANSWERS/checks and $GH_ANSWERS/head, and
+# gh answers from three files, $GH_ANSWERS/checks, $GH_ANSWERS/head and
+# $GH_ANSWERS/state (the pull request's: OPEN or MERGED), and
 # refuses everything else; nothing here may reach GitHub. With a file named
 # $GH_ANSWERS/silent it exits 0 on the checks and prints nothing. Each call is
 # logged. The pull request is the branch's, acme/widgets#7, and a read of
@@ -123,6 +125,7 @@ case "$args" in
         head=$(git rev-parse HEAD) || exit 1
         printf 'https://github.com/acme/widgets/pull/7\t%s\n' "$head"; exit 0 ;;
     "pr view --json headRefOid --jq .headRefOid") [ -f "$GH_ANSWERS/head" ] && { cat "$GH_ANSWERS/head"; exit 0; } ;;
+    "pr view --json state --jq .state") [ -f "$GH_ANSWERS/state" ] && { cat "$GH_ANSWERS/state"; exit 0; } ;;
     "api graphql --include -f owner=acme -f name=widgets -F pr=7 "*READY_FOR_REVIEW_EVENT*" --hostname github.com")
         printf 'HTTP/2.0 200 OK\r\nDate: %s\r\n\r\n' "$(jq -nr 'now | strftime("%a, %d %b %Y %H:%M:%S GMT")')"
         echo '{"data": {"repository": {"pullRequest": {"state": "OPEN", "isDraft": false, "mergeable": "MERGEABLE", "updatedAt": "2020-01-01T00:00:00Z", "timelineItems": {"nodes": []}}}}}'
@@ -289,7 +292,7 @@ case_of() {
     echo "--- $S"
     git checkout -q -B "b-$S" "$JUDGED"
     cp -R "$STORE/judged" "$STORE/$S"
-    rm -f "$GH_ANSWERS/checks" "$GH_ANSWERS/head" "$GH_ANSWERS/silent"
+    rm -f "$GH_ANSWERS/checks" "$GH_ANSWERS/head" "$GH_ANSWERS/state" "$GH_ANSWERS/silent"
     : > "$GH_ANSWERS/calls"
 }
 
@@ -307,12 +310,13 @@ deferred() {
     stands_at "$S" verification_deferred pass_counting "${1:-}"
 }
 
-# at_ci: the run stands at ci_pass_counting, HEAD is the pull request's head
-# and its one check passed.
+# at_ci: the run stands at ci_pass_counting, HEAD is the head of the pull
+# request, which is open, and its one check passed.
 at_ci() {
     stands_at "$S" ci_monitor ci_pass_counting
     git rev-parse HEAD > "$GH_ANSWERS/head"
     echo '[{"name":"test","bucket":"pass"}]' > "$GH_ANSWERS/checks"
+    echo OPEN > "$GH_ANSWERS/state"
 }
 
 # due_everywhere [<path>]: the fixture's own question: the panels' record,
@@ -345,14 +349,30 @@ is_open() {
     fi
 }
 
-# sent_back <name> <reason>: with the budget spent the run ends as it did
-# before and the reason is said. --late-plan asks the same question, which the
+# sent_back <name> <reason>: one reader can't settle it, and the reason is said,
+# so the run goes back to the panels: with the budget spent that is a late round,
+# which the first line says. --late-plan asks the reader's question too, which the
 # no_panel case shows.
 sent_back() {
     status "$S"
     fixture_has "something is held" "held: " "$OUT"
     [ "$FIXTURE_BAD" -eq 0 ] || return
-    if [ "$RC" = 3 ] && [[ $OUT == *"can't be judged in place: "*"$2"* ]] && [[ $OUT != *--late-plan* ]]; then
+    if [ "$RC" = 1 ] && [[ $OUT == "late round: "* ]] \
+        && [[ $OUT == *"can't be judged in place: "*"$2"* ]] && [[ $OUT != *--late-plan* ]]; then
+        ok "$1: status sends the run back to the panels (exit 1)"
+    else
+        bad "$1: status sends the run back to the panels (exit 1), saying [$2]" "exit $RC: [$OUT] $(cat "$W/err")"
+    fi
+}
+
+# ends_here <name> <reason>: one reader can't settle it, and the way back to the
+# panels is closed too, so the run ends as it did before there were late rounds.
+ends_here() {
+    status "$S"
+    fixture_has "something is held" "held: " "$OUT"
+    [ "$FIXTURE_BAD" -eq 0 ] || return
+    if [ "$RC" = 3 ] && [[ $OUT != *"late round: "* ]] && [[ $OUT == *"held: no way back to the panels: "* ]] \
+        && [[ $OUT == *"can't be judged in place: "*"$2"* ]] && [[ $OUT != *--late-plan* ]]; then
         ok "$1: status exits 3 as before"
     else
         bad "$1: status exits 3 as before, saying [$2]" "exit $RC: [$OUT] $(cat "$W/err")"

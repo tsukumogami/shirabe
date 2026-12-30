@@ -218,11 +218,15 @@ skills/work-on/scripts/late-test-edit-head_test.sh
 skills/work-on/scripts/late-test-edit-git-fails_test.sh
 skills/work-on/scripts/late-test-edit-merge_test.sh
 skills/work-on/scripts/late-test-edit-undone_test.sh
+skills/work-on/scripts/late-test-rounds-merge_test.sh
+skills/work-on/scripts/late-test-rounds_test.sh
 skills/work-on/scripts/late-test-edit-doubts_test.sh
 skills/work-on/scripts/late-test-edit-forms_test.sh
 # An edited test held at pass_counting through a real koto; skips cleanly
 # without it.
 skills/work-on/scripts/test-change-routes_test.sh
+# The same with no panel retry left, and before the suite starts.
+skills/work-on/scripts/late-test-rounds-routes_test.sh
 # A fix round after done, through a real koto; the usage case runs on the
 # floor and the rest skips cleanly without the engine.
 skills/work-on/scripts/fix-round_test.sh

@@ -25,9 +25,10 @@
 #              seat; a panel's judgment at the test's content counts it; a
 #              later commit to the test holds it as due for that panel until
 #              a judgment at the new content; an open weakens finding holds
-#              it; uncommitted changes hold; exit 3 when an item is held and
-#              the panel retry budget is spent, exit 1 while a retry is left,
-#              exit 2 when the retry record can't be read
+#              it; uncommitted changes hold; exit 3 when an item is held, the
+#              panel retry budget is spent and no late round can be used, exit 1
+#              while a retry or a late round is left, exit 2 when the retry
+#              record can't be read
 #   legacy lines
 #              hand-written seat, accept, decline, refuse and overrule lines
 #              leave status's exit code and output unchanged, held or
@@ -417,7 +418,10 @@ run status "$S"
 eq "an open weakens: exit 1" 1 "$RC"
 has "an open weakens: held naming it" "held: tests/greet_test.sh weakens: an open finding of scrutiny" "$OUT"
 
-# The retry budget: a held item with no retry left ends the run (exit 3).
+# The retry budget: a held item with no retry left ends the run (exit 3) when no
+# panel has judged the test. Otherwise it goes back in a late round, or is
+# undecided (exit 2) while koto's log can't be read; late-test-rounds_test.sh
+# holds the rest of that question.
 S=spent
 start "$S"
 sed -i.bak 's/Hello, World!/Hello, World/' tests/greet_test.sh && rm -f tests/greet_test.sh.bak
@@ -438,6 +442,13 @@ run status "$S"
 eq "the budget spent, held only by uncommitted changes: exit 1" 1 "$RC"
 git checkout -q -- greet.sh
 printf '# again\n' >> tests/greet_test.sh && git commit -q -am "test: again"
+run status "$S"
+eq "a judged test edited again, no koto log: exit 2" 2 "$RC"
+printf '%s\n' '{"type":"workflow_initialized","payload":{}}' '{"type":"transitioned","payload":{"from":"verification","to":"pass_counting"}}' \
+    > "$STORE/$S/koto-$S.state.jsonl"
+run status "$S"
+eq "the same with koto's log there: exit 1" 1 "$RC"
+has "the same with koto's log there: the first line names the late round" "late round: counts, 0 of 2 used" "${OUT%%$'\n'*}"
 printf 'not a record line\n' > "$STORE/$S/panel_retries"
 run status "$S"
 eq "a retry record that can't be read: exit 2" 2 "$RC"

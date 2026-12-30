@@ -23,6 +23,12 @@ failed or timed out in this one. Name those checks when you report why this run 
 and make sure each of them runs in the new run: when it skips one, run that check by
 hand. When the failure was in the change, fix it first.
 
+When the run ended over a test the panels hadn't judged, run
+`scripts/test-change.sh record <WF>` and give its `late rounds:` line and the lines
+under it in your report: how many of the two late rounds the run used and for which
+test files (`red-first.md`, A late edit with no retry left). koto can't put them into the reason the run
+ended with. When it says `late rounds: not known`, report that.
+
 A blocked fix round is followed by another round, `fix-round.sh start --from` the run it
 was started for, not by a new run. When this branch's pull request has already merged,
 what is left needs a branch and an issue of its own.
