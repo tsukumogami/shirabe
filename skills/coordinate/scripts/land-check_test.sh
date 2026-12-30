@@ -885,6 +885,27 @@ leg_case; report_prs "$BARE" 11 12
 eq "a report with two pull requests: refused" unit-unknown "$(token >/dev/null; reason)"
 leg_case; report_prs "$BARE"
 eq "a report with none: refused" unit-unknown "$(token >/dev/null; reason)"
+# again_for <run>: the two commands a message prints to record <run>'s round
+# again; commands <text>: those a text holds. MISNAMED ends a message whose
+# name hasn't the form of a koto session.
+again_for() { printf '`koto context get %s review_round.json > round.json`\n`skills/coordinate/scripts/review-round.sh record --session %s round.json`\n' "$1" "$1"; }
+commands() { printf '%s\n' "$1" | grep -oE '`(koto context get|skills/coordinate/scripts/review-round\.sh record) [^`]*`'; }
+MISNAMED="; then it sends its report again. The name given for the run hasn't the form of a koto session: put the worker's own run in place of <its run>"
+# no_pr <report>: w's report with no pull request in its block, so its round's
+# unit is unknown.
+no_pr() {
+    leg_case
+    bt_evidence "$S" wait "$(jq -nc --arg r "$(printf '%s\n' "$1" | grep -v '^pr=')" '{event: "report", unit: "w", report: $r}')"
+    eq "a report $2: refused" unit-unknown "$(token >/dev/null; reason)"
+    eq "  ... with the commands for $3" "$(again_for "$3")" "$(commands "$(why)")"
+    eq "  ... on stderr as in the detail" "land-check: $(why)" "$(grep 'which unit it is of' "$T/err")"
+}
+no_pr "$(bt_result "$BARE" "$FIRST")" "naming its run" "$FIRST"
+case "$(why)" in *"; then it sends its report again") ok "  ... and nothing after them but the report" ;; *) bad "  ... and nothing after them but the report" "$(why)" ;; esac
+no_pr "$(bt_result "$BARE" "my run")" "whose name hasn't the form of a koto session" "<its run>"
+case "$(why)" in *"$MISNAMED") ok "  ... saying what to put there" ;; *) bad "  ... saying what to put there" "$(why)" ;; esac
+no_pr "$(bt_result "$BARE" | grep -v '^session=')" "naming no run" "<its run>"
+case "$(why)" in *"; then it sends its report again") ok "  ... and nothing after them but the report" ;; *) bad "  ... and nothing after them but the report" "$(why)" ;; esac
 
 echo "== the reviewed head =="
 MAINC=3333333333333333333333333333333333333333
@@ -1540,6 +1561,19 @@ bt_evidence "$S" wait "$(jq -nc --arg r "$(bt_result "$WRITTEN" | grep -v '^sess
 printf '%s\n' "$RULE_OPUS" > "$T/ws/CLAUDE.md"
 eq "  ... from a report that names no run: unready" "unready 12 $H" "$(token)"
 says "  ... saying what to put in the command" "The report names no run: put the worker's own in place of <its run>"
+eq "  ... with the placeholder in the commands" "$(again_for "<its run>")" "$(commands "$(sev .why)")"
+# A report whose name hasn't the form of a koto session, then one whose has.
+scenario "$PERMIT" "$PERMIT"
+bt_evidence "$S" wait "$(jq -nc --arg r "$(bt_result "$WRITTEN" "my run")" '{event: "report", unit: "worker-f12", report: $r}')"
+printf '%s\n' "$RULE_OPUS" > "$T/ws/CLAUDE.md"
+eq "  ... from a report whose name hasn't the form of a koto session: unready" "unready 12 $H" "$(token)"
+eq "  ... for the same reason" no-seat-evidence "$(reason)"
+eq "  ... with the placeholder in the commands" "$(again_for "<its run>")" "$(commands "$(sev .why)")"
+case "$(sev .why)" in *"$MISNAMED") ok "  ... saying what to put there" ;; *) bad "  ... saying what to put there" "$(sev .why)" ;; esac
+eq "  ... on stderr as in the detail" "land-check: $(sev .why)" "$(grep 'recorded without seat evidence, and' "$T/err")"
+seats "$WRITTEN" "$RULE_OPUS"
+eq "  ... from a report that names its run: the commands for it" "$(again_for issue_12)" "$(commands "$(sev .why)")"
+case "$(sev .why)" in *"; then it sends its report again") ok "  ... and nothing after them but the report" ;; *) bad "  ... and nothing after them but the report" "$(sev .why)" ;; esac
 # The round read from the worker's own session: there is no report to send again.
 NOROUND=1 scenario "$PERMIT" "$PERMIT"
 bt_leg_round req-land-check-evidence work-on issue_12 "$WRITTEN"

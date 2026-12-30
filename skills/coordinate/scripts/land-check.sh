@@ -415,11 +415,13 @@ printf '%s' "$SEATS" | jq -r --arg p "$PROG" '.faults[] | "\($p): \(.why)"' >&2
 # With a rule, a round without seat evidence is refused before any fault of a
 # single seat: recording it again is what shows who sat there.
 if [ "$USED" != none ] && [ "$(printf '%s' "$SEATS" | jq -r .recorded_with_checks)" = false ]; then
-    AGAIN=$(printf '%s' "$EV" | jq -r --arg u "$USED" '(if .session == "" then "<its run>" else .session end) as $s
-        | ($u | split(" ")) as $m
+    AGAIN=$(printf '%s' "$EV" | jq -r --arg u "$USED" \
+        --arg s "$(bl_run_shown "$(printf '%s' "$EV" | jq -r .session)")" --arg misnamed "$BL_RUN_MISNAMED" '
+        ($u | split(" ")) as $m
         | "this round was recorded without seat evidence, and reviews here have to run on \($m[0]) (## Review Seat Model in the \($m[1])\u0027s CLAUDE.md). Its worker records it again in its checkout, on the pull request\u0027s branch: `koto context get \($s) review_round.json > round.json`, then it gives each seat the id the agent tool returned for its reviewer as \"agent\" (a seat whose id is gone is reviewed again), then `skills/coordinate/scripts/review-round.sh record --session \($s) round.json` from a shirabe plugin that stores seat evidence"
           + (if .source == "report" then "; then it sends its report again" else "" end)
-          + (if .session == "" then ". The report names no run: put the worker\u0027s own in place of <its run>" else "" end)') || exit 2
+          + (if .session == "" then ". The report names no run: put the worker\u0027s own in place of <its run>"
+             elif $s == "<its run>" then $misnamed else "" end)') || exit 2
     echo "$PROG: $AGAIN" >&2
     detail '.seat_evidence.why = $w' --arg w "$AGAIN"
     unready no-seat-evidence

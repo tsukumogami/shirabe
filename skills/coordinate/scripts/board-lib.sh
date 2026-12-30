@@ -56,6 +56,12 @@ bl_branch_ok() {
     return 0
 }
 bl_session_ok() { local LC_ALL=C; [[ $1 =~ $BL_RE_SESSION ]]; }
+# bl_run_shown <session>: the run a printed command names: <session> when it
+# has the form of a koto session, else the placeholder <its run>. A message
+# that shows the placeholder for a name of another form ends with
+# BL_RUN_MISNAMED.
+bl_run_shown() { if bl_session_ok "$1"; then printf '%s\n' "$1"; else echo '<its run>'; fi; }
+BL_RUN_MISNAMED=". The name given for the run hasn't the form of a koto session: put the worker's own run in place of <its run>"
 bl_topic_ok() { local LC_ALL=C; [[ $1 =~ $RE_TOPIC ]]; }
 
 BL_DEADLINE=24
@@ -506,11 +512,12 @@ bl_round_mine() {
                        + "; \($w[0].pr) is from branch \($w[0].branch) in \($w[0].repo), and no round of it was found. Its worker records one in a checkout whose origin and branch are those")}' \
                 > "$d/other" || return 2 ;;
         unknown)
-            [ -s "$d/unknown" ] || printf '%s' "$ev" | jq -c --slurpfile w "$d/want" '
-                (if .session == "" then "<its run>" else .session end) as $s
-                | {status: "unit-unknown", source, session,
+            [ -s "$d/unknown" ] || printf '%s' "$ev" | jq -c --slurpfile w "$d/want" \
+                --arg s "$(bl_run_shown "$(printf '%s' "$ev" | jq -r .session)")" --arg misnamed "$BL_RUN_MISNAMED" '
+                {status: "unit-unknown", source, session,
                    why: ("the \(.source) round found (session \($s), head \(.reviewed_head)) doesn\u0027t say which unit it is of, and neither its session nor its report ties it to \($w[0].pr), branch \($w[0].branch) in \($w[0].repo). If it is that unit\u0027s, the worker records it again in its checkout, on that branch: `koto context get \($s) review_round.json > round.json`, then the shirabe plugin\u0027s `skills/coordinate/scripts/review-round.sh record --session \($s) round.json`"
-                         + (if .source == "report" then "; then it sends its report again" else "" end))}' \
+                         + (if .source == "report" then "; then it sends its report again" else "" end)
+                         + (if .session != "" and $s == "<its run>" then $misnamed else "" end))}' \
                 > "$d/unknown" || return 2 ;;
         *) return 2 ;;
     esac
