@@ -531,6 +531,13 @@ no_fork() {
     set() { case "$1" in -m) exit 254 ;; *) builtin set "$@" ;; esac; }
     "$@"
 }
+# older_left <pid>: whether an older job is still there a second later, in
+# OLDER; then it's stopped. A job that was sent a TERM can answer for a moment.
+older_left() {
+    local i=0
+    while [ "$i" -lt 20 ] && kill -0 "$1" 2>/dev/null; do "$SLEEP" 0.05; i=$((i + 1)); done
+    if kill -KILL "$1" 2>/dev/null; then OLDER=alive; else OLDER=gone; fi
+}
 # beside_older <command...>: runs it in a shell that has an older job, and
 # gives back whether that job outlived it in OLDER.
 beside_older() {
@@ -538,16 +545,16 @@ beside_older() {
     ( "$SLEEP" 60 </dev/null >/dev/null 2>&1 & echo "$!" >"$T/older"; "$@" )
     rc=$?
     read -r OLDER <"$T/older"
-    if kill -KILL "$OLDER" 2>/dev/null; then OLDER=alive; else OLDER=gone; fi
+    older_left "$OLDER"
     return "$rc"
 }
 beside_older no_fork dc_tree touch "$T/unstarted.ran" >"$T/tree.out" 2>"$T/tree.err"
-eq "dc_tree, a start that fails: 125" 125 "$?"
+eq "dc_tree, a start that fails: 123" 123 "$?"
 eq "dc_tree, a start that fails: a sentence of its own" "$UNSTARTED" "$(cat "$T/tree.err")"
 eq "dc_tree, a start that fails: an older job is left alone" alive "$OLDER"
 [ ! -e "$T/unstarted.ran" ] && ok "dc_tree, a start that fails: the command didn't run" || bad "dc_tree, a start that fails: the command didn't run" "it ran"
-( no_fork dc_tree true ) 2>&-; eq "dc_tree, a start that fails with stderr closed: 125" 125 "$?"
-dc_with_deadline 60 no_fork dc_tree true 2>"$T/tree.err"; eq "dc_tree, a start that fails under a deadline: 125" 125 "$?"
+( no_fork dc_tree true ) 2>&-; eq "dc_tree, a start that fails with stderr closed: 123" 123 "$?"
+dc_with_deadline 60 no_fork dc_tree true 2>"$T/tree.err"; eq "dc_tree, a start that fails under a deadline: 123" 123 "$?"
 # The same with bash's own failed fork, under a limit on processes. bash 5
 # retries for about 14 seconds, so the second, which gets a TERM meanwhile,
 # runs beside the first. root has no such limit.
@@ -559,7 +566,7 @@ if [ "$(id -u)" -ne 0 ]; then
     START=$SECONDS
     outer() { beside_older limited 2>"$T/tree.err"; }
     outer 2>"$T/outer.err"
-    eq "dc_tree, a failed fork: 125" 125 "$?"
+    eq "dc_tree, a failed fork: 123" 123 "$?"
     TOOK=$((SECONDS - START))
     eq "dc_tree, a failed fork: a sentence of its own, and nothing of bash's" "$UNSTARTED" "$(cat "$T/tree.err")"
     eq "dc_tree, a failed fork: an older job is left alone" alive "$OLDER"
@@ -567,18 +574,19 @@ if [ "$(id -u)" -ne 0 ]; then
     if [ "$TOOK" -lt 40 ]; then ok "dc_tree, a failed fork: it doesn't wait for the older job"; else bad "dc_tree, a failed fork: it doesn't wait for the older job" "it took $TOOK s"; fi
     wait "$TERMED"; RC=$?
     case "$RC" in # bash 3.2 doesn't retry, so it's over before the TERM
-        125|143) ok "dc_tree, a TERM while bash retries the fork: it ends" ;;
+        123|143) ok "dc_tree, a TERM while bash retries the fork: it ends" ;;
         *) bad "dc_tree, a TERM while bash retries the fork: it ends" "status $RC" ;;
     esac
     read -r OLDER <"$T/older.term"
-    if kill -KILL "$OLDER" 2>/dev/null; then ok "dc_tree, a TERM while bash retries the fork: an older job is left alone"; else bad "dc_tree, a TERM while bash retries the fork: an older job is left alone" "it's gone"; fi
+    older_left "$OLDER"
+    eq "dc_tree, a TERM while bash retries the fork: an older job is left alone" alive "$OLDER"
     [ ! -e "$T/limited.ran" ] && ok "dc_tree, a failed fork: the command didn't run" || bad "dc_tree, a failed fork: the command didn't run" "it ran"
 else
     echo "SKIP: root has no limit on processes; the cases with bash's own failed fork did not run"
 fi
 # No descriptor left for the start: bash can't point its stderr elsewhere.
 ( ulimit -n 3; dc_tree touch "$T/unstarted.ran" ) 2>"$T/tree.err"
-eq "dc_tree, no free descriptor: 125" 125 "$?"
+eq "dc_tree, no free descriptor: 123" 123 "$?"
 if grep -qF "bash could not start the command, so it never ran: no free file descriptor" "$T/tree.err"; then ok "dc_tree, no free descriptor: a sentence of its own"; else bad "dc_tree, no free descriptor: a sentence of its own" "$(cat "$T/tree.err")"; fi
 [ ! -e "$T/unstarted.ran" ] && ok "dc_tree, no free descriptor: the command didn't run" || bad "dc_tree, no free descriptor: the command didn't run" "it ran"
 # A TERM once the command has started, before dc_tree knows its number: the

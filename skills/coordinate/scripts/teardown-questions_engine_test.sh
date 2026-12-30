@@ -1166,7 +1166,7 @@ carried_to "$QS" coord || fail "$QS after a whole listing: $(cat "$T/history.jso
     exit "$RC"
 )
 RC=$?
-[ "$RC" -eq 1 ] && [ ! -s "$T/links" ] && grep -qF "koto decisions list coord --format v1 failed (exit 125): dispatch-common.sh: bash could not start the command, so it never ran" "$T/tq.out" \
+[ "$RC" -eq 1 ] && [ ! -s "$T/links" ] && grep -qF "koto decisions list coord --format v1 failed (exit 123): dispatch-common.sh: bash could not start the command, so it never ran" "$T/tq.out" \
     && pass "a listing bash can't start refuses, and isn't taken for koto's answer" || fail "a listing bash can't start, exit $RC: $(cat "$T/tq.out" "$T/tq.err")"
 jq -c 'del(.written_by, .basis, .evidence, .authority.level, .subject.need, .subject.need_kind, .subject.packet, .subject.label)' "$T/hurt.saved" >"$HF"
 tq hurt

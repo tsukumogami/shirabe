@@ -390,11 +390,15 @@
 #       had is lost.
 #       When bash can't start the command (a failed fork, no free
 #       descriptor), nothing runs: the caller gets a sentence that says so on
-#       its stderr, and 125, a status koto doesn't use. bash 5 retries a
-#       failed fork for about 14 seconds first, so under a shorter deadline
-#       dc_with_deadline's 124 comes instead.
+#       its stderr, and 123, a status koto doesn't use. It isn't 125, which
+#       unit-cost.sh and worker-join.sh use for a budget that's spent. bash 5
+#       retries a failed fork for about 14 seconds first, so under a shorter
+#       deadline dc_with_deadline's 124 comes instead.
+#       On bash 3.2, macOS's own, a TERM in the instant after the start ends
+#       this shell alone, and the command goes on.
 #       What bash prints itself before the command has its own stderr, such as
-#       a line about its job control or a failed fork, goes nowhere. What the
+#       a line about its job control or a failed fork, goes nowhere; only when
+#       no descriptor is free does its line about that come through. What the
 #       command prints arrives whole. bash's "command not found" arrives too,
 #       and so does its notice that a signal killed the command.
 #
@@ -1291,11 +1295,12 @@ dc_with_deadline() {
 # goes on.
 # shellcheck disable=SC2329 # run through dc_with_deadline's "$@"
 dc_tree() {
-    local p dc_tree_err=3 dc_tree_old=${!-} dc_tree_none=
+    local p dc_tree_err=3 dc_tree_old=${!-}
     # The start needs descriptors: opening one file tells whether any is left.
     if ! true </dev/null; then dc_tree_no_descriptor; fi
     # `true`, not `:`, whose failed redirection ends a shell in POSIX mode.
     if true >&2; then
+        # shellcheck disable=SC2261 # the second one is stdout's
         while true 2>/dev/null >&"$dc_tree_err"; do dc_tree_err=$((dc_tree_err + 1)); done
         # bash 3.2 has no {name}>, so eval puts the number in.
         eval "exec $dc_tree_err>&2 2>/dev/null" || dc_tree_no_descriptor
@@ -1309,8 +1314,11 @@ dc_tree() {
     p=$!
     set +m
     # An unchanged number is an older job's, never this call's to wait for or
-    # to stop. A new process that got that very number again reads the same.
-    [ "$p" != "$dc_tree_old" ] || exit 125
+    # to stop. On bash 3.2 and 5.2 a failed fork never gets here, but another
+    # bash may go on, and would then watch somebody else's job. A new process
+    # that got that very number again reads the same and goes on unwatched,
+    # which is the smaller risk.
+    [ "$p" != "$dc_tree_old" ] || exit 123
     trap 'kill -TERM -- "-$p" >/dev/null 2>&1; kill -TERM "$p" >/dev/null 2>&1; exit 143' TERM
     trap - EXIT
     [ -z "$dc_tree_err" ] || exec 2>&"$dc_tree_err"-
@@ -1334,15 +1342,15 @@ dc_tree_unstarted() {
         exit 143
     fi
     [ -z "$1" ] || echo "dispatch-common.sh: bash could not start the command, so it never ran" >&"$1"
-    exit 125
+    exit 123
 }
 
 # dc_tree_no_descriptor: ends dc_tree's shell when it has no descriptor for
-# the start. A redirection would need one too, so bash's own `:?` message
-# carries the sentence.
+# the start. A redirection would need one too, so bash's own message for an
+# argument that's missing carries the sentence.
 dc_tree_no_descriptor() {
-    trap 'exit 125' EXIT
-    : "${dc_tree_none:?bash could not start the command, so it never ran: no free file descriptor}"
+    trap 'exit 123' EXIT
+    : "${1:?bash could not start the command, so it never ran: no free file descriptor}"
 }
 
 # dc_valid_branch <name>: 0 when a branch name is one dc_branch_ahead puts in
