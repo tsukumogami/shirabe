@@ -121,7 +121,8 @@ ktg_on_exit cleanup
 export XDG_STATE_HOME="$WORKDIR/state"
 export GIT_CONFIG_NOSYSTEM=1
 
-# check-skill.sh refuses to run without koto, python3 and git.
+# check-skill.sh refuses to run a check without koto, python3 and git. --list
+# needs no koto, so case 8 asks for python3 itself.
 CS_MISSING=""
 for tool in koto python3; do
     command -v "$tool" >/dev/null 2>&1 || CS_MISSING="$CS_MISSING $tool"

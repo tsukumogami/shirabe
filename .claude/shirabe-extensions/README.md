@@ -87,7 +87,8 @@ and **fails closed** (never reads as "verified").
   one, so another split skill needs that case too. On the pull request that adds or removes
   a split, run the check by hand without the option: the gate reads the map at the
   merge-base, so with a new split it asks for part 1 alone and passes on half of the
-  suites. By hand, run both parts, or leave the option out for the whole check.
+  suites, and with a removed one it still asks for part 2, which is refused. Otherwise, by
+  hand, run both parts, or leave the option out for the whole check.
 
   In a fix round, a part of a split skill selects its suites from the whole branch's
   changes, not from the round's alone, so a round that touches `/coordinate` runs as many of
