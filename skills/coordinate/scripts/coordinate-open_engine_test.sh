@@ -19,7 +19,9 @@
 # retried and recorded with no warning; one that fails twice prints
 # warning=link-failed after session=, records it in session/link-warning,
 # writes no link and leaves the run live, exit 0; a malformed or repeated
-# --dispatched-by is usage with nothing opened. A carried run (the recycled
+# --dispatched-by is usage with nothing opened, and so is one koto doesn't
+# hold, which leaves a run a start would resume as it was; a coordinator run
+# koto doesn't hold here is linked with a notice. A carried run (the recycled
 # coordinator) holds one dispatched-by link, its route, and is joined to the
 # run it carried through chain/parent and coord/predecessor, which koto's
 # hierarchy counts, writing one key in the earlier run, coord/carried-by
@@ -240,8 +242,33 @@ open_by() { # open_by <fails> <dispatcher> <args json>: the opener with --dispat
 }
 links() { koto context list "$1" --prefix koto/links/dispatched-by/ 2>/dev/null | jq -r '.[]' | tr '\n' ' '; }
 RMV2='["docs/roadmaps/ROADMAP-milestones.md"]'
+cp "$T/err" "$T/err.plain"
+# The dispatcher the cases below name, a session koto holds.
+printf -- '---\nname: parent\nversion: "1.0"\ndescription: One state.\ninitial_state: work\nstates:\n  work:\n    accepts:\n      status:\n        type: enum\n        values: [ok]\n        required: true\n    transitions:\n      - target: done\n        when:\n          status: ok\n  done:\n    terminal: true\n---\n\n## work\n\nSubmit `status: ok`.\n\n## done\n\nTerminal.\n' > "$T/parent.md"
+koto init coord-parent --template "$T/parent.md" > /dev/null 2>"$T/err" || fail "coord-parent opens" "$(cat "$T/err")"
+# said: the last start's stderr without the lines the start above, which had
+# no --dispatched-by, printed; nothing else is left out.
+said() { awk 'FILENAME == ARGV[1] { plain[$0] = 1; next } !($0 in plain)' "$T/err.plain" "$T/err"; }
+# A name koto plainly doesn't hold opens nothing, and leaves the scope's live
+# run as it was.
+BEFORE=$(sessions)
+LIVE=$(sessions | tr ' ' '\n' | grep '^coordinate-roadmap-milestones-2' | tail -1)
+LIVE_BEFORE=$(koto status "$LIVE" | jq -r '"\(.current_state) \(.is_terminal)"')
+case "$LIVE_BEFORE" in *" false") ;; *) fail "the scope has a live run for the refusal to leave alone" "[$LIVE] [$LIVE_BEFORE]" ;; esac
+OUT=$(open_by 0 lead-1a2b3c4d "$RMV2"); eq "a dispatcher koto doesn't hold is refused, exit 64" "64 " "$? $OUT"
+eq "  ... saying what to give instead" "coordinate-open: --dispatched-by takes the name of a koto session, not of a Claude session, and koto finds no session named lead-1a2b3c4d on this machine. Give the dispatcher's koto session (a coordinator's is its run, coordinate-<scope>-<time>), or leave the option out: koto then records the dispatcher itself when it knows it. Nothing was opened or linked." "$(said)"
+eq "  ... nothing opened" "$BEFORE" "$(sessions)"
+eq "  ... nothing linked" "" "$(cat "$T/links")"
+eq "  ... the scope's earlier run as it was" "$LIVE_BEFORE" "$(koto status "$LIVE" | jq -r '"\(.current_state) \(.is_terminal)"')"
+sleep 1
+AWAY=coordinate-roadmap-away-20261024T000000Z
+OUT=$(open_by 0 "$AWAY" "$RMV2"); eq "a coordinator run koto doesn't hold here: the run opens" 0 $?
+SL=$(printf '%s\n' "$OUT" | sed -n 's/^session=//p')
+eq "  ... and is linked to it" "koto/links/dispatched-by/$AWAY " "$(links "$SL")"
+eq "  ... with a notice" "coordinate-open: koto finds no coordinator run named $AWAY here; it may be on another machine. The start goes on and the link is written. To check the name, run \`koto status $AWAY\` where that coordinator runs. If the name is wrong, questions this session passes up won't reach its dispatcher." "$(said)"
 sleep 1
 OUT=$(open_by 0 coord-parent "$RMV2"); eq "a run opened with --dispatched-by opens" 0 $?
+eq "  ... with nothing said about a dispatcher koto holds" "" "$(said)"
 SL=$(printf '%s\n' "$OUT" | sed -n 's/^session=//p')
 eq "  ... its own session holds the dispatched-by link" "koto/links/dispatched-by/coord-parent " "$(links "$SL")"
 eq "  ... written by one link call from the run's session" "session link $SL --dispatched-by coord-parent" "$(cat "$T/links")"
@@ -729,6 +756,17 @@ found_run "$M1"
 # M1 resumed: M0 is its predecessor (the run its carry linked it to).
 ropen '["docs/roadmaps/ROADMAP-role-m.md"]'
 eq "a resume with no --role continues the recorded role" "0 resumed manager" "$RC $(line outcome) $(line role)"
+# A resume given a dispatcher koto doesn't hold is refused with the run as it
+# was, and the same start without the flag resumes it.
+M1SNAP=$(snap "$M1")
+M1KEYS=$(koto context list "$M1")
+ropen '["docs/roadmaps/ROADMAP-role-m.md"]' --dispatched-by lead-1a2b3c4d
+eq "a resume whose --dispatched-by koto doesn't hold is refused, exit 64" "64 " "$RC $OUT"
+eq "  ... for the name" 1 "$(grep -c 'koto finds no session named lead-1a2b3c4d on this machine' "$T/err")"
+eq "  ... the record, the run's state and the session list as they were" "$M1SNAP" "$(snap "$M1")"
+eq "  ... and the run's keys" "$M1KEYS" "$(koto context list "$M1")"
+ropen '["docs/roadmaps/ROADMAP-role-m.md"]'
+eq "  ... and without the flag the run is resumed" "0 resumed $M1" "$RC $(line outcome) $(line session)"
 M1SNAP=$(snap "$M1")
 ropen '["docs/roadmaps/ROADMAP-role-m.md","--role","director","--role-change-by","lane-other","--role-change-source","dispatcher"]'
 eq "a dispatcher change naming a session the record doesn't report to is refused role-change-refused" "2 refused role-change-refused" "$RC $(line outcome) $(line reason)"

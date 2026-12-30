@@ -722,7 +722,9 @@ done
 #
 # A stub that opens every session (`init` answers outcome created), records
 # every call in $KOTO_STUB_LOG, fails `session link` the first $LINK_FAILS
-# times it is called, and keeps the one key it is handed in $LINK_KEYS.
+# times it is called, and keeps the one key it is handed in $LINK_KEYS. It
+# holds one session, execute-plan-x; `status` fails for lookup-down as it does
+# on a file it can't read, and says "not found" for every other name.
 LINK_BIN="$WORK/link-bin"
 mkdir -p "$LINK_BIN"
 cat > "$LINK_BIN/koto" <<'STUB'
@@ -730,6 +732,9 @@ cat > "$LINK_BIN/koto" <<'STUB'
 printf '%s\n' "$*" >> "${KOTO_STUB_LOG:?}"
 case "${1:-} ${2:-}" in
     "init "*) printf '{"outcome":"created"}\n'; exit 0 ;;
+    "status execute-plan-x") printf '{"name":"execute-plan-x","is_terminal":false}\n'; exit 0 ;;
+    "status lookup-down") printf '{"command":"status","error":"failed to open state file"}\n'; exit 1 ;;
+    "status "*) printf '{"command":"status","error":"workflow '"'%s'"' not found"}\n' "$2"; exit 2 ;;
     "session link")
         n=$(cat "$LINK_KEYS/count" 2>/dev/null || echo 0)
         n=$((n + 1))
@@ -790,6 +795,46 @@ eq "no --dispatched-by: the same lines as before" "opened=new
 session=issue_7" "$OUT"
 eq "no --dispatched-by: no link call" "" "$LINKS"
 eq "no --dispatched-by: no key written or removed" "" "$(grep -E '^context (add|remove) ' "$WORK/stub.log" | not_records)"
+eq "no --dispatched-by: no name is looked up" "" "$(grep '^status execute-' "$WORK/stub.log")"
+
+# The look at the dispatcher's name, before the open. The notices and the
+# refusal are dispatch-link.sh's; scripts/skill-session_test.sh has a case for
+# each answer koto gives.
+#
+# said: the last open's stderr without the lines the same open prints with no
+# --dispatched-by, and nothing else left out.
+cp "$WORK/stderr" "$WORK/stderr.plain"
+said() { awk 'FILENAME == ARGV[1] { plain[$0] = 1; next } !($0 in plain)' "$WORK/stderr.plain" "$WORK/stderr"; }
+link_open 0 --dispatched-by execute-plan-x
+eq "--dispatched-by a session koto holds: nothing is said about it" "" "$(said)"
+eq "--dispatched-by a session koto holds: looked up once, before the open" "status execute-plan-x" \
+    "$(grep -E '^(init |status execute-)' "$WORK/stub.log" | sed -n 1p)"
+eq "--dispatched-by a session koto holds: looked up once" 1 "$(grep -c '^status execute-' "$WORK/stub.log")"
+
+AWAY=coordinate-roadmap-x-20261024T000000Z
+link_open 0 --dispatched-by "$AWAY"
+eq "--dispatched-by a coordinator run koto doesn't hold here: the open goes on" "0 opened=new
+session=issue_7" "$RC $OUT"
+eq "--dispatched-by a coordinator run koto doesn't hold here: linked" "session link issue_7 --dispatched-by $AWAY" "$LINKS"
+eq "--dispatched-by a coordinator run koto doesn't hold here: the notice" \
+    "work-on-open: koto finds no coordinator run named $AWAY here; it may be on another machine. The start goes on and the link is written. To check the name, run \`koto status $AWAY\` where that coordinator runs. If the name is wrong, questions this session passes up won't reach its dispatcher." "$(said)"
+link_open 0 --dispatched-by anchor-0a1b2c3d
+eq "--dispatched-by an anchor that isn't open yet: linked" "0 session link issue_7 --dispatched-by anchor-0a1b2c3d" "$RC $LINKS"
+eq "--dispatched-by an anchor that isn't open yet: the notice" \
+    "work-on-open: koto finds no anchor named anchor-0a1b2c3d here. The start goes on and the link is written; it works once that anchor is opened." "$(said)"
+link_open 0 --dispatched-by lookup-down
+eq "--dispatched-by a name whose lookup failed: linked" "0 session link issue_7 --dispatched-by lookup-down" "$RC $LINKS"
+eq "--dispatched-by a name whose lookup failed: the notice" \
+    "work-on-open: koto couldn't say whether it holds lookup-down: failed to open state file. The start goes on and the link is written unchecked." "$(said)"
+
+link_open 0 --dispatched-by lead-1a2b3c4d
+eq "--dispatched-by a name koto doesn't hold: refused, exit 64" "64 error=usage" "$RC $OUT"
+eq "--dispatched-by a name koto doesn't hold: nothing opened, linked or written" "" \
+    "$(grep -E '^(init|next|session link|context add|context remove) ' "$WORK/stub.log")"
+eq "--dispatched-by a name koto doesn't hold: the refusal says what to give instead" \
+    "work-on-open: --dispatched-by takes the name of a koto session, not of a Claude session, and koto finds no session named lead-1a2b3c4d on this machine. Give the dispatcher's koto session (a coordinator's is its run, coordinate-<scope>-<time>), or leave the option out: koto then records the dispatcher itself when it knows it. Nothing was opened or linked." "$(said)"
+[ ! -e "$(dirname "$TOKENS")" ] && pass "--dispatched-by a name koto doesn't hold: the tokens file and its directory are removed" \
+    || fail "--dispatched-by a name koto doesn't hold: $(dirname "$TOKENS") is left"
 
 # A refused open links nothing.
 cat > "$WORK/refuse-bin-koto" <<'STUB'
@@ -1133,14 +1178,18 @@ run_open issue_61 "[\"61\",\"--koto-leg=$REQ:work-on\"]" --var ISSUE_NUMBER=61 -
 case "$OUT" in *opened=attached*) pass "the live run is attached with a file of its own in the worktree" ;; *) fail "attach output: [$OUT] [$ERR]" ;; esac
 eq "an attach keeps the record the run opened with" "$BASELINE" "$(k context get issue_61 closing_baseline 2>/dev/null)"
 rm -f "$FIXREPO/there-before.txt" "$FIXREPO/left-by-run.txt"
+# What an open under a leg prints with no --dispatched-by, for said below.
+cp "$WORK/stderr" "$WORK/stderr.plain"
 
 # --dispatched-by against the real koto: the link lands in the run's own
 # session, and the leg is bound as before.
 if koto session link --help >/dev/null 2>&1; then
+    k init execute-plan-y --template "$TEMPLATE" --var ISSUE_NUMBER=1 --var ARTIFACT_PREFIX=issue_1 --var PLUGIN_ROOT=/koto-probe >/dev/null 2>&1
     REQ=$(new_request '{"ISSUE_NUMBER":"11"}')
     run_open issue_11 "[\"11\",\"--koto-leg=$REQ:work-on\"]" --var ISSUE_NUMBER=11 --var ARTIFACT_PREFIX=issue_11 \
         --dispatched-by execute-plan-y
     eq "--dispatched-by under --koto-leg: exit 0" 0 "$RC"
+    eq "--dispatched-by a session this koto holds: nothing is said about it" "" "$(said)"
     eq "--dispatched-by under --koto-leg: no warning" "" "$(printf '%s\n' "$OUT" | grep '^warning=')"
     if k context exists issue_11 koto/links/dispatched-by/execute-plan-y >/dev/null 2>&1; then
         pass "--dispatched-by records the dispatched-by link in the run's own session"
@@ -1148,6 +1197,24 @@ if koto session link --help >/dev/null 2>&1; then
         fail "--dispatched-by left no koto/links/dispatched-by/execute-plan-y in issue_11: [$OUT] [$ERR]"
     fi
     eq "the linked session is bound to the leg" '"issue_11"' "$(leg "$REQ" .bound_child)"
+
+    # A live run resumed under a new leg with a name this koto doesn't hold:
+    # refused, with the run, its keys and the leg as they were. Without the
+    # flag the same start attaches it.
+    run_open issue_13 '["13"]' --var ISSUE_NUMBER=13 --var ARTIFACT_PREFIX=issue_13
+    eq "a run to resume opens" 0 "$RC"
+    REQ=$(new_request '{"ISSUE_NUMBER":"13"}')
+    run_state() { cat "$(k session dir issue_13)/koto-issue_13.state.jsonl"; k context list issue_13; }
+    BEFORE=$(run_state)
+    [ -n "$BEFORE" ] || fail "issue_13's state could not be read"
+    run_open issue_13 "[\"13\",\"--koto-leg=$REQ:work-on\"]" --var ISSUE_NUMBER=13 --var ARTIFACT_PREFIX=issue_13 \
+        --dispatched-by lead-1a2b3c4d
+    eq "a resume with a name this koto doesn't hold is refused" "64 error=usage" "$RC $OUT"
+    eq "the refusal leaves the live run as it was" "$BEFORE" "$(run_state)"
+    eq "the refusal leaves the leg unbound" null "$(leg "$REQ" .bound_child)"
+    run_open issue_13 "[\"13\",\"--koto-leg=$REQ:work-on\"]" --var ISSUE_NUMBER=13 --var ARTIFACT_PREFIX=issue_13
+    case "$RC:$OUT" in 0:*opened=attached*session=issue_13*) pass "without the flag the same start resumes the run" ;; *) fail "resume without the flag: exit $RC, [$OUT] [$ERR]" ;; esac
+    eq "and binds it to the leg" '"issue_13"' "$(leg "$REQ" .bound_child)"
 else
     echo "SKIP: this koto has no \`session link\` -- the real --dispatched-by case did not run"
 fi
