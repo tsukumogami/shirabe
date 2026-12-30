@@ -392,8 +392,9 @@
 #       descriptor), nothing runs: the caller gets a sentence that says so on
 #       its stderr, and 123, a status koto doesn't use. It isn't 125, which
 #       unit-cost.sh and worker-join.sh use for a budget that's spent. bash 5
-#       retries a failed fork for about 14 seconds first, so under a shorter
-#       deadline dc_with_deadline's 124 comes instead.
+#       retries a failed fork for about 14 seconds first. Under a shorter
+#       deadline dc_with_deadline's 124 comes instead, and only once those
+#       retries are over.
 #       On bash 3.2, macOS's own, a TERM in the instant after the start ends
 #       this shell alone, and the command goes on.
 #       What bash prints itself before the command has its own stderr, such as
@@ -1292,8 +1293,8 @@ dc_with_deadline() {
 # bash 5.2 has given the shell an outer stderr back, so the trap points it away
 # again. A TERM that lands once the command has started runs the trap too, but
 # not on bash 3.2: there the shell ends at once, and the command goes on. One
-# that lands while bash 5 retries a failed fork ends the shell without the
-# trap, with nothing started.
+# that lands while bash 5 retries a failed fork ends a subshell, such as
+# dc_with_deadline's, without the trap and with nothing started.
 # shellcheck disable=SC2329 # run through dc_with_deadline's "$@"
 dc_tree() {
     local p dc_tree_err=3 dc_tree_old=${!-}
