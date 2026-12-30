@@ -93,7 +93,7 @@ Every seat judges every edited test in the packet as `corrects` or `weakens`.
 A seat's entry in the round file carries one `test_edits` item per edited test:
 
 ```json
-{"seat": "intent", "run": "<run id>", "findings": [], "answers": [],
+{"seat": "intent", "run": "<run id>", "agent": "<the id the agent tool returned>", "findings": [], "answers": [],
  "test_edits": [{"path": "tests/greet_test.sh", "judgment": "corrects",
                  "reason": "<optional: what the edit fixes or loses>"}]}
 ```
@@ -124,7 +124,7 @@ each due test's hunks and the run's note on it, and the re-verifier's entry carr
 `test_edits` item per due test, and any other judgment it returned:
 
 ```json
-{"seat": "reverifier", "run": "<run id>", "findings": [], "answers": [],
+{"seat": "reverifier", "run": "<run id>", "agent": "<the id the agent tool returned>", "findings": [], "answers": [],
  "test_edits": [{"path": "tests/greet_test.sh", "judgment": "corrects", "reason": "<one line>"}]}
 ```
 
@@ -146,7 +146,7 @@ run's claim and cut at 4 KiB. Every seat judges a complete pair in its entry's
 `observations`:
 
 ```json
-{"seat": "intent", "run": "<run id>", "findings": [], "answers": [], "test_edits": [],
+{"seat": "intent", "run": "<run id>", "agent": "<the id the agent tool returned>", "findings": [], "answers": [], "test_edits": [],
  "observations": {"judgment": "shown", "reason": "<optional: what the pair shows or misses>"}}
 ```
 
