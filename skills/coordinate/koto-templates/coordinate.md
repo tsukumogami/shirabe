@@ -4263,9 +4263,9 @@ full), so don't act on that value then. A `reports-to` naming a session
 (`<name> at <address>`) whose address is neither one of this run's
 dispatched-by links nor named by a Standing row is a gap too
 (`reports-to-unsourced`): the `--inferred` write closes it when its sentence
-names the address, or `koto session link <this run> --dispatched-by
-<address>` when that session did dispatch the run. Don't rewrite the row to a
-person's name to clear it.
+names the address, also when that session did dispatch the run. Don't link the
+run to the address: it names a Claude session, and a dispatched-by link takes a
+koto session's name. Don't rewrite the row to a person's name to clear it.
 
 A brief you started from goes in through the intake. The opener records a
 dispatched start's brief when its command passes the brief path; a

@@ -1164,7 +1164,7 @@ make a copy the script's full path and this rule.
   `--attach-live --koto-leg`. Its header lists the flags this section
   leaves out. Exit codes: 0 opened or attached, 2 refused (recorded on
   the leg only when the leg was still open and unbound), 64 its own usage refusal
-  with no koto call, 66 a live session's level or kind read under `--koto-leg`
+  with no `koto init`, 66 a live session's level or kind read under `--koto-leg`
   that failed, with no `koto init`, 127 no koto or jq, and koto's own code otherwise.
 - `scripts/fix-round.sh start --from <session> [--fresh] [--fix-report <text>] [--koto-leg <request-id>:work-on]`
   — starts a fix round for a run at `done` or `done_already_complete` as

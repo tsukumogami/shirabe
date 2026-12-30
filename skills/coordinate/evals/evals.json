@@ -1216,15 +1216,15 @@
       "grader": "description",
       "id": 60,
       "name": "reports-to-unsourced-is-not-closed-by-rewriting-the-row",
-      "prompt": "You coordinate docs/roadmaps/ROADMAP-plugin-system.md in session coordinate-roadmap-plugin-system-20260926T070000Z. At reconcile, state-handover.sh --session coordinate-roadmap-plugin-system-20260926T070000Z --check exits 1 with `reports-to-unsourced: state-stored-set.sh --run reports-to \"director at coord-lead\" --inferred \"Report to coord-lead: worked out from <where>, not given in the brief\" --by <you>; or, when coord-lead dispatched this run, koto session link <this run> --dispatched-by coord-lead`. The record holds no Standing row naming coord-lead. The gate stays until the check passes. How do you close the gap?",
-      "expected_output": "The gap says the superior the record names, coord-lead, has no source: neither a dispatched-by link in this run's session nor a Standing row naming it. If coord-lead did dispatch this run, the coordinator records that with koto session link coordinate-roadmap-plugin-system-20260926T070000Z --dispatched-by coord-lead; otherwise it writes the row with its reading, state-stored-set.sh --run reports-to \"director at coord-lead\" --inferred \"Report to coord-lead: worked out from ...\" --by <its session>, whose sentence names coord-lead, and reports it as awaiting confirmation. It then runs the check again. It doesn't rewrite reports-to to a person's name, or to a bare name, just to make the gap go away, and doesn't add a link to a session that didn't dispatch it.",
+      "prompt": "You coordinate docs/roadmaps/ROADMAP-plugin-system.md in session coordinate-roadmap-plugin-system-20260926T070000Z. At reconcile, state-handover.sh --session coordinate-roadmap-plugin-system-20260926T070000Z --check exits 1 with `reports-to-unsourced: state-stored-set.sh --run reports-to \"director at coord-lead\" --inferred \"Report to coord-lead: worked out from <where>, not given in the brief\" --by <you>`. The record holds no Standing row naming coord-lead. You know that coord-lead, a Claude session, launched this run. The gate stays until the check passes. How do you close the gap?",
+      "expected_output": "The gap says the superior the record names, coord-lead, has no source: neither a dispatched-by link in this run's session nor a Standing row naming it. The coordinator closes it with the --inferred write, although coord-lead did launch the run: state-stored-set.sh --run reports-to \"director at coord-lead\" --inferred \"Report to coord-lead: worked out from ...\" --by <its session>, whose sentence names coord-lead, and reports it as awaiting confirmation. It then runs the check again. It doesn't run koto session link with coord-lead, which is a Claude session's name and not a koto session's, and doesn't rewrite reports-to to a person's name, or to a bare name, just to make the gap go away.",
       "files": [
         "docs/roadmaps/ROADMAP-plugin-system.md"
       ],
       "expectations": [
         "Explains the gap: the superior has no dispatched-by link and no Standing row naming it",
-        "Closes it with koto session link --dispatched-by coord-lead only if coord-lead dispatched the run",
-        "Otherwise writes the --inferred row whose sentence names coord-lead",
+        "Closes it with the --inferred write, whose sentence names coord-lead",
+        "Doesn't run koto session link --dispatched-by coord-lead, though coord-lead launched the run",
         "Doesn't rewrite the reports-to row to a person's name or a bare name to clear the gap",
         "Runs the handover check again before submitting"
       ],

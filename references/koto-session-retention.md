@@ -167,7 +167,10 @@ worker's session opens, from the name the koto-skills start hook exports.
 `skills/coordinate/scripts/link-dispatcher.sh`, the step their briefs once
 carried, stays callable for briefs already in flight.
 
-No entry point's skill text passes the flag; the brief carries it. Each of
+No entry point's skill text passes the flag; the brief carries it. The name is
+a koto session's, never a Claude session's: each opener asks koto for it first
+and refuses one koto plainly doesn't hold
+(`references/skill-session-convention.md`, **Recording the dispatcher**). Each of
 these runs `koto session link <session> --dispatched-by <name>` after the open,
 and runs it once more when it fails. A second failure prints
 `warning=link-failed dispatched_by=<name>`, records `warning=link-failed` and

@@ -48,7 +48,7 @@
 # neither shape is refused: a multi-pr PLAN run opens each issue's session
 # here, with the PLAN path among its tokens, and a plan-backed child's session
 # is opened by /execute, not through this script. Each refusal
-# exits 64 with `error=usage` and makes no koto call. koto-open.sh adds two: an
+# exits 64 with `error=usage` and opens nothing. koto-open.sh adds two: an
 # args file inside the work tree, and no koto binary.
 #
 # An issue held by someone else is declined here, before any session exists.
@@ -93,6 +93,15 @@
 #                  session name (^[A-Za-z0-9][A-Za-z0-9._-]*$, at most 200
 #                  bytes) other than <name>, given at most once. Anything else
 #                  is this script's own usage refusal, before any koto call.
+#                  koto also has to hold it: before anything is opened,
+#                  attached or continued the script asks koto once (dl_look in
+#                  scripts/lib/dispatch-link.sh). A name koto plainly doesn't
+#                  hold, a Claude session's say, is a usage refusal too
+#                  (exit 64), and a run already open under <name> stays as it
+#                  was; without the flag it resumes. A coordinator run's name
+#                  or an anchor's that koto doesn't hold, and an answer that
+#                  settles nothing, are a notice on stderr, and the open goes
+#                  on.
 #                  Once the session is opened or attached, the script runs
 #                  `koto session link <name> --dispatched-by <dispatcher>`,
 #                  which records the link in the run's own session so koto
@@ -632,6 +641,13 @@ if [ "$CONTINUE" -eq 0 ]; then
                 ;;
         esac
     fi
+fi
+
+# The dispatcher is looked up before anything opens, attaches or rewinds a
+# session (see the header). A missing koto is the open's own failure, below.
+if [ "$HAVE_DISPATCHER" -eq 1 ] && command -v "${KOTO_BIN:-koto}" >/dev/null; then
+    dl_look "${KOTO_BIN:-koto}" "$DISPATCHER" || own_refusal "$DL_SAID"
+    [ -z "$DL_SAID" ] || echo "$PROG: $DL_SAID" >&2
 fi
 
 ROOT="${CLAUDE_PLUGIN_ROOT:-$PLUGIN_DIR}"
