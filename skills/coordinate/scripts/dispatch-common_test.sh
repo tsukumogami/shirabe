@@ -442,6 +442,246 @@ else
     ok "deadline under dc_tree: the command's child is stopped too"
 fi
 ( dc_tree sh -c 'exit 3' ); eq "dc_tree: the command's own status" 3 "$?"
+
+# A line bash prints about its own job control while dc_tree starts the command
+# stays out of the command's stderr (shirabe#3546). bash's new child prints it
+# when it can't set its process group, before it applies the command's
+# redirections. Only Linux lets a test bring that about (the case after these),
+# so here bash prints another message of its own there: its trace, with the
+# line as PS4. The `set` below turns the trace on for just the time that
+# dc_tree has `set -m` on, and marks that it did.
+#
+# What this can't show: the shell that starts the command traces too, so a
+# line here needn't be the child's, and for a { } group bash traces after the
+# group's redirections, where the real line comes before them.
+# teardown-questions_engine_test.sh has a copy of this `set`.
+BASH_LINE="dispatch-common.sh: child setpgid (52793 to 52793): Operation not permitted"
+traced() { # traced <command...>: runs it with bash's line in place; in a subshell
+    PS4="$BASH_LINE "
+    set() {
+        case "$1" in
+            -m) : >"$T/traced"; builtin set -m; builtin set -x ;;
+            +m) builtin set +x; builtin set +m ;;
+            *) builtin set "$@" ;;
+        esac
+    }
+    "$@"
+}
+# What the command prints is its own, a line that reads like bash's included.
+cat >"$T/speaks.sh" <<EOF
+#!/usr/bin/env bash
+read -r line
+echo "read \$line, given \$*"
+echo "$BASH_LINE" >&2
+echo "a word of its own" >&2
+exit 3
+EOF
+chmod +x "$T/speaks.sh"
+speaks() { { builtin set +x; } 2>/dev/null; "$T/speaks.sh" "$@"; }
+OWN="$BASH_LINE
+a word of its own"
+echo in >"$T/tree.in"
+# The check itself: started without dc_tree, the command gets bash's line too,
+# so it's there more often than the once that speaks.sh prints it.
+plain_start() { set -m 2>/dev/null; "$@" & set +m 2>/dev/null; wait "$!"; }
+( traced plain_start "$T/speaks.sh" a "b c" ) <"$T/tree.in" >"$T/tree.out" 2>"$T/tree.err"
+if [ "$(grep -cF "$BASH_LINE" "$T/tree.err")" -gt 1 ]; then
+    ok "bash's own line: a plain start lets it through"
+else
+    bad "bash's own line: a plain start lets it through" "$(cat "$T/tree.err")"
+fi
+for how in "$T/speaks.sh" speaks; do
+    rm -f "$T/traced"
+    ( traced dc_tree "$how" a "b c" ) <"$T/tree.in" >"$T/tree.out" 2>"$T/tree.err"
+    eq "dc_tree, ${how##*/}: the status, with bash's own line in place" 3 "$?"
+    [ -e "$T/traced" ] && ok "dc_tree, ${how##*/}: bash's own line was in place" || bad "dc_tree, ${how##*/}: bash's own line was in place" "dc_tree never called the set above with -m"
+    eq "dc_tree, ${how##*/}: no job-control line from bash, and all of the command's own" "$OWN" "$(cat "$T/tree.err")"
+    eq "dc_tree, ${how##*/}: stdin and stdout are the command's own" "read in, given a b c" "$(cat "$T/tree.out")"
+done
+# The line itself: on Linux a filter makes every setpgid fail, so bash's new
+# child prints it as it does on macOS. A host that can't show it says so.
+cat >"$T/no-setpgid.py" <<'EOF'
+import ctypes, os, platform, struct, sys
+nr = {"x86_64": 109, "aarch64": 154}[platform.machine()]
+rows = [(0x20, 0, 0, 0), (0x15, 0, 1, nr), (6, 0, 0, 0x00050001), (6, 0, 0, 0x7FFF0000)]
+code = ctypes.create_string_buffer(b"".join(struct.pack("HBBI", *r) for r in rows))
+class Prog(ctypes.Structure):
+    _fields_ = [("n", ctypes.c_ushort), ("p", ctypes.c_void_p)]
+libc = ctypes.CDLL(None, use_errno=True)
+if libc.prctl(38, 1, 0, 0, 0) or libc.prctl(22, 2, ctypes.byref(Prog(4, ctypes.addressof(code))), 0, 0):
+    sys.exit("no filter")
+os.execvp(sys.argv[1], sys.argv[1:])
+EOF
+# run-tests.sh puts only a shipped script's declared tools on PATH. python3 is
+# this test's own tool, so without one there it's taken by its full path.
+PYTHON3=$(command -v python3) || { PYTHON3=; [ ! -x /usr/bin/python3 ] || PYTHON3=/usr/bin/python3; }
+no_setpgid() { "${PYTHON3:-python3}" "$T/no-setpgid.py" "$BASH" -c '. "$1"; shift; "$@"' _ "$HERE/dispatch-common.sh" "$@"; }
+# shellcheck disable=SC2016 # the inner bash expands it
+REAL=$(no_setpgid eval 'set -m; true & wait' 2>&1)
+case "$REAL" in
+    *"child setpgid ("*"Operation not permitted"*)
+        no_setpgid dc_tree "$T/speaks.sh" a "b c" <"$T/tree.in" >"$T/tree.out" 2>"$T/tree.err"
+        eq "dc_tree, bash's real job-control line: the command's status" 3 "$?"
+        eq "dc_tree, bash's real job-control line: it's gone, and the command's lookalike arrives" "$OWN" "$(cat "$T/tree.err")" ;;
+    *)
+        echo "SKIP: bash's setpgid can't be made to fail here; hosted Linux has to run the two cases with bash's real job-control line"
+        if [ -n "${CI:-}" ] && [ "$(uname -s)" = Linux ]; then bad "dc_tree, bash's real job-control line: hosted Linux runs the cases" "$REAL"; fi ;;
+esac
+# A command bash can't start (shirabe#3546). After a failed fork bash leaves
+# the shell inside `set -m`'s stretch, with $! still an older job's. The `set`
+# below leaves it there too, on every host and at once.
+UNSTARTED="dispatch-common.sh: bash could not start the command, so it never ran"
+no_fork() {
+    set() { case "$1" in -m) exit 254 ;; *) builtin set "$@" ;; esac; }
+    "$@"
+}
+# older_left <pid>: whether an older job is still there a second later, in
+# OLDER; then it's stopped. A job that was sent a TERM can answer for a moment.
+older_left() {
+    local i=0
+    while [ "$i" -lt 20 ] && kill -0 "$1" 2>/dev/null; do "$SLEEP" 0.05; i=$((i + 1)); done
+    if kill -KILL "$1" 2>/dev/null; then OLDER=alive; else OLDER=gone; fi
+}
+# beside_older <command...>: runs it in a shell that has an older job, and
+# gives back whether that job outlived it in OLDER.
+beside_older() {
+    local rc
+    ( "$SLEEP" 60 </dev/null >/dev/null 2>&1 & echo "$!" >"$T/older"; "$@" )
+    rc=$?
+    read -r OLDER <"$T/older"
+    older_left "$OLDER"
+    return "$rc"
+}
+beside_older no_fork dc_tree touch "$T/unstarted.ran" >"$T/tree.out" 2>"$T/tree.err"
+eq "dc_tree, a start that fails: 123" 123 "$?"
+eq "dc_tree, a start that fails: a sentence of its own" "$UNSTARTED" "$(cat "$T/tree.err")"
+eq "dc_tree, a start that fails: an older job is left alone" alive "$OLDER"
+[ ! -e "$T/unstarted.ran" ] && ok "dc_tree, a start that fails: the command didn't run" || bad "dc_tree, a start that fails: the command didn't run" "it ran"
+( no_fork dc_tree true ) 2>&-; eq "dc_tree, a start that fails with stderr closed: 123" 123 "$?"
+dc_with_deadline 60 no_fork dc_tree true 2>"$T/tree.err"; eq "dc_tree, a start that fails under a deadline: 123" 123 "$?"
+# The same with bash's own failed fork, under a limit on processes. bash 5
+# retries for about 14 seconds, so the second, which gets a TERM meanwhile,
+# runs beside the first. Its older job sleeps longer than the first call can
+# take, so that it isn't gone by itself. root has no such limit.
+if [ "$(id -u)" -ne 0 ]; then
+    limited() { ulimit -Su 1; dc_tree touch "$T/limited.ran"; }
+    ( "$SLEEP" 180 </dev/null >/dev/null 2>&1 & echo "$!" >"$T/older.term"; limited ) >/dev/null 2>&1 &
+    TERMED=$!
+    ( "$SLEEP" 1; kill -TERM "$TERMED" ) 2>/dev/null &
+    START=$SECONDS
+    outer() { beside_older limited 2>"$T/tree.err"; }
+    outer 2>"$T/outer.err"
+    eq "dc_tree, a failed fork: 123" 123 "$?"
+    TOOK=$((SECONDS - START))
+    eq "dc_tree, a failed fork: a sentence of its own, and nothing of bash's" "$UNSTARTED" "$(cat "$T/tree.err")"
+    eq "dc_tree, a failed fork: an older job is left alone" alive "$OLDER"
+    eq "dc_tree, a failed fork: nothing of bash's on an outer stderr either" "" "$(cat "$T/outer.err")"
+    if [ "$TOOK" -lt 40 ]; then ok "dc_tree, a failed fork: it doesn't wait for the older job"; else bad "dc_tree, a failed fork: it doesn't wait for the older job" "it took $TOOK s"; fi
+    wait "$TERMED"; RC=$?
+    case "$RC" in # bash 3.2 doesn't retry, so it's over before the TERM
+        123|143) ok "dc_tree, a TERM while bash retries the fork: it ends" ;;
+        *) bad "dc_tree, a TERM while bash retries the fork: it ends" "status $RC" ;;
+    esac
+    # Only bash 3.2 gets as far as dc_tree's EXIT trap here, so only there
+    # would this see the trap stop the older job.
+    read -r OLDER <"$T/older.term"
+    older_left "$OLDER"
+    eq "dc_tree, a TERM while bash retries the fork: an older job is left alone" alive "$OLDER"
+    [ ! -e "$T/limited.ran" ] && ok "dc_tree, a failed fork: the command didn't run" || bad "dc_tree, a failed fork: the command didn't run" "it ran"
+else
+    echo "SKIP: root has no limit on processes; the cases with bash's own failed fork did not run"
+fi
+# No descriptor left for the start: bash can't point its stderr elsewhere.
+( ulimit -n 3; dc_tree touch "$T/unstarted.ran" ) 2>"$T/tree.err"
+eq "dc_tree, no free descriptor: 123" 123 "$?"
+if grep -qF "bash could not start the command, so it never ran: no free file descriptor" "$T/tree.err"; then ok "dc_tree, no free descriptor: a sentence of its own"; else bad "dc_tree, no free descriptor: a sentence of its own" "$(cat "$T/tree.err")"; fi
+[ ! -e "$T/unstarted.ran" ] && ok "dc_tree, no free descriptor: the command didn't run" || bad "dc_tree, no free descriptor: the command didn't run" "it ran"
+# Too few descriptors for bash to keep a stream it redirects: bash 3.2 says so
+# in no status, and what the command prints would be lost.
+for n in 4 8; do
+    ( ulimit -n "$n"; dc_tree echo ran ) >"$T/tree.out" 2>"$T/tree.err"
+    eq "dc_tree, a limit of $n descriptors: 123" 123 "$?"
+    if grep -qF "bash could not start the command, so it never ran: no free file descriptor" "$T/tree.err"; then ok "dc_tree, a limit of $n descriptors: a sentence of its own"; else bad "dc_tree, a limit of $n descriptors: a sentence of its own" "$(cat "$T/tree.err")"; fi
+    eq "dc_tree, a limit of $n descriptors: the command didn't run" "" "$(cat "$T/tree.out")"
+done
+# As its callers use it: the first job of a new shell under `set -u`, where
+# bash 3.2 takes $! for an unbound variable.
+fresh() { # fresh <shell text>: runs it in such a shell, with the file sourced
+    "$BASH" -c 'set -u; . "$1"; eval "$2"' _ "$HERE/dispatch-common.sh" "$1" 2>&1
+}
+eq "dc_tree, a new shell under set -u: the command runs" "ran 3" "$(fresh 'dc_with_deadline 60 dc_tree sh -c "printf \"ran \"; exit 3"; echo "$?"')"
+eq "dc_tree, a new shell under set -u: a start that fails" "$UNSTARTED
+123" "$(fresh "$(declare -f no_fork)"'
+dc_with_deadline 60 no_fork dc_tree true; echo "$?"')"
+eq "dc_tree, a new shell under set -u: a function runs under it too" yes "$(fresh 'f() { case $- in *u*) echo yes ;; *) echo no ;; esac; }; dc_with_deadline 60 dc_tree f')"
+# A TERM once the command has started, before dc_tree knows its number: the
+# `set` below sends it at `set +m`, still inside the start.
+cat >"$T/stays.sh" <<EOF
+#!/usr/bin/env bash
+echo \$\$ >"$T/stays"
+exec "$SLEEP" 60 </dev/null >/dev/null 2>&1
+EOF
+chmod +x "$T/stays.sh"
+term_in_start() {
+    set() {
+        case "$1" in
+            +m)
+                while [ ! -s "$T/stays" ]; do "$SLEEP" 0.05; done
+                sh -c 'kill -TERM "$PPID"'
+                builtin set +m ;;
+            *) builtin set "$@" ;;
+        esac
+    }
+    "$@"
+}
+beside_older term_in_start dc_tree "$T/stays.sh" 2>"$T/tree.err"
+eq "dc_tree, a TERM during the start: 143" 143 "$?"
+eq "dc_tree, a TERM during the start: an older job is left alone" alive "$OLDER"
+read -r CHILD <"$T/stays"
+END=$((SECONDS + 10))
+while [ "$SECONDS" -lt "$END" ] && kill -0 "$CHILD" 2>/dev/null; do "$SLEEP" 0.05; done
+if ! kill -KILL "$CHILD" 2>/dev/null; then ok "dc_tree, a TERM during the start: the command is stopped"
+elif [ "${BASH_VERSINFO[0]}" -lt 4 ]; then echo "SKIP: bash 3.2 runs no EXIT trap at a TERM, so the command that had just started isn't stopped there"
+else bad "dc_tree, a TERM during the start: the command is stopped" "pid $CHILD still running"; fi
+# The trap that tells a failed start is there for the start alone: gone after
+# it, whatever the command's status, and never run by a function started.
+for n in 0 3; do
+    eq "dc_tree, a command that ends $n: no EXIT trap is left" "$n " "$( ( dc_tree sh -c "exit $n"; printf '%s ' "$?"; trap -p EXIT ) 2>&1)"
+done
+early() { exit 7; }
+eq "dc_tree, a function that exits: its own status and no sentence" "7" "$( ( dc_tree early; echo "$?" ) 2>&1)"
+dies() { sh -c 'kill -TERM "$PPID"'; "$SLEEP" 5; }
+eq "dc_tree, a function a TERM ends: 143 and no sentence" "143" "$( ( dc_tree dies; echo "$?" ) 2>&1 | grep -v Terminated)"
+own_trap() { trap 'echo its own trap' EXIT; exit 4; }
+eq "dc_tree, a function with an EXIT trap: that one runs" "its own trap
+4" "$( ( dc_tree own_trap; echo "$?" ) 2>&1)"
+# The command sees the descriptors its caller has open and no other.
+cat >"$T/fds.sh" <<'EOF'
+#!/usr/bin/env bash
+for n in 3 4 5 6 7 8 9; do if { : >&"$n"; } 2>/dev/null; then printf '%s ' "$n"; fi; done
+EOF
+chmod +x "$T/fds.sh"
+eq "dc_tree: the command sees its caller's descriptors alone" "$("$T/fds.sh" 3</dev/null 5>/dev/null)" "$(dc_tree "$T/fds.sh" 3</dev/null 5>/dev/null)"
+eq "dc_tree: a closed stderr stays closed, and the command runs" closed "$(dc_tree bash -c 'if : >&2; then echo open; else echo closed; fi' 2>&-)"
+# The shell gets its stderr back: bash's notice that a signal killed the
+# command still arrives. The command waits a second, so that it dies once
+# dc_tree is waiting for it.
+# shellcheck disable=SC2016 # the inner sh expands $1 and $$
+OUT=$( ( dc_tree sh -c '"$1" 1; kill -KILL $$' _ "$SLEEP" ) 2>&1 )
+if [ -n "$OUT" ]; then ok "dc_tree: bash's notice of a killed command arrives"; else bad "dc_tree: bash's notice of a killed command arrives" "nothing on stderr"; fi
+# In POSIX mode a failed redirection on a special builtin ends the shell, so
+# looking for a free descriptor mustn't be one.
+# shellcheck disable=SC2016 # the inner bash expands $1
+eq "dc_tree: a shell in POSIX mode runs the command too" "ran 3" "$(bash --posix -c '. "$1"; ( dc_tree sh -c "printf \"ran \"; exit 3" ); echo "$?"' _ "$HERE/dispatch-common.sh" 2>&1)"
+# A process that a function leaves behind, with its own streams elsewhere,
+# doesn't hold the caller's stderr open. This one ends once its file is gone.
+leaves() { ( i=0; while [ -e "$T/stay" ] && [ "$i" -lt 300 ]; do "$SLEEP" 0.2; i=$((i + 1)); done ) </dev/null >/dev/null 2>&1 & }
+: >"$T/stay"
+START=$SECONDS
+OUT=$(dc_tree leaves 2>&1)
+TOOK=$((SECONDS - START))
+rm -f "$T/stay"
+if [ "$TOOK" -lt 30 ]; then ok "dc_tree: what a function leaves behind holds no stderr"; else bad "dc_tree: what a function leaves behind holds no stderr" "the call came back after $TOOK s"; fi
 # The watcher writes its mark before it kills the command. A kill that pauses
 # after every TERM (the watcher's subshell inherits the function) holds the
 # command's end and the caller's TERM to the watcher wide apart, so with the

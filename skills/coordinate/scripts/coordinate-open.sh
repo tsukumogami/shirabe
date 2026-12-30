@@ -283,8 +283,14 @@
 # in (render-brief.sh). It is any koto session name (^[A-Za-z0-9][A-Za-z0-9._-]*$,
 # at most 200 bytes), its form checked before any koto call, and never the
 # run's own name, checked once that name is known and before the run is opened,
-# resumed or imported. Once the run is open, carried, resumed or imported, the
-# opener runs
+# resumed or imported. koto also has to find it on this machine: before any
+# run is opened, resumed, carried or imported, the opener asks koto once
+# (dl_look in scripts/lib/dispatch-link.sh). A name koto plainly doesn't find,
+# a Claude session's say, is a usage refusal (exit 64), and every run stays as
+# it was; without the flag the same start isn't stopped here. A coordinator
+# run's name or an anchor's that koto doesn't find, and an answer that settles
+# nothing, are a notice on stderr, and the start goes on. Once the run is
+# open, carried, resumed or imported, the opener runs
 # `koto session link <run> --dispatched-by <name>`, which writes the link into
 # the run's own session, so koto keeps the run while its dispatcher's
 # hierarchy is alive. That link is the run's route, the session a question it
@@ -341,7 +347,9 @@
 #   takeover             outcome=continued
 #   takeover-refused     outcome=refused from a takeover
 #   takeover-unfinished  failed=takeover_unfinished
-#   import               every --import, before anything else it prints
+#   import               every --import that passes the checks of its flags,
+#                        the store and the dispatcher, before anything else it
+#                        prints on stdout
 #   import-template      refused=import_template_unavailable, the refusal
 #                        that names --trust-template
 #   import-legs          imported=
@@ -1128,6 +1136,14 @@ case "$HELP" in *--prefix*) ;; *) MISSING="context list --prefix" ;; esac
 "$KOTO" session import --help < /dev/null > /dev/null 2>&1 || MISSING="$MISSING${MISSING:+, }session import"
 [ -z "$MISSING" ] || guide store-unsupported
 [ -z "$MISSING" ] || refuse_import store-unsupported "this koto lacks $MISSING, which the coordinator's session store needs; install a koto that has it"
+
+# The dispatcher is looked up before any run is opened, joined, resumed or
+# linked (see the header). It follows the store check, so a koto without the
+# store's features is refused for that first.
+if [ "$HAVE_DISPATCHER" -eq 1 ]; then
+    dl_look "$KOTO" "$DISPATCHER" || usage "$DL_SAID"
+    [ -z "$DL_SAID" ] || echo "coordinate-open: $DL_SAID" >&2
+fi
 
 # The takeover. The caller is the Claude session running this opener
 # (CLAUDE_CODE_SESSION_ID); its name, the messaging address workers report

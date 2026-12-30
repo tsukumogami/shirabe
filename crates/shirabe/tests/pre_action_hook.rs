@@ -417,6 +417,33 @@ fn plugin_in(command: &str, cwd: &str, env: &[(String, String)]) -> String {
     reason(&out.stdout)
 }
 
+/// Looking at the remote branch just before pushing to it, in one command, is
+/// allowed (#3699), and the push is still checked.
+#[test]
+fn a_look_at_the_remote_branch_may_come_before_the_push() {
+    let h = Host::new();
+    let work = trailer_repo(&h);
+    let sha = |rev: &str| {
+        let out = std::process::Command::new("git")
+            .args(["-C", &work, "rev-parse", rev])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git rev-parse {rev}");
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    };
+    let look_then_push = |rev: &str| {
+        format!(
+            "git ls-remote origin refs/heads/topic; git push origin {}:refs/heads/topic",
+            sha(rev)
+        )
+    };
+    let r = plugin_in(&look_then_push("main~1"), &work, &[]);
+    assert!(r.is_empty(), "a push that sends no trailer: {r}");
+    let r = plugin_in(&look_then_push("main"), &work, &[]);
+    assert!(r.contains("commit/no-ai-trailer: "), "{r}");
+    assert!(r.contains(" subject: feat: add x\n"), "{r}");
+}
+
 /// The first executable `git` on this process's `PATH`.
 fn real_git() -> PathBuf {
     use std::os::unix::fs::PermissionsExt;

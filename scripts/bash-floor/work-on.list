@@ -250,32 +250,35 @@ skills/work-on/scripts/after-a-stop_test.sh
 # late-test-edit-forms, fix-round and setup-plan-backed-baseline; theirs come
 # from run 52263923052. Suites whose cases skip without koto take about a second
 # here, however long they take on Linux, so take a new suite's cost from macOS.
-# checks-newest isn't in either run: its cost was measured outside CI, on
-# macOS. Replace it once a hosted macOS run has timed the suite.
+# The costs of panel-scope, late-test-edit-merge, checks-newest,
+# check-pr-output, step-detail-check, probe, pr-checks, ci-cancel-after-merge
+# and ci-gate come from run 52626032953.
 # The three late-test-rounds costs are estimates: their seconds in a bash 3.2
 # container on Linux times about 2.9, the ratio of like suites, and 1 for
-# late-test-rounds-routes, which skips without koto. Replace them too.
+# late-test-rounds-routes, which skips without koto. Replace them once a hosted
+# macOS run has timed the suites.
 cost: skills/work-on/scripts/run-verification_test.sh 1196
 cost: skills/work-on/scripts/late-test-edit-git-fails_test.sh 939
 cost: skills/work-on/scripts/late-test-rounds_test.sh 740
 cost: skills/work-on/scripts/verification-changed_test.sh 681
 cost: skills/work-on/scripts/late-test-edit-undone_test.sh 681
 cost: skills/work-on/scripts/review-level_test.sh 505
-cost: skills/work-on/scripts/late-test-edit-merge_test.sh 435
+cost: skills/work-on/scripts/panel-scope_test.sh 381
 cost: skills/work-on/scripts/test-change_test.sh 337
-cost: skills/work-on/scripts/panel-scope_test.sh 276
-cost: skills/work-on/scripts/check-pr-output_test.sh 223
+cost: skills/work-on/scripts/late-test-edit-merge_test.sh 293
+cost: skills/work-on/scripts/checks-newest_test.sh 230
 cost: skills/work-on/scripts/verification-route_test.sh 196
+cost: skills/work-on/scripts/check-pr-output_test.sh 147
 cost: skills/work-on/scripts/late-test-edit-sent-back_test.sh 142
+cost: skills/work-on/scripts/step-detail-check_test.sh 138
 cost: skills/work-on/scripts/start-suite_test.sh 136
 cost: skills/work-on/scripts/late-test-edit_test.sh 134
 cost: skills/work-on/scripts/panel-scope-findings_test.sh 110
-cost: skills/work-on/scripts/step-detail-check_test.sh 109
-cost: skills/work-on/scripts/checks-newest_test.sh 107
+cost: skills/work-on/scripts/probe_test.sh 105
 cost: skills/work-on/scripts/late-test-edit-head_test.sh 103
 cost: skills/work-on/scripts/late-test-rounds-merge_test.sh 87
 cost: skills/work-on/scripts/late-test-edit-doubts_test.sh 80
-cost: skills/work-on/scripts/probe_test.sh 79
+cost: skills/work-on/scripts/pr-checks_test.sh 63
 cost: skills/work-on/scripts/offload-canary_test.sh 52
 cost: skills/work-on/scripts/clean-build-output_test.sh 43
 cost: skills/work-on/scripts/work-on-open_test.sh 35
@@ -283,19 +286,19 @@ cost: skills/work-on/scripts/red-first_test.sh 34
 cost: skills/work-on/scripts/closing-keyword-gate_test.sh 33
 cost: skills/work-on/scripts/panel-retry-budget_test.sh 30
 cost: skills/work-on/scripts/check-branch-output_test.sh 30
-cost: skills/work-on/scripts/pr-checks_test.sh 29
+cost: skills/work-on/scripts/ci-cancel-after-merge_test.sh 26
 cost: skills/work-on/scripts/verification-hosted-coverage_test.sh 20
 cost: skills/work-on/scripts/stale-hosted-record_test.sh 20
 cost: skills/work-on/scripts/verification-map-sections_test.sh 17
 cost: skills/work-on/scripts/fix-kind_test.sh 13
 cost: skills/work-on/scripts/record-changed-paths_test.sh 12
-cost: skills/work-on/scripts/ci-cancel-after-merge_test.sh 11
 cost: skills/work-on/scripts/twin-jobs_test.sh 11
 cost: skills/work-on/scripts/verification-pool_test.sh 11
 cost: skills/work-on/scripts/ci-none-declared_test.sh 10
 cost: skills/work-on/scripts/scratch-copy_test.sh 8
 cost: skills/work-on/scripts/late-test-edit-forms_test.sh 8
 cost: skills/work-on/scripts/verification-lib_test.sh 7
+cost: skills/work-on/scripts/ci-gate_test.sh 6
 cost: skills/work-on/scripts/work-on-requires_test.sh 4
 cost: skills/work-on/scripts/settled-policy_test.sh 4
 cost: skills/work-on/scripts/verification-eligibility_test.sh 4
