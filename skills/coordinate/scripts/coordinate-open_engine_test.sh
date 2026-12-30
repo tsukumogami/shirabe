@@ -20,8 +20,11 @@
 # warning=link-failed after session=, records it in session/link-warning,
 # writes no link and leaves the run live, exit 0; a malformed or repeated
 # --dispatched-by is usage with nothing opened, and so is one koto doesn't
-# hold, which leaves a run a start would resume as it was; a coordinator run
-# koto doesn't hold here is linked with a notice. A carried run (the recycled
+# hold, which leaves a run a start would resume as it was; a koto without the
+# store's features, given a name it doesn't hold, is refused as
+# store-unsupported with the name not looked up; a coordinator run koto doesn't
+# hold here is linked with a notice, and nothing is said about a dispatcher
+# koto holds. A carried run (the recycled
 # coordinator) holds one dispatched-by link, its route, and is joined to the
 # run it carried through chain/parent and coord/predecessor, which koto's
 # hierarchy counts, writing one key in the earlier run, coord/carried-by

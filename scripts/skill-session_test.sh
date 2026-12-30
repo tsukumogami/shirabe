@@ -21,7 +21,11 @@
 #   adopt and open --dispatched-by: the link verb's arguments, a retry that
 #   works, two failures (the warning= line and the session/link-warning key,
 #   exit 0), and no link on no match, two matches, an open without the flag
-#   or a refused open. `reclaimable` is an unknown subcommand.
+#   or a refused open. It also answers the look at the dispatcher's name: a
+#   name it holds gets no word, one it doesn't hold is refused with nothing
+#   opened or linked, a coordinator run's or an anchor's gets a notice and the
+#   open goes on, and so does a name when the answer can't be read, a failing
+#   jq among the causes. `reclaimable` is an unknown subcommand.
 #
 #   engine-backed cases, which drive the real koto in a store isolated by
 #   KOTO_SESSIONS_BASE (and a private HOME), from a throwaway git repository:
