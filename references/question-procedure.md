@@ -538,8 +538,8 @@ record: after a pick, whether koto recorded it or the command closed the
 question on the owner's intent, a typed reply, a retry, a relayed close or a
 `settle --on-intent`. koto doesn't tell the session that decided. The look lists
 only decisions made at this session's place or below. When it doesn't list this
-one, send the owner's answer to the session that raised the question, so its own
-look finds it.
+one, send the owner's answer to the session that raised the question and ask it
+to take the look now.
 
 When koto refuses the owner's pick on its prompt check (`prompt_unverified`,
 exit 4) for a reason about the pick itself, it would refuse the same pick

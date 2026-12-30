@@ -325,8 +325,10 @@ word (`owner_said`) and says what `next` asks. Tell it to check the decision's
 state first: when it's already undone, nothing is left to do. When it's this
 session, check and do it here. Skip one when this session has already passed on
 the same answer. When it passed on another answer before and the owner's answer
-is now different, `stands` included, pass on the new one. Name each session you
-told in your report.
+is now different, pass on the new one. `stands` after an overturn has no `next`:
+say that the owner confirmed the decision after all, and that what was undone
+because of the earlier answer has to be put back. Name each session you told in
+your report.
 
 With `outcome` `answered in the owner's words`, don't call the decision
 overturned: read the words, and go by `next`. A `review_state` of `reviewed on
