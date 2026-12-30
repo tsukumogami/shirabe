@@ -1055,11 +1055,13 @@ koto_stub() {
         printf '  "next --help") printf "Options:\\n      --with-data <DATA>  Evidence\\n      --no-cleanup  Keep\\n  -h, --help  Print help\\n" ;;\n'
         printf '  "status --help") printf "Options:\\n  -h, --help  Print help\\n" ;;\n'
         printf '  "workflows --help") printf "Options:\\n      --roots  Roots\\n      --children <NAME>  Children\\n  -h, --help  Print help\\n" ;;\n'
-        printf '  "session --help") printf "Commands:\\n  cleanup  Cleanup\\n  dir  Dir\\n  update  Update\\n  origin  Origin\\n  hierarchy  Hierarchy\\n  pin  Pin\\n  list  List\\n\\nOptions:\\n  -h, --help  Print help\\n" ;;\n'
+        printf '  "session --help") printf "Commands:\\n  cleanup  Cleanup\\n  dir  Dir\\n  update  Update\\n  origin  Origin\\n  hierarchy  Hierarchy\\n  pin  Pin\\n  list  List\\n  reports  Reports\\n\\nOptions:\\n  -h, --help  Print help\\n" ;;\n'
         # /execute's closing step asks whether its session is a child, and
         # where it is.
         printf '  "session list --help") printf "Options:\\n  -h, --help  Print help\\n" ;;\n'
         printf '  "session dir --help") printf "Options:\\n  -h, --help  Print help\\n" ;;\n'
+        # /execute looks for open questions before it replaces a run.
+        printf '  "session reports --help") printf "Options:\\n      --json  JSON\\n  -h, --help  Print help\\n" ;;\n'
         # /execute's --retire-stalled pins and cancels a stalled batch.
         printf '  "session pin --help") printf "Options:\\n      --reason <REASON>  Reason\\n  -h, --help  Print help\\n" ;;\n'
         printf '  "cancel --help") printf "Options:\\n  -h, --help  Print help\\n" ;;\n'
@@ -1077,7 +1079,7 @@ koto_stub() {
         printf '  "session origin --help") printf "Options:\\n  -h, --help  Print help\\n" ;;\n'
         printf '  "session hierarchy --help") printf "Options:\\n      --json  JSON\\n  -h, --help  Print help\\n" ;;\n'
         printf '  "decisions --help") printf "Commands:\\n  history  History\\n  content  Content\\n  attempts  Attempts\\n  list  List\\n  show  Show\\n  open  Open\\n\\nOptions:\\n  -h, --help  Print help\\n" ;;\n'
-        printf '  "decisions open --help") printf "Options:\\n      --person <PERSON>  Person\\n  -h, --help  Print help\\n" ;;\n'
+        printf '  "decisions open --help") printf "Options:\\n      --person <PERSON>  Person\\n      --at <SESSION>  Session\\n      --format <FORMAT>  Format\\n  -h, --help  Print help\\n" ;;\n'
         printf '  "decisions history --help") printf "Options:\\n  -h, --help  Print help\\n" ;;\n'
         printf '  "decisions content --help") printf "Commands:\\n  read  Read\\n\\nOptions:\\n  -h, --help  Print help\\n" ;;\n'
         printf '  "decisions content read --help") printf "Options:\\n  -h, --help  Print help\\n" ;;\n'
