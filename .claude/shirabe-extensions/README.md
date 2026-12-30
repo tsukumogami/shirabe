@@ -79,10 +79,18 @@ and **fails closed** (never reads as "verified").
   part 2: the other suites, the load suite among them, the script cases and every other
   check. The two run one after the other, and the 6900 seconds for all of a run's commands
   bound them together. A `local-parts` row of the skill's `check-skill.tsv` declares the
-  split. To split another skill, add that row and widen `check-skill-2`'s `each`, or add a
-  row for the skill; `verification-hosted-coverage_test.sh` fails until the two agree, and
-  checks that the parts' lists together are exactly the undivided one. By hand, run both
-  parts, or leave the option out for the whole check.
+  split. To split another skill, add that row to its `check-skill.tsv` and a map row of its
+  own for part 2, with `each` naming that skill. Don't widen `check-skill-2`'s `each`: it
+  would ask for part 2 of skills that have none, which is refused.
+  `verification-hosted-coverage_test.sh` fails until the rows and the split agree. It
+  checks for `/coordinate` alone that the parts' lists together are exactly the undivided
+  one, so another split skill needs that case too. By hand, run both parts, or leave the
+  option out for the whole check.
+
+  In a fix round, a part of a split skill selects its suites from the whole branch's
+  changes, not from the round's alone, so a round that touches `/coordinate` runs as many of
+  its suites as the first run. The gate can give the round's base to one part and not to
+  the other, and suites would then be in neither.
 
   No model-graded scenario runs, here or anywhere else. A pull request that changes a skill
   writes or updates the scenarios in `evals/evals.json`; the description cases describe the

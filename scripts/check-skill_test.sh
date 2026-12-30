@@ -1621,6 +1621,13 @@ RC=$?
 LISTED=$(printf '%s\n' "$OUT" | grep '^skills/' | sort | tr '\n' ' ' | sed 's/ $//')
 expect_listed "  ... and without it, the same branch diffs against the merge-base" \
     "skills/demo/scripts/caller_test.sh skills/demo/scripts/two_test.sh"
+# Part 1 of a skill that isn't split is the whole check, so it is narrowed too.
+OUT=$(cd "$WORK" && CHECK_SKILL_ROOT="$ROOT" PATH="$STUBS:$PATH" SHIRABE_VERIFY_BASE="$VBASE" \
+    "$BASH_BIN" "$CHECK_SH" --changed --list --local-part 1 demo 2>&1)
+RC=$?
+LISTED=$(printf '%s\n' "$OUT" | grep '^skills/' | sort | tr '\n' ' ' | sed 's/ $//')
+expect_listed "  ... with --local-part 1 of a skill that isn't split as well" \
+    "skills/demo/scripts/two_test.sh" "diffs against SHIRABE_VERIFY_BASE $VBASE"
 OUT=$(cd "$WORK" && CHECK_SKILL_ROOT="$ROOT" PATH="$STUBS:$PATH" SHIRABE_VERIFY_BASE=--output=x \
     "$BASH_BIN" "$CHECK_SH" --changed --list demo 2>&1)
 RC=$?
@@ -1629,6 +1636,27 @@ expect_listed "  ... and one that names no commit is ignored for the merge-base"
     "skills/demo/scripts/caller_test.sh skills/demo/scripts/two_test.sh" "is not a commit here"
 [ ! -e "$ROOT/x" ] && [ ! -e "$WORK/x" ] && pass "  ... and never reaches git as an option" \
     || fail "SHIRABE_VERIFY_BASE=--output=x wrote a file"
+# A part of a split skill isn't: the other part may have no such base, and the
+# two have to choose from the same changes.
+(cd "$ROOT" && git checkout -q main && printf 'local-parts\t2\n' >> skills/demo/check-skill.tsv \
+    && git -c user.name=t -c user.email=t@t commit -qam split && git checkout -qb parts \
+    && printf '# more\n' >> skills/demo/scripts/caller.sh && git -c user.name=t -c user.email=t@t commit -qam change) >/dev/null 2>&1
+VBASE=$(cd "$ROOT" && git rev-parse HEAD)
+(cd "$ROOT" && printf '# again\n' >> skills/demo/scripts/two_test.sh \
+    && git -c user.name=t -c user.email=t@t commit -qam round) >/dev/null 2>&1
+LISTED=""
+for i in 1 2; do
+    OUT=$(cd "$WORK" && CHECK_SKILL_ROOT="$ROOT" PATH="$STUBS:$PATH" SHIRABE_VERIFY_BASE="$VBASE" \
+        "$BASH_BIN" "$CHECK_SH" --changed --list --local-part "$i" demo 2>&1)
+    RC=$?
+    expect "part $i of a split skill says it ignores SHIRABE_VERIFY_BASE" 0 \
+        "SHIRABE_VERIFY_BASE $VBASE is not used: demo's check runs in parts"
+    LISTED="$LISTED$(printf '%s\n' "$OUT" | grep '^skills/')
+"
+done
+LISTED=$(printf '%s' "$LISTED" | sed '/^$/d' | sort | tr '\n' ' ' | sed 's/ $//')
+expect_listed "  ... and the two parts choose from the whole branch's changes" \
+    "skills/demo/scripts/caller_test.sh skills/demo/scripts/two_test.sh"
 
 # -- Script cases (check 6) -------------------------------------------------------
 # The trees new_tree builds hold no script case and no git repository, and

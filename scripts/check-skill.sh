@@ -79,9 +79,20 @@
 #              suites. Part 1 runs that half and no other check. Part 2 runs
 #              the other half, the suites on own-slice rows, the script cases
 #              and every other check. Together they run exactly what the check
-#              runs without the option, each suite once, as long as both see
-#              the same tree and the same --changed selection. A `local-parts`
-#              row of the skill's check-skill.tsv declares the split. Without
+#              runs without the option, each suite once. That holds in a fix
+#              round too, where the gate may run one part and carry the other
+#              over from an earlier run: which part a suite is in depends on
+#              the skill's own files alone (its suites and its
+#              check-skill.tsv), never on what changed, and a change to those
+#              starts both parts again; so does one to this script or
+#              lib/suite-slice.sh, since the gate carries nothing over a change
+#              outside the skills' directories. And both parts select from the
+#              whole branch's changes: SHIRABE_VERIFY_BASE is not used. What is
+#              left: a fix in another skill alone can select more suites, and a
+#              part that had passed is carried over without running those of
+#              its half. SHIRABE_VERIFY_FULL=1 makes the gate run everything.
+#              A `local-parts` row of the skill's check-skill.tsv declares the
+#              split. Without
 #              one, part 1 is the whole check and part 2 is refused (exit 2),
 #              so the map's `check-skill` row can ask for part 1 of every
 #              skill. With SKILL_GATE_PART or SUITE_SLICE set the option is
@@ -98,6 +109,7 @@
 # names a commit by its hex id, the diff is from it instead of the merge-base,
 # and a line says so; anything else is ignored with a line saying that, and
 # the merge-base is used. Only the base changes; what follows is the same.
+# A part of a split skill (--local-part) always uses the merge-base.
 # CHECK_SKILL_CHANGED, when set, still wins. Selection is opt-in: a
 # skill with no check-skill.tsv runs every suite, unless every changed path is
 # under an evals/ (the rule below). Otherwise each changed path is classified,
@@ -318,7 +330,8 @@
 #                      With --changed, the commit the changed paths are diffed
 #                      against in place of the merge-base (see "Selecting
 #                      suites"). The verification gate's supervisor sets it in
-#                      a fix round. Unset before any check runs, like
+#                      a fix round. Not used with --local-part on a split
+#                      skill. Unset before any check runs, like
 #                      SHIRABE_SUITE_SUMMARY.
 #   KOTO_SESSIONS_BASE, KOTO_TICK_SESSION, KOTO_SESSION_*
 #                      Cleared before any check runs: a koto session running
@@ -1413,32 +1426,6 @@ order_suites() {
     done
 }
 
-if [ "$CHANGED" = 1 ]; then
-    # SHIRABE_VERIFY_BASE counts only when it names a commit here, by its hex
-    # id, so nothing it holds can reach git as an option.
-    if [ -n "$VERIFY_BASE" ] && [ -z "${CHECK_SKILL_CHANGED+set}" ]; then
-        if grep -Eq '^[0-9a-f]{7,64}$' <<<"$VERIFY_BASE" \
-            && git rev-parse --verify -q "${VERIFY_BASE}^{commit}" >/dev/null; then
-            echo "check-skill: --changed diffs against SHIRABE_VERIFY_BASE $VERIFY_BASE, not the merge-base"
-        else
-            echo "check-skill: SHIRABE_VERIFY_BASE [$VERIFY_BASE] is not a commit here; --changed diffs against the merge-base"
-            VERIFY_BASE=""
-        fi
-    else
-        VERIFY_BASE=""
-    fi
-    select_suites
-    if [ -z "$ALL_REASON" ]; then
-        kept=()
-        for t in "${suites[@]}"; do
-            in_list "$t" "$SELECTED" && kept+=("$t")
-        done
-        echo "check-skill: --changed selects ${#kept[@]} of ${#suites[@]} suites"
-        suites=("${kept[@]+"${kept[@]}"}")
-    else
-        echo "check-skill: --changed runs every suite: $ALL_REASON"
-    fi
-fi
 # read_own_slice: put the suites on the skill's own-slice rows in own_names, one
 # per line. A row naming no suite of the skill stops the run (exit 2).
 read_own_slice() {
@@ -1474,10 +1461,13 @@ split_own() {
     done
 }
 
-# --local-part (see the header): keep the part's suites. The own-slice suites
-# are set aside before the halving: SUITE_SLICE=2/2 would give them the whole
-# second half. PART_SAYS is what the run's last line adds.
+# --local-part (see the header): the part's suites, taken from the skill's
+# whole list before --changed selects any, so which part a suite is in never
+# depends on what changed. The own-slice suites are set aside before the
+# halving: SUITE_SLICE=2/2 would give them the whole second half. PART_SAYS is
+# what the run's last line adds.
 PART_SAYS=""
+PART_SUITES=""
 if [ -n "$LOCAL_PART" ]; then
     case "$(map_rows local-parts)" in
         "")
@@ -1497,24 +1487,58 @@ if [ -n "$LOCAL_PART" ]; then
 fi
 if [ -n "$LOCAL_PART" ]; then
     read_own_slice
-    total=${#suites[@]}
-    if [ "$total" -gt 0 ]; then
+    if [ "${#suites[@]}" -gt 0 ]; then
         split_own
-        sliced=""
-        if [ "${#rest[@]}" -gt 0 ] && ! sliced=$(printf '%s\n' "${rest[@]}" \
+        if [ "${#rest[@]}" -gt 0 ] && ! PART_SUITES=$(printf '%s\n' "${rest[@]}" \
             | SUITE_SLICE="$LOCAL_PART/2" SUITE_SLICE_COSTS="$MAP" \
                 bash "$SCRIPT_DIR/lib/suite-slice.sh" "check-skill.sh $SKILL"); then
             echo "check-skill: cannot take part $LOCAL_PART of $SKILL's suites" >&2
             exit 2
         fi
-        suites=()
-        while IFS= read -r t; do
-            [ -n "$t" ] && suites+=("$t")
-        done <<EOF
-$sliced
-EOF
-        [ "$LOCAL_PART" = 1 ] || suites+=("${own[@]+"${own[@]}"}")
+        [ "$LOCAL_PART" = 1 ] || [ "${#own[@]}" -eq 0 ] || PART_SUITES="$PART_SUITES
+$(printf '%s\n' "${own[@]}")"
     fi
+fi
+
+if [ "$CHANGED" = 1 ]; then
+    # SHIRABE_VERIFY_BASE counts only when it names a commit here, by its hex
+    # id, so nothing it holds can reach git as an option.
+    # A part of a split skill doesn't use it: the gate can give it to one part
+    # and not the other, and the two have to choose from the same changes.
+    if [ -n "$VERIFY_BASE" ] && [ -z "${CHECK_SKILL_CHANGED+set}" ]; then
+        if [ -n "$LOCAL_PART" ]; then
+            echo "check-skill: SHIRABE_VERIFY_BASE $(tr -cd '0-9a-f' <<<"$VERIFY_BASE") is not used: $SKILL's check runs in parts, and both diff against the merge-base"
+            VERIFY_BASE=""
+        elif grep -Eq '^[0-9a-f]{7,64}$' <<<"$VERIFY_BASE" \
+            && git rev-parse --verify -q "${VERIFY_BASE}^{commit}" >/dev/null; then
+            echo "check-skill: --changed diffs against SHIRABE_VERIFY_BASE $VERIFY_BASE, not the merge-base"
+        else
+            echo "check-skill: SHIRABE_VERIFY_BASE [$VERIFY_BASE] is not a commit here; --changed diffs against the merge-base"
+            VERIFY_BASE=""
+        fi
+    else
+        VERIFY_BASE=""
+    fi
+    select_suites
+    if [ -z "$ALL_REASON" ]; then
+        kept=()
+        for t in "${suites[@]}"; do
+            in_list "$t" "$SELECTED" && kept+=("$t")
+        done
+        echo "check-skill: --changed selects ${#kept[@]} of ${#suites[@]} suites"
+        suites=("${kept[@]+"${kept[@]}"}")
+    else
+        echo "check-skill: --changed runs every suite: $ALL_REASON"
+    fi
+fi
+# The part keeps those of its suites that are selected.
+if [ -n "$LOCAL_PART" ]; then
+    total=${#suites[@]}
+    kept=()
+    for t in "${suites[@]+"${suites[@]}"}"; do
+        in_list "$t" "$PART_SUITES" && kept+=("$t")
+    done
+    suites=("${kept[@]+"${kept[@]}"}")
     echo "check-skill: ${#suites[@]} of $total suites (local part $LOCAL_PART of 2)"
     PART_SAYS=", part $LOCAL_PART of 2 only. Not run: $((total - ${#suites[@]})) other selected suites"
     if [ "$LOCAL_PART" = 1 ]; then
