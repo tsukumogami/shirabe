@@ -175,10 +175,9 @@ as stored. A rendered `text` already holds that block, so show the `text` as it
 is and never put another fence around it. It is the command the ask is about,
 for the person to read or copy. Never run it, whoever raised the ask. When one
 has `unknown_keys`, name them and say this version of shirabe doesn't show what
-they hold, so nobody takes the ask as shown whole. A rendered prompt carries the same two, by
-identity, as `commands` and `unknown_keys`: print them with the prompt's
-question, each command in its own code block as above, since the question tool
-shows neither.
+they hold, so nobody takes the ask as shown whole. That is for a listing: a
+rendered prompt's `message` holds both already, so print the `message` and
+neither of them again.
 
 When `about` isn't null, the question or need names a pull request or issue:
 print `about.note` beside it as it stands. It says whether that has merged,
@@ -207,7 +206,8 @@ prompt whose answer koto refused. Each answer is kept on this machine, and
 the question isn't put to the owner again unless that close fails (step 2).
 Show each with the owner's `reply`, when they gave it (`kept_at`) and the `root` session that closes it
 with its `relay_command`; when both are null the root couldn't be read just
-now, and a later pass may give it. After that print `held`, `provisional`, `answered`, `unseen` and
+now, and a later pass may give it. One with a `root` and no `relay_command` has a
+`why`: pass it on. After that print `held`, `provisional`, `answered`, `unseen` and
 `incomplete`, each under its heading and each marked empty when there is
 nothing. An `unseen` answer with a `program`, or an `answered` entry whose
 `answer` has one, was given through that app: say so.
@@ -319,9 +319,17 @@ review records this session's own undecided attempt first and cites it,
 since koto refuses a question to a person that cites none. A run holds at
 most twenty open needs waiting on a person, every kind counted: past that,
 the review is refused. Report the refusal and leave the decision for a later
-pass. To see reviewed and reversed ones with their answers, run
-`shirabe question provisional [--in <session>]`, and name each session whose
-decision an answer overturned (`overturned` is true).
+pass.
+
+Once the owner has answered a review question in step 4, run
+`shirabe question provisional [--in <session>]`. It lists the reviewed decisions
+too, each with the owner's reply in `owner_said` and what it asks for in `next`.
+For each one with a `next`, tell the session named in `session` what it says,
+with the owner's reply word for word, and name that session to the person. When
+it's this session, do what it says. With `outcome` `answered in the owner's
+words`, don't call the decision overturned: read the words, and go by `next`. A
+`review_state` of `reviewed on the owner's intent` is a review koto didn't check:
+say it that way, and never that koto confirmed it.
 
 ## 4. Present what waits on the owner, in one bounded pass
 
@@ -442,10 +450,10 @@ didn't type, and exit 3 means this koto can't record a typed reply yet: tell
 the owner their reply isn't recorded as their answer and the question stays
 open. When the prompt fails or times out, ask the owner to answer in chat,
 giving the question, its header, each option's label word for word and your
-recommendation in one message, and record the reply the same way. Not for a
-question this session raised itself, in the anchor it answers from: koto takes no
-typed reply there and nothing is kept, so say that the prompt failed and offer it
-again instead. When koto
+recommendation in one message, and record the reply the same way. When koto
+refuses that reply because this session asked the question (`field` is `in`),
+nothing is kept: say that the reply isn't recorded, and offer the prompt again
+instead. When koto
 refuses a typed reply with its `named` or `offered` check, ask again as the
 refusal's `next` says. Offer the prompt again only when they ask for it; otherwise a
 dismissal with no reply ends the pass, as above. Exit 4 means koto

@@ -459,7 +459,10 @@ refusal, one from a newer koto with a field this version doesn't know included,
 the question stays open. When koto says that it doesn't know the agent session
 (`agent_session_unknown`), or refuses with a field this version doesn't know, the
 pick is kept too, and the error gives no `relay_command`: report the refusal, and
-`pending` lists the kept answer.
+`pending` lists the kept answer. The refusal closes nothing by itself, and it
+doesn't rule the pick out: `pending` prints the `relay_command`, and the root of
+the question's tree can still close the question with it later, on the owner's
+intent as always.
 
 A reply typed in chat (`--typed`) isn't kept, so in the session that asked koto's
 refusal leaves the question open: put it to the owner in a prompt.
@@ -467,7 +470,7 @@ refusal leaves the question open: put it to the owner in a prompt.
 ## `shirabe question raise`
 
 ```text
-shirabe question raise --in <session> --content <file|-> [--to <recipient>] [--attempt <id>] [--state <state>:<visit>] [--about <url>]
+shirabe question raise --in <session> --content <file|-> [--to <recipient>] [--attempt <id>] [--state <state>:<visit>] [--about <url>] [--carries <identity>]
 ```
 
 - `--in`: the koto session raising the question.
@@ -2218,15 +2221,42 @@ carries `entry` (`<session>:<id>`), `session` (the session that decided it),
 `id`, `identity`, `what`, `chosen` and `undo_reason` (read from the recorded
 reason, null when it isn't in the layout `attempt` writes), `reason`, `time`,
 `age_seconds`, `below`, `review_state` and `review` as koto prints them, except
-that an app's name in `review` is made safe to print, and `overturned`.
+that an app's name in `review` is made safe to print, and `outcome`,
+`overturned`, `owner_said` and `next`.
 
 koto moves a review from `awaiting` to `reviewed` when the owner answers the
-review question, whatever the answer says, so `overturned` is read from the
-answer: it is true when the answer is anything but `Confirm` (`Overturn`, or
-the owner's own words), and when koto shows the review `reversed`. koto sends
-no message to the session whose decision was overturned, since that session
-raised no question; the listing names it in `session`, and whoever runs the
-listing tells it. The judgment itself still reads `provisional` in koto.
+review question, whatever the answer says, so the outcome is read from the
+answer. `owner_said` is what they chose or wrote, word for word, and null while
+the review waits. `outcome` is null then too, else one of:
+
+- `stands`: they chose `Confirm`. Nothing is redone, and `next` is null.
+- `overturned`: they chose `Overturn`, or koto shows the review `reversed`.
+  `overturned` is true, and `next` says which session has to undo the decision.
+- `answered in the owner's words`: they wrote something else. `overturned` is
+  false, since only the words tell. `next` says to read them first: if they
+  confirm the decision, nothing changes; if they ask something, it gets an
+  answer, and is asked again if needed; otherwise the decision changes.
+
+koto sends no message to the session that made the decision, since that session
+raised no question. The listing names it in `session`, and whoever runs the
+listing tells it what `next` says. The judgment itself still reads `provisional`
+in koto.
+
+**A review answered in the session that asked it.** koto up to 0.65.0 takes no
+answer there, so `answer` closes the review question on the owner's intent
+([A session with only its anchor](#a-session-with-only-its-anchor)). koto ends a
+review only on an answer it checked, and its own listing (`koto decisions
+attempts --awaiting-review`) goes on showing this one as awaiting. shirabe
+doesn't ask the owner twice: `review_state` is `reviewed on the owner's intent`,
+`--awaiting-review` and `pending` leave the decision out, and `--review` of it is
+refused. `review` still holds what koto prints.
+
+What ends such a review is a mark that `answer` puts on the close, with
+`--relayed` too. The mark says which command recorded the close. It isn't proof
+of who answered; only an answer koto has checked is that. A close without the
+mark, such as one made with `settle --on-intent` or by an older shirabe, ends no
+review, whatever words it quotes. A review
+question whose history can't be read counts as awaiting.
 
 `--review <session>:<id>` raises the review question to `person:owner` from
 the session `--in` names, which must hold the decision at or below it. The
@@ -2361,9 +2391,10 @@ both list the question under `incomplete`, each with a `withdraw` command.
 Don't run that command: nothing is wrong with the question. Answer it from a
 release that reads the keys.
 
-A need's `options` are the raiser's, or `Done`, `Can't do it` and `Do it
-another way` when it gave none, filled in at raise so koto can check the
-owner's pick against them. A need stored before needs carried options has no
+A need's `options` are the raiser's, and koto checks the owner's pick against
+them. `raise` refuses a need without any. An older version filled in `Done`,
+`Can't do it` and `Do it another way` instead, so a stored need may hold those
+three; now only `--carries` of a need stored without options does that. A need stored before needs carried options has no
 `options` key and reads back as stored; it is listed as `unanswerable` and
 never rendered as a prompt.
 

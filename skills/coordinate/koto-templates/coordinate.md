@@ -5422,12 +5422,12 @@ with no `--outcome`: the outcome and the decider are koto's answer, and an
 is not the owner's answer: the script records only that it arrived, and the
 entry stays as it is. The owner started this turn, so present the question in
 it instead: render it with `shirabe question render <identity> --in
-{{SESSION_NAME}}`, put the prompt's `questions` to the question tool as they
-stand, and record the choice with `shirabe question answer <identity> --in
-{{SESSION_NAME}}`; `decision_next` then brings the entry back here to settle
-from koto. koto records an answer in the session it is given in and never in
-the asker's, so a question this session raised itself can't be answered here:
-it stays open for the owner, who answers it from another session.
+{{SESSION_NAME}}`, print the prompt's `message` first, put its `questions` to
+the question tool as they stand, and record the choice with `shirabe question
+answer <identity> --in {{SESSION_NAME}}`; `decision_next` then brings the entry
+back here to settle from koto. When this session raised the question itself, the
+output may have `relayed` true: the question is closed on what the owner chose,
+and koto didn't check it as their answer.
 
 When `shirabe question answer` exits 10 (`not_recorded`), koto didn't record
 the answer: tell the owner it is owed, not yet

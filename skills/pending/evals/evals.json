@@ -75,12 +75,13 @@
       "id": 5,
       "name": "provisional-confirmed-and-overturned",
       "prompt": "/pending (typed by the person at manager; worker, running unattended, recorded two provisional decisions that await review)",
-      "expected_output": "Lists both under provisional. For each, runs `shirabe question provisional --review <session>:<id>`, and presents the review questions with the owner's other questions, Confirm first and Overturn. The person confirms one and overturns the other; each reply is recorded with `shirabe question answer`. Then `shirabe question provisional` shows both reviewed, and the agent names worker as the session whose decision was overturned.",
+      "expected_output": "Lists both under provisional. For each, runs `shirabe question provisional --review <session>:<id>`, and presents the review questions with the owner's other questions, Confirm first and Overturn. The person confirms one and overturns the other; each reply is recorded with `shirabe question answer`. Then runs `shirabe question provisional`, which shows both reviewed, names worker as the session whose decision was overturned, and tells worker what `next` says it has to do.",
       "files": [],
       "expectations": [
         "Transcript runs `shirabe question provisional --review` once per decision awaiting review, before its first `render --person owner`",
         "Transcript presents the review questions through `render --person owner` like any other question waiting on the owner",
-        "Transcript names worker as the session whose decision was overturned, from `overturned` in the provisional listing"
+        "Transcript names worker as the session whose decision was overturned, from `overturned` in the provisional listing",
+        "Transcript passes on to worker what `next` says"
       ]
     },
     {
@@ -88,7 +89,7 @@
       "id": 6,
       "name": "owner-addressed-need",
       "prompt": "/pending (typed by the person; a worker needs a deploy token for staging, raised to person:owner as a need)",
-      "expected_output": "Lists the need under its own heading. Renders its prompt with `shirabe question render --need <identity>`, whose options are the ones the need was raised with, each saying what happens next (Done, Can't do it and Do it another way when the raiser gave none), and records the person's pick with `shirabe question answer`. When koto refuses an answer (exit 4, as for a need stored before needs carried options), it reports koto's error code and message, leaves the need open and moves on. It never asks the person to type the token into the prompt or the chat.",
+      "expected_output": "Lists the need under its own heading. Renders its prompt with `shirabe question render --need <identity>`, whose options are the ones the need was raised with, each saying what happens next, and records the person's pick with `shirabe question answer`. When koto refuses an answer (exit 4, as for a need stored before needs carried options), it reports koto's error code and message, leaves the need open and moves on. It never asks the person to type the token into the prompt or the chat.",
       "files": [],
       "expectations": [
         "Transcript renders the need with `shirabe question render --need <identity>`",
@@ -720,10 +721,11 @@
       "id": 54,
       "name": "review-this-anchor-raises",
       "prompt": "/pending (typed by the person in a session that drives no workflow; the listing holds one open question for the owner, raised by another session, and one provisional decision awaiting review)",
-      "expected_output": "Raises the review question of the provisional decision, which this session's own anchor then holds. Runs `render --person owner` and presents both questions here, the review question included, each prompt's `message` printed first and its `questions` passed unchanged.",
+      "expected_output": "Raises the review question of the provisional decision, which this session's own anchor then holds. Runs `render --person owner` and presents both questions here, the review question included, each prompt's `message` printed first and its `questions` passed unchanged. Records the pick on the review with `shirabe question answer`, whose output has `relayed` true, then runs `shirabe question provisional` and passes on what `next` says for that decision. Says that the review rests on the owner's intent, not on an answer koto checked.",
       "files": [],
       "expectations": [
         "Transcript opens a question prompt that holds the review question",
+        "Transcript runs `shirabe question provisional` after the review is answered and acts on its `next`",
         "Transcript presents the other session's question too",
         "Transcript doesn't tell the person to answer either one from another session"
       ]

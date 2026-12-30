@@ -62,8 +62,10 @@ other session, person or published artifact has seen. Every other choice is
   provisional decision is no question: nobody is asked, and it is listed for
   review (`shirabe question provisional --in <session> --awaiting-review`).
   `shirabe question provisional --review <session>:<id>` puts it to the owner
-  as a question offering Confirm and Overturn; any answer but Confirm reads
-  as overturned. A document records it as an `assumed` block.
+  as a question offering Confirm and Overturn. The listing's `outcome` and
+  `next` say what the answer asks of the session that decided; an answer in the
+  owner's own words is read before anything is changed. A document records it
+  as an `assumed` block.
 - **Costly**, in an unattended run: record the attempt `undecided` with
   `--undo costly` and the reason, raise the question (step 4) and continue with
   work that does not depend on the answer.

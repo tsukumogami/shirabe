@@ -239,6 +239,8 @@ koto	context history	-	always
 koto	init	--template,--vars-file,--continues,--supersede,--carry,--expect-state	mode:continue-waiting
 shirabe	question precedent	--in,--label,--help	always
 shirabe	question attempt	--in,--state,--result,--basis,--chosen,--what,--undo,--undo-reason	always
+# `--carries` stands for the option key `next`, which an older shirabe refuses:
+# the key has no flag of its own, and `--carries` came in the same release.
 shirabe	question raise	--in,--attempt,--state,--carries	always
 shirabe	question render	-	always
 shirabe	question answer	-	always
