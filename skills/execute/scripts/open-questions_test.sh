@@ -674,6 +674,50 @@ withdraw work-on-co-n1-1 "$Q2"
 open co
 replaced "coordinated, all closed"
 
+# koto's list of what a run dispatched can lack a step and say so with exit 0:
+# a step whose link can't be read, or a run with no such record at all. A
+# question below that step still stops the open.
+partial() { # partial <slug> <label>: the stop, with the damage done
+    before=$(everything)
+    open "$1"
+    stopped "$2" "$1" "$Q"
+    says "$2: stderr says it went by names" "their names start with work-on-$1-: work-on-$1-n1-1" "$ERR"
+    unchanged "$2" "$before" "$Q"
+}
+incomplete() { # incomplete <slug>: ended, with a question below its step
+    coordinated "$1"
+    koto init "under-$1" --template "$TPL/child.md" --parent "work-on-$1-n1-1" > "$T/init.out" 2>&1 || fail "init under-$1: $(cat "$T/init.out")"
+    ask "under-$1" session:boss "below a step"
+    submit "work-on-$1-n1-1" '{"r":"bad"}'
+    submit "execute-$1" '{"r":"bad"}'
+}
+incomplete link
+F=$(file_of work-on-link-n1-1 links/dispatched-by/execute-link)
+if [ -n "$F" ]; then printf 'junk' > "$F"; else fail "no link file for work-on-link-n1-1"; fi
+eq "a damaged link: koto's list isn't complete" false "$(koto session reports execute-link --json | jq '.complete')"
+partial link "a damaged link"
+echo "fail work-on-link-n1-1" > "$T/broken"
+open link
+: > "$T/broken"
+unread "a damaged link and a failed read of that step" waiting work-on-link-n1-1
+withdraw under-link "$Q"
+open link
+replaced "a damaged link, all closed"
+
+incomplete area
+F=$(file_of execute-area dispatched/)
+if [ -n "$F" ]; then rm -rf "$(dirname "$F")"; else fail "no dispatched record for execute-area"; fi
+eq "no record of dispatches: koto says so" predates_record "$(koto session reports execute-area --json | jq -r '.state')"
+partial area "no record of dispatches"
+
+coordinated gone
+submit work-on-gone-n1-1 '{"r":"bad"}'
+submit execute-gone '{"r":"bad"}'
+koto session cleanup work-on-gone-n1-1 > "$T/cleanup.out" 2>&1 || fail "cleanup: $(cat "$T/cleanup.out")"
+eq "a removed step: koto's list isn't complete" false "$(koto session reports execute-gone --json | jq '.complete')"
+open gone
+replaced "a removed step with nothing open"
+
 coordinated err
 ask work-on-err-n1-1 session:boss "step"
 submit execute-err '{"r":"error"}'

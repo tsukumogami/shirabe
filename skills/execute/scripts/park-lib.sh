@@ -71,12 +71,19 @@ pk_parked() {
 # hold a question. koto leaves a session
 # whose header it can't read out of the list, exits 0 and names it on stderr
 # alone, so a step's name found there fails the call: one starting `<run>.`,
-# or <prefix> when given. A coordinated run's steps have no koto parent; `koto
-# session reports` names them, and the caller passes the prefix of their names
-# for the header check. Its `unverified` count isn't a failure, since a step
-# that was removed counts there too and has nothing left to ask.
+# or <prefix> when given. A damaged session below a step whose name starts
+# with neither goes unnoticed. A coordinated run's steps have no koto parent;
+# `koto session reports` names them, and the caller passes the prefix of their
+# names. When koto says that list isn't complete (`complete` is false: a step's
+# link to the run can't be read, or the run has no record of what it
+# dispatched), every session named with the prefix counts as a step, and stderr
+# names each one that only its name brought in. It isn't a failure by itself,
+# since a step that was removed leaves the list incomplete for good and has
+# nothing left to ask. Without a prefix there is no name to go by: a
+# single-pr batch's steps are its children by koto parent, which this list
+# has no part in.
 pk_sessions() {
-    local errs all rc=0 lost sent
+    local errs all rc=0 lost sent named
     errs=$(mktemp) || return 2
     all=$(pk_json workflows 2> "$errs") || rc=2
     lost=$(tr -cs 'A-Za-z0-9._-' '\n' < "$errs" \
@@ -89,21 +96,28 @@ pk_sessions() {
         cat "$errs" >&2
         echo "park-lib.sh: could not list the steps of $1" >&2
     elif [ -n "$lost" ]; then
-        printf '%s\n' "$lost" | sed "s/^/park-lib.sh: could not read the header of a session named like a step of $1: /" >&2
+        printf '%s\n' "$lost" | sed "s/^/park-lib.sh: could not read the header of a session named like a step of $1 (or of a plan with a longer name): /" >&2
         rc=2
     fi
     rm -f -- "$errs"
     [ "$rc" -eq 0 ] || return 2
     sent=$(pk_json session reports --json -- "$1") \
         && sent=$(printf '%s\n' "$sent" | jq -ce '
-            select(.stop == null and all(.reports[]; (.name | type) == "string")) | [.reports[].name]') || {
+            select(.stop == null and (.complete | type) == "boolean" and all(.reports[]; (.name | type) == "string"))
+            | {complete, names: [.reports[].name]}') || {
         echo "park-lib.sh: could not list the sessions dispatched from $1" >&2
         return 2
     }
-    printf '%s\n' "$all" | jq -r --arg run "$1" --argjson sent "$sent" '
+    named=$(printf '%s\n' "$all" | jq -c --arg run "$1" --arg q "${2:-}" --argjson sent "$sent" '
+        if $sent.complete or $q == "" then []
+        else [.[].name | select(startswith($q) and . != $run)] - $sent.names end') || return 2
+    if [ "$named" != "[]" ]; then
+        echo "park-lib.sh: koto's list of the steps of $1 isn't complete, so these were looked at too because their names start with ${2:-}: $(printf '%s\n' "$named" | jq -r 'join(", ")'). One may be a step of a plan with a longer name; check whose it is before you withdraw a question" >&2
+    fi
+    printf '%s\n' "$all" | jq -r --arg run "$1" --argjson sent "$sent" --argjson named "$named" '
         (group_by(.parent_workflow) | map({key: (.[0].parent_workflow // ""), value: map(.name)}) | from_entries) as $kids
         | def below: ., ($kids[.] // [] | .[] | below);
-        [($run, $sent[]) | below] | unique[]'
+        [($run, $sent.names[], $named[]) | below] | unique[]'
 }
 
 # pk_raised_open <run> [<prefix>]: the open questions the run and its steps raised,

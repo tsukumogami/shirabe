@@ -778,7 +778,7 @@ case "${1-} ${2-}" in
         exit 0
         ;;
     "workflows ") (cd "$d" && for s in *; do printf '%s\n' "$s"; done) | jq -R '{name: ., parent_workflow: null}' | jq -s .; exit 0 ;;
-    "session reports") printf '{"reports":[]}\n'; exit 0 ;;
+    "session reports") printf '{"complete":true,"reports":[]}\n'; exit 0 ;;
     "decisions open") printf '{"items":[],"unread":[]}\n'; exit 0 ;;
     "context list") printf '[]\n'; exit 0 ;;
     "context exists")
