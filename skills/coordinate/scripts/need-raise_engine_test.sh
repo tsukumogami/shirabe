@@ -8,8 +8,8 @@
 #     question, and two different blockers never share one;
 #   - a question left open with its content not confirmed is reported raised,
 #     and a second run reuses it, whether its content can be read by then or not;
-#   - need-raise.sh as plugin 0.83.0 shipped it, whose options say nothing of
-#     what happens next, still gets every kind of need into the owner's list;
+#   - need-raise.sh as plugins 0.83.0 and 0.84.0 shipped it, whose options say
+#     nothing of what happens next, still gets every kind of need into the owner's list;
 #   - the teardown row of #2667 and the forced `--to` and refused host
 #     change of #2633 are each raised, listed under `needs`, and the table's
 #     row names the question pending lists;
@@ -133,7 +133,8 @@ jq -e --arg r "$LONG_RUN" --arg s "$LONG_STATE" '.prompts[0].questions[0].questi
 # --- an older plugin's need-raise.sh -------------------------------------------
 # A session keeps the plugin it started with while an upgrade replaces the
 # shirabe it calls. testdata/need-raise-0.83.0.sh is that plugin's script, a
-# fixed copy nobody updates. It is laid beside the current need-lib.sh and
+# fixed copy nobody updates; 0.84.0, the last to send a need this way, shipped
+# the same bytes, and the same two libraries. It is laid beside the current need-lib.sh and
 # phrasing-lib.sh, which are the same bytes as 0.83.0's.
 OLDP="$T/plugin-0.83.0"
 mkdir -p "$OLDP/skills/coordinate/scripts" "$OLDP/skills/coordinate/references"
