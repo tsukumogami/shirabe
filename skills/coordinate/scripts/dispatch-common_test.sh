@@ -512,7 +512,10 @@ if libc.prctl(38, 1, 0, 0, 0) or libc.prctl(22, 2, ctypes.byref(Prog(4, ctypes.a
     sys.exit("no filter")
 os.execvp(sys.argv[1], sys.argv[1:])
 EOF
-no_setpgid() { python3 "$T/no-setpgid.py" "$BASH" -c '. "$1"; shift; "$@"' _ "$HERE/dispatch-common.sh" "$@"; }
+# run-tests.sh puts only a shipped script's declared tools on PATH. python3 is
+# this test's own tool, so without one there it's taken by its full path.
+PYTHON3=$(command -v python3) || { PYTHON3=; [ ! -x /usr/bin/python3 ] || PYTHON3=/usr/bin/python3; }
+no_setpgid() { "${PYTHON3:-python3}" "$T/no-setpgid.py" "$BASH" -c '. "$1"; shift; "$@"' _ "$HERE/dispatch-common.sh" "$@"; }
 # shellcheck disable=SC2016 # the inner bash expands it
 REAL=$(no_setpgid eval 'set -m; true & wait' 2>&1)
 case "$REAL" in
