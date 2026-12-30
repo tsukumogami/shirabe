@@ -4852,7 +4852,15 @@ fn render_need(identity: &str) -> Result<Value, Failure> {
         )
         .with("identity", json!(identity)));
     }
-    let mut prompt = render::need_prompt(&item).ok_or_else(|| {
+    // A need another session raised is that session's text, so its plain text
+    // is made safe to print, as `render --person owner` does for a question.
+    // When koto can't say whose it is, it counts as another's. A caller that
+    // is no agent session presents it itself.
+    let source = match session::caller_holds(&item.session) {
+        Ok(Some(true) | None) => render::Source::Stored,
+        Ok(Some(false)) | Err(_) => render::Source::Untrusted,
+    };
+    let mut prompt = render::need_prompt(&item, source).ok_or_else(|| {
         Failure::refused(
             "need",
             format!("{identity} is a decision question, not a need; render it with --person owner"),

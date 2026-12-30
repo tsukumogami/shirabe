@@ -895,6 +895,40 @@ fn the_need_prompt_offers_the_raisers_options_with_what_happens_next() {
     assert!(text.contains("Or answer in your own words."));
 }
 
+/// A need another session raised is that session's text: its message and text
+/// are made safe to print, as a question's are. The asker's own stays as
+/// stored, and so does what koto compares the answer with.
+#[test]
+fn a_need_from_another_session_is_printed_as_that_sessions_text() {
+    let s = Standin::new();
+    let mark = "<b>now</b> [x](http://e)";
+    let mut v = good();
+    v["need"] = json!("credential");
+    v["needed"] = json!(format!("A deploy token {mark} for the staging account."));
+    let stored = String::from_utf8(stored_of(&v)).unwrap();
+    let identity = owner_need_stored(&s, None, |_| stored);
+    listed_anchor(&s);
+    let render = |held: &[&str]| {
+        holds(&s, held);
+        let out = s
+            .cmd(&["render", "--need", &identity])
+            .env("CLAUDE_CODE_SESSION_ID", HID)
+            .assert()
+            .success()
+            .get_output()
+            .clone();
+        json(&out.stdout)["prompts"][0].clone()
+    };
+    let (other, own) = (render(&[]), render(&["solo"]));
+    for part in ["message", "text"] {
+        assert!(!other[part].as_str().unwrap().contains(mark), "{other}");
+        assert!(own[part].as_str().unwrap().contains(mark), "{own}");
+    }
+    assert!(other["untrusted"].is_array(), "{other}");
+    assert!(own.get("untrusted").is_none(), "{own}");
+    assert_eq!(other["questions"], own["questions"]);
+}
+
 #[test]
 fn a_need_stored_with_the_options_once_filled_in_is_shown_and_what_it_lacks_is_named() {
     let s = Standin::new();

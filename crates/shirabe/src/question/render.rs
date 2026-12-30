@@ -415,8 +415,9 @@ fn set_beside(prompt: &mut Value, batch: &[&Item]) {
 /// saying what happens next and the first marked as the recommendation, in
 /// the shape `render` prints. The question tool adds a free-text answer
 /// itself. `None` when the item is not a need, or is a need stored before
-/// needs carried options, which koto would refuse every answer to.
-pub fn need_prompt(item: &Item) -> Option<Value> {
+/// needs carried options, which koto would refuse every answer to. `source`
+/// says how the plain text prints what its raiser wrote.
+pub fn need_prompt(item: &Item, source: Source) -> Option<Value> {
     if !matches!(item.content.body, Body::Need { .. }) || item.content.need_without_options() {
         return None;
     }
@@ -424,9 +425,12 @@ pub fn need_prompt(item: &Item) -> Option<Value> {
     let mut prompt = json!({
         "questions": [question],
         "identities": [item.identity],
-        "message": message(item, Source::Stored),
-        "text": text(item, Source::Stored),
+        "message": message(item, source),
+        "text": text(item, source),
     });
+    if source == Source::Untrusted {
+        prompt["untrusted"] = json!(UNTRUSTED_PROMPT);
+    }
     set_beside(&mut prompt, &[item]);
     Some(json!({
         "v": 1,
@@ -652,7 +656,7 @@ mod tests {
             content: Content::from_stored(stored.as_bytes()).unwrap(),
             ..legacy()
         };
-        let out = need_prompt(&item).unwrap();
+        let out = need_prompt(&item, Source::Stored).unwrap();
         let m = out["prompts"][0]["message"].as_str().unwrap();
         assert!(m.contains("Needed (reserved-step): A sudo install on the host."));
         assert!(m.contains("for \"Done\", \"No\"."), "{m}");
@@ -664,7 +668,7 @@ mod tests {
     fn a_need_stored_with_no_options_gets_no_prompt() {
         let item = legacy();
         assert!(item.content.need_without_options());
-        assert!(need_prompt(&item).is_none());
+        assert!(need_prompt(&item, Source::Stored).is_none());
     }
 
     #[test]
