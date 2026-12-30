@@ -829,7 +829,9 @@ Step 2's entry (`execute-open.sh`, which calls `koto init ... --attach-live
   has a question open, whoever it waits on. While one is open the opener prints
   `waiting=<identity>` for each and `session=execute-<plan-slug>`, exits 3 and
   leaves the run and its questions as they are; when it can't read them all, it
-  prints `failed=waiting` and exits 70. A question that waits on the owner, or
+  prints `failed=waiting` and exits 70. A run of that name that only another
+  directory holds isn't looked at or replaced: a new run opens here, and stderr
+  says how to read the other one. A question that waits on the owner, or
   on a session or anchor outside the run, has to be answered there. One that
   waits on the ended run or a step of it is answered by nobody any more: once
   it needs no answer, run the `shirabe question withdraw` command stderr prints

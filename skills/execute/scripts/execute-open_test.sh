@@ -561,8 +561,8 @@ rm -f "$FIXREPO/docs/plans/PLAN-cpairs.md"
 # A PLAN the cascade deleted takes its run's mode: the session's run/setup,
 # else the opener's snapshot, else the PLAN's last committed version. The stub
 # answers `context exists|get <s> run/setup` with KOTO_STUB_SETUP when it is
-# set, `status` as no such session, and every other call as absent or failed; the template koto would have
-# been handed is in the init call it logs.
+# set, `status` as no such session, and every other call as absent or failed;
+# the template koto would have been handed is in the init call it logs.
 MODE_BIN="$WORK/mode-bin"
 mkdir -p "$MODE_BIN"
 cat > "$MODE_BIN/koto" <<'STUB'

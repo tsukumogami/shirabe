@@ -1,6 +1,7 @@
-# park-lib.sh -- the reads park.sh and parked-state.sh share. Sourced, never
-# run. Each function prints on stdout and returns non-zero when koto could not
-# answer; koto's and jq's own messages reach stderr unchanged.
+# park-lib.sh -- the reads execute-open.sh, retire-batch.sh, park.sh and
+# parked-state.sh share. Sourced, never run. Each function prints on stdout and
+# returns non-zero when koto could not answer; koto's and jq's own messages
+# reach stderr unchanged.
 #
 # A parked step is a PLAN step held on the identity of an open question,
 # recorded in the /execute run's context as parked/<step>, where <step> is the
@@ -80,9 +81,11 @@ pk_parked() {
 # dispatched), every session named with the prefix counts as a step, and stderr
 # names each one that only its name brought in. It isn't a failure by itself,
 # since a step that was removed leaves the list incomplete for good and has
-# nothing left to ask. Without a prefix there is no name to go by: a
-# single-pr batch's steps are its children by koto parent, which this list
-# has no part in.
+# nothing left to ask. Without a prefix there is no name to go by, so a list
+# that isn't complete is taken as it is, with no line on stderr: a single-pr
+# batch's steps are its children by koto parent and are found without it. The
+# sessions it does name count all the same, and a read of it that fails still
+# fails the call.
 pk_sessions() {
     local errs all rc=0 lost sent named
     errs=$(mktemp) || return 2
@@ -122,9 +125,9 @@ pk_sessions() {
         | $sure[], (([$named[] | below] | unique) - $sure | .[] | . + " named")'
 }
 
-# pk_raised_open <run> [<prefix>]: the open questions the run and its steps raised,
-# each once, as `<identity> <raised by> <waits on> <where>` a line, <where>
-# being `owner`, `inside` (it waits on the run or a step under it),
+# pk_raised_open <run> [<prefix>]: the open questions the run and its steps
+# raised, each once, as `<identity> <raised by> <waits on> <where>` a line,
+# <where> being `owner`, `inside` (it waits on the run or a step under it),
 # `named:<session>` (as `inside`, but <session>, which raised it or which it
 # waits on, was found by its name only, so it may be a step of another plan) or
 # `outside`. Without <prefix> nothing is `named:`. Who raised it and whom it
@@ -133,9 +136,9 @@ pk_sessions() {
 #
 # One look per session pk_sessions names. A look at a session also finds what
 # the sessions dispatched from it raised. It covers questions waiting on the
-# owner, a session or an anchor; shirabe itself raises none to anybody else. With --at, `--person
-# owner` doesn't leave out the ones waiting on a session, and only the two
-# together give the `unread` list.
+# owner, a session or an anchor; shirabe itself raises none to anybody else.
+# With --at, `--person owner` doesn't leave out the ones waiting on a session,
+# and only the two together give the `unread` list.
 #
 # 2 when a look fails or koto reports a part of it unread, with the part on
 # stderr. An answer without an `unread` list isn't a complete look either.

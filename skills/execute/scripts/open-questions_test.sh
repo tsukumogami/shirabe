@@ -19,7 +19,10 @@
 #                         One that waits on the run or a step of it is named
 #                         with the command that withdraws it, and no other is
 #   where it stands       koto status failing, empty or no status:
-#                         failed=waiting, exit 70, nothing changed
+#                         failed=waiting, exit 70, nothing changed. The same
+#                         for a copy koto can't take for the session's own
+#   held elsewhere        a session only another directory holds: a new run
+#                         opens here, and stderr says how to read the other
 #   several               every open question gets a waiting= line, once each
 #   none                  the run is replaced
 #   a rewound batch       a question of the step's first session, which the
@@ -33,6 +36,11 @@
 #                         stop it, a damaged decision is an incomplete read,
 #                         and with none open it is replaced. A session below
 #                         a dispatched step is looked at too
+#   an incomplete list    a step's damaged link, or no record of what the run
+#   of its steps          dispatched: the steps are found by name and their
+#                         questions stop it, each withdraw command on the
+#                         condition that the session is a step of this plan. A
+#                         removed step with nothing open stops nothing
 #   the other failures    done_error and unit_ended stop as done_blocked does
 # A stalled batch given --retire-stalled:
 #   to a session above    exit 3, waiting= for each and not for the owner's, the
@@ -41,6 +49,8 @@
 #   by the batch itself   to a session above: stops it as a step's does
 #   to the batch itself,  the question is named on stderr and the batch is
 #   or another step       retired
+#   to the owner, by a    failed=retire, exit 70, naming who raised it: it
+#   session below a step  can't be carried
 #   passed up             a question to the batch, passed up to a session
 #                         above, stops it
 #   failed, incomplete    failed=retire, exit 70, naming the step, the batch
@@ -105,8 +115,10 @@ export SHIRABE_STATE_DIR="$T/state"
 
 # koto, failing one read. $T/broken holds `<how> <what>`: how is `fail` (exit
 # 1), `empty` (no output, exit 0), `junk` (JSON that is no answer, exit 0),
-# `part` (an answer with a part missing, exit 0) or `lacks` (something other
-# than the session not found, exit 2), and what is the session whose open
+# `part` (an answer with a part missing, exit 0), `lacks` (something other
+# than the session not found, exit 2), `away` (another directory alone holds
+# the session, exit 2) or `foreign` (koto can't take the copy for the
+# session's own, exit 2), and what is the session whose open
 # questions are asked for, `list` for the list of sessions, `sent` for the
 # sessions a run dispatched, `owners` for all of the owner's open questions, or
 # `status` for where a session stands.
@@ -134,6 +146,9 @@ if [ -s "$T/broken" ]; then
         [ "\$how" = empty ] && exit 0
         [ "\$how" = junk ] && { echo '[]'; exit 0; }
         [ "\$how" = part ] && { echo '{"current_state":"done_blocked","questions":[]}'; exit 0; }
+        unlocated='{"command":"status","code":"session_unlocated","locations":["0123456789abcdef"],"session":"'"\${2:-}"'"'
+        [ "\$how" = away ] && { echo "\$unlocated"',"reason":"no_local_copy","error":"session_unlocated: no copy on this host"}'; exit 2; }
+        [ "\$how" = foreign ] && { echo "\$unlocated"',"reason":"recorded_copy_mismatch","error":"session_unlocated: not no_local_copy"}'; exit 2; }
         [ "\$how" = lacks ] && { echo '{"command":"status","error":"template not found"}'; exit 2; }
         echo "koto: the test fails this read" >&2
         exit 1
@@ -473,7 +488,8 @@ stopped() {
         "$(printf '%s' "$want" | sort)
 session=execute-$slug" "$(printf '%s\n' "$OUT" | grep '^waiting=' | sort)
 $(printf '%s\n' "$OUT" | grep -v '^waiting=')"
-    says "$label: stderr says when /execute goes on" "answered or withdrawn" "$ERR"
+    says "$label: stderr says what goes on once they are closed" \
+        "execute-$slug was left as it is; ${GOES_ON:-/execute} goes on once each question above is answered or withdrawn" "$ERR"
 }
 replaced() { # replaced <label>
     eq "$1: exit 0" 0 "$RC"
@@ -573,13 +589,25 @@ ask execute-lost.a session:boss "lost"
 rest lost
 block lost
 before=$(everything)
-for how in fail empty junk part lacks; do
+for how in fail empty junk part lacks foreign; do
     echo "$how status" > "$T/broken"
     open lost
     : > "$T/broken"
     unread "where the run stands, $how" waiting execute-lost
     unchanged "where the run stands, $how" "$before" "$Q"
 done
+
+plan away
+echo "away status" > "$T/broken"
+open away
+: > "$T/broken"
+eq "held by another directory only: exit 0" 0 "$RC"
+has_line "held by another directory only: a new run opens here" "opened=new" "$OUT"
+case "$OUT" in *failed=*) fail "held by another directory only: [$OUT]" ;; *) pass "held by another directory only: no failed= line" ;; esac
+says "held by another directory only: stderr says so" "another directory holds a run named execute-away" "$ERR"
+says "held by another directory only: stderr says how to read it" \
+    "koto --workspace <the directory execute-away was started in> status execute-away" "$ERR"
+eq "held by another directory only: the new run stands at its start" before "$(state execute-away)"
 
 batch cut
 ask execute-cut.a session:boss "unread"
@@ -760,6 +788,9 @@ unchanged "a run at unit_ended" "$before" "$Q"
 
 # --- --retire-stalled --------------------------------------------------------------------
 
+# What a stop below says goes on once the questions are closed.
+GOES_ON="/execute with --retire-stalled"
+
 batch up
 ask execute-up.a session:boss "above"; Q1=$Q
 ask execute-up.a person:owner "owner"; Q2=$Q
@@ -804,6 +835,19 @@ for to in execute-in1 execute-in2.b; do
     has_line "retiring, a question to $to: the batch is retired" "retired=execute-$s" "$OUT"
     says "retiring, a question to $to: stderr names it" "execute-$s.a raised $Q, waiting on session:$to" "$ERR"
 done
+
+batch deep
+koto init under-deep --template "$TPL/child.md" --parent execute-deep.a > "$T/init.out" 2>&1 || fail "init under-deep: $(cat "$T/init.out")"
+ask under-deep person:owner "the owner, below a step"
+rest deep
+before=$(everything)
+open deep --retire-stalled
+unread "retiring, the owner's question below a step" retire "$Q is open to the owner and was raised by under-deep"
+says "retiring, the owner's question below a step: stderr says what to do" "Once it is answered or withdrawn, run --retire-stalled again" "$ERR"
+unchanged "retiring, the owner's question below a step" "$before" "$Q"
+withdraw under-deep "$Q"
+open deep --retire-stalled
+replaced "retiring, the owner's question below a step closed"
 
 batch pass
 ask execute-pass.a session:execute-pass "passed up"

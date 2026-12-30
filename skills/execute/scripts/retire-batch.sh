@@ -112,6 +112,8 @@ about_of() {
 
 # snapshot <session> <file> [<identity>...]: the open owner questions of the
 # batch and its steps, merged into <file>. Each <identity> has to be among them.
+# They are picked by the raiser's name, <session> or <session>.*, so one raised
+# below a step by a session named otherwise isn't, and stops it.
 snapshot() {
     local run="$1" file="$2" known open parked prior ids q raiser need steps content shown about entry out s rc
     open=$(pk_json decisions open --person owner) || fail "could not list the owner's open questions"
@@ -133,7 +135,12 @@ $ids
             *"
 $known
 "*) ;;
-            *) fail "$known is open to the owner but isn't among the questions koto lists for $run here, so it would be lost" ;;
+            *)
+                raiser=$(jq -r --arg q "$known" 'first(.questions[]? | select(.identity == $q)) | .session // empty' <<<"$open") \
+                    || fail "could not read the owner's open questions"
+                [ -z "$raiser" ] || fail "$known is open to the owner and was raised by $raiser, which isn't named $run or $run.<step>, so it can't be carried and would be lost. Once it is answered or withdrawn, run --retire-stalled again"
+                fail "$known is open to the owner but isn't in koto's list of the owner's questions, so it would be lost"
+                ;;
         esac
     done
     out=$prior

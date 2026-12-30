@@ -214,10 +214,16 @@
 # open to the owner, a session or an anchor. With one open the lines are the
 # same `waiting=<identity>` per question and `session=<name>`, exit 3, and
 # stderr says who raised each and whom it waits on, with the command that
-# withdraws one waiting on the run or a step of it. When that can't be read in
-# full, or koto can't say where the session stands, it is `failed=waiting`,
-# exit 70, stderr naming the part. Nothing is changed in either case. The look
-# is park-lib.sh's pk_raised_open, which --retire-stalled uses too.
+# withdraws one waiting on the run or a step of it. For a session found by its
+# name only, stderr gives that command on the condition that the session is a
+# step of this plan. When that can't be read in full, or koto can't say where
+# the session stands, it is `failed=waiting`, exit 70, stderr naming the part.
+# Nothing is changed in either case. The look is park-lib.sh's pk_raised_open,
+# which --retire-stalled uses too.
+#
+# A session koto holds only under another directory (`session_unlocated`,
+# reason `no_local_copy`) stops nothing: a run of its own starts here, and
+# stderr says how to read the other one.
 #
 # Output: koto-open.sh's lines (opened=..., refused=..., failed=...), then
 # `carried=<n>` after a carry and `session=execute-<slug>` when a session was
@@ -265,13 +271,12 @@
 #
 # Exit codes: 3 for a run or a batch left as it is because a question is open;
 # koto-open.sh's (0 opened, 2 refused, 74 replace_failed, 75 replace_held_live,
-# 127 no koto or jq, koto's
-# own code otherwise), 64 for this script's own refusals (usage, multi-pr,
-# flag-needs-setup, session-busy, not-stalled), or 70 for a run record it
-# could not snapshot or carry, open questions it could not read, or a stalled
-# batch it could not retire. 2 also
-# for a held-pull-request setting other than on or off, or a malformed or
-# repeated --fleet=, each with a next= line and no session opened.
+# 127 no koto or jq, koto's own code otherwise), 64 for this script's own
+# refusals (usage, multi-pr, flag-needs-setup, session-busy, not-stalled), or
+# 70 for a run record it could not snapshot or carry, open questions it could
+# not read, or a stalled batch it could not retire. 2 also for a
+# held-pull-request setting other than on or off, or a malformed or repeated
+# --fleet=, each with a next= line and no session opened.
 #
 # Requires: bash 3.2+, jq, koto.
 set -uo pipefail
@@ -560,17 +565,29 @@ WHERE=none
 AT=""
 if [ "$NAMED" -eq 1 ]; then
     # koto answers a session it doesn't have with a nonzero exit and the error
-    # `workflow '<name>' not found` on stdout: that is no session. After any
-    # other failure, or an answer that is no status, the session may be a
-    # finished run with a question open, which the init below would replace, so
-    # the open stops with nothing changed.
+    # `workflow '<name>' not found` on stdout: that is no session. Neither is
+    # one held under another directory only: koto answers no_local_copy when
+    # neither this host nor this directory's part of the sync bucket has a
+    # copy, the two places koto init looks, so the init below starts a run here
+    # and can't replace the other. The code and reason are read from koto's JSON
+    # fields, never from its message. After any other failure, or an answer
+    # that is no status, the session may be a finished run with a question
+    # open, which the init would replace, so the open stops with nothing
+    # changed.
     STATUS=$(koto status "$SESSION")
     rc=$?
     WHY=""
     if [ "$rc" -ne 0 ]; then
         case "$STATUS" in
             *"workflow '$SESSION' not found"*) ;;
-            *) WHY="koto status $SESSION failed (exit $rc): $STATUS" ;;
+            *)
+                if jq -e 'type == "object" and .code == "session_unlocated" and .reason == "no_local_copy"' <<<"$STATUS" >/dev/null 2>&1; then
+                    echo "$PROG: another directory holds a run named $SESSION, and this one has no copy of it. That run is left as it is, and one of its own is opened here" >&2
+                    echo "$PROG: to read the other run without changing it, run \`koto --workspace <the directory $SESSION was started in> status $SESSION\`; to go on with it instead, run /execute in that directory" >&2
+                else
+                    WHY="koto status $SESSION failed (exit $rc): $STATUS"
+                fi
+                ;;
         esac
         STATUS=""
     elif FACTS=$(jq -er 'select(type == "object" and (.current_state | type) == "string"
@@ -657,7 +674,11 @@ questions_at() {
         case "$line" in *" $1") printf '%s\n' "$line" ;; esac
     done <<<"$2"
 }
-# stop_on_questions <lines>: the exit for open questions that stop an open.
+# stop_on_questions <lines> <command>: the exit for open questions that stop
+# an open; <command> is the one that goes on once they are closed. A finished
+# run passes every line pk_raised_open gave. --retire-stalled passes only those
+# that wait outside the batch, so for it just the last case below applies.
+#
 # Only a question that waits inside the finished run gets a command: nobody
 # there answers it any more, and withdrawing always frees the run, while an
 # answer given as the run itself is held by it and koto then refuses the
@@ -678,7 +699,7 @@ stop_on_questions() {
             *) echo "$PROG: $q has to be answered by whom it waits on" >&2 ;;
         esac
     done
-    echo "$PROG: $SESSION was left as it is; /execute goes on once each question above is answered or withdrawn" >&2
+    echo "$PROG: $SESSION was left as it is; $2 goes on once each question above is answered or withdrawn" >&2
     exit 3
 }
 
@@ -699,7 +720,7 @@ case "$FINISHED $AT" in "1 done_blocked" | "1 done_error" | "1 unit_ended")
         echo "$PROG: could not tell whether $SESSION or its steps have a question open; nothing was changed. Fix what is named above, then run /execute again" >&2
         exit 70
     }
-    [ -z "$QUESTIONS" ] || stop_on_questions "$QUESTIONS"
+    [ -z "$QUESTIONS" ] || stop_on_questions "$QUESTIONS" "/execute"
     ;;
 esac
 
@@ -732,7 +753,7 @@ if [ "$RETIRE" -eq 1 ] && [ "$NAMED" -eq 1 ]; then
             exit 70
         }
         OUTSIDE=$(questions_at outside "$QUESTIONS")
-        [ -z "$OUTSIDE" ] || stop_on_questions "$OUTSIDE"
+        [ -z "$OUTSIDE" ] || stop_on_questions "$OUTSIDE" "/execute with --retire-stalled"
         INSIDE=$(questions_at inside "$QUESTIONS")
         if [ -n "$INSIDE" ]; then
             name_questions "$INSIDE"
