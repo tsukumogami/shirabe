@@ -7,9 +7,10 @@
 # running or waiting to be scheduled, and at least one step ended failed,
 # blocked or waiting: at a failure terminal such as done_blocked or
 # done_waiting (execute-open.sh reads that from its one `koto status`).
-# Only questions addressed to the owner are carried: a question to anyone
-# else was raised for a session that answers it inside the run, and the new
-# batch's steps raise it again when they reach it.
+# Only questions addressed to the owner are carried. execute-open.sh looks at
+# the others before it runs this: a question to a session outside the batch
+# stops the retirement there, and one to the batch or a step of it stays with
+# the old batch, for the new batch's steps to raise again when they reach it.
 # Retiring it is two halves around the open:
 #
 #   retire <session> <file>

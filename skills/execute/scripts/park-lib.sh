@@ -64,6 +64,79 @@ pk_parked() {
     done
 }
 
+# pk_sessions <run> [<prefix>]: the run's name, then every session below it by koto
+# parent, however deep and whether or not the batch still lists it: a rewound
+# batch lists only its latest round of steps (`koto workflows --children`), and
+# an earlier round's step can still hold a question. koto leaves a session
+# whose header it can't read out of the list, exits 0 and names it on stderr
+# alone, so a step's name found there fails the call: one starting `<run>.`,
+# or <prefix> when given. A coordinated run's steps have no koto parent and
+# aren't listed; the caller passes the prefix of their names.
+pk_sessions() {
+    local errs all rc=0 lost
+    errs=$(mktemp) || return 2
+    all=$(pk_json workflows 2> "$errs") || rc=2
+    lost=$(tr -cs 'A-Za-z0-9._-' '\n' < "$errs" \
+        | awk -v p="$1." -v q="${2:-}" '
+            ((index($0, p) == 1 && length($0) > length(p)) || (q != "" && index($0, q) == 1)) && !seen[$0]++')
+    if [ "$rc" -ne 0 ]; then
+        cat "$errs" >&2
+        echo "park-lib.sh: could not list the steps of $1" >&2
+    elif [ -n "$lost" ]; then
+        printf '%s\n' "$lost" | sed "s/^/park-lib.sh: could not read the header of a step of $1: /" >&2
+        rc=2
+    fi
+    rm -f -- "$errs"
+    [ "$rc" -eq 0 ] || return 2
+    printf '%s\n' "$all" | jq -r --arg run "$1" '
+        (group_by(.parent_workflow) | map({key: (.[0].parent_workflow // ""), value: map(.name)}) | from_entries) as $kids
+        | def below: ., ($kids[.] // [] | .[] | below);
+        $run | below'
+}
+
+# pk_raised_open <run> [<prefix>]: the open questions the run and its steps raised,
+# each once, as `<identity> <raised by> <waits on> <where>` a line, <where>
+# being `owner`, `inside` (it waits on the run or a step under it) or
+# `outside`. Who raised it and whom it waits on are koto's answers for now,
+# after any passing up. An anchor is outside.
+#
+# One look per session pk_sessions names. A look at a session also finds what
+# the sessions dispatched from it raised, which is how a coordinated run's
+# steps are covered. It covers questions waiting on the owner or on a session;
+# shirabe itself raises none to anybody else.
+#
+# 2 when a look fails or koto reports a part of it unread, with the part on
+# stderr. An answer without an `unread` list isn't a complete look either.
+pk_raised_open() {
+    local names name look bad looks=""
+    names=$(pk_sessions "$@") || return 2
+    for name in $names; do
+        look=$(pk_json decisions open --person owner --at "$name" --format v1) || {
+            echo "park-lib.sh: could not read the open questions of $name" >&2
+            return 2
+        }
+        bad=$(printf '%s\n' "$look" | jq -r '
+            if (.items | type) != "array" or (.unread | type) != "array" then "koto gave no complete list"
+            else (.unread[] | "\(.part // "a part"): \(.reason // "no reason given")"),
+                 (.items[] | select((.identity and .waiting_on_now and (.raised_by_now // .raised_by)) | not)
+                     | "\(.identity // "a question"): who raised it or whom it waits on is missing")
+            end') || bad="koto's answer could not be parsed"
+        if [ -n "$bad" ]; then
+            printf 'park-lib.sh: could not read all open questions of %s: %s\n' "$name" "$bad" >&2
+            return 2
+        fi
+        looks="$looks$look
+"
+    done
+    printf '%s' "$looks" | jq -rs --arg names "$names" '
+        ($names | split("\n") | map("session:" + .)) as $inside
+        | [.[].items[]] | unique_by(.identity)[]
+        | .waiting_on_now as $to
+        | [.identity, (.raised_by_now // .raised_by), $to,
+           (if $to == "person:owner" then "owner" elif ($inside | index([$to])) then "inside" else "outside" end)]
+        | join(" ")'
+}
+
 # pk_history <identity>: koto's history of the question.
 pk_history() {
     pk_json decisions history -- "$1"

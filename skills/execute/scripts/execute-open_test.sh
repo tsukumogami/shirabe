@@ -772,6 +772,8 @@ case "${1-} ${2-}" in
         esac
         exit 0
         ;;
+    "workflows ") printf '[]\n'; exit 0 ;;
+    "decisions open") printf '{"items":[],"unread":[]}\n'; exit 0 ;;
     "context list") printf '[]\n'; exit 0 ;;
     "context exists")
         [ "$fail" = exists ] && [ "$4" = review_round.json ] && exit 3

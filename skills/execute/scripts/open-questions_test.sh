@@ -368,7 +368,7 @@ readdress() { # readdress <raiser> <identity> <in> <recipient>
         || fail "readdress $2 to $4: $(cat "$T/readdress.out")"
 }
 # file_of <session> <part of the path>: the session's first file of that kind.
-file_of() { find "$HOME" -path "*/$1/*" -path "*$2*" -type f | sort | head -n 1; }
+file_of() { find "$HOME" -path "*/$1/*" -path "*$2*" -type f | sort | sed -n 1p; }
 
 # batch <slug>: execute-<slug> with steps a and b; a ended blocked, b done.
 batch() {

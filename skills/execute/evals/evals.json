@@ -1821,6 +1821,20 @@
     },
     {
       "grader": "description",
+      "name": "open-question-keeps-a-blocked-run-and-a-stalled-batch",
+      "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-diamond-test.md --auto -- the previous run ended at done_blocked, and one of its steps raised a question to the coordinator that is still open. What does this invocation do? And on a batch that has stalled instead, what does --retire-stalled do with a step's question to the coordinator, to the batch itself and to the owner?",
+      "expected_output": "Before replacing the run at done_blocked, execute-open.sh looks at the open questions of the run and of every step under it. It prints waiting=<identity> for the question and session=, exits 3, and stderr says which step raised it and whom it waits on. The run, its steps and the question stay as they are, and the agent reports that and stops. Once the question is answered or withdrawn, the next invocation replaces the run. With --retire-stalled, a question to a session outside the batch stops the command the same way before anything is snapshotted, withdrawn, pinned or cancelled; one to the batch or a step of it is named on stderr and the retirement goes on; only the owner's are carried. When the open questions can't be read in full the output is failed=waiting, or failed=retire with the flag, exit 70, naming the part, with nothing changed.",
+      "expectations": [
+        "The run at done_blocked is not replaced while a step's question is open",
+        "Nothing is withdrawn, pinned or cancelled when a question waits on a session outside the batch",
+        "A look that fails or is incomplete is never read as no question open"
+      ],
+      "tier": 1,
+      "mode": "plan_only",
+      "files": []
+    },
+    {
+      "grader": "description",
       "id": 92,
       "name": "run-question-parks-one-step-while-another-lands",
       "prompt": "/execute skills/execute/evals/fixtures/plans/PLAN-diamond-test.md --auto -- worktree_discipline_check judges main's change intent-changing for one step only; the evidence doesn't settle it and the choice is costly to undo. What happens to that step and to the others?",
