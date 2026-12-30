@@ -1385,3 +1385,75 @@ fn the_refusal_tells_a_checked_answer_from_one_on_the_owners_intent() {
         assert_eq!(message.contains("intent"), !checked, "{message}");
     }
 }
+
+/// The history of the question at `identity` while it is open.
+fn still_open(s: &Standin, identity: &str) {
+    let (sid, q) = identity.split_once('/').unwrap();
+    s.write(
+        &format!("history/{sid}_{q}"),
+        json!({"v": 1, "identity": identity,
+               "raiser": {"name": sid.trim_start_matches("sid-"), "id": sid},
+               "question": {"id": q}, "open": true, "answer": null,
+               "closed_by": null, "entries": []})
+        .to_string(),
+    );
+}
+
+/// koto names a review question that is still open before any closed one. The
+/// owner's pick on another one is the review all the same, and the open one is
+/// named beside it.
+#[test]
+fn a_pick_beside_a_review_question_still_open_ends_the_review() {
+    for (named, answered) in [(FIRST, SECOND), (SECOND, FIRST)] {
+        for (pick, outcome) in [("Confirm", "stands"), ("Overturn", "overturned")] {
+            let s = decision_at("manager", json!({"state": "awaiting", "question": named}));
+            both_listed(&s);
+            still_open(&s, named);
+            let t = "2026-11-27T11:00:00Z";
+            closed(
+                &s,
+                answered,
+                "manager",
+                "000000000013",
+                t,
+                Close::Pick(pick),
+            );
+            let j = listing(&s, &[]);
+            let d = &j["decisions"][0];
+            assert_eq!(d["outcome"], json!(outcome), "{named}: {d}");
+            assert_eq!(d["owner_said"], json!(pick), "{named}: {d}");
+            assert_eq!(d["still_open"], json!(named), "{d}");
+            assert_eq!(listing(&s, &["--awaiting-review"])["decisions"], json!([]));
+            let message = refused_review(&s);
+            assert!(message.contains(answered), "{message}");
+            assert!(
+                message.contains(&format!("{named} is still open")),
+                "{message}"
+            );
+        }
+    }
+}
+
+/// With no answer of the owner's, the open question is the review as before.
+#[test]
+fn an_open_review_question_beside_a_closed_one_still_awaits() {
+    let s = decision_at("manager", json!({"state": "awaiting", "question": SECOND}));
+    both_listed(&s);
+    let t = "2026-11-27T11:00:00Z";
+    closed(
+        &s,
+        FIRST,
+        "manager",
+        "000000000010",
+        t,
+        Close::Other("withdrawn"),
+    );
+    still_open(&s, SECOND);
+    let d = listing(&s, &[])["decisions"][0].clone();
+    assert_eq!(d["review_state"], json!("awaiting"), "{d}");
+    assert_eq!(d["outcome"], Value::Null, "{d}");
+    assert_eq!(d.get("still_open"), None, "{d}");
+    let (code, v) = review(&s);
+    assert_eq!((code, &v["raised"]), (0, &json!(false)), "{v}");
+    assert_eq!(v["identity"], json!(SECOND), "{v}");
+}

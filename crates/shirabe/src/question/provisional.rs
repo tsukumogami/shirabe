@@ -366,9 +366,8 @@ fn missed_above(
 /// What the review questions of `attempts` show, one [`Look`] each.
 ///
 /// koto names one question of a review: the earliest still open, else the
-/// earliest. When that one was closed without an answer of the owner's, a
-/// later review question can hold it, and koto goes on naming the first. So
-/// the others are looked for here: the questions citing the decision that were
+/// earliest. The owner's answer can be on another one, so the others are looked
+/// for here: the questions citing the decision that were
 /// raised in `at`, in a session below it, or in the session that raised the
 /// one koto names. One raised in any other session isn't found. The
 /// `questions` koto lists with an attempt don't serve: it leaves out those
@@ -394,14 +393,14 @@ fn looks(at: &str, attempts: &[&Value]) -> Vec<Look> {
         .collect();
     histories(first.into_iter().collect(), &mut read);
     // The decisions another question can say more about: those koto calls
-    // reviewed, and those it calls awaiting whose question is closed.
+    // reviewed or awaiting, an open question of theirs included, since koto
+    // names an open one before one the owner has answered.
     let mut more: Vec<(usize, String)> = Vec::new();
     for (i, a) in attempts.iter().enumerate() {
         let state = a.pointer("/review/state").and_then(Value::as_str);
         let Some(q) = named(a) else { continue };
         match (state, read.get(&q)) {
             (Some("reviewed"), _) => more.push((i, q)),
-            (Some("awaiting"), Some(Ok(h))) if h.open() => looks[i].open = Some(q),
             (Some("awaiting"), Some(Ok(_))) => more.push((i, q)),
             (Some("awaiting"), Some(Err(r))) => looks[i].unread.push(Unread::refused(None, r)),
             _ => {}
@@ -613,6 +612,9 @@ fn element(
             .collect();
         e.insert("answers".into(), json!(answers));
     }
+    if let Some(q) = look.open.as_ref().filter(|_| !look.answers.is_empty()) {
+        e.insert("still_open".into(), json!(q));
+    }
     let mut review = review;
     super::untrusted::programs(&mut review);
     e.insert("review".into(), review);
@@ -775,6 +777,11 @@ pub fn review(in_: &str, target: &str) -> Result<Value, Failure> {
     // naming the earliest, also once the new one is closed. When part couldn't
     // be read, the owner may have answered already, so nothing is raised.
     let look = looks(in_, &[&attempt]).pop().unwrap_or_default();
+    let open = look
+        .open
+        .as_ref()
+        .map(|q| format!(". The review question {q} is still open"))
+        .unwrap_or_default();
     match look.answers.as_slice() {
         [] => {}
         [o] => {
@@ -784,13 +791,13 @@ pub fn review(in_: &str, target: &str) -> Result<Value, Failure> {
                 format!("{ON_INTENT}, by the pick that closed")
             };
             return Err(refuse(format!(
-                "{target} is already {how} {}; nothing was raised. `shirabe question provisional` prints what they said",
+                "{target} is already {how} {}; nothing was raised. `shirabe question provisional` prints what they said{open}",
                 o.question
             )));
         }
         several => {
             return Err(refuse(format!(
-                "the owner answered the review of {target} twice, {}, and which answer came last can't be told; nothing was raised",
+                "the owner answered the review of {target} twice, {}, and which answer came last can't be told; nothing was raised{open}",
                 both(several)
             )))
         }
