@@ -879,7 +879,7 @@ fn raise_refuses_a_secret_in_the_command_without_printing_it() {
     assert!(s.writes().is_empty());
 }
 
-/// The need `need-raise.sh` of plugin 0.83.0 and older sends for `kind`.
+/// The need `need-raise.sh` of plugin 0.84.0 and older sends for `kind`.
 fn old_need(kind: &str, first: (&str, &str), second: (&str, &str)) -> Value {
     json!({
         "context": "Coordinated work is held.",

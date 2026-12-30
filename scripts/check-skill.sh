@@ -52,7 +52,7 @@
 # Every check runs even after one fails. Each failure is reported with the
 # file it concerns, and the run ends with the list of failures.
 #
-# Usage: scripts/check-skill.sh [--changed] [--list] <skill>
+# Usage: scripts/check-skill.sh [--changed] [--list] [--local-part 1|2] <skill>
 #   Run from anywhere; paths resolve against the repository root.
 #   <skill> is the directory name under skills/, matching ^[a-z0-9][a-z0-9-]*$.
 #   --changed  Run only the suites the branch's changes touch (step 4); every
@@ -71,6 +71,23 @@
 #              form is the full set a CI job running the plain command
 #              covers, which the verification map's hosted declaration is
 #              tested against.
+#   --local-part 1|2
+#              Run one of the two parts a skill's check is split into on a
+#              developer's host, where the whole of it no longer fits the hour
+#              the verification map can give a command. One part alone doesn't
+#              check the skill: whoever runs only one has run about half of its
+#              suites. Part 1 runs that half and no other check. Part 2 runs
+#              the other half, the suites on own-slice rows, the script cases
+#              and every other check. Together they run exactly what the check
+#              runs without the option, each suite once, as long as both see
+#              the same tree and the same --changed selection. A `local-parts`
+#              row of the skill's check-skill.tsv declares the split. Without
+#              one, part 1 is the whole check and part 2 is refused (exit 2),
+#              so the map's `check-skill` row can ask for part 1 of every
+#              skill. With SKILL_GATE_PART or SUITE_SLICE set the option is
+#              refused, since those split the check for CI. The last line says
+#              which part ran and what it left out. With --list, the part's
+#              list.
 #
 # Selecting suites (--changed). The changed paths are `git diff --name-only
 # --no-renames <merge-base>` plus untracked files, where the merge-base is
@@ -160,7 +177,7 @@
 # s` closes step 4, and the same line for the script cases closes step 6.
 #
 # check-skill.tsv sits at skills/<skill>/check-skill.tsv, tab-separated, with
-# `#` comments, and has five kinds of row:
+# `#` comments, and has six kinds of row:
 #   shared <file under scripts/>   a change to it runs what it reaches, engine
 #                                  suites included, not only its unit suites
 #   all <file under scripts/>      the file runs every suite (a test runner),
@@ -188,7 +205,14 @@
 #                                  host, so no other suite of the skill runs
 #                                  on its runner. A row naming no suite of the
 #                                  skill is refused (exit 2) whenever a slice
-#                                  of a non-empty suite list is taken
+#                                  of a non-empty suite list is taken, and
+#                                  under --local-part of a split check
+#   local-parts 2                  the skill's check is split in two for a
+#                                  developer's host (--local-part). The
+#                                  verification map then needs a row for each
+#                                  part; skills/work-on/scripts/
+#                                  verification-hosted-coverage_test.sh holds
+#                                  the map to it
 # .claude/shirabe-extensions/README.md has the rule for keeping it current.
 #
 # The suite runner (step 4). A skill's row of scripts/ci/skill-paths.tsv may
@@ -320,16 +344,24 @@ CASE_RUNNER="scripts/lib/script-cases.py"
 ROOT="${CHECK_SKILL_ROOT:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 
 usage() {
-    echo "usage: scripts/check-skill.sh [--changed] [--list] <skill>" >&2
+    echo "usage: scripts/check-skill.sh [--changed] [--list] [--local-part 1|2] <skill>" >&2
+    echo "  --local-part 1 runs about half of a split skill's suites and no other check;" >&2
+    echo "  --local-part 2 runs the other suites and every other check. One part alone" >&2
+    echo "  doesn't check the skill: run both." >&2
     exit 2
 }
 
 CHANGED=0
 LIST=0
+LOCAL_PART=""
 while [ $# -gt 1 ]; do
     case "$1" in
         --changed) CHANGED=1 ;;
         --list) LIST=1 ;;
+        --local-part)
+            case "$2" in 1|2) LOCAL_PART=$2 ;; *) usage ;; esac
+            shift
+            ;;
         *) usage ;;
     esac
     shift
@@ -380,6 +412,10 @@ esac
 SLICE="${SUITE_SLICE:-}"
 SLICE_COSTS="${SUITE_SLICE_COSTS:-}"
 unset SKILL_GATE_PART SUITE_SLICE SUITE_SLICE_COSTS
+if [ -n "$LOCAL_PART" ] && [ -n "$PART$SLICE" ]; then
+    echo "check-skill: --local-part can't be combined with SKILL_GATE_PART or SUITE_SLICE, which split the check for CI" >&2
+    exit 2
+fi
 # run_part <part>: whether this run makes the steps of <part>.
 run_part() { [ -z "$PART" ] || [ "$PART" = "$1" ]; }
 
@@ -1403,19 +1439,10 @@ if [ "$CHANGED" = 1 ]; then
         echo "check-skill: --changed runs every suite: $ALL_REASON"
     fi
 fi
-# The `checks` part launches no suite; the summary and --list say so too.
-run_part suites || suites=()
-# A slice keeps its share of what would otherwise launch, in the same order.
-# The selector is this script's own copy, like the shape helper. An empty list
-# is left alone: the selector refuses one, and a skill with no suites has
-# nothing to slice.
-#
-# A suite on an own-slice row of check-skill.tsv takes the last slice to
-# itself when it would launch: slice n of n runs the own-slice suites only, and
-# slice i < n is slice i of n-1 of the rest. A malformed SUITE_SLICE skips this
-# and reaches the selector, which refuses it.
-if [ -n "$SLICE" ] && [ "${#suites[@]}" -gt 0 ]; then
-    [ -n "$SLICE_COSTS" ] || { [ -f "$MAP" ] && SLICE_COSTS=$MAP; }
+# read_own_slice: put the suites on the skill's own-slice rows in own_names, one
+# per line. A row naming no suite of the skill stops the run (exit 2).
+read_own_slice() {
+    local t t_ok
     own_names=$(map_rows own-slice | cut -f1)
     while IFS= read -r t; do
         [ -n "$t" ] || continue
@@ -1431,6 +1458,11 @@ if [ -n "$SLICE" ] && [ "${#suites[@]}" -gt 0 ]; then
     done <<EOF
 $own_names
 EOF
+}
+# split_own: sort the suites that would launch into own (those in own_names)
+# and rest, each in the order they came in.
+split_own() {
+    local t
     own=()
     rest=()
     for t in "${suites[@]}"; do
@@ -1440,6 +1472,73 @@ EOF
             rest+=("$t")
         fi
     done
+}
+
+# --local-part (see the header): keep the part's suites. The own-slice suites
+# are set aside before the halving: SUITE_SLICE=2/2 would give them the whole
+# second half. PART_SAYS is what the run's last line adds.
+PART_SAYS=""
+if [ -n "$LOCAL_PART" ]; then
+    case "$(map_rows local-parts)" in
+        "")
+            if [ "$LOCAL_PART" = 2 ]; then
+                echo "check-skill: $SKILL's check isn't split ($MAP has no local-parts row): part 1 is the whole check, and there is no part 2" >&2
+                exit 2
+            fi
+            PART_SAYS=" (the whole check: $SKILL's isn't split into parts)"
+            LOCAL_PART=""
+            ;;
+        2) ;;
+        *)
+            echo "check-skill: $MAP: a skill has at most one local-parts row, and it says 2" >&2
+            exit 2
+            ;;
+    esac
+fi
+if [ -n "$LOCAL_PART" ]; then
+    read_own_slice
+    total=${#suites[@]}
+    if [ "$total" -gt 0 ]; then
+        split_own
+        sliced=""
+        if [ "${#rest[@]}" -gt 0 ] && ! sliced=$(printf '%s\n' "${rest[@]}" \
+            | SUITE_SLICE="$LOCAL_PART/2" SUITE_SLICE_COSTS="$MAP" \
+                bash "$SCRIPT_DIR/lib/suite-slice.sh" "check-skill.sh $SKILL"); then
+            echo "check-skill: cannot take part $LOCAL_PART of $SKILL's suites" >&2
+            exit 2
+        fi
+        suites=()
+        while IFS= read -r t; do
+            [ -n "$t" ] && suites+=("$t")
+        done <<EOF
+$sliced
+EOF
+        [ "$LOCAL_PART" = 1 ] || suites+=("${own[@]+"${own[@]}"}")
+    fi
+    echo "check-skill: ${#suites[@]} of $total suites (local part $LOCAL_PART of 2)"
+    PART_SAYS=", part $LOCAL_PART of 2 only. Not run: $((total - ${#suites[@]})) other selected suites"
+    if [ "$LOCAL_PART" = 1 ]; then
+        PART=suites
+        PART_SAYS="$PART_SAYS, the script cases and every other check; --local-part 2 runs them"
+    else
+        PART_SAYS="$PART_SAYS; --local-part 1 runs them"
+    fi
+fi
+# The `checks` part launches no suite; the summary and --list say so too.
+run_part suites || suites=()
+# A slice keeps its share of what would otherwise launch, in the same order.
+# The selector is this script's own copy, like the shape helper. An empty list
+# is left alone: the selector refuses one, and a skill with no suites has
+# nothing to slice.
+#
+# A suite on an own-slice row of check-skill.tsv takes the last slice to
+# itself when it would launch: slice n of n runs the own-slice suites only, and
+# slice i < n is slice i of n-1 of the rest. A malformed SUITE_SLICE skips this
+# and reaches the selector, which refuses it.
+if [ -n "$SLICE" ] && [ "${#suites[@]}" -gt 0 ]; then
+    [ -n "$SLICE_COSTS" ] || { [ -f "$MAP" ] && SLICE_COSTS=$MAP; }
+    read_own_slice
+    split_own
     # The bounds mirror suite-slice.sh's (1 <= i <= n <= 16): a SUITE_SLICE
     # outside them goes to the selector below, which refuses it. Change both
     # together, or an own-slice suite above the bound shares a slice again.
@@ -1957,9 +2056,10 @@ fi # the checks part, steps 5 to 8
 if [ -n "$FAILURES" ]; then
     echo ""
     echo "check-skill: $SKILL failed:$FAILURES"
+    [ -z "$PART_SAYS" ] || echo "check-skill: $SKILL failed$PART_SAYS"
     exit 1
 fi
 
 echo ""
-echo "check-skill: $SKILL passed"
+echo "check-skill: $SKILL passed$PART_SAYS"
 exit 0

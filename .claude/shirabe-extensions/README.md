@@ -48,7 +48,7 @@ and **fails closed** (never reads as "verified").
 
 ### Entries
 
-- **`skills/**` -> `check-skill`** — `scripts/check-skill.sh` with `"each": "skills/*"`, so it
+- **`skills/**` -> `check-skill`, `check-skill-2`** — `scripts/check-skill.sh` with `"each": "skills/*"`, so it
   runs once per changed skill with the skill's directory name under `skills/` as its argument. For that skill it runs
   `shirabe validate` over its Markdown outside `evals/` and `koto-templates/`, compiles each
   `koto-templates/*.md` (skipping `*.mermaid.md`) with `koto template compile`, runs every
@@ -66,11 +66,23 @@ and **fails closed** (never reads as "verified").
   `python3` and `git`, and fails closed (exit 2) when one is missing. It never starts
   `claude`.
 
-  The gate runs it as `scripts/check-skill.sh --changed <skill>`, which runs only the suites
+  The gate runs it as `scripts/check-skill.sh --changed --local-part 1 <skill>`, which runs only the suites
   the branch's changes touch, as described in the next section. Every other check runs in
   full, the script cases included. Each invocation gets 3600 seconds (`timeout_secs`) instead of the gate's default of
   1800: when `--changed` falls back to every suite, `/coordinate`'s script and engine suites
-  run back to back in one invocation and take longer than 1800 seconds.
+  take longer than 1800 seconds.
+
+  `/coordinate`'s check runs in two parts, because the whole of it no longer fits those 3600
+  seconds, the most a row may have. `check-skill` asks every skill for part 1. For a skill
+  that isn't split that is the whole check; for `/coordinate` it is about half of the
+  selected suites and nothing else. `check-skill-2`, for `/coordinate` alone, asks for
+  part 2: the other suites, the load suite among them, the script cases and every other
+  check. The two run one after the other, and the 6900 seconds for all of a run's commands
+  bound them together. A `local-parts` row of the skill's `check-skill.tsv` declares the
+  split. To split another skill, add that row and widen `check-skill-2`'s `each`, or add a
+  row for the skill; `verification-hosted-coverage_test.sh` fails until the two agree, and
+  checks that the parts' lists together are exactly the undivided one. By hand, run both
+  parts, or leave the option out for the whole check.
 
   No model-graded scenario runs, here or anywhere else. A pull request that changes a skill
   writes or updates the scenarios in `evals/evals.json`; the description cases describe the
@@ -317,7 +329,10 @@ Keeping `check-skill.tsv` current:
 - Add an `own-slice` row (`own-slice<TAB><suite>`) for a suite that loads the whole host,
   so it never shares a CI runner with the skill's other suites. Under `SUITE_SLICE` i/n the
   skill gate gives it slice n alone and splits the rest over slices 1 to n-1. A cost row
-  can't do this: re-weighting only changes which suite lands beside it.
+  can't do this: re-weighting only changes which suite lands beside it. A split local
+  check gives the suite to part 2.
+- Add a `local-parts` row (`local-parts<TAB>2`) when the skill's whole check no longer fits
+  one command's hour on a developer's host, with a verification map row for each part.
 - A skill opts in by adding the file. Until it has one, its suites have never been
   classified, so `--changed` runs them all.
 - A suite that drives a script only through a variable, never by name, can't be found by

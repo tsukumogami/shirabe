@@ -71,10 +71,12 @@ Q_DEFAULT='. as $m | [$m.default[] | $m.commands[.].run | join(" ")]
         "scripts/run-suites.sh --list scripts/ci/build-and-test.list --only build-and-test@pending",
         "scripts/run-suites.sh --list scripts/ci/build-and-test.list --only check-rustfmt"]'
 # A skills/** entry exists, and one of its commands runs
-# scripts/check-skill.sh --changed once per changed skill.
+# scripts/check-skill.sh --changed once per changed skill. It asks for part 1,
+# the whole check of every skill that isn't split; which skills are, and that
+# each has a row for part 2, is verification-hosted-coverage_test.sh's.
 Q_SKILLS='. as $m | [$m.entries[] | select(.paths | index("skills/**"))
     | .commands[] | $m.commands[.]]
-    | any(.run == ["scripts/check-skill.sh", "--changed"] and .each == "skills/*")'
+    | any(.run == ["scripts/check-skill.sh", "--changed", "--local-part", "1"] and .each == "skills/*")'
 # Every command that reaches the network says whether it may run unattended.
 Q_NETWORK='[.commands[] | select(.network == true) | has("unattended")] | all'
 # Every id an entry or the default names is defined.
@@ -83,11 +85,12 @@ Q_IDS='. as $m | [($m.entries[].commands[]), ($m.default // [])[]]
 # The check-skill row declares exactly the one hosted job that runs its
 # suites in full, the Linux leg of skill-gate, while the row itself still runs
 # only the changed suites.
-Q_HOSTED='.commands["check-skill"]
+# Both rows of a split check rest on that one job, which runs the whole check.
+Q_HOSTED='[.commands["check-skill", "check-skill-2"]
     | .hosted == [{"workflow": ".github/workflows/check-skill-gate.yml",
                    "job": "skill-gate (ubuntu-latest)",
                    "runs": "check-skill {skill}"}]
-      and (.run | index("--changed")) != null'
+      and (.run | index("--changed")) != null] | all'
 # The seven default commands that exist only so their units can be signed off
 # locally carry signoff_only: true, and no other command does. Every
 # signoff_only in the map is a boolean.
@@ -114,7 +117,7 @@ check "the default list names the Markdown default commands, with cargo test spl
 check "the skills/** entry runs scripts/check-skill.sh --changed with each: skills/*" "$Q_SKILLS"
 check "every network: true command sets unattended explicitly" "$Q_NETWORK"
 check "every command id an entry or the default names is defined" "$Q_IDS"
-check "the check-skill row declares skill-gate (ubuntu-latest) running check-skill {skill}, and still runs --changed" "$Q_HOSTED"
+check "check-skill and check-skill-2 declare skill-gate (ubuntu-latest) running check-skill {skill}, and still run --changed" "$Q_HOSTED"
 check "exactly the seven sign-off-only commands set signoff_only: true, and every signoff_only is a boolean" "$Q_SIGNOFF"
 check "each sign-off-only command declares build-and-test running its own list entry" "$Q_SIGNOFF_HOSTED"
 
@@ -134,19 +137,23 @@ neg "a default list missing run-cascade is refused" "$Q_DEFAULT" \
 neg "a check-skill without each is refused" "$Q_SKILLS" \
     '.commands["check-skill"] |= del(.each)'
 neg "a check-skill without --changed is refused" "$Q_SKILLS" \
-    '.commands["check-skill"].run = ["scripts/check-skill.sh"]'
+    '.commands["check-skill"].run |= map(select(. != "--changed"))'
+neg "a check-skill that asks every skill for part 2 is refused" "$Q_SKILLS" \
+    '.commands["check-skill"].run[3] = "2"'
 neg "a networked command without unattended is refused" "$Q_NETWORK" \
     '.commands["net"] = {"run": ["true"], "network": true}'
 neg "an entry naming an undefined id is refused" "$Q_IDS" \
     '.entries += [{"paths": ["x/**"], "commands": ["nope"]}]'
 neg "a check-skill row without its hosted entry is refused" "$Q_HOSTED" \
     '.commands["check-skill"] |= del(.hosted)'
+neg "a check-skill-2 row without its hosted entry is refused" "$Q_HOSTED" \
+    '.commands["check-skill-2"] |= del(.hosted)'
 neg "a hosted job of skill-gate (macos-latest) is refused" "$Q_HOSTED" \
     '.commands["check-skill"].hosted[0].job = "skill-gate (macos-latest)"'
 neg "a hosted runs carrying --changed is refused" "$Q_HOSTED" \
     '.commands["check-skill"].hosted[0].runs = "check-skill --changed {skill}"'
 neg "a check-skill row that stops running --changed is refused" "$Q_HOSTED" \
-    '.commands["check-skill"].run = ["scripts/check-skill.sh"]'
+    '.commands["check-skill"].run |= map(select(. != "--changed"))'
 neg "a sign-off-only command without the flag is refused" "$Q_SIGNOFF" \
     '.commands["pending"] |= del(.signoff_only)'
 neg "the flag on a command that runs a suite for the change is refused" "$Q_SIGNOFF" \
@@ -321,7 +328,10 @@ EOF
     want=$runs
     each=$(jq -r --arg id "$row" '.commands[$id].each // empty' "$MAP")
     if [ -n "$each" ]; then
+        # An `each` row runs only for a directory it matches, so the probe is
+        # in one: the entry's first glob may reach further than the row does.
         leaf=$(printf '%s' "$each" | sed -e 's#\*#probe#g')
+        path="$leaf/x"
         leaf=${leaf##*/}
         want=$(printf '%s' "$runs" | sed "s/[{]skill[}]/$leaf/g")
     fi
