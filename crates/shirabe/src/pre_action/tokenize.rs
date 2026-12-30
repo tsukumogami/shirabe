@@ -77,6 +77,13 @@ pub struct Segment {
     /// [`Tokenized`], so two sibling groups at the same depth never look like
     /// one.
     pub groups: Vec<usize>,
+    /// The segment is written in ASCII letters, digits, `/._+-`, spaces and
+    /// tabs alone, and stands between plain separators: at the start of the
+    /// text or of a `$(...)`, or after a `;`, `&&` or a newline that ends a
+    /// command, and before a `;`, `&&`, newline, the end of the text or the
+    /// `)` that closes its `$(`. Not inside other parentheses or backquotes.
+    /// Read from the text itself, not from the words.
+    pub plain: bool,
 }
 
 /// A command substitution: its span in the scanned text (the part between
@@ -144,6 +151,8 @@ enum End {
     Eof,
     /// The `)` that closes a `$(`.
     Paren,
+    /// The end of a backquoted command's text.
+    Backquote,
 }
 
 struct Scanner<'a> {
@@ -194,6 +203,9 @@ struct Marks {
 
 /// The state of one recursion level: the segment and word being built.
 struct Level {
+    /// Where the text this level scans starts, and what ends it.
+    from: usize,
+    end: End,
     out: Tokenized,
     words: Vec<Word>,
     cur: Vec<u8>,
@@ -214,8 +226,10 @@ struct Level {
 }
 
 impl Level {
-    fn new() -> Self {
+    fn new(from: usize, end: End) -> Self {
         Level {
+            from,
+            end,
             out: Tokenized::default(),
             words: Vec::new(),
             cur: Vec::new(),
@@ -329,15 +343,46 @@ impl Level {
         self.in_word = false;
     }
 
+    /// [`Segment::plain`] for the segment whose words start at byte `start`
+    /// and which ends at byte `at`.
+    fn plain(&self, s: &[u8], start: usize, at: usize) -> bool {
+        let blank = |b: &u8| matches!(b, b' ' | b'\t');
+        let text = s[start..at]
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || b"/._+-".contains(b) || blank(b));
+        let mut before = &s[self.from..start];
+        while let [head @ .., b] = before {
+            if !blank(b) {
+                break;
+            }
+            before = head;
+        }
+        let opens = match before {
+            [] => true,
+            [.., b'\\', b'\n'] => false,
+            [.., b';' | b'\n'] => self.last_sep == Sep::Seq,
+            [.., b'&', b'&'] => self.last_sep == Sep::AndOr,
+            _ => false,
+        };
+        let closes = match &s[at..] {
+            [] | [b';' | b'\n', ..] | [b'&', b'&', ..] => true,
+            [b')', ..] => self.end == End::Paren,
+            _ => false,
+        };
+        text && opens && closes && self.groups.is_empty() && self.end != End::Backquote
+    }
+
     /// End the segment being built; whether it had words and was kept.
     fn end_segment(&mut self, s: &[u8], at: usize) -> bool {
         self.end_word(s, at);
-        if self.words.is_empty() {
+        let Some(first) = self.words.first() else {
             return false;
-        }
+        };
+        let plain = self.plain(s, first.span.start, at);
         self.out.segments.push(Segment {
             words: std::mem::take(&mut self.words),
             groups: self.groups.clone(),
+            plain,
         });
         self.pushed_since_sep = true;
         true
@@ -384,7 +429,7 @@ impl Scanner<'_> {
                 }
                 b'`' => {
                     let mut sc = Scanner::new(body, i, self.depth);
-                    let mut lv = Level::new();
+                    let mut lv = Level::new(i, End::Eof);
                     match sc.backquote(&mut lv) {
                         Ok(()) => {
                             subs.extend(lv.out.substitutions.into_iter().map(|s| s.inner));
@@ -407,7 +452,7 @@ impl<'a> Scanner<'a> {
     }
 
     fn scan(&mut self, end: End) -> Result<Tokenized, Refused> {
-        let mut lv = Level::new();
+        let mut lv = Level::new(self.i, end);
         loop {
             let Some(c) = self.peek(0) else {
                 if end == End::Paren {
@@ -712,7 +757,7 @@ impl<'a> Scanner<'a> {
             }
         }
         let text = String::from_utf8_lossy(&inner).into_owned();
-        let parsed = self.nested(text.as_bytes(), 0)?.scan(End::Eof)?;
+        let parsed = self.nested(text.as_bytes(), 0)?.scan(End::Backquote)?;
         lv.word.expansion = true;
         lv.out.substitutions.push(Substitution {
             span: start + 1..j,

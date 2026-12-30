@@ -79,7 +79,7 @@ const RESERVED: &[&str] = &[
 /// `git` subcommands an earlier segment may run before a push in the same
 /// command: none changes what the push would send, except `fetch`, which can
 /// only shrink it (PRD R7 case 11). `ls-remote` isn't here: only the form
-/// [`ls_remote_lists`] accepts may come first.
+/// [`plain_ls_remote`] accepts may come first.
 const READ_ONLY_GIT: &[&str] = &[
     "status",
     "log",
@@ -92,35 +92,6 @@ const READ_ONLY_GIT: &[&str] = &[
     "grep",
     "blame",
     "fetch",
-];
-
-/// The `git ls-remote` options that take no value and only change what it
-/// lists, prints or returns, written out from git's documentation. Every
-/// other option is refused, since git also takes any unambiguous shortening
-/// of a long one: `--upl` is `--upload-pack`, which names a program to run.
-const LS_REMOTE_OPTIONS: &[&str] = &[
-    "--branches",
-    "--heads",
-    "-b",
-    "--tags",
-    "-t",
-    "--refs",
-    "--quiet",
-    "-q",
-    "--exit-code",
-    "--symref",
-];
-
-/// The redirections an `ls-remote` before a push may carry, spelled as here:
-/// they only drop its output or merge its two streams.
-const LS_REMOTE_REDIRECTIONS: &[&str] = &[
-    ">/dev/null",
-    "1>/dev/null",
-    "2>/dev/null",
-    "&>/dev/null",
-    "2>&1",
-    ">&2",
-    "1>&2",
 ];
 
 /// A guarded `gh pr create|edit` segment.
@@ -333,12 +304,6 @@ enum Kind {
         bad_option: Option<String>,
         /// The first leading `GIT_...` assignment.
         git_assignment: Option<String>,
-        /// What an `ls-remote` before a push needs around it: the head is
-        /// exactly `git` with no `NAME=value` in front, the only options
-        /// before the subcommand are `--no-pager`, `-P` and `-C` with a
-        /// [`plain_path`], and every redirection is one of
-        /// [`LS_REMOTE_REDIRECTIONS`].
-        plain: bool,
     },
     /// A wrapper head or a `$` or backquote head, and the guarded actions it
     /// runs. For an `env` that runs `gh`, that is what the gh command names
@@ -595,11 +560,9 @@ fn kind(seg: &Segment) -> Kind {
 fn kind_words(ws: &[Word]) -> Kind {
     let mut i = 0;
     let mut git_assignment = None;
-    let mut plain = true;
     while i < ws.len() {
         let t = ws[i].text.as_str();
         if is_assignment(t) {
-            plain = false;
             if t.starts_with("GIT_") && git_assignment.is_none() {
                 git_assignment = Some(t.split('=').next().unwrap_or(t).to_string() + "=");
             }
@@ -761,11 +724,6 @@ fn kind_words(ws: &[Word]) -> Kind {
             Kind::Other
         }
         "git" => {
-            plain &= ws[i].text == "git"
-                && ws.iter().all(|w| {
-                    redirection(w).is_none()
-                        || w.bare && LS_REMOTE_REDIRECTIONS.contains(&w.text.as_str())
-                });
             let mut j = 0;
             let mut bad_option = None;
             let mut c_dirs = Vec::new();
@@ -774,18 +732,13 @@ fn kind_words(ws: &[Word]) -> Kind {
                 match t {
                     "-C" => {
                         if let Some(w) = rest.get(j + 1) {
-                            plain &= plain_path(w);
                             c_dirs.push(w.clone());
                         }
                         j += 2;
                     }
-                    "-c" => {
-                        plain = false;
-                        j += 2;
-                    }
+                    "-c" => j += 2,
                     "--no-pager" | "-P" => j += 1,
                     _ if t.starts_with('-') => {
-                        plain = false;
                         bad_option.get_or_insert_with(|| t.to_string());
                         j += 1;
                     }
@@ -806,7 +759,6 @@ fn kind_words(ws: &[Word]) -> Kind {
                 c_dirs,
                 bad_option,
                 git_assignment,
-                plain,
             }
         }
         _ => Kind::Other,
@@ -885,55 +837,35 @@ fn heredoc_runs(h: &HereDoc) -> Named {
     named
 }
 
-/// A word the shell hands on as it stands, one path: letters, digits and
-/// `/._+-`, not starting with `-`.
-fn plain_path(w: &Word) -> bool {
-    literal(w)
-        && !w.text.starts_with('-')
-        && w.text
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '+' | '-'))
-}
-
-/// Whether the words after `git ls-remote` only ask one remote for its refs:
-/// listed options, then the remote written out as a plain name, then ref
-/// patterns. Only the name's spelling is checked, not whether such a remote
-/// is configured. A URL or a path isn't a plain name (an `ext::` URL runs a
-/// program), and neither is a word the shell computes. git reads no option
-/// after the remote, so one written there is a mistake, and is refused.
-fn ls_remote_lists(rest: &[Word]) -> bool {
-    let options = rest
-        .iter()
-        .take_while(|w| literal(w) && LS_REMOTE_OPTIONS.contains(&w.text.as_str()))
-        .count();
-    let Some((remote, patterns)) = rest[options..].split_first() else {
-        return false;
-    };
-    let plain = |t: &str| {
-        !t.starts_with(['-', '.'])
-            && t.chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
-    };
-    literal(remote) && plain(&remote.text) && !patterns.iter().any(|w| w.text.starts_with('-'))
+/// Whether a segment is `git ls-remote <remote> [<pattern>...]` and nothing
+/// else: [`Segment::plain`], the remote a name that starts with neither `-`
+/// nor `.` and holds no `/` or `+`, and no pattern that starts with `-`. Only
+/// the name's spelling is checked, not whether such a remote is configured.
+fn plain_ls_remote(seg: &Segment) -> bool {
+    let words: Vec<&str> = seg.words.iter().map(|w| w.text.as_str()).collect();
+    match words.as_slice() {
+        ["git", "ls-remote", remote, patterns @ ..] => {
+            seg.plain
+                && !remote.starts_with(['-', '.'])
+                && !remote.contains(['/', '+'])
+                && !patterns.iter().any(|p| p.starts_with('-'))
+        }
+        _ => false,
+    }
 }
 
 /// The head of a segment that rules out a later push in the same command: a
 /// wrapper or computed head, a `git` subcommand that isn't read-only, an
-/// `ls-remote` that may do more than list, or a command such as `gh pr
-/// checkout` that switches the branch (PRD R7 case 11). It answers for a
-/// `git` segment of the command and for every segment inside a substitution.
-fn push_blocker_of(k: &Kind) -> Option<String> {
+/// `ls-remote` that isn't a [`plain_ls_remote`], or a command such as `gh pr
+/// checkout` that switches the branch (PRD R7 case 11). `k` is the segment's
+/// [`kind`].
+fn push_blocker_of(seg: &Segment, k: &Kind) -> Option<String> {
     match k {
         Kind::Wrapper { head, .. } => Some(head.clone()),
         Kind::ChangesPush(what) => Some(what.clone()),
-        Kind::Git {
-            sub: Some(s),
-            rest,
-            plain,
-            ..
-        } => {
+        Kind::Git { sub: Some(s), .. } => {
             let allowed = if s == "ls-remote" {
-                *plain && ls_remote_lists(rest)
+                plain_ls_remote(seg)
             } else {
                 READ_ONLY_GIT.contains(&s.as_str())
             };
@@ -949,7 +881,7 @@ fn nested_effects(tok: &Tokenized, out: &mut Nested) {
     for seg in &tok.segments {
         out.words.extend(seg.words.iter().cloned());
         if out.blocker.is_none() {
-            out.blocker = push_blocker_of(&kind(seg));
+            out.blocker = push_blocker_of(seg, &kind(seg));
         }
     }
     for sub in &tok.substitutions {
@@ -1025,7 +957,7 @@ pub fn classify(tok: &Tokenized, cwd: Option<&Path>) -> Classified {
         c.segments.push((seg.words.clone(), dir.clone()));
 
         let kind = kind(seg);
-        let blocker = push_blocker_of(&kind);
+        let blocker = push_blocker_of(seg, &kind);
         match kind {
             Kind::Other => {}
             Kind::Cd(args) => {
@@ -1083,7 +1015,6 @@ pub fn classify(tok: &Tokenized, cwd: Option<&Path>) -> Classified {
                 c_dirs,
                 bad_option,
                 git_assignment,
-                ..
             } => {
                 if sub.as_deref() != Some("push") {
                     if let Some(head) = blocker {
@@ -2053,132 +1984,119 @@ mod tests {
         }
     }
 
-    /// `ls-remote` may come before a push only where it can do nothing but
-    /// list (#3699). Each form is tried as a segment of the command and
-    /// inside a substitution.
+    /// One form of `ls-remote` may come before a push (#3699). Each command
+    /// here is tried as a segment of the command and inside a substitution.
     #[test]
-    fn an_ls_remote_before_a_push_may_only_list() {
+    fn only_a_plain_ls_remote_may_come_before_a_push() {
         let both = |look: &str| {
             [
                 format!("{look}; git push origin 0123abc:refs/heads/topic"),
                 format!("echo \"$({look})\"; git push origin 0123abc:refs/heads/topic"),
             ]
         };
-        let mut allowed: Vec<String> = [
+        for look in [
             "git ls-remote origin refs/heads/topic",
             "git ls-remote origin",
-            "git ls-remote my_fork-2.x refs/heads/a refs/tags/b",
-            "git ls-remote --exit-code --heads origin refs/heads/topic",
-            "git ls-remote origin \"refs/heads/$BRANCH\"",
-            "git ls-remote origin refs/heads/topic 2>/dev/null",
-            "git -C sub --no-pager ls-remote origin",
-            "git -P -C /work/repo+two/sub_1.x ls-remote origin",
-            "git ls-remote origin >/dev/null 2>&1",
-            "git ls-remote origin &>/dev/null",
-            "2>/dev/null git ls-remote origin",
-        ]
-        .map(String::from)
-        .into();
-        allowed.extend(
-            [
-                "--branches",
-                "--heads",
-                "-b",
-                "--tags",
-                "-t",
-                "--refs",
-                "--quiet",
-                "-q",
-                "--exit-code",
-                "--symref",
-            ]
-            .map(|o| format!("git ls-remote {o} origin")),
-        );
-        for look in &allowed {
+            "git ls-remote my_fork-2.x refs/heads/a refs/tags/v1.0+b",
+            " \tgit \t ls-remote\torigin  refs/heads/topic \t",
+            "git status; git ls-remote origin",
+            "git status && git ls-remote origin && git status",
+            "git status\n\n  git ls-remote origin\n",
+        ] {
             for cmd in both(look) {
                 assert_eq!(fails(&cmd), vec![], "{cmd}");
                 assert_eq!(pushes(&cmd).len(), 1, "{cmd}");
             }
         }
         for (what, look) in [
+            ("--branches", "git ls-remote --branches origin"),
+            ("--heads", "git ls-remote --heads origin"),
+            ("-b", "git ls-remote -b origin"),
+            ("--tags", "git ls-remote --tags origin"),
+            ("-t", "git ls-remote -t origin"),
+            ("--refs", "git ls-remote --refs origin"),
+            ("--quiet", "git ls-remote --quiet origin"),
+            ("-q", "git ls-remote -q origin"),
+            ("--exit-code", "git ls-remote --exit-code origin"),
+            ("--symref", "git ls-remote --symref origin"),
             ("--upload-pack", "git ls-remote --upload-pack=x origin"),
             (
                 "--upload-pack, apart",
                 "git ls-remote --upload-pack x origin",
             ),
             ("--exec", "git ls-remote --exec=x origin"),
-            ("a short --upload-pack", "git ls-remote --upl=x origin"),
-            ("a short --exec", "git ls-remote --exe=x origin"),
+            ("--exec, apart", "git ls-remote --exec x origin"),
+            ("a short --upload-pack", "git ls-remote --upl x origin"),
+            ("a short --exec", "git ls-remote --exe x origin"),
             ("an unknown option", "git ls-remote --nosuch origin"),
-            (
-                "one after a listed option",
-                "git ls-remote --tags --upl=x origin",
-            ),
-            (
-                "an option with a value",
-                "git ls-remote --sort=refname origin",
-            ),
-            ("a listed option, shortened", "git ls-remote --tag origin"),
-            ("joined short options", "git ls-remote -tq origin"),
             ("an end of options", "git ls-remote -- origin"),
-            ("a computed option", "git ls-remote $OPT origin"),
+            ("an option after the remote", "git ls-remote origin --heads"),
+            ("one after a pattern", "git ls-remote origin a --exec"),
+            ("no remote", "git ls-remote"),
+            ("an empty name", "git ls-remote ''"),
             ("an https URL", "git ls-remote https://example.com/r.git"),
             ("an ext:: URL", "git ls-remote 'ext::sh -c x'"),
             ("an ext:: URL, no space", "git ls-remote ext::x"),
             ("an scp-like URL", "git ls-remote example.com:r.git"),
             ("an absolute path", "git ls-remote /srv/r.git"),
-            ("a relative path", "git ls-remote ../r.git"),
+            ("a relative path", "git ls-remote sub/r.git"),
             ("the current directory", "git ls-remote ."),
             ("the parent directory", "git ls-remote .."),
-            ("a home path", "git ls-remote ~/r.git"),
             ("a home directory", "git ls-remote ~"),
-            ("a variable", "git ls-remote \"$REMOTE\""),
-            ("a variable in a name", "git ls-remote fork$N"),
-            ("a substitution", "git ls-remote $(git log)"),
-            ("a backquoted substitution", "git ls-remote `git log`"),
-            ("an escape string", "git ls-remote $'origin'"),
+            ("a plus in the name", "git ls-remote a+b"),
+            ("a variable as the remote", "git ls-remote $REMOTE"),
+            ("a substitution as the remote", "git ls-remote $(git log)"),
+            ("a quoted remote", "git ls-remote \"origin\""),
+            ("an escaped letter", "git ls-remote \\origin"),
             ("a glob", "git ls-remote orig*"),
             ("a brace list", "git ls-remote {--upl=x,origin}"),
-            ("an empty name", "git ls-remote ''"),
-            ("no remote", "git ls-remote"),
-            ("no remote, an option", "git ls-remote --heads"),
             (
-                "an option after the remote",
-                "git ls-remote origin --upload-pack=x",
+                "a quoted pattern",
+                "git ls-remote origin 'refs/heads/topic'",
             ),
-            ("a listed one after it", "git ls-remote origin --heads"),
+            ("a variable in a pattern", "git ls-remote origin refs/$B"),
+            ("a quoted one", "git ls-remote origin \"refs/heads/$B\""),
             (
-                "one after a pattern",
-                "git ls-remote origin refs/heads/x --exec=x",
+                "a command in a pattern",
+                "git ls-remote origin \"refs/heads/${X:-$(git checkout -q other)}\"",
             ),
             (
-                "a -c setting",
-                "git -c remote.origin.uploadpack=x ls-remote origin",
+                "a backquoted one",
+                "git ls-remote origin refs/${X:-`git checkout -q other`}",
             ),
             (
-                "a --config-env setting",
-                "git --config-env=a.b=C ls-remote origin",
+                "an assignment in a pattern",
+                "git ls-remote origin refs/$((PATH=5))",
             ),
+            ("the older spelling", "git ls-remote origin refs/$[PATH=5]"),
+            ("one in braces", "git ls-remote origin ${PATH::=x}"),
+            ("a named descriptor", "git ls-remote origin {PATH}>&2"),
+            ("a parenthesis after a word", "git ls-remote p(e:'x':)"),
+            ("one after a pattern word", "git ls-remote origin p(e:'x':)"),
+            ("a -c setting", "git -c a.b=x ls-remote origin"),
             ("an --exec-path", "git --exec-path=/x ls-remote origin"),
-            (
-                "a GIT_ assignment",
-                "GIT_SSH_COMMAND=x git ls-remote origin",
-            ),
-            ("another assignment", "PATH=/x git ls-remote origin"),
+            ("--no-pager", "git --no-pager ls-remote origin"),
+            ("-C", "git -C sub ls-remote origin"),
             (
                 "a brace list after -C",
                 "git -C {.,-c,remote.origin.uploadpack=x} ls-remote origin",
             ),
             ("a variable after -C", "git -C $D ls-remote origin"),
-            ("a quoted one", "git -C \"$D\" ls-remote origin"),
-            ("a substitution after -C", "git -C $(ls) ls-remote origin"),
-            ("a glob after -C", "git -C s* ls-remote origin"),
-            ("a second -C, computed", "git -C a -C $D ls-remote origin"),
-            ("an option after -C", "git -C -c ls-remote origin"),
+            (
+                "a GIT_ assignment",
+                "GIT_SSH_COMMAND=x git ls-remote origin",
+            ),
+            ("another assignment", "PATH=/x git ls-remote origin"),
             ("another git", "./git ls-remote origin"),
-            ("output into a file", "git ls-remote origin >refs"),
-            ("the same, apart", "git ls-remote origin > refs"),
-            ("output appended", "git ls-remote origin 2>>log"),
+            ("an uppercase git", "GIT ls-remote origin"),
+            ("a quoted git", "\"git\" ls-remote origin"),
+            ("a quoted subcommand", "git 'ls-remote' origin"),
+            ("errors dropped", "git ls-remote origin 2>/dev/null"),
+            ("output dropped", "git ls-remote origin >/dev/null"),
+            ("both dropped", "git ls-remote origin &>/dev/null"),
+            ("streams merged", "git ls-remote origin 2>&1"),
+            ("output into a file", "git ls-remote origin > refs"),
+            ("a redirection in front", "2>/dev/null git ls-remote origin"),
             ("input from a file", "git ls-remote origin <in"),
             ("a here-string", "git ls-remote <<<x origin"),
             (
@@ -2190,7 +2108,40 @@ mod tests {
                 "<<<\"\" GIT_SSH_COMMAND=x git ls-remote origin",
             ),
             ("a here-document", "git ls-remote origin <<E\nx\nE\n"),
-            ("a process substitution", "git ls-remote origin<(ls)"),
+            ("a process substitution", "git ls-remote origin <(ls)"),
+            ("a comment", "git ls-remote origin # x\n"),
+            ("a continued line", "git ls-remote \\\n origin"),
+            ("a letter outside ASCII", "git ls-remote origin refs/\u{e9}"),
+            ("a space outside ASCII", "git ls-remote origin\u{a0}refs/a"),
+            ("a carriage return first", "\rgit ls-remote origin a"),
+            ("one after git", "git\rls-remote origin a"),
+            ("one after ls-remote", "git ls-remote\rorigin a"),
+            ("one after the remote", "git ls-remote origin\ra"),
+            ("one at the end", "git ls-remote origin a\r"),
+            ("one at a line's end", "git ls-remote origin a\r\n"),
+            ("one after a redirection", "git ls-remote origin >&2\r"),
+            (
+                "one that hides the subcommand",
+                "git -C sub\rls-remote\rorigin checkout other",
+            ),
+            ("a `&` in front", "git status & git ls-remote origin"),
+            ("a `|` in front", "git status | git ls-remote origin"),
+            ("a `||` in front", "git status || git ls-remote origin"),
+            ("a `|` and a newline", "git status |\ngit ls-remote origin"),
+            (
+                "a `&&` and a newline",
+                "git status &&\ngit ls-remote origin",
+            ),
+            ("a `!` in front", "! git ls-remote origin"),
+            ("an `if` in front", "if git ls-remote origin; then ls; fi"),
+            ("a brace group", "{ git ls-remote origin; }"),
+            ("a subshell", "(git ls-remote origin)"),
+            ("a subshell on its own lines", "(\ngit ls-remote origin\n)"),
+            ("a `&` after it", "git ls-remote origin & git status"),
+            ("a `|` after it", "git ls-remote origin | cat"),
+            ("a `|&` after it", "git ls-remote origin |& cat"),
+            ("a `||` after it", "git ls-remote origin || git status"),
+            ("a backquoted command", "echo `git ls-remote origin`"),
         ] {
             for cmd in both(look) {
                 assert!(same_command(&cmd), "{what}: {cmd}: {:?}", fails(&cmd));

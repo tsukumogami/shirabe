@@ -394,23 +394,23 @@ These terms mean the same thing everywhere below.
       or after `>` or `>>`; or, before a push, it runs `git` with any
       subcommand other than `status`, `log`, `diff`, `show`, `add`,
       `rev-parse`, `describe`, `ls-files`, `grep`, `blame`, `fetch` and
-      the one form of `ls-remote` given below,
-      runs `gh pr checkout` (or `gh pr co`), or its head is one a
-      wrapped guarded command can have. A segment inside a command
-      substitution, at any depth, that starts before the guarded segment
-      ends counts as earlier, since the shell runs it first. In the form of
-      `ls-remote` that may come first, the command is spelled `git`, with
-      no `NAME=value` in front, and the only options before the subcommand
-      are `--no-pager`, `-P` and `-C` with one path written out in ASCII
-      letters, digits and `/._+-`, not starting with `-`. After the
-      subcommand come only `--branches`, `--heads`, `-b`, `--tags`, `-t`,
-      `--refs`, `--quiet`, `-q`, `--exit-code` or `--symref`, spelled as
-      here, then the remote as one plain name (ASCII letters, digits, `.`,
-      `_` and `-`, not starting with `.` or `-`), then any ref patterns,
-      none written with a leading `-`. The only redirections are
-      `>/dev/null`, `1>/dev/null`, `2>/dev/null`, `&>/dev/null`, `2>&1`,
-      `>&2` and `1>&2`, spelled as here. Any other form can be run as a
-      command of its own;
+      the one form of `ls-remote` given below, runs `gh pr checkout` (or
+      `gh pr co`), or its head is one a wrapped guarded command can
+      have. A segment inside a command substitution, at any depth, that
+      starts before the guarded segment ends counts as earlier, since
+      the shell runs it first. The one form of `ls-remote` that may come
+      before a push is `git ls-remote <remote> [<pattern>...]`: the
+      remote is a name of ASCII letters, digits, `.`, `_` and `-` that
+      starts with neither `.` nor `-`, each pattern is of ASCII letters,
+      digits and `/._+-` and doesn't start with `-`, and only spaces and
+      tabs stand between the words. Nothing else belongs to the segment:
+      no option, quote, variable, redirection or `NAME=value`. Spaces
+      and tabs aside, it starts the command or follows a `;`, `&&` or a
+      newline that ends a command, and it ends the command or is
+      followed by a `;`, `&&` or newline. Inside a `$(...)`, the `$(`
+      and its `)` count as the start and the end. It isn't inside other
+      parentheses or backquotes. Any other form of `ls-remote` is
+      refused before a push and can be run as a command of its own;
   12. the hook input is larger than 4 MiB while its raw text names a
       guarded action.
 
