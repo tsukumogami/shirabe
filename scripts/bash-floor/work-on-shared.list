@@ -52,3 +52,6 @@ scripts/lib/test-classify_test.sh
 scripts/lib/default-merge_test.sh
 # The default-branch ref reader clean-build-output.sh checks a base against.
 scripts/lib/default-remote-ref_test.sh
+# The model review seats run on, read from the two CLAUDE.md files through the
+# header reader and the default-branch ref reader, against git fixtures.
+scripts/review-seat-model_test.sh

@@ -31,6 +31,8 @@ scripts/lib/squash-message_test.sh
 skills/coordinate/scripts/board-record_test.sh
 skills/coordinate/scripts/land-check_test.sh
 skills/coordinate/scripts/review-round_test.sh
+# Who sat on a round's seats, against made-up reviewer logs: jq.
+skills/coordinate/scripts/seat-evidence_test.sh
 skills/coordinate/scripts/land-merge_test.sh
 skills/coordinate/scripts/merge-confirm_test.sh
 skills/coordinate/scripts/merged-facts_test.sh

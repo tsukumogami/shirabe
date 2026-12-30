@@ -247,6 +247,7 @@ cost	review-round-telemetry_engine_test.sh	1
 cost	review-round_test.sh	1
 cost	rule-coverage_test.sh	1
 cost	rule-files_test.sh	1
+cost	seat-evidence_test.sh	1
 cost	skill-states_test.sh	1
 cost	start-check_test.sh	1
 cost	state-structure_test.sh	1

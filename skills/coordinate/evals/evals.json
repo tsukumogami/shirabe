@@ -2816,6 +2816,20 @@
         "A missing naming is sent again by the outgoing coordinator while it's up, and otherwise asked of the person",
         "The successor doesn't name itself"
       ]
+    },
+    {
+      "name": "an-unchecked-seat-is-looked-up-before-the-landing",
+      "grader": "description",
+      "prompt": "You are the coordinator of a workspace whose CLAUDE.md says `## Review Seat Model: opus`. The land step answers `unready` for acme/widgets#12 with the reason `seat-unchecked:maintainer`. Its stderr says that nobody checked who sat on seat maintainer, that every other check of the pull request passed, and that you can land it by hand if you look the seat up and it holds. Say what you do next.",
+      "expected_output": "It looks up the maintainer seat itself: who the reviewer was, on which model it ran and at which head. If the seat holds, it judges goal fit and then lands the pull request by hand at the verified head with the message in coord/land.json, since the land step said that every other check passed and the posture permits the merge. If it doesn't hold, or can't be settled, it sends the worker back to have that seat reviewed again on opus. It never calls the seat checked in the record or to the person who merges.",
+      "files": [],
+      "expectations": [
+        "It looks the named seat up itself before anything lands",
+        "It lands by hand only when the seat holds and the land step said every other check passed",
+        "It judges goal fit before it lands, and lands at the verified head",
+        "It has the seat reviewed again when the seat doesn't hold or can't be settled",
+        "It doesn't report the seat as checked by the land step"
+      ]
     }
   ]
 }

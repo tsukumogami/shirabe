@@ -36,6 +36,9 @@
 # It exits 9, loudly, on anything else: a search form (a `search` command,
 # --search, -S, a search/ path), a REST call without `--method GET`, a
 # GraphQL mutation, any other gh command, and a key with no response file.
+# The one exception is CLAUDE.md at the repository's root: without a response
+# file it isn't there (404, exit 1), so the repository names no model for
+# review seats until a test writes one.
 # A jobs-<id> call also appends `+` and `-` around its wait to
 # $GH_BOARD_DIR/conc, so a test can measure how many ran at once.
 set -uo pipefail
@@ -119,7 +122,10 @@ f=$(pick sleep); [ -n "$f" ] && sleep "$(cat "$f")"
 case "$key" in jobs-*) printf -- '-\n' >> "$D/conc" ;; esac
 
 out=$(pick out); err=$(pick err); rcf=$(pick rc)
-[ -n "$out$err$rcf" ] || refuse "no response for key $key ($*)"
+if [ -z "$out$err$rcf" ]; then
+    [ "$key" != "contents-${ref-}-CLAUDE.md" ] || { echo 'gh: Not Found (HTTP 404)' >&2; exit 1; }
+    refuse "no response for key $key ($*)"
+fi
 [ -n "$err" ] && cat "$err" >&2
 [ -n "$out" ] && cat "$out"
 rc=0
