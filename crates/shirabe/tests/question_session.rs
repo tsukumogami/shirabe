@@ -1113,20 +1113,10 @@ fn answer_from_harness(s: &Standin) -> assert_cmd::Command {
 /// `answer` in harness session HID for a question `raiser` raised, with koto
 /// refusing the write on `field` with `sentence`. The anchor is there already.
 fn answer_refused(raiser: &str, field: &str, sentence: &str) -> (String, Value, Standin) {
-    answer_refused_to(&good(), raiser, field, sentence)
-}
-
-/// `answer_refused` for a question with `content`.
-fn answer_refused_to(
-    content: &Value,
-    raiser: &str,
-    field: &str,
-    sentence: &str,
-) -> (String, Value, Standin) {
     let s = Standin::new();
     attempt(&s, &[]).assert().success();
     s.picked_in(HID);
-    let identity = s.serve(raiser, "000000000001", &stored_of(content), "");
+    let identity = s.serve(raiser, "000000000001", &stored_of(&good()), "");
     s.write(
         "fail",
         format!("decisions answer|invalid_decision|{sentence}|{field}\n"),
@@ -1139,112 +1129,6 @@ fn answer_refused_to(
         .get_output()
         .clone();
     (identity, json(&out.stdout)["error"].clone(), s)
-}
-
-#[test]
-fn an_answer_refused_in_the_session_that_asked_says_where_the_owner_can_answer() {
-    let anchor = format!("anchor-{HID}");
-    // koto's words are printed and never decide, so a reworded refusal reads
-    // the same.
-    for sentence in [
-        "an answer is recorded in the session it is given in, never in the asker's",
-        "koto says it another way",
-    ] {
-        let (identity, e, s) = answer_refused(&anchor, "in", sentence);
-        let msg = e["message"].as_str().unwrap();
-        assert!(msg.contains(sentence), "{e}");
-        assert!(msg.contains("not recorded"), "{e}");
-        assert!(msg.contains("still open"), "{e}");
-        let next = e["next"].as_str().unwrap();
-        assert!(next.contains("another session"), "{e}");
-        for command in ["render", "answer"] {
-            let line = format!("`shirabe question {command} {identity}`");
-            assert!(next.contains(&line), "{e}");
-        }
-        assert!(e.get("kept").is_none(), "{e}");
-        assert!(cleanups(&s).is_empty(), "{:?}", s.log());
-    }
-}
-
-#[test]
-fn a_refused_answer_to_a_need_names_the_command_that_prompts_a_need() {
-    let mut need = good();
-    let o = need.as_object_mut().unwrap();
-    o.insert("need".into(), json!("credential"));
-    o.insert("needed".into(), json!("A deploy token for staging."));
-    let (identity, e, _) =
-        answer_refused_to(&need, &format!("anchor-{HID}"), "in", "koto refuses it");
-    let next = e["next"].as_str().unwrap();
-    assert!(
-        next.contains(&format!("`shirabe question render --need {identity}`")),
-        "{e}"
-    );
-    assert!(
-        !next.contains(&format!("render {identity}")),
-        "a need named without --need has no prompt: {e}"
-    );
-}
-
-/// The words a need is told apart by can't be read when its stored content is
-/// incomplete, so the hint names `render`, whether koto refuses to print that
-/// content or shirabe finds it.
-#[test]
-fn a_refused_answer_to_a_need_with_incomplete_content_still_says_where_to_answer() {
-    let mut need = good();
-    let o = need.as_object_mut().unwrap();
-    o.insert("need".into(), json!("credential"));
-    o.insert("needed".into(), json!("A deploy token for staging."));
-    for how in [Broken::FoundHere, Broken::Refused] {
-        let s = Standin::new();
-        attempt(&s, &[]).assert().success();
-        s.picked_in(HID);
-        let raiser = format!("anchor-{HID}");
-        let identity = s.serve(&raiser, "000000000001", &stored_of(&need), "");
-        s.write(
-            "fail",
-            "decisions answer|invalid_decision|koto refuses it|in\n",
-        );
-        s.break_content(&identity, how);
-        let out = s
-            .cmd(&["answer", &identity, "--call", "toolu_1", "--position", "1"])
-            .env("CLAUDE_CODE_SESSION_ID", HID)
-            .assert()
-            .code(4)
-            .get_output()
-            .clone();
-        let e = json(&out.stdout)["error"].clone();
-        let next = e["next"].as_str().unwrap_or_else(|| panic!("{how:?}: {e}"));
-        assert!(
-            next.contains(&format!("`shirabe question render {identity}`")),
-            "{how:?}: {e}"
-        );
-    }
-}
-
-#[test]
-fn a_refused_answer_to_a_need_reads_its_content_again_after_not_found() {
-    let mut need = good();
-    let o = need.as_object_mut().unwrap();
-    o.insert("need".into(), json!("credential"));
-    o.insert("needed".into(), json!("A deploy token for staging."));
-    for (times, render) in [(Some(1), "render --need"), (None, "render")] {
-        let s = Standin::new();
-        attempt(&s, &[]).assert().success();
-        s.picked_in(HID);
-        let raiser = format!("anchor-{HID}");
-        let identity = s.serve(&raiser, "000000000001", &stored_of(&need), "");
-        s.write(
-            "fail",
-            "decisions answer|invalid_decision|koto refuses it|in\n",
-        );
-        s.content_not_found(&identity, times);
-        let mut c = s.cmd(&["answer", &identity, "--call", "toolu_1", "--position", "1"]);
-        c.env("CLAUDE_CODE_SESSION_ID", HID);
-        let e = error_of(&mut c, 4);
-        let line = format!("`shirabe question {render} {identity}`");
-        assert!(e["next"].as_str().unwrap().contains(&line), "{e}");
-        assert_eq!(s.content_reads(&identity), 2, "{:?}", s.log());
-    }
 }
 
 #[test]

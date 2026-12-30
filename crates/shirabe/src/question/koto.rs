@@ -218,6 +218,7 @@ fn fleet_json(args: &[&str], out: &Output) -> Result<Value, Refused> {
         reason: None,
         session: None,
         machine: None,
+        fields: Vec::new(),
         stopped: None,
         error: format!("{} printed something that is not JSON", command_line(args)),
     })?;
@@ -230,6 +231,7 @@ fn fleet_json(args: &[&str], out: &Output) -> Result<Value, Refused> {
             reason: None,
             session: None,
             machine: None,
+            fields: Vec::new(),
             stopped: None,
             error: format!(
                 "{} printed no `items` and `unread` lists; this koto doesn't give the combined read",
@@ -306,6 +308,7 @@ fn fleet_timed_out(args: &[&str], wall: Duration, cap: Duration) -> Refused {
         reason: None,
         session: None,
         machine: None,
+        fields: Vec::new(),
         stopped: None,
         error: format!(
             "`koto {}` was stopped after {:.1} seconds of wall time, at its {}-second cap: koto didn't finish reading the store in that time, and shirabe can't tell why. Running it by hand shows how long koto takes and anything it prints. To give koto longer, set {FLEET_READ_TIMEOUT_VAR} to a whole number of seconds above {}",
@@ -890,6 +893,7 @@ fn stopped(what: String, next: &str) -> Refused {
         session: None,
         machine: None,
         error: format!("{what}. {next}"),
+        fields: Vec::new(),
         stopped: Some(what),
     }
 }
@@ -916,6 +920,7 @@ fn not_run(args: &[&str], e: ExecError) -> Refused {
             reason: None,
             session: None,
             machine: None,
+            fields: Vec::new(),
             stopped: None,
             error: "koto could not be run: no `koto` on PATH".into(),
         },
@@ -926,6 +931,7 @@ fn not_run(args: &[&str], e: ExecError) -> Refused {
             reason: None,
             session: None,
             machine: None,
+            fields: Vec::new(),
             stopped: None,
             error: format!("koto could not be run: {e}"),
         },
@@ -948,9 +954,36 @@ pub struct Refused {
     /// `error` adds: a caller that already undid the write gives its own.
     pub stopped: Option<String>,
     pub error: String,
+    /// The names of the fields koto printed the refusal with, at its top
+    /// level. Empty when koto printed none, or didn't answer.
+    pub fields: Vec<String>,
 }
 
+/// The fields koto 0.65.0 prints its refusal of an answer in the asker's own
+/// session with, all of them.
+const ASKED_HERE_FIELDS: [&str; 4] = ["code", "command", "error", "field"];
+
 impl Refused {
+    /// koto's refusal to record an answer in the session that asked, exactly
+    /// as koto up to 0.65.0 prints it: the code, the field, and no field
+    /// more or less. It is the one refusal that lets `answer` close a
+    /// question, so it is told by its whole shape and never by its sentence.
+    /// If koto ever adds a field to it, picks stay kept, and close nothing,
+    /// until shirabe knows what that field means.
+    pub fn asked_here(&self) -> bool {
+        self.names_the_asker()
+            && self.fields.len() == ASKED_HERE_FIELDS.len()
+            && ASKED_HERE_FIELDS
+                .iter()
+                .all(|k| self.fields.iter().any(|f| f == k))
+    }
+
+    /// The code and field of [`Refused::asked_here`], whatever else koto
+    /// printed beside them.
+    pub fn names_the_asker(&self) -> bool {
+        self.code == "invalid_decision" && self.field.as_deref() == Some("in")
+    }
+
     pub fn timed_out(&self) -> bool {
         self.code == TIMEOUT_CODE
     }
@@ -1028,6 +1061,11 @@ fn refusal(args: &[&str], out: &Output) -> Refused {
         machine: get("machine"),
         stopped: None,
         error,
+        fields: parsed
+            .as_ref()
+            .and_then(Value::as_object)
+            .map(|o| o.keys().cloned().collect())
+            .unwrap_or_default(),
     }
 }
 
@@ -1050,6 +1088,7 @@ pub fn run_input(args: &[&str], input: Option<&[u8]>) -> Result<Value, Refused> 
         reason: None,
         session: None,
         machine: None,
+        fields: Vec::new(),
         stopped: None,
         error: format!("{} printed something that is not JSON", command_line(args)),
     })
@@ -1065,6 +1104,7 @@ pub fn no_answer(args: &[&str]) -> Refused {
         reason: None,
         session: None,
         machine: None,
+        fields: Vec::new(),
         stopped: None,
         error: format!("{} printed no answer", command_line(args)),
     }
@@ -1099,6 +1139,7 @@ pub fn session_ids() -> Result<Vec<(String, String)>, Refused> {
             reason: None,
             session: None,
             machine: None,
+            fields: Vec::new(),
             stopped: None,
             error: format!(
                 "{} printed something that is not a list",
@@ -1359,6 +1400,7 @@ pub fn context_text(session: &str, key: &str) -> Result<Option<String>, Refused>
             reason: None,
             session: None,
             machine: None,
+            fields: Vec::new(),
             stopped: None,
             error: format!("{} printed no list of keys", command_line(&list)),
         });
@@ -1503,6 +1545,7 @@ pub fn prompt_header(raiser: &str, id: &str) -> Result<String, Refused> {
             reason: None,
             session: None,
             machine: None,
+            fields: Vec::new(),
             stopped: None,
             error: format!(
                 "koto shows no prompt_header for {raiser}:{id}: the question carries no packet"
@@ -1531,6 +1574,42 @@ pub fn derived_header(identity: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What koto refused with, printed as `out`.
+    fn refused_with(out: &str) -> Refused {
+        let out = Output {
+            ok: false,
+            code: Some(2),
+            stdout: out.as_bytes().to_vec(),
+            stderr: Vec::new(),
+        };
+        refusal(&["decisions", "answer"], &out)
+    }
+
+    /// koto 0.65.0's refusal of an answer in the asker's own session, and
+    /// everything near it: only the first is the one that closes a question.
+    #[test]
+    fn only_the_old_refusal_as_koto_prints_it_says_that_this_session_asked() {
+        let old = r#"{"code":"invalid_decision","command":"decisions answer","error":"an answer is recorded in the session it is given in, never in the asker's","field":"in"}"#;
+        assert!(refused_with(old).asked_here());
+        // koto's sentence decides nothing.
+        assert!(refused_with(&old.replace("an answer is", "it's")).asked_here());
+        for (from, to) in [
+            (r#""field":"in"}"#, r#""field":"in","scope":"tree"}"#),
+            (r#""field":"in"}"#, r#""field":"in","reason":null}"#),
+            (r#""command":"decisions answer","#, ""),
+            (r#""field":"in""#, r#""field":"by""#),
+            (r#""field":"in""#, r#""field":null"#),
+            ("invalid_decision", "agent_session_unknown"),
+        ] {
+            let other = old.replace(from, to);
+            assert_ne!(other, old);
+            assert!(!refused_with(&other).asked_here(), "{other}");
+        }
+        let nested = r#"{"error":{"code":"invalid_decision","message":"m","field":"in"},"v":1}"#;
+        assert!(!refused_with(nested).asked_here());
+        assert!(!no_answer(&["decisions", "answer"]).asked_here());
+    }
 
     #[test]
     fn the_derived_header_is_hash_and_eleven_hex_characters() {
