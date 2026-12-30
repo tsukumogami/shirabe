@@ -11,8 +11,13 @@
 # dispatcher only through a leg; their briefs once told a message-path worker
 # to run this once its entry point had opened its session. They no longer do:
 # koto records the dispatcher when the session opens, from the name the
-# koto-skills start hook exports. The script stays, unchanged, so a brief
-# already in flight that still names it keeps working.
+# koto-skills start hook exports. The script stays so a brief already in
+# flight that still names it keeps working, as long as it names a koto session:
+# before it links, the script asks koto for <name> on this machine (dl_look in
+# scripts/lib/dispatch-link.sh). A name koto plainly doesn't find, a Claude
+# session's say, is a usage refusal and nothing is linked. A coordinator run's
+# name or an anchor's that koto doesn't find, and an answer that settles
+# nothing, are a notice on stderr, and the script goes on to link.
 #
 # It runs `koto session link <session> --dispatched-by <name>` through
 # scripts/lib/dispatch-link.sh, the openers' shared code: a failed link is
@@ -30,12 +35,14 @@
 #                    (^[A-Za-z0-9][A-Za-z0-9._-]*$, at most 200 bytes) other
 #                    than <session>
 #
-# Output: nothing when the link is written, the warning line when it isn't.
+# Output: on stdout nothing when the link is written, the warning line when it
+# isn't; the look's notice goes to stderr.
 #
 # Exit codes: 0 linked, or warned and recorded; 2 no such session here; 64
 # usage; 127 koto missing.
 #
-# Requires: bash 3.2+, koto. KOTO_BIN overrides the binary.
+# Requires: bash 3.2+, koto, jq (without it the look settles nothing). KOTO_BIN
+# overrides the binary.
 set -uo pipefail
 
 PROG=link-dispatcher
@@ -67,6 +74,8 @@ command -v "$KOTO" >/dev/null 2>&1 || { printf 'failed=koto_missing\n'; exit 127
 # koto's own diagnostic, when the session isn't here, goes to stderr as it is.
 "$KOTO" status "$SESSION" </dev/null >/dev/null \
     || { printf '%s: no session %s here; run this from the directory your session was opened in\n' "$PROG" "$SESSION" >&2; exit 2; }
+dl_look "$KOTO" "$DISPATCHER" link || usage "$DL_SAID"
+[ -z "$DL_SAID" ] || printf '%s: %s\n' "$PROG" "$DL_SAID" >&2
 
 # A failed link has printed its warning and recorded it; the session stands.
 dl_link "$KOTO" "$SESSION" "$DISPATCHER" || true

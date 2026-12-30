@@ -7,12 +7,13 @@
 # running or waiting to be scheduled, and at least one step ended failed,
 # blocked or waiting: at a failure terminal such as done_blocked or
 # done_waiting (execute-open.sh reads that from its one `koto status`).
-# Only questions addressed to the owner are carried: a question to anyone
-# else was raised for a session that answers it inside the run, and the new
-# batch's steps raise it again when they reach it.
+# Only questions addressed to the owner are carried. execute-open.sh looks at
+# the others before it runs this: a question to a session outside the batch
+# stops the retirement there, and one to the batch or a step of it stays with
+# the old batch, for the new batch's steps to raise again when they reach it.
 # Retiring it is two halves around the open:
 #
-#   retire <session> <file>
+#   retire <session> <file> [<identity>...]
 #       Before the open. Writes every open question addressed to the owner
 #       that the batch or one of its steps raised into <file> (merged with
 #       what an earlier, interrupted retirement already wrote there, by
@@ -24,6 +25,9 @@
 #       replace moves it aside rather than removing it, and cancels it. The
 #       snapshot has to come first: once koto moves the batch aside its steps
 #       are renamed, and a question raised in a renamed step no longer reads.
+#       Each <identity> is a question the caller knows is open to the owner;
+#       when the list read here lacks one, retire stops before it writes or
+#       withdraws anything, since that question would be lost.
 #       A question whose stored content koto refuses as incomplete can't be
 #       raised again, so unless <file> already holds it, retire stops at it
 #       before it writes or withdraws anything: the message names the
@@ -70,7 +74,7 @@ SELF_DIR=$(cd "$(dirname "$0")" && pwd -P) || exit 2
 . "$SELF_DIR/park-lib.sh"
 
 usage() {
-    echo "usage: retire-batch.sh retire <session> <file> | carry <session> <file> [<moved to>]" >&2
+    echo "usage: retire-batch.sh retire <session> <file> [<identity>...] | carry <session> <file> [<moved to>]" >&2
     exit 64
 }
 fail() {
@@ -106,10 +110,12 @@ about_of() {
           then .[0] else "" end'
 }
 
-# snapshot <session> <file>: the open owner questions of the batch and its
-# steps, merged into <file>.
+# snapshot <session> <file> [<identity>...]: the open owner questions of the
+# batch and its steps, merged into <file>. Each <identity> has to be among them.
+# They are picked by the raiser's name, <session> or <session>.*, so one raised
+# below a step by a session named otherwise isn't, and stops it.
 snapshot() {
-    local run="$1" file="$2" open parked prior ids q raiser need steps content shown about entry out s rc
+    local run="$1" file="$2" known open parked prior ids q raiser need steps content shown about entry out s rc
     open=$(pk_json decisions open --person owner) || fail "could not list the owner's open questions"
     parked=$(pk_parked "$run") || fail "could not read $run's parked steps"
     local list
@@ -121,6 +127,22 @@ snapshot() {
     fi
     ids=$(jq -r --arg r "$run" '.questions[]? | select(.session == $r or (.session | startswith($r + "."))) | .identity' <<<"$open") \
         || fail "could not read the owner's open questions"
+    shift 2
+    for known in "$@"; do
+        case "
+$ids
+" in
+            *"
+$known
+"*) ;;
+            *)
+                raiser=$(jq -r --arg q "$known" 'first(.questions[]? | select(.identity == $q)) | .session // empty' <<<"$open") \
+                    || fail "could not read the owner's open questions"
+                [ -z "$raiser" ] || fail "$known is open to the owner and was raised by $raiser, which isn't named $run or $run.<step>, so it can't be carried and would be lost. Once it is answered or withdrawn, run --retire-stalled again"
+                fail "$known is open to the owner but isn't in koto's list of the owner's questions, so it would be lost"
+                ;;
+        esac
+    done
     out=$prior
     for q in $ids; do
         jq -e --arg q "$q" '[.questions[].identity] | index($q) != null' <<<"$out" > /dev/null && continue
@@ -162,7 +184,7 @@ $s"
 
 do_retire() {
     local run="$1" file="$2" q raiser h
-    snapshot "$run" "$file"
+    snapshot "$@"
     for q in $(jq -r '.questions[] | select(.carried == "") | .identity' "$file"); do
         h=$(pk_history "$q") || fail "could not read the question $q"
         jq -e '.open == true' <<<"$h" > /dev/null || continue
@@ -232,7 +254,7 @@ do_carry() {
 
 [ $# -ge 3 ] || usage
 case "$1" in
-    retire) [ $# -eq 3 ] || usage; do_retire "$2" "$3" ;;
+    retire) shift; do_retire "$@" ;;
     carry) [ $# -le 4 ] || usage; do_carry "$2" "$3" "${4:-}" ;;
     *) usage ;;
 esac

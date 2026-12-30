@@ -21,7 +21,11 @@
 #   adopt and open --dispatched-by: the link verb's arguments, a retry that
 #   works, two failures (the warning= line and the session/link-warning key,
 #   exit 0), and no link on no match, two matches, an open without the flag
-#   or a refused open. `reclaimable` is an unknown subcommand.
+#   or a refused open. It also answers the look at the dispatcher's name: a
+#   name it holds gets no word, one it doesn't hold is refused with nothing
+#   opened or linked, a coordinator run's or an anchor's gets a notice and the
+#   open goes on, and so does a name when the answer can't be read, a failing
+#   jq among the causes. `reclaimable` is an unknown subcommand.
 #
 #   engine-backed cases, which drive the real koto in a store isolated by
 #   KOTO_SESSIONS_BASE (and a private HOME), from a throwaway git repository:
@@ -373,7 +377,9 @@ assert_no_staging "koto below the floor (stand-in): no file is created under the
 # adopt and the link step run end to end without a koto that has the link verb.
 # Every call is recorded in $STUB_LOG. `koto session link` fails the first
 # $LINK_FAILS times it is called (0 when unset) and succeeds after that;
-# LINK_ADD_FAILS makes `context add` of the warning key fail too.
+# LINK_ADD_FAILS makes `context add` of the warning key fail too. `koto status`
+# of a name link_answer set answers what it was given. The backend each call
+# was given goes to $LINK_STORE/backends.
 LINK_STUB_DIR="$T/linkbin"
 mkdir -p "$LINK_STUB_DIR"
 LINK_STORE="$T/link-store"
@@ -381,6 +387,7 @@ cat >"$LINK_STUB_DIR/koto" <<'STUB'
 #!/bin/bash
 printf '%s\n' "$*" >>"$STUB_LOG"
 S="$LINK_STORE"
+printf '%s %s\n' "${KOTO_SESSION_BACKEND-unset}" "$*" >>"$S/backends"
 case "${1:-} ${2:-}" in
     "version "*) printf 'koto 99.0.0 (stub)\n'; exit 0 ;;
     "init "*)
@@ -390,6 +397,11 @@ case "${1:-} ${2:-}" in
         exit 0 ;;
     "next "*) printf '{"state":"open"}\n'; exit 0 ;;
     "status "*)
+        if [ -d "$S/answer/$2" ]; then
+            cat "$S/answer/$2/out"
+            cat "$S/answer/$2/err" >&2
+            exit "$(cat "$S/answer/$2/rc")"
+        fi
         if [ -f "$S/status/$2" ]; then
             if [ "$(cat "$S/status/$2")" = live ]; then printf '{"is_terminal":false}\n'; else printf '{"is_terminal":true}\n'; fi
             exit 0
@@ -425,6 +437,14 @@ export LINK_STORE
 link_fresh() { rm -rf "$LINK_STORE"; mkdir -p "$LINK_STORE/status" "$LINK_STORE/keys"; rm -f "$STUB_LOG"; }
 # link_session <name> <live|finished> -- a session the stand-in answers for.
 link_session() { mkdir -p "$LINK_STORE/keys/$1"; printf '%s\n' "$2" >"$LINK_STORE/status/$1"; }
+# link_answer <name> <exit code> <stdout> [<stderr>] -- what `koto status <name>`
+# answers in place of held or not found.
+link_answer() {
+    mkdir -p "$LINK_STORE/answer/$1"
+    printf '%s\n' "$2" >"$LINK_STORE/answer/$1/rc"
+    printf '%s\n' "$3" >"$LINK_STORE/answer/$1/out"
+    if [ -n "${4:-}" ]; then printf '%s\n' "$4"; fi >"$LINK_STORE/answer/$1/err"
+}
 # link_key <session> <key> <value> -- a key the stand-in holds.
 link_key() { mkdir -p "$(dirname "$LINK_STORE/keys/$1/$2")"; printf '%s' "$3" >"$LINK_STORE/keys/$1/$2"; }
 link_has() { [ -f "$LINK_STORE/keys/$1/$2" ]; }
@@ -534,6 +554,7 @@ assert_eq "adopt with two matches runs no link" "" "$(link_calls)"
 
 # open --dispatched-by: open, then link from the opened session.
 link_fresh
+link_session deliver-lk8 live
 LINK_FAILS=0 run_link open brief lk8 --dispatched-by deliver-lk8
 assert_eq "open --dispatched-by exits 0" "0" "$RC"
 assert_eq "open --dispatched-by prints the open's lines only" "session=brief-lk8
@@ -543,6 +564,7 @@ assert_eq "open --dispatched-by runs the link verb once, naming the session and 
 assert_eq "the link comes after the session's branch is written" "session/branch|link|" "$(call_order brief-lk8 session/branch)"
 
 link_fresh
+link_session deliver-lk9 live
 LINK_FAILS=1 run_link open brief lk9 --dispatched-by deliver-lk9
 assert_eq "open --dispatched-by with a link that fails once exits 0" "0" "$RC"
 assert_eq "a retry that works prints no warning" "session=brief-lk9
@@ -551,6 +573,7 @@ assert_eq "the link is run twice" "2" "$(link_calls | wc -l | tr -d ' ')"
 if link_has brief-lk9 session/link-warning; then fail "open recorded a warning for a link that worked on the retry"; else pass "open records no warning for a link that works on the retry"; fi
 
 link_fresh
+link_session deliver-lk10 live
 LINK_FAILS=2 run_link open brief lk10 --dispatched-by deliver-lk10
 assert_eq "open --dispatched-by with a link that fails twice still exits 0" "0" "$RC"
 assert_eq "open prints its lines and then the warning naming the dispatcher" "session=brief-lk10
@@ -575,6 +598,7 @@ fi
 
 # A refused open links nothing.
 link_fresh
+link_session deliver-lk12 live
 link_session brief-lk12 live
 link_key brief-lk12 session/branch "elsewhere"
 cat >"$LINK_STUB_DIR/koto-attach" <<'STUB'
@@ -592,6 +616,113 @@ RC=0
     >"$T/stdout" 2>"$T/stderr" || RC=$?
 assert_eq "an open refused for another branch exits 5" "5" "$RC"
 assert_eq "a refused open runs no link" "" "$(link_calls)"
+
+# The look at the dispatcher's name, before the open.
+#
+# said -- the last run's stderr without the two lines a met floor prints, and
+# nothing else left out.
+said() { printf '%s\n' "$STDERR" | grep -Ev '^koto version: koto [^ ]+ \([^()]*\)$|^assert-koto-floor: koto [^ ]+ meets the floor [^ ]+$'; }
+# link_goes_on <what> <topic> -- the open went on and wrote the link.
+link_goes_on() {
+    assert_eq "$1: exits 0" "0" "$RC"
+    assert_eq "$1: prints the open's lines only" "session=brief-$2
+opened=new" "$STDOUT"
+    assert_eq "$1: the link is written" "1" "$(link_calls | grep -c "^session link brief-$2 --dispatched-by ")"
+}
+link_fresh
+link_session deliver-lk13 finished
+run_link open brief lk13 --dispatched-by deliver-lk13
+link_goes_on "a dispatcher koto holds" lk13
+assert_eq "a dispatcher koto holds: nothing is said" "" "$(said)"
+assert_eq "the look comes before the session is opened" "status deliver-lk13" \
+    "$(grep -E '^(init |status deliver-)' "$STUB_LOG" | head -1)"
+
+# The look asks the local store. The setting is that one call's: the link, and
+# every other call the open makes, sees what the caller had set.
+for backend in cloud unset; do
+    link_fresh
+    link_session deliver-lk14 live
+    if [ "$backend" = unset ]; then
+        (unset KOTO_SESSION_BACKEND; run_link open brief lk14 --dispatched-by deliver-lk14)
+    else
+        KOTO_SESSION_BACKEND=$backend run_link open brief lk14 --dispatched-by deliver-lk14
+    fi
+    assert_eq "caller's backend $backend: the look runs once, on the local store" "local status deliver-lk14" \
+        "$(grep ' status deliver-lk14$' "$LINK_STORE/backends")"
+    assert_eq "caller's backend $backend: the link sees the caller's" \
+        "$backend session link brief-lk14 --dispatched-by deliver-lk14" "$(grep ' session link ' "$LINK_STORE/backends")"
+    assert_eq "caller's backend $backend: no other call sees the look's" "1" \
+        "$(grep -vc "^$backend " "$LINK_STORE/backends")"
+done
+
+link_fresh
+AWAY=coordinate-roadmap-x-20261024T000000Z
+run_link open brief lk15 --dispatched-by "$AWAY"
+link_goes_on "a coordinator run koto doesn't hold here" lk15
+assert_eq "a coordinator run koto doesn't hold here: the notice" \
+    "skill-session: koto finds no coordinator run named $AWAY here; it may be on another machine. This doesn't stop the start. To check the name, run \`koto status $AWAY\` where that coordinator runs. If the name is wrong, questions this session passes up may not reach its dispatcher." "$(said)"
+
+link_fresh
+run_link open brief lk16 --dispatched-by anchor-0a1b2c3d
+link_goes_on "an anchor that isn't open yet" lk16
+assert_eq "an anchor that isn't open yet: the notice" \
+    "skill-session: koto finds no anchor named anchor-0a1b2c3d here. This doesn't stop the start. A link to it works once that anchor is opened. If the name is wrong, questions this session passes up may not reach its dispatcher." "$(said)"
+
+# Answers that don't settle it. Each says koto's own words, and none says that
+# the session doesn't exist.
+unsettled() { # unsettled <what> <topic> <koto's words in the notice>
+    run_link open brief "$2" --dispatched-by "deliver-$2"
+    link_goes_on "$1" "$2"
+    assert_eq "$1: the notice" \
+        "skill-session: koto couldn't say whether it holds deliver-$2: $3. This doesn't stop the start. If the name is wrong, questions this session passes up may not reach its dispatcher." "$(said)"
+}
+link_fresh
+link_answer deliver-lk17 2 '{"command":"status","code":"some_code","error":"workflow '"'"'deliver-lk17'"'"' not found"}'
+unsettled "the not-found text with a code" lk17 "koto status exited 2"
+link_fresh
+link_answer deliver-lk18 3 '{"command":"status","error":"state file corrupted: line 1"}'
+unsettled "a corrupted state file" lk18 "state file corrupted: line 1"
+link_fresh
+link_answer deliver-lk19 2 '{"command":"status","error":"workflow '"'"'deliver-lk19'"'"' not found"}' \
+    "warning: the finished record for 'deliver-lk19' can't be read"
+unsettled "a not-found beside a warning" lk19 "warning: the finished record for 'deliver-lk19' can't be read"
+link_fresh
+link_answer deliver-lk20 1 ''
+unsettled "an answer with no words" lk20 "koto status exited 1"
+link_fresh
+link_answer deliver-lk21 1 '{"command":"status","error":"workflow '"'"'deliver-lk21'"'"' not found"}'
+unsettled "the not-found text with another exit code" lk21 "koto status exited 1"
+# A jq that fails on koto's answer leaves it unread. The name is one koto
+# plainly doesn't hold, so only the unread answer keeps it from a refusal.
+mkdir -p "$T/failing-jq"
+cat >"$T/failing-jq/jq" <<EOF
+#!/bin/sh
+[ "\$1" = -Rrn ] && exit 5
+exec "$(command -v jq)" "\$@"
+EOF
+chmod +x "$T/failing-jq/jq"
+link_fresh
+TOOLS="$T/failing-jq:$TOOLS" unsettled "an answer jq can't read" lk24 "its answer (exit 2) can't be read"
+# A coordinator-form name gets the same notice when the answer settles nothing.
+link_fresh
+link_answer "$AWAY" 1 '{"command":"status","error":"failed to open state file"}'
+run_link open brief lk22 --dispatched-by "$AWAY"
+link_goes_on "a coordinator run koto can't read" lk22
+assert_eq "a coordinator run koto can't read: the notice" \
+    "skill-session: koto couldn't say whether it holds $AWAY: failed to open state file. This doesn't stop the start. If the name is wrong, questions this session passes up may not reach its dispatcher." "$(said)"
+
+# A name koto plainly doesn't hold is refused before anything is opened, also
+# when it only resembles a coordinator run's.
+for name in lead-1a2b3c4d coordinate-roadmap-x coordinate-20261024T000000Z; do
+    link_fresh
+    run_link open brief lk23 --dispatched-by "$name"
+    assert_eq "--dispatched-by $name, which koto doesn't hold, exits 64" "64" "$RC"
+    assert_contains "--dispatched-by $name: error=usage" "error=usage" "$STDOUT"
+    assert_contains "--dispatched-by $name: the refusal says what to give instead" \
+        "skill-session: --dispatched-by takes the name of a koto session, not of a Claude session, and koto finds no session named $name on this machine. Give the dispatcher's koto session (a coordinator's is its run, coordinate-<scope>-<time>, or its anchor, anchor-<id>), or leave the option out: koto then records the dispatcher itself when it knows it. Nothing was opened or linked." "$STDERR"
+    assert_eq "--dispatched-by $name: nothing is opened, written or linked" "" \
+        "$(grep -E '^(init|next|session link|context add|context remove) ?' "$STUB_LOG")"
+done
 
 # --- import, against a stand-in koto -----------------------------------------------
 #
@@ -1469,12 +1600,14 @@ assert_eq "it records the parent's branch" "main" "$(kget scope-t10 session/bran
 
 # --- open --dispatched-by ---
 
+k init deliver-dx --template "$T/other-tpl/another-store.md" >/dev/null 2>&1
 run open prd dx --dispatched-by deliver-dx
 assert_eq "open --dispatched-by exits 0" "0" "$RC"
+assert_eq "open --dispatched-by with a dispatcher koto holds says nothing on stderr" "" "$(said)"
 assert_eq "open --dispatched-by prints the open's lines and nothing else" "session=prd-dx
 opened=new" "$STDOUT"
 if khas prd-dx koto/links/dispatched-by/deliver-dx; then
-    pass "open --dispatched-by records the link in the opened session (the dispatcher need not exist)"
+    pass "open --dispatched-by records the link in the opened session"
 else
     fail "open --dispatched-by left no koto/links/dispatched-by/deliver-dx in prd-dx"
 fi
@@ -1487,8 +1620,35 @@ if k context list prd-dy 2>/dev/null | jq -e 'any(.[]; startswith("koto/links/di
 else
     pass "open without --dispatched-by writes no link"
 fi
+
+# A name this store doesn't hold is refused, and a run already open under the
+# name stays as it was: same log, same keys. Without the option it resumes.
+dy_state() { cat "$(state_log prd-dy)"; k context list prd-dy; }
+k status lead-dy >/dev/null 2>&1; assert_eq "the store holds no lead-dy" "2" "$?"
+BEFORE=$(dy_state)
+run open prd dy --dispatched-by lead-dy
+assert_eq "an open run resumed with a name koto doesn't hold is refused" "64" "$RC"
+assert_contains "the refusal says nothing was opened or linked" "Nothing was opened or linked." "$STDERR"
+assert_eq "the refusal leaves the open run as it was" "$BEFORE" "$(dy_state)"
+run open prd dy
+assert_eq "without the option the same run resumes" "0 session=prd-dy
+opened=attached" "$RC $STDOUT"
+run open prd dz --dispatched-by lead-dy
+assert_eq "a new run with a name koto doesn't hold is refused" "64" "$RC"
+k status prd-dz >/dev/null 2>&1; assert_eq "the refusal opens no session" "2" "$?"
+
+# A coordinator's run on another machine isn't in this store: the open goes on.
+run open prd dz --dispatched-by coordinate-roadmap-x-20261024T000000Z
+assert_eq "a coordinator run this store doesn't hold: the open exits 0" "0" "$RC"
+assert_contains "it says the run may be on another machine" "it may be on another machine" "$STDERR"
+if khas prd-dz koto/links/dispatched-by/coordinate-roadmap-x-20261024T000000Z; then
+    pass "a coordinator run this store doesn't hold is linked"
+else
+    fail "a coordinator run this store doesn't hold is linked"
+fi
 run close prd-dx done
 run close prd-dy done
+run close prd-dz done
 
 # --- open --koto-leg ---
 
