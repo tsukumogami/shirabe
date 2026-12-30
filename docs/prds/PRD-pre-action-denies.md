@@ -393,19 +393,24 @@ These terms mean the same thing everywhere below.
       guarded segment checks: it names the `--body-file` path as a word
       or after `>` or `>>`; or, before a push, it runs `git` with any
       subcommand other than `status`, `log`, `diff`, `show`, `add`,
-      `rev-parse`, `describe`, `ls-files`, `grep`, `blame` or `fetch`,
-      or `ls-remote` in the one form that only lists,
+      `rev-parse`, `describe`, `ls-files`, `grep`, `blame`, `fetch` and
+      the one form of `ls-remote` given below,
       runs `gh pr checkout` (or `gh pr co`), or its head is one a
       wrapped guarded command can have. A segment inside a command
       substitution, at any depth, that starts before the guarded segment
-      ends counts as earlier, since the shell runs it first. The form of
-      `ls-remote` that only lists has no assignment in front, no `-c` and
-      no unlisted option before the subcommand, and after it only
-      `--branches`, `--heads`, `-b`, `--tags`, `-t`, `--refs`, `--quiet`,
-      `-q`, `--exit-code` or `--symref`, spelled as here, then the remote
-      as one plain name (letters, digits, `.`, `_` and `-`, not starting
-      with `.` or `-`), then any ref patterns, none starting with `-`.
-      Any other form can be run as a command of its own;
+      ends counts as earlier, since the shell runs it first. In the form of
+      `ls-remote` that may come first, the command is spelled `git`, with
+      no `NAME=value` in front, and the only options before the subcommand
+      are `--no-pager`, `-P` and `-C` with one path written out in ASCII
+      letters, digits and `/._+-`, not starting with `-`. After the
+      subcommand come only `--branches`, `--heads`, `-b`, `--tags`, `-t`,
+      `--refs`, `--quiet`, `-q`, `--exit-code` or `--symref`, spelled as
+      here, then the remote as one plain name (ASCII letters, digits, `.`,
+      `_` and `-`, not starting with `.` or `-`), then any ref patterns,
+      none written with a leading `-`. The only redirections are
+      `>/dev/null`, `1>/dev/null`, `2>/dev/null`, `&>/dev/null`, `2>&1`,
+      `>&2` and `1>&2`, spelled as here. Any other form can be run as a
+      command of its own;
   12. the hook input is larger than 4 MiB while its raw text names a
       guarded action.
 

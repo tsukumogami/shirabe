@@ -94,10 +94,10 @@ const READ_ONLY_GIT: &[&str] = &[
     "fetch",
 ];
 
-/// The `git ls-remote` options that only choose what it lists, written out
-/// from git's documentation. Every other option is refused, since git also
-/// takes any unambiguous shortening of a long one: `--upl` is
-/// `--upload-pack`, which names a program to run.
+/// The `git ls-remote` options that take no value and only change what it
+/// lists, prints or returns, written out from git's documentation. Every
+/// other option is refused, since git also takes any unambiguous shortening
+/// of a long one: `--upl` is `--upload-pack`, which names a program to run.
 const LS_REMOTE_OPTIONS: &[&str] = &[
     "--branches",
     "--heads",
@@ -109,6 +109,18 @@ const LS_REMOTE_OPTIONS: &[&str] = &[
     "-q",
     "--exit-code",
     "--symref",
+];
+
+/// The redirections an `ls-remote` before a push may carry, spelled as here:
+/// they only drop its output or merge its two streams.
+const LS_REMOTE_REDIRECTIONS: &[&str] = &[
+    ">/dev/null",
+    "1>/dev/null",
+    "2>/dev/null",
+    "&>/dev/null",
+    "2>&1",
+    ">&2",
+    "1>&2",
 ];
 
 /// A guarded `gh pr create|edit` segment.
@@ -321,9 +333,12 @@ enum Kind {
         bad_option: Option<String>,
         /// The first leading `GIT_...` assignment.
         git_assignment: Option<String>,
-        /// Whether any assignment leads the segment, or a `-c` setting comes
-        /// before the subcommand.
-        configured: bool,
+        /// What an `ls-remote` before a push needs around it: the head is
+        /// exactly `git` with no `NAME=value` in front, the only options
+        /// before the subcommand are `--no-pager`, `-P` and `-C` with a
+        /// [`plain_path`], and every redirection is one of
+        /// [`LS_REMOTE_REDIRECTIONS`].
+        plain: bool,
     },
     /// A wrapper head or a `$` or backquote head, and the guarded actions it
     /// runs. For an `env` that runs `gh`, that is what the gh command names
@@ -580,11 +595,11 @@ fn kind(seg: &Segment) -> Kind {
 fn kind_words(ws: &[Word]) -> Kind {
     let mut i = 0;
     let mut git_assignment = None;
-    let mut configured = false;
+    let mut plain = true;
     while i < ws.len() {
         let t = ws[i].text.as_str();
         if is_assignment(t) {
-            configured = true;
+            plain = false;
             if t.starts_with("GIT_") && git_assignment.is_none() {
                 git_assignment = Some(t.split('=').next().unwrap_or(t).to_string() + "=");
             }
@@ -746,6 +761,11 @@ fn kind_words(ws: &[Word]) -> Kind {
             Kind::Other
         }
         "git" => {
+            plain &= ws[i].text == "git"
+                && ws.iter().all(|w| {
+                    redirection(w).is_none()
+                        || w.bare && LS_REMOTE_REDIRECTIONS.contains(&w.text.as_str())
+                });
             let mut j = 0;
             let mut bad_option = None;
             let mut c_dirs = Vec::new();
@@ -754,16 +774,18 @@ fn kind_words(ws: &[Word]) -> Kind {
                 match t {
                     "-C" => {
                         if let Some(w) = rest.get(j + 1) {
+                            plain &= plain_path(w);
                             c_dirs.push(w.clone());
                         }
                         j += 2;
                     }
                     "-c" => {
-                        configured = true;
+                        plain = false;
                         j += 2;
                     }
                     "--no-pager" | "-P" => j += 1,
                     _ if t.starts_with('-') => {
+                        plain = false;
                         bad_option.get_or_insert_with(|| t.to_string());
                         j += 1;
                     }
@@ -784,7 +806,7 @@ fn kind_words(ws: &[Word]) -> Kind {
                 c_dirs,
                 bad_option,
                 git_assignment,
-                configured,
+                plain,
             }
         }
         _ => Kind::Other,
@@ -863,11 +885,22 @@ fn heredoc_runs(h: &HereDoc) -> Named {
     named
 }
 
-/// Whether the words after `git ls-remote` only ask a configured remote for
-/// its refs: listed options, then one remote written out as a plain name,
-/// then ref patterns. A URL or a path isn't a plain name (an `ext::` URL runs
-/// a program), and neither is a word the shell computes. git reads no option
-/// after the remote, so one there is a mistake, and is refused.
+/// A word the shell hands on as it stands, one path: letters, digits and
+/// `/._+-`, not starting with `-`.
+fn plain_path(w: &Word) -> bool {
+    literal(w)
+        && !w.text.starts_with('-')
+        && w.text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '+' | '-'))
+}
+
+/// Whether the words after `git ls-remote` only ask one remote for its refs:
+/// listed options, then the remote written out as a plain name, then ref
+/// patterns. Only the name's spelling is checked, not whether such a remote
+/// is configured. A URL or a path isn't a plain name (an `ext::` URL runs a
+/// program), and neither is a word the shell computes. git reads no option
+/// after the remote, so one written there is a mistake, and is refused.
 fn ls_remote_lists(rest: &[Word]) -> bool {
     let options = rest
         .iter()
@@ -887,8 +920,8 @@ fn ls_remote_lists(rest: &[Word]) -> bool {
 /// The head of a segment that rules out a later push in the same command: a
 /// wrapper or computed head, a `git` subcommand that isn't read-only, an
 /// `ls-remote` that may do more than list, or a command such as `gh pr
-/// checkout` that switches the branch (PRD R7 case 11). The one rule for a
-/// segment of the command and for one inside a substitution.
+/// checkout` that switches the branch (PRD R7 case 11). It answers for a
+/// `git` segment of the command and for every segment inside a substitution.
 fn push_blocker_of(k: &Kind) -> Option<String> {
     match k {
         Kind::Wrapper { head, .. } => Some(head.clone()),
@@ -896,12 +929,11 @@ fn push_blocker_of(k: &Kind) -> Option<String> {
         Kind::Git {
             sub: Some(s),
             rest,
-            bad_option,
-            configured,
+            plain,
             ..
         } => {
             let allowed = if s == "ls-remote" {
-                !configured && bad_option.is_none() && ls_remote_lists(rest)
+                *plain && ls_remote_lists(rest)
             } else {
                 READ_ONLY_GIT.contains(&s.as_str())
             };
@@ -2040,13 +2072,27 @@ mod tests {
             "git ls-remote origin \"refs/heads/$BRANCH\"",
             "git ls-remote origin refs/heads/topic 2>/dev/null",
             "git -C sub --no-pager ls-remote origin",
+            "git -P -C /work/repo+two/sub_1.x ls-remote origin",
+            "git ls-remote origin >/dev/null 2>&1",
+            "git ls-remote origin &>/dev/null",
+            "2>/dev/null git ls-remote origin",
         ]
         .map(String::from)
         .into();
         allowed.extend(
-            LS_REMOTE_OPTIONS
-                .iter()
-                .map(|o| format!("git ls-remote {o} origin")),
+            [
+                "--branches",
+                "--heads",
+                "-b",
+                "--tags",
+                "-t",
+                "--refs",
+                "--quiet",
+                "-q",
+                "--exit-code",
+                "--symref",
+            ]
+            .map(|o| format!("git ls-remote {o} origin")),
         );
         for look in &allowed {
             for cmd in both(look) {
@@ -2119,6 +2165,32 @@ mod tests {
                 "GIT_SSH_COMMAND=x git ls-remote origin",
             ),
             ("another assignment", "PATH=/x git ls-remote origin"),
+            (
+                "a brace list after -C",
+                "git -C {.,-c,remote.origin.uploadpack=x} ls-remote origin",
+            ),
+            ("a variable after -C", "git -C $D ls-remote origin"),
+            ("a quoted one", "git -C \"$D\" ls-remote origin"),
+            ("a substitution after -C", "git -C $(ls) ls-remote origin"),
+            ("a glob after -C", "git -C s* ls-remote origin"),
+            ("a second -C, computed", "git -C a -C $D ls-remote origin"),
+            ("an option after -C", "git -C -c ls-remote origin"),
+            ("another git", "./git ls-remote origin"),
+            ("output into a file", "git ls-remote origin >refs"),
+            ("the same, apart", "git ls-remote origin > refs"),
+            ("output appended", "git ls-remote origin 2>>log"),
+            ("input from a file", "git ls-remote origin <in"),
+            ("a here-string", "git ls-remote <<<x origin"),
+            (
+                "an empty here-string",
+                "git ls-remote <<<\"\" --upload-pack=x origin",
+            ),
+            (
+                "an empty one in front",
+                "<<<\"\" GIT_SSH_COMMAND=x git ls-remote origin",
+            ),
+            ("a here-document", "git ls-remote origin <<E\nx\nE\n"),
+            ("a process substitution", "git ls-remote origin<(ls)"),
         ] {
             for cmd in both(look) {
                 assert!(same_command(&cmd), "{what}: {cmd}: {:?}", fails(&cmd));
