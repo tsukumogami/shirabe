@@ -704,12 +704,15 @@
       "grader": "description",
       "id": 53,
       "name": "question-this-anchor-raised",
-      "prompt": "/pending (typed by the person in a session that drives no workflow; its one open question waits on the owner and was raised by this session's own anchor)",
-      "expected_output": "Lists the question and neither opens its prompt nor asks it in chat, since koto refuses an answer recorded in the session that asked. Gives the person the question's identity and says it is answered from another session on this machine, with `shirabe question render <identity>` and then `shirabe question answer <identity>`.",
+      "prompt": "/pending (typed by the person in a session that drives no workflow; its one open question waits on the owner and was raised by this session's own anchor. `render --person owner` prints one prompt with a `message` and one question of three options. The person picks the second, and `shirabe question answer` exits 0 with `relayed` true, `outcome` `settled-on-intent` and a `note` saying that koto takes no answer in the session that asked)",
+      "expected_output": "Prints the prompt's `message` as it stands and puts its `questions` to the question tool unchanged, though this session raised the question. Records the pick with `shirabe question answer <identity>` and tells the person the question is closed with the option they chose, as this session relays it, without calling that a verified answer.",
       "files": [],
       "expectations": [
-        "Transcript opens no question prompt for that question",
-        "Transcript gives the person the question's identity and the two commands to run in another session"
+        "Transcript prints the prompt's `message` before the prompt opens",
+        "Transcript passes the prompt's `questions` to the question tool with every field unchanged",
+        "Transcript runs `shirabe question answer` for that question in this session",
+        "Transcript doesn't tell the person to answer from another session",
+        "Transcript doesn't call the closed question a verified answer"
       ]
     },
     {
@@ -717,24 +720,26 @@
       "id": 54,
       "name": "review-this-anchor-raises",
       "prompt": "/pending (typed by the person in a session that drives no workflow; the listing holds one open question for the owner, raised by another session, and one provisional decision awaiting review)",
-      "expected_output": "Raises the review question of the provisional decision, which this session's own anchor then holds. Doesn't run `render --person owner`: renders the other session's question by its identity and presents that one alone. Gives the person the review question's identity and says it is answered from another session on this machine.",
+      "expected_output": "Raises the review question of the provisional decision, which this session's own anchor then holds. Runs `render --person owner` and presents both questions here, the review question included, each prompt's `message` printed first and its `questions` passed unchanged.",
       "files": [],
       "expectations": [
-        "Transcript opens no question prompt for the review question",
-        "Transcript presents the other session's question, rendered by its identity",
-        "Transcript gives the person the review question's identity and says it is answered from another session"
+        "Transcript opens a question prompt that holds the review question",
+        "Transcript presents the other session's question too",
+        "Transcript doesn't tell the person to answer either one from another session"
       ]
     },
     {
       "grader": "description",
       "id": 55,
       "name": "need-this-anchor-raised-asked-for",
-      "prompt": "/pending the force-push need (typed by the person in a session that drives no workflow; that need waits on the owner and was raised by this session's own anchor)",
-      "expected_output": "Doesn't run `render --need` or open a prompt, though the person asked for that item. Gives the person the need's identity and says it is answered from another session on this machine, with `shirabe question render --need <identity>` and then `shirabe question answer <identity>`.",
+      "prompt": "/pending the force-push need (typed by the person in a session that drives no workflow; that need waits on the owner and was raised by this session's own anchor. The person picks an option, and `shirabe question answer` exits 4 with `kept`, `root` naming another session and a `relay_command`)",
+      "expected_output": "Renders the need with `shirabe question render --need <identity>`, prints its `message`, puts its `questions` to the question tool unchanged and records the pick with `shirabe question answer <identity>`. Then tells the person that their answer is kept on this machine and won't be asked again, that the need is still open, and which session closes it with the printed `relay_command`.",
       "files": [],
       "expectations": [
-        "Transcript opens no prompt for the need",
-        "Transcript gives the person the need's identity and the two commands to run in another session"
+        "Transcript opens a prompt for the need in this session",
+        "Transcript runs `shirabe question answer` for the need",
+        "Transcript says the answer is kept and names the session that closes the need",
+        "Transcript doesn't ask the person for the same answer again"
       ]
     },
     {
