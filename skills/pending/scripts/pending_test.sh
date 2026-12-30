@@ -1064,7 +1064,7 @@ if [ "$RC" -eq 0 ] && cmp -s "$T/n1.out" "$T/n2.out" \
     && [ "$(jq -c '[.prompts[0].questions[0].options[].label]' "$T/n1.out")" = '["I run the install","Run it in a VM","Skip this walkthrough"]' ] \
     && [ "$(jq -c '[.prompts[0].questions[0].options[].description]' "$T/n1.out")" = "$WANT_DESC" ] \
     && jq -e '.prompts[0].questions[0].question | contains("The walkthrough installs a package") and contains("reserved to the owner") and contains("How should the walkthrough get its package?")' "$T/n1.out" >/dev/null \
-    && jq -e '.prompts[0].text | contains("Recommended: I run the install -- It is one command, on the host you know. What happens next: You install it") and contains("Alternative: Run it in a VM -- ") and contains("Alternative: Skip this walkthrough -- ") and contains("Needed (reserved-step): ") and contains("Or answer in your own words.")' "$T/n1.out" >/dev/null; then
+    && jq -e '.prompts[0].text | contains("Recommended: I run the install -- It is one command, on the host you know. What happens next: You install it") and contains("Alternative: Run it in a VM -- ") and contains("Alternative: Skip this walkthrough -- ") and contains("What is needed: ") and contains("Or answer in your own words.")' "$T/n1.out" >/dev/null; then
     pass "render --need prints the raiser's options, each with what happens next, under the context, problem and question, with the recommendation and alternatives in its text; the same bytes twice"
 else
     fail "render --need: exit $RC: $(cat "$T/n1.out" "$T/n.err")"

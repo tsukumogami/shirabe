@@ -49,7 +49,7 @@ again in the closing one, from what is still open then.
 
 - **Stopped.** An open need whose `waiting` is above 0 has work items its
   raiser recorded as waiting on it. Say each in the listing's order. Take what
-  is stopped from the need itself: its `label` and `question`, and in the
+  is stopped from the need itself: its `question`, not its `label`, and in the
   closing message also the names after `Waiting on it:` in a `text` already
   rendered for the prompt, since the listing only counts them. Render nothing
   just for this line. When those words name a lane, name that lane; otherwise

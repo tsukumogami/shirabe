@@ -577,7 +577,7 @@ don't fit one description together are refused.
 `--carries <identity>` raises a stored question again in another session, as
 `/execute` does when it retires a stalled run. When the content is what that
 question stores, unchanged in every part, it is taken as it is, however little it
-says, and the output names the options without a `next` in `without_next`. A need
+says and whatever words it holds, and the output names the options without a `next` in `without_next`. A need
 stored before needs had options gets `Done`, `Can't do it` and `Do it another way`,
 since koto takes no answer to one without any. The
 flag is for carrying a question over, not a way around the rules: with any part
@@ -609,7 +609,50 @@ marks standing, or one that is empty, holds a control character or runs over
 `scripts/lib/secret-shapes.ere`, the same list the public-content check
 keeps (the matched text is never printed); a
 `depends_on` naming no question, or one whose chain comes back round; a
-need option carrying a standing mark or a `rule`.
+need option carrying a standing mark or a `rule`; a word a person can't look up
+(below).
+
+#### Words a person can't look up
+
+The person sees only the prompt. So `raise` refuses a question or need that
+holds one of these in its `context`, `problem` or `question`, or in an option's
+`label`, `reason` or `next`:
+
+| Kind | Refused | Passes |
+|------|---------|--------|
+| `run-id` | a run's or session's id: `acme_widgets_issue_12`, or a name with a time stamp such as `20260102T030405Z` in it | `2026-12-15`, `13:16Z` |
+| `decision-id` | `manager-k/000000000012`, `#f3d1a870552` | `#123`, `owner/repo#123` |
+| `hash` | 7 to 64 lowercase hex digits with a digit and a letter among them: `9f3c2ab` | `v0.62.0`, `1234567` |
+| `file-path` | `docs/install.md`, `/srv/ws/instance-9`, `~/.config/widgets` | `and/or`, `feature/app-answers`, `vercel/next.js` |
+| `file-name` | `README.md`, `Cargo.lock` | "the README", `Node.js` |
+| `script-name` | `run-all.sh` | `brew.sh`, "the test suite" |
+| `error-code` | `origin_mismatch`, `E0432`, `exit code 2` | `GITHUB_TOKEN`, `HTTP 404` |
+
+A link passes whatever it holds, and so do version numbers, names of tools and
+hyphenated words. The refusal names up to ten words, each with its part and its
+kind, and says how to put it. The error's `words` lists all of them, as
+`{"part","word","kind"}`:
+
+```text
+The person sees only the prompt and can't look these up: `9f3c2ab` in `context` (a hash), `run-all.sh` in `options[0].reason` (a script's name). Say what each thing is, not its code: for a hash, what the change does; for a script's name, what the script does. A link to a pull request or an issue, `#123` and `owner/repo#123` are fine, and a command to run goes in `command`.
+```
+
+The check holds for a question to another session too, since it can be passed up
+to a person later. It doesn't read `command`, `label`, `ground`, `waiting`, a
+`rule` or `needed`. For a need, `needed` is the one place for an exact name, such
+as that of a credential. When a question is about names themselves, put the names
+in an issue and link it.
+
+Four things aren't held to it:
+
+- A question already stored is listed, shown and answered as before.
+- One raised again with `--carries` is taken as long as every part is unchanged.
+- A review of a provisional decision quotes what was recorded, in whatever words.
+- The coordinator's scripts in shirabe 0.85.0 and older write some of these words
+  themselves, so a text that is theirs word for word is taken as it is. Those of
+  0.84.0 and older give no option a `next`. Their needs, and their question about
+  a result whose writer isn't confirmed, are taken without one, and the prompt
+  says that what happens next isn't recorded.
 
 `--key <unit>/<decision>` names the decision, and `raise` refuses a key already
 open in the raiser's tree unless `--links-to` names that question. The check
@@ -1002,7 +1045,7 @@ the question made safe to print: every part its raiser wrote (the context, the
 problem, the question, each option's label and reason, the ground, what
 waits on it) is escaped and, except in `message`, cut at 500 characters with
 ` [truncated]`, while
-the heading and the option phrases around them stay as written. A command is
+the phrases shirabe writes around them stay as written. A command is
 neither escaped nor cut: the code block under `Command:` holds it as stored.
 The prompt's
 `questions` are the other exception: the question text and option labels there stay
@@ -1064,7 +1107,7 @@ before needs carried options; the raiser must raise it again`. The raiser
 withdraws it and raises it again with options (`need-raise.sh` does this
 itself when it meets one under its key). The question tool adds a free-text
 answer beside the options. The plain `text` lists the options as
-`Recommended:` and `Alternative:` lines after the `Needed` line. The same
+`Recommended:` and `Alternative:` lines after the `What is needed:` line. The same
 need renders the same bytes every time in the session that raised it. In another
 agent session, `message` and `text` are made safe to print, as `--person owner`
 makes them, and `untrusted` names them. A decision
@@ -1072,12 +1115,14 @@ question, or a need addressed to anyone but the owner, is refused (exit 1).
 
 Output: `prompts`, `requests` and `held`. Each prompt holds `questions`, the
 question tool's input as it stands, `identities`, `message` and `text`.
-`message` is what a person reads before the prompt opens: the subject, what waits
+`message` is what a person reads before the prompt opens: the question, what waits
 on the answer, why no session settles it, what a need asks for, the command, the
 names of unknown keys, a reason too long for the prompt in full, and a
-`Not recorded:` line for each part the raiser didn't give. `render <identity>`
-marks another session's `message` and `text` in `untrusted`, as `--need` does. The context, the problem, the question and the options are in the prompt
-and aren't said twice. `text` is a plain rendering of the whole
+`Not recorded:` line for each part the raiser didn't give. The last line of
+`message` is `Reference:` and the question's `header`, which a typed answer has
+to name. `render <identity>`
+marks another session's `message` and `text` in `untrusted`, as `--need` does. The context, the problem and the
+options are in the prompt and aren't said twice. `text` is a plain rendering of the whole
 for a session that can't open a prompt. In `questions`, `header` is koto's
 `prompt_header`, `question` is the stored composed text (context, problem and
 question as three paragraphs), and the option labels are the stored labels in

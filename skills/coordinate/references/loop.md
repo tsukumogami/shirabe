@@ -445,7 +445,9 @@ message: the question's content is what koto holds, stored when it was raised
 problem, question, two to four options each with its reason and its `next`,
 what happens once it is chosen (the recommendation first), its ground, the
 work waiting on it and its label, and
-with `--about` the pull request or issue it is about. At
+with `--about` the pull request or issue it is about. A question you raise is
+worded for a person who knows nothing of your run: no ids, hashes, file or
+script names, or error codes, which `raise` refuses. At
 `decision_verdict` you pass the entry up on your own undecided attempt at it
 (`shirabe question attempt`, then `state-decision.sh --escalate --attempt`);
 a need takes no attempt.

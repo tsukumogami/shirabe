@@ -349,8 +349,8 @@ mod tests {
             ),
             (
                 Kind::Run,
-                "The run widgets-20261228T102445Z stopped",
-                "widgets-20261228T102445Z",
+                "The run widgets-20260102T030405Z stopped",
+                "widgets-20260102T030405Z",
             ),
             (
                 Kind::Decision,

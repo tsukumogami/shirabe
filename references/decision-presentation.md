@@ -22,7 +22,7 @@ Use when the user needs to pick between two or more distinct options.
    is rendered this way, because koto compares the labels the person saw with
    the stored ones when it records the answer.
 2. **Alternatives follow.** Each gets a short justification for why it ranks lower than the recommendation.
-3. **Description field** contains the evidence-based reasoning. Ground it in specific findings from investigation, not abstract trade-off lists. Cite what you found: file names, API responses, compatibility constraints, prior decisions in the codebase.
+3. **Description field** says why someone would choose the option, for a reader who sees only the prompt. Ground it in what you found, and say it in plain words: what a file holds rather than its name, what went wrong rather than the error code. The names stay in your own record.
 
 **Example option ordering:**
 ```
@@ -50,7 +50,7 @@ Sometimes investigation genuinely doesn't surface a clear winner. When this happ
 
 1. Say so explicitly in the description. Don't manufacture a false preference.
 2. Still pick one as the recommended option.
-3. Explain your tiebreaker. It can be arbitrary ("alphabetical," "simpler name") or pragmatic ("matches existing convention in `config.go`"). The point is transparency, not certainty.
+3. Explain your tiebreaker. It can be arbitrary ("alphabetical," "simpler name") or pragmatic ("matches how the other settings are named"). The point is transparency, not certainty.
 
 Users handle "these are equal but I picked A because X" much better than "here are some options, you decide."
 
@@ -94,6 +94,11 @@ words, a reason under five words or one with no word its label lacks, two
 options with the same reason, and a context, problem and question that repeat
 each other. The refusal names the part, and that of an option shows a complete
 one to copy.
+
+It refuses words a person can't look up from the prompt, and names each one: a
+run's or session's id, a decision's id, a hash, a file path or a file's name, a
+script's name, and an error code. `docs/guides/question-commands.md` ("Words a
+person can't look up") has the parts it reads and what passes.
 
 These are shirabe's bounds, not limits the question tool publishes. The
 8,192-byte question text is an estimate: the length the tool accepts hasn't
