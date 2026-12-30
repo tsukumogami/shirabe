@@ -652,10 +652,10 @@ Four things aren't held to it:
   themselves, so a text that is theirs word for word is taken as it is. Those of
   0.84.0 and older give no option a `next`. Their needs, and their question about
   a result whose writer isn't confirmed, are taken without one, and the prompt
-  says that what happens next isn't recorded. The same coordinators have to offer
-  a stuck run's next state by its exact name, so the label `go on to <state>` is
-  taken when the only other option is `stop the run`. Everything else in that
-  question is checked.
+  says that what happens next isn't recorded. A stuck run on one of those
+  versions counts only its next state's exact name, so the label
+  `go on to <state>` is taken when the only other option is `stop the run`.
+  Everything else in that question is checked.
 
 `--key <unit>/<decision>` names the decision, and `raise` refuses a key already
 open in the raiser's tree unless `--links-to` names that question. The check

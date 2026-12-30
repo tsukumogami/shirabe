@@ -1463,6 +1463,47 @@ mod tests {
         assert!(secret_shape_count() >= 6);
     }
 
+    /// The state names of a template's front matter.
+    fn states(template: &str) -> Vec<&str> {
+        template
+            .split("\nstates:\n")
+            .nth(1)
+            .and_then(|rest| rest.split("\n---\n").next())
+            .expect("the template lists its states")
+            .lines()
+            .filter_map(|l| l.strip_prefix("  ")?.strip_suffix(':'))
+            .filter(|n| !n.starts_with([' ', '#']))
+            .collect()
+    }
+
+    /// Whatever state a stuck run should go on to, both forms coordinate.md
+    /// gives its label in are taken: the exact name and the name with spaces.
+    #[test]
+    fn every_state_can_be_offered_to_a_stuck_run() {
+        for template in [
+            include_str!("../../../../skills/coordinate/koto-templates/coordinate.md"),
+            include_str!("../../../../skills/deliver/koto-templates/deliver.md"),
+            include_str!("../../../../skills/execute/koto-templates/execute.md"),
+            include_str!("../../../../skills/execute/koto-templates/execute-coordinated.md"),
+            include_str!("../../../../skills/scope/koto-templates/scope.md"),
+            include_str!("../../../../skills/work-on/koto-templates/work-on.md"),
+        ] {
+            let states = states(template);
+            assert!(states.len() > 10, "{states:?}");
+            for state in states {
+                for name in [state.to_string(), state.replace('_', " ")] {
+                    let mut v = good();
+                    v["options"][0]["label"] = serde_json::json!(format!("go on to {name}"));
+                    v["options"][1]["label"] = serde_json::json!("stop the run");
+                    let c = parse_input(v.to_string().as_bytes()).unwrap();
+                    if let Err(r) = check_words(&c, false) {
+                        panic!("go on to {name}: {:?}", r.words);
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn stored_form_round_trips() {
         let c = parse_input(good().to_string().as_bytes()).unwrap();

@@ -1277,12 +1277,18 @@ fn the_words_for_an_answer_asked_again_are_raised() {
             "You chose Postgres on 2026-09-20 before, and that could not be recorded.",
         ]
     );
-    // A label that names a state exactly, as the script gives it: the suite
-    // holds the script to these words.
+    // For a label that names a state exactly, the script quotes the name with
+    // spaces and offers the label as it was chosen. Its suite holds it to both,
+    // and the two are raised together.
     let state =
         "You chose go on to record find on 2026-09-20 before, and that could not be recorded.";
+    let offered = "go on to record_find";
     let suite = include_str!("../../../skills/coordinate/scripts/owed-answer_test.sh");
-    assert!(suite.contains(state));
+    assert!(suite.contains(&format!("says: \"{state}\" Offer {offered} first,")));
+    let mut again = stuck_run(&[offered, "stop the run"]);
+    again["context"] = json!(state);
+    let (code, out, _) = raised_to_owner(&again);
+    assert_eq!(code, Some(0), "{out}");
     said.push(state.to_string());
     for text in said {
         let mut v = good();

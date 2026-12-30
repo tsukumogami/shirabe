@@ -538,9 +538,10 @@ escalation_chain() {
 # holder, so never the opener's own anchor or a sibling's), or a session held
 # by an anchor in it, and the answer's observed harness one behind that
 # anchor. The answer, in effect, reads `go on to <to>`, case and outer spaces
-# aside, with the state's name as it is or with spaces for its underscores,
-# the form a question's option gives it in, since `shirabe question raise`
-# refuses a name with underscores. A character that can't continue a state
+# aside, with the state's name as it is or with spaces for its underscores.
+# Either form can come: a question's option gives the exact name when the run
+# may be on shirabe 0.85.0 or older, which counts no other, and may give it
+# with spaces when it isn't. A character that can't continue a state
 # name may follow (a space or punctuation other than `-`, `.`, `~` and `_`),
 # but not a space, tab or line break and then a letter, a digit or one of
 # those four: `go on to record find` names `record_find` and never `record`.

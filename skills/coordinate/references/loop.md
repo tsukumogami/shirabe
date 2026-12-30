@@ -644,7 +644,9 @@ answer found there is the owner's word too, so tell the owner of both rather
 than choosing between them. End the row with `owed-answer.sh --end <identity>
 --reason "asked again as <the new identity>"`, once the new question is
 raised and never before. For a question another session raised, tell that
-session, with the option and when.
+session, with the words `owed-answer.sh` prints for the new question: they
+quote a state's name with spaces, since `raise` refuses it in the text, and
+offer the option exactly as it was chosen.
 
 An answer's retry belongs to the session the owner answered in: koto takes it
 only from that harness session, and the retry in any other session is not run

@@ -362,6 +362,40 @@ else
         fail "the person's answer is set up" "$(cat "$T/q.err")"
     fi
 fi
+# Both ends of the label a session is told to offer: shirabe question raise
+# takes it, and the plugin of the stuck run counts the answer that picks it.
+# That plugin can be an older one. testdata/coord-log-0.72.0.sh is the first
+# script that counts such an answer, a fixed copy nobody updates; every one up
+# to 0.85.0 compares the answer in the same way. It counts the exact name and
+# not the name with spaces, which is why coordinate.md has the exact name
+# offered for a run that may be on one of them.
+OLDCL="$HERE/testdata/coord-log-0.72.0.sh"
+both_ends() { # both_ends <n> <label> <0: the older script counts the answer, 1: it doesn't>
+    local s=coordinate-ends$1-20260101T000031Z
+    opened "$s" && q_attempt "$T/work" "$s" \
+        && q_content "$T/ends.json" "The run is stuck. Should it go on without that step, or stop?" wedged "$2 -- The run can finish without the step." "stop the run -- The step matters more than the run." \
+        && jq '.options |= [(.[0] | .next = "The session that opened the run moves it on, and the step is never done."),
+                (.[1] | .next = "The run stays where it is, and its coordinator ends it.")]' "$T/ends.json" > "$T/ends-raise.json" \
+        || { fail "the run offered \"$2\" is set up" "$(cat "$T/q.err")"; return; }
+    (cd "$T/work" && CLAUDE_CODE_SESSION_ID=$H_OPEN "$SHIRABE_BIN" question raise --in "$s" --content "$T/ends-raise.json" \
+        --attempt "$QA" --to "anchor:$A_BOSS" > "$T/ends-out.json" 2> "$T/q.err")
+    eq "a stuck run's question that offers \"$2\" is raised" 0 $?
+    QI=$(jq -r '.identity // empty' "$T/ends-out.json")
+    [ -n "$QI" ] || { fail "  ... and has an identity" "$(cat "$T/ends-out.json" "$T/q.err")"; return; }
+    answer "$s" "${QI##*/}" "$2" "$H_BOSS" || { fail "  ... and is answered"; return; }
+    judge "$s" record_find "$H_OPEN" "${QI##*/}"
+    koto next "$s" --to record_find --no-cleanup >/dev/null 2>&1
+    eq "  ... and the run moves" "hold->record_find" "$(bash "$CL" directed-since --session "$s" --from 0 | cut -d' ' -f2)"
+    cited "$s"; eq "  ... and today's script counts the answer" 0 $?
+    bash "$OLDCL" directed-since --session "$s" --from 0 --cited >/dev/null 2>&1
+    eq "  ... and the older script gives $3 for it" "$3" $?
+}
+if ! q_have; then
+    echo "left out: both ends of a stuck run's label (no shirabe with the question commands: SHIRABE_BIN or target/release/shirabe)"
+else
+    both_ends 1 "go on to record_find" 0
+    both_ends 2 "go on to record find" 1
+fi
 # The same, answered through an app, in the form this koto prints and in the
 # form of the koto release with koto#1286. An answer koto doesn't count on this
 # machine leaves the question open, and the --to stays uncited.
