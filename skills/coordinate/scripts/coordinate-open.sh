@@ -283,12 +283,12 @@
 # in (render-brief.sh). It is any koto session name (^[A-Za-z0-9][A-Za-z0-9._-]*$,
 # at most 200 bytes), its form checked before any koto call, and never the
 # run's own name, checked once that name is known and before the run is opened,
-# resumed or imported. koto also has to hold it: before any run is opened,
-# resumed, carried or imported, the opener asks koto once (dl_look in
-# scripts/lib/dispatch-link.sh). A name koto plainly doesn't hold, a Claude
-# session's say, is a usage refusal (exit 64), and every run stays as it was;
-# without the flag the same start goes on. A coordinator run's name or an
-# anchor's that koto doesn't hold, and an answer that settles nothing, are a
+# resumed or imported. koto also has to find it on this machine: before any
+# run is opened, resumed, carried or imported, the opener asks koto once
+# (dl_look in scripts/lib/dispatch-link.sh). A name koto plainly doesn't find,
+# a Claude session's say, is a usage refusal (exit 64), and every run stays as
+# it was; without the flag the same start goes on. A coordinator run's name or
+# an anchor's that koto doesn't find, and an answer that settles nothing, are a
 # notice on stderr, and the start goes on. Once the run is open, carried, resumed or imported, the
 # opener runs
 # `koto session link <run> --dispatched-by <name>`, which writes the link into

@@ -43,7 +43,7 @@
 #   <dispatcher>  for open --dispatched-by: the session that dispatched this
 #               one, any koto session name (^[A-Za-z0-9][A-Za-z0-9._-]*$, at
 #               most 200 bytes) other than the session being opened. koto
-#               has to hold it (the look below).
+#               has to find it on this machine (the look below).
 #   <key>       for get and put: under work/ or research/, at most 255 bytes,
 #               each `/`-separated component matching
 #               ^[A-Za-z0-9][A-Za-z0-9._-]*$ (koto's key grammar), and no `..`.
@@ -91,12 +91,12 @@
 #             link step below, after the lines above. Without the flag no link
 #             is written and open behaves as it always has. A refused or
 #             failed open links nothing. Before it opens anything, open asks
-#             koto whether it holds <dispatcher> (the look, dl_look in
-#             scripts/lib/dispatch-link.sh): a name koto plainly doesn't hold,
+#             koto for <dispatcher> on this machine (the look, dl_look in
+#             scripts/lib/dispatch-link.sh): a name koto plainly doesn't find,
 #             a Claude session's say, is a usage error (exit 64) that says
 #             what to give instead, and nothing is opened, attached or
 #             linked. A coordinator run's name or an anchor's that koto
-#             doesn't hold, and an answer that settles nothing, are a notice
+#             doesn't find, and an answer that settles nothing, are a notice
 #             on stderr, and the open goes on.
 #             With --koto-leg=<request-id>:<leg> (or --koto-leg <value>, at
 #             most once), the open binds the session to that request leg, as

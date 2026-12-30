@@ -17,16 +17,18 @@
 #   caller refuses anything else before any koto call.
 #
 # dl_look <koto> <name> [start|join|link]
-#   asks koto, once (`<koto> status <name>`), whether it holds the session a
-#   caller was given as a dispatcher, before the caller opens or links
-#   anything. koto links a run to any name, held or not, and a run linked to a
-#   name koto doesn't hold can't pass its questions up to the session that
-#   dispatched it. Sets DL_SAID, empty or one line for the caller to print on
+#   asks koto, once, whether this machine knows the session a caller was given
+#   as a dispatcher, before the caller opens or links anything. koto links a
+#   run to any name, known or not, and a run linked to a name koto can't find
+#   can't pass its questions up to the session that dispatched it. The call is
+#   dl_status's: `<koto> status <name>` on the local store, which never asks
+#   the bucket, so it changes nothing about another session's run. Not found
+#   therefore means not known on this machine, never that the run has ended or
+#   doesn't exist. Sets DL_SAID, empty or one line for the caller to print on
 #   stderr after its own prefix, and returns:
-#     0, DL_SAID empty  koto holds <name>, or holds it for another folder
-#                       (code session_unlocated).
-#     0, DL_SAID set    a notice: the caller goes on. Either koto holds no
-#                       <name> and it has the form of a coordinator's run
+#     0, DL_SAID empty  koto finds <name>.
+#     0, DL_SAID set    a notice: the caller goes on. Either koto finds no
+#                       <name> here and it has the form of a coordinator's run
 #                       (coordinate-<scope>-<time>, which another machine may
 #                       hold) or starts with anchor- (an anchor may be opened
 #                       later), or koto's answer doesn't settle it: any answer
@@ -34,8 +36,8 @@
 #                       anything beside it included. That notice carries
 #                       koto's own words and never says the session is
 #                       missing.
-#     1                 koto plainly holds no <name>, and it has neither form.
-#                       DL_SAID is the refusal; the caller stops there.
+#     1                 koto plainly finds no <name> here, and it has neither
+#                       form. DL_SAID is the refusal; the caller stops there.
 #   The last argument picks the words for what the caller does with the name:
 #   start (the default) opens a session and links it, join opens a run that
 #   continues <name>, link only links a session that is open already. The
@@ -73,9 +75,13 @@ dl_valid_dispatcher() {
     [[ "$1" =~ $DL_RE_NAME ]]
 }
 
-# dl_answer <name> <exit code>: what a failed `koto status <name>` said, its
-# stdout and stderr together on stdin. Prints held, none or unknown, and for
-# unknown a second line, koto's words for it.
+# dl_status <koto> <name>: the one koto call dl_look makes. The setting is for
+# this call alone: the link, and everything else a caller runs, keeps the
+# backend the caller had.
+dl_status() { KOTO_SESSION_BACKEND=local "$1" status "$2" 2>&1 </dev/null; }
+
+# dl_answer <name> <exit code>: what a failed dl_status said, on stdin. Prints
+# none or unknown, and for unknown a second line, koto's words for it.
 dl_answer() {
     jq -Rrn --arg n "$1" --arg rc "$2" '
         [inputs | select(test("[^[:space:]]"))] as $lines
@@ -83,8 +89,7 @@ dl_answer() {
         | ($lines | map(select([fromjson? | objects] == []))) as $rest
         | (($o.error | strings) // "") as $error
         | ("workflow \u0027\($n)\u0027 not found") as $absent
-        | if $o.code == "session_unlocated" then "held"
-          elif $rc == "2" and $o.code == null and $error == $absent and $rest == [] then "none"
+        | if $rc == "2" and $o.code == null and $error == $absent and $rest == [] then "none"
           else "unknown",
               ((if $error == "" or $error == $absent then $rest[0] else $error end)
                // "koto status exited \($rc)"
@@ -95,10 +100,9 @@ dl_answer() {
 dl_look() {
     local koto="$1" name="$2" use="${3:-start}" out rc=0 answer why goes instead nothing
     DL_SAID=""
-    out=$("$koto" status "$name" 2>&1 </dev/null) || rc=$?
+    out=$(dl_status "$koto" "$name") || rc=$?
     [ "$rc" -ne 0 ] || return 0
     answer=$(printf '%s\n' "$out" | dl_answer "$name" "$rc") || answer=""
-    [ "$answer" != held ] || return 0
     goes="The start goes on and the link is written"
     instead="or leave the option out: koto then records the dispatcher itself when it knows it"
     nothing="Nothing was opened or linked"
@@ -120,10 +124,10 @@ dl_look() {
     fi
     case "$name" in
         anchor-*)
-            DL_SAID="koto holds no anchor named $name yet. $goes; it works once that anchor is opened."
+            DL_SAID="koto finds no anchor named $name here. $goes; it works once that anchor is opened."
             return 0 ;;
     esac
-    DL_SAID="--dispatched-by takes the name of a koto session, not of a Claude session, and koto holds no session named $name. Give the dispatcher's koto session (a coordinator's is its run, coordinate-<scope>-<time>), $instead. $nothing."
+    DL_SAID="--dispatched-by takes the name of a koto session, not of a Claude session, and koto finds no session named $name on this machine. Give the dispatcher's koto session (a coordinator's is its run, coordinate-<scope>-<time>), $instead. $nothing."
     return 1
 }
 

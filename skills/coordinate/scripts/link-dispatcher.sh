@@ -13,10 +13,10 @@
 # koto records the dispatcher when the session opens, from the name the
 # koto-skills start hook exports. The script stays so a brief already in
 # flight that still names it keeps working, as long as it names a koto session:
-# before it links, the script asks koto whether it holds <name> (dl_look in
-# scripts/lib/dispatch-link.sh). A name koto plainly doesn't hold, a Claude
+# before it links, the script asks koto for <name> on this machine (dl_look in
+# scripts/lib/dispatch-link.sh). A name koto plainly doesn't find, a Claude
 # session's say, is a usage refusal and nothing is linked. A coordinator run's
-# name or an anchor's that koto doesn't hold, and an answer that settles
+# name or an anchor's that koto doesn't find, and an answer that settles
 # nothing, are a notice on stderr, and the link is written.
 #
 # It runs `koto session link <session> --dispatched-by <name>` through

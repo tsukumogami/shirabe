@@ -93,15 +93,15 @@
 #                  session name (^[A-Za-z0-9][A-Za-z0-9._-]*$, at most 200
 #                  bytes) other than <name>, given at most once. Anything else
 #                  is this script's own usage refusal, before any koto call.
-#                  koto also has to hold it: before anything is opened,
-#                  attached or continued the script asks koto once (dl_look in
-#                  scripts/lib/dispatch-link.sh). A name koto plainly doesn't
-#                  hold, a Claude session's say, is a usage refusal too
-#                  (exit 64), and a run already open under <name> stays as it
-#                  was; without the flag it resumes. A coordinator run's name
-#                  or an anchor's that koto doesn't hold, and an answer that
-#                  settles nothing, are a notice on stderr, and the open goes
-#                  on.
+#                  koto also has to find it on this machine: before anything
+#                  is opened, attached or continued the script asks koto once
+#                  (dl_look in scripts/lib/dispatch-link.sh). A name koto
+#                  plainly doesn't find, a Claude session's say, is a usage
+#                  refusal too (exit 64), and a run already open under <name>
+#                  stays as it was; without the flag it resumes. A coordinator
+#                  run's name or an anchor's that koto doesn't find, and an
+#                  answer that settles nothing, are a notice on stderr, and the
+#                  open goes on.
 #                  Once the session is opened or attached, the script runs
 #                  `koto session link <name> --dispatched-by <dispatcher>`,
 #                  which records the link in the run's own session so koto
