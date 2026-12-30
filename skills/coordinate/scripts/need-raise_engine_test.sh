@@ -8,6 +8,8 @@
 #     question, and two different blockers never share one;
 #   - a question left open with its content not confirmed is reported raised,
 #     and a second run reuses it, whether its content can be read by then or not;
+#   - need-raise.sh as plugin 0.83.0 shipped it, whose options say nothing of
+#     what happens next, still gets every kind of need into the owner's list;
 #   - the teardown row of #2667 and the forced `--to` and refused host
 #     change of #2633 are each raised, listed under `needs`, and the table's
 #     row names the question pending lists;
@@ -89,12 +91,126 @@ eq "the teardown blocker of #2667 is raised" "0 raised" "$RC ${R1%% *}"
 "$SHIRABE" question render --need "$ID1" > "$T/render.json" 2> "$T/render.err"
 eq "render --need offers the teardown's own options" '["I tore it down","Keep it","Do it another way"]' \
     "$(jq -c '[.prompts[0].questions[0].options[].label]' "$T/render.json" 2> /dev/null)"
-jq -e '.prompts[0].questions[0].options | (.[0].description | startswith("Recommended. The coordinator reads the worker as gone"))
-    and (.[1].description | contains("moves on without tearing it down"))
-    and (.[2].description | contains("Say how in your own words"))' "$T/render.json" > /dev/null \
-    && ok "  ... each option says what happens next" || bad "  ... each option says what happens next" "$(cat "$T/render.json" "$T/render.err")"
+jq -e '.prompts[0].questions[0].options | (.[0].description | startswith("Recommended. The worker is no longer needed") and contains("\nWhat happens next: The coordinator reads the worker as gone"))
+    and (.[1].description | test("\nWhat happens next: .*moves on without tearing it down"))
+    and (.[2].description | contains("\nWhat happens next: You say how in your own words"))' "$T/render.json" > /dev/null \
+    && ok "  ... each option says why to choose it and what happens next" || bad "  ... each option says why to choose it and what happens next" "$(cat "$T/render.json" "$T/render.err")"
 jq -e '.prompts[0].questions[0].question | contains("held at the teardown") and contains("reserves a teardown for a person") and contains("Will you tear down")' "$T/render.json" > /dev/null \
     && ok "  ... under its context, problem and question" || bad "  ... under its context, problem and question" "$(jq -r '.prompts[0].questions[0].question' "$T/render.json")"
+
+# --- every kind of need -------------------------------------------------------
+# `raise` refuses content that says too little, so each kind's own words go
+# through it here, and no option leaves out what happens next.
+koto init kinds --template "$T/two.md" > /dev/null 2> "$T/init.err" || bad "koto init kinds" "$(cat "$T/init.err")"
+LONG_RUN=$(printf 'manager-%0100d' 7)
+LONG_STATE=$(printf 'review_%057d' 7)
+KINDS=0
+while IFS= read -r need; do
+    KINDS=$((KINDS + 1))
+    RK=$(bash "$NR" --session kinds --need "$need" 2> "$T/raise.err"); RC=$?
+    "$SHIRABE" question render --need "${RK#raised }" > "$T/kind.json" 2>> "$T/raise.err" < /dev/null
+    [ "$RC" = 0 ] && jq -e '.prompts[0].questions[0].options | length == 3
+            and all(.[]; .description | test("[^ ] \nWhat happens next: [^ ]"))' "$T/kind.json" > /dev/null \
+        && ok "raised, with what happens next for each option: $need" \
+        || bad "raised, with what happens next for each option: $need" "exit $RC $RK: $(cat "$T/raise.err" "$T/kind.json")"
+done << EOF
+credential NPM_TOKEN
+access acme/widgets
+reserved-step merge https://github.com/acme/widgets/pull/21
+reserved-step release https://github.com/acme/widgets/releases/tag/v1.2.0
+reserved-step close https://github.com/acme/widgets/issues/22
+reserved-step teardown https://github.com/acme/widgets/pull/23
+reserved-step transition manager-k review
+reserved-step host /srv/ws/instance-9
+reserved-step transition $LONG_RUN $LONG_STATE
+EOF
+eq "every kind was tried, and names too long for a label" 9 "$KINDS"
+eq "  ... where the options say it without the name" '["Go on past that step","Stop the run","Do it another way"]' \
+    "$(jq -c '[.prompts[0].questions[0].options[].label]' "$T/kind.json" 2> /dev/null)"
+jq -e --arg r "$LONG_RUN" --arg s "$LONG_STATE" '.prompts[0].questions[0].question | contains($r) and contains($s)' "$T/kind.json" > /dev/null \
+    && ok "  ... and the question still gives it in full" || bad "  ... and the question still gives it in full" "$(cat "$T/kind.json")"
+
+# --- an older plugin's need-raise.sh -------------------------------------------
+# A session keeps the plugin it started with while an upgrade replaces the
+# shirabe it calls. testdata/need-raise-0.83.0.sh is that plugin's script, a
+# fixed copy nobody updates. It is laid beside the current need-lib.sh and
+# phrasing-lib.sh, which are the same bytes as 0.83.0's.
+OLDP="$T/plugin-0.83.0"
+mkdir -p "$OLDP/skills/coordinate/scripts" "$OLDP/skills/coordinate/references"
+cp "$HERE/testdata/need-raise-0.83.0.sh" "$OLDP/skills/coordinate/scripts/need-raise.sh"
+cp "$HERE/need-lib.sh" "$HERE/phrasing-lib.sh" "$OLDP/skills/coordinate/scripts/"
+cp "$HERE/../references/decision-phrasings.tsv" "$OLDP/skills/coordinate/references/"
+sha256_of() { if command -v sha256sum > /dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d ' ' -f 1; }
+while read -r sum lib; do
+    if [ "$(sha256_of "$HERE/$lib")" = "$sum" ]; then ok "$lib is the one plugin 0.83.0 shipped"; else
+        bad "$lib is the one plugin 0.83.0 shipped" "it changed since; add 0.83.0's copy as testdata/${lib%.sh}-0.83.0.sh and lay that one beside the old need-raise.sh here"
+    fi
+done << EOF
+4e4b3ae6b660660c4ef7aad99210041172d883d383ffe3c0148056ac2ea33b6a need-lib.sh
+29f5d6394b3edda2602131b3fdd04f3bcd0968f0b38d2b1b8da26cbc02c3ed1b phrasing-lib.sh
+EOF
+koto init older --template "$T/two.md" > /dev/null 2> "$T/init.err" || bad "koto init older" "$(cat "$T/init.err")"
+OLDKINDS=0
+while IFS= read -r need; do
+    OLDKINDS=$((OLDKINDS + 1))
+    RK=$(bash "$OLDP/skills/coordinate/scripts/need-raise.sh" --session older --need "$need" 2> "$T/raise.err"); RC=$?
+    IDK=${RK#raised }
+    "$SHIRABE" question pending --in older > "$T/older.json" 2>> "$T/raise.err" < /dev/null
+    "$SHIRABE" question render --need "$IDK" > "$T/kind.json" 2>> "$T/raise.err" < /dev/null
+    [ "$RC" = 0 ] && jq -e --arg id "$IDK" 'any(.needs[]; .identity == $id)' "$T/older.json" > /dev/null \
+        && jq -e '.prompts[0] | (.questions[0].options | length == 3) and (.message | contains("Not recorded: what happens next, for "))' "$T/kind.json" > /dev/null \
+        && ok "0.83.0's script gets it to the owner, with what it lacks named: $need" \
+        || bad "0.83.0's script gets it to the owner, with what it lacks named: $need" "exit $RC $RK: $(cat "$T/raise.err" "$T/kind.json")"
+done << EOF
+credential NPM_TOKEN
+access acme/widgets
+reserved-step merge https://github.com/acme/widgets/pull/21
+reserved-step release https://github.com/acme/widgets/releases/tag/v1.2.0
+reserved-step close https://github.com/acme/widgets/issues/22
+reserved-step teardown https://github.com/acme/widgets/pull/23
+reserved-step transition manager-k review
+reserved-step host /srv/ws/instance-9
+EOF
+eq "  ... and every kind was tried" 8 "$OLDKINDS"
+
+# --- the question's label ---------------------------------------------------
+# The label is the need word for word, which is where the re-check reads what
+# to check. Over the 128 bytes a label may have it is shortened, and two needs
+# still never share one: koto lets an answer settle another question with the
+# same label.
+label_of() { "$SHIRABE" question pending --in kinds 2>> "$T/stderr.log" | jq -r --arg id "$1" '.needs[] | select(.identity == $id) | .label'; }
+lraise() { bash "$NR" --session kinds --need "$1" 2>> "$T/stderr.log"; }
+P104=/srv/$(printf '%0104d' 7)
+N128="reserved-step host $P104"
+N129A="${N128}a" N129B="${N128}b"
+eq "the need at the limit is 128 bytes, the longer ones 129" "128 129 129" "${#N128} ${#N129A} ${#N129B}"
+L1=$(lraise "$N128") LA=$(lraise "$N129A") LB=$(lraise "$N129B")
+eq "a need of 128 bytes is its own label, letter for letter" "$N128" "$(label_of "${L1#raised }")"
+LABA=$(label_of "${LA#raised }") LABB=$(label_of "${LB#raised }")
+[ "$LABA" != "$N129A" ] && [ "${#LABA}" -le 128 ] && [ "${LABA:0:30}" = "${N129A:0:30}" ] \
+    && ok "one byte more is shortened, and keeps the kind, the step and the start of the name" \
+    || bad "one byte more is shortened, and keeps the kind, the step and the start of the name" "$LABA"
+[ -n "$LABB" ] && [ "$LABA" != "$LABB" ] \
+    && ok "two long needs that differ in their last character have labels of their own" \
+    || bad "two long needs that differ in their last character have labels of their own" "$LABA / $LABB"
+eq "a long need raised again, spaced differently, reuses its one question" "reused ${LA#raised }" "$(lraise "reserved-step   host  ${N129A#reserved-step host }")"
+LW=$(lraise "$(printf 'reserved-step %120s host   /srv/ws/instance-77' '')")
+eq "a need that is long only for its spaces is its own label, spaced once" "reserved-step host /srv/ws/instance-77" "$(label_of "${LW#raised }")"
+"$SHIRABE" question recheck --in kinds > "$T/recheck.json" 2>> "$T/stderr.log"
+eq "the re-check takes a shortened label for no other need: it checks nothing" "unchecked" \
+    "$(jq -r --arg id "${LA#raised }" '.needs[] | select(.identity == $id) | .result' "$T/recheck.json")"
+
+# --- the hold on an unconfirmed origin -------------------------------------
+# origin-hold.sh only writes the content, and the coordinator raises it: what
+# it writes has to be content `raise` takes.
+jq -n '{status: "not_confirmed", topic: "alpha", session: "worker-alpha", reason: "promoted by another session"}' > "$T/hold.json"
+jq '. + {request: "req-hold", leg: "work-on", phrase: "not confirmed as the delegate'"'"'s"}' "$T/hold.json" > "$T/hold.full.json"
+koto context add coord origin_hold --from-file "$T/hold.full.json" > /dev/null 2> "$T/hold.err" || bad "koto context add origin_hold" "$(cat "$T/hold.err")"
+bash "$HERE/origin-hold.sh" content --session coord --out "$T/hold.content.json" 2> "$T/hold.err"; RC=$?
+HOLDA=$("$SHIRABE" question attempt --in coord --what "whether to land the held result" --result undecided --ground reserved-step 2>> "$T/hold.err" < /dev/null | jq -r '.id // empty')
+HOLDQ=$("$SHIRABE" question raise --in coord --content "$T/hold.content.json" --key alpha/origin-hold --attempt "$HOLDA" 2>> "$T/hold.err" < /dev/null | jq -r '.identity // empty')
+[ "$RC" = 0 ] && [ -n "$HOLDQ" ] \
+    && ok "raise takes the content origin-hold.sh writes" || bad "raise takes the content origin-hold.sh writes" "exit $RC: $(cat "$T/hold.err" "$T/hold.content.json")"
 
 # --- a stable key -------------------------------------------------------------
 R2=$(raise --need "reserved-step   teardown  https://github.com/acme/widgets/pull/12"); RC=$?

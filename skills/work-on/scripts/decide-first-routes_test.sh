@@ -584,12 +584,12 @@ attempt() {
 }
 content() {
     jq -n --arg label "$2" '{
-        context: "The build cache is lost on every runner restart.",
+        context: "The build cache is lost on every runner restart, so each run fills it again.",
         problem: "Two stores fit, and they differ in what an operator has to run.",
         question: "Which store should the build cache use?",
         options: [
-            {label: "SQLite", reason: "One file beside the runner, no server to run."},
-            {label: "Postgres", reason: "Shared across runners, but a server to keep up."}
+            {label: "SQLite", reason: "One file beside the runner, no server to run.", next: "I move the cache to a file today."},
+            {label: "Postgres", reason: "Shared across runners, but a server to keep up.", next: "I set up the server and move the cache to it."}
         ],
         ground: "Picking a server changes what the team operates.",
         waiting: ["issue-2"],

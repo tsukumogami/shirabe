@@ -1008,8 +1008,8 @@ else
         (cd "$W" && koto init "up-$1" --template "$T/worker.md" --dispatched-by "$SESS") >"$T/ask.out" 2>&1 \
             && (cd "$INST/repo" && koto init "wq-$1" --template "$T/worker.md" --dispatched-by "$SESS") >"$T/ask.out" 2>&1 \
             || fail "the runs of $1 start" "$(cat "$T/ask.out")"
-        jq -n --arg l "$1" '{context: "Two schedulers.", problem: "They differ.", question: "Which one stays?",
-            options: [{label: "cron", reason: "It is there."}, {label: "timers", reason: "They log."}],
+        jq -n --arg l "$1" '{context: "The nightly jobs run on two schedulers, and one of them has to go.", problem: "Either fits, and they differ in what an operator runs.", question: "Which one stays?",
+            options: [{label: "cron", reason: "It is already on every host.", next: "I move the nightly jobs to cron."}, {label: "timers", reason: "They keep the logs in the journal.", next: "I move the nightly jobs to systemd timers."}],
             ground: "It changes operations.", waiting: [], label: $l}' >"$T/c.json"
         b=$(koto decisions record "wq-$1" --kind judgment --outcome settled --subject what=which --subject result=undecided --by session | jq -r .id)
         "$SHIRABE" question raise --in "wq-$1" --content "$T/c.json" --attempt "$b" --to "session:up-$1" >"$T/raise.out" 2>&1 \

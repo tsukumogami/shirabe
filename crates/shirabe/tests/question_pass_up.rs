@@ -255,6 +255,66 @@ fn to_the_owner_with_its_own_attempt() {
     assert!(s.writes()[0].contains("--to person:owner"));
 }
 
+/// A stored question whose options don't say what happens next still goes up:
+/// the output names those options, and the owner's prompt says it isn't
+/// recorded.
+#[test]
+fn a_stored_question_without_next_passes_up_and_names_what_it_lacks() {
+    let s = setup(&att("000000000001", "manager", "undecided", Q), "decision");
+    let up = |to: &str| {
+        let ground = if to == "person:owner" {
+            "reserved-step"
+        } else {
+            "outside-scope"
+        };
+        let args = [
+            "--ground",
+            ground,
+            "--attempt",
+            "manager:000000000001",
+            "--to",
+            to,
+        ];
+        let out = pass_up(&s, &args).assert().success().get_output().clone();
+        json(&out.stdout)
+    };
+    s.serve("w1", "000000000005", &stored_without_next(&good()), "");
+    let j = up("person:owner");
+    let labels: Vec<Value> = good()["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| o["label"].clone())
+        .collect();
+    assert_eq!(j["without_next"], json!(labels), "{j}");
+    assert!(s.writes()[0].contains("--to person:owner"), "{j}");
+    let out = s
+        .cmd(&["render", Q])
+        .assert()
+        .success()
+        .get_output()
+        .clone();
+    let message = json(&out.stdout)["prompts"][0]["message"].to_string();
+    assert!(
+        message.contains("Not recorded: what happens next"),
+        "{message}"
+    );
+
+    // A session decides without being told, so nothing is said of it there.
+    assert!(up("session:director").get("without_next").is_none());
+    // One that says it all has nothing to name.
+    s.serve("w1", "000000000005", &stored_of(&good()), "");
+    let j = up("person:owner");
+    assert!(
+        j.get("without_next").is_none() && j.get("content_unread").is_none(),
+        "{j}"
+    );
+    // Content that can't be read holds nothing back either.
+    s.content_not_found(Q, None);
+    let j = up("person:owner");
+    assert!(j["content_unread"].is_string(), "{j}");
+}
+
 #[test]
 fn a_need_passes_with_no_attempt() {
     let s = setup("", "credential");

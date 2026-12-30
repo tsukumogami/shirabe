@@ -208,7 +208,7 @@ koto	session pin	--reason	always
 koto	cancel	-	always
 shirabe	question precedent	--in,--label	always
 shirabe	question attempt	--in,--state,--result,--basis,--what	always
-shirabe	question raise	--in,--attempt,--state,--to,--content,--about	always
+shirabe	question raise	--in,--attempt,--state,--to,--content,--about,--carries	always
 shirabe	question withdraw	--in,--reason	always
 shirabe	validate	--lifecycle-chain,--format,--mode,--allow-untracked-acs,--pr-body,--pr-title,--writing-style,--visibility	always
 shirabe	finalize-chain	-	always
