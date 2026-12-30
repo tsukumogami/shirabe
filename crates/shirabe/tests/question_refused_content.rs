@@ -115,7 +115,6 @@ fn open_for_owner(s: &Standin, ids: &[String]) {
 fn need(s: &Standin, id: &str, label: &str) -> String {
     let mut v = good();
     let o = v.as_object_mut().unwrap();
-    o.remove("options");
     o.insert("label".into(), json!(label));
     o.insert("need".into(), json!("credential"));
     o.insert("needed".into(), json!("A deploy token for staging."));

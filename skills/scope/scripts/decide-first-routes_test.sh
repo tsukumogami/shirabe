@@ -405,8 +405,8 @@ EOF
         problem: "The design can carry one format or both, and the two differ in what ships first.",
         question: "Which export formats does the first release carry?",
         options: [
-            {label: "CSV only", reason: "What the PRD named; the second format waits."},
-            {label: "CSV and JSON", reason: "What the upstream change names; the design grows."}
+            {label: "CSV only", reason: "What the PRD named; the second format waits.", next: "I design the CSV export alone."},
+            {label: "CSV and JSON", reason: "What the upstream change names; the design grows.", next: "I design both exports in one document."}
         ],
         ground: "The choice changes the feature the PRD describes.",
         waiting: [],

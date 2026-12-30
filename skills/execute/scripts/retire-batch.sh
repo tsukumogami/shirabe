@@ -36,7 +36,10 @@
 #   carry <session> <file> [<moved to>]
 #       After the open. Raises each question in <file> not carried yet again
 #       in the new batch, to the owner, with the same content and `--about`,
-#       on an undecided attempt recorded there, and parks its steps on it
+#       on an undecided attempt recorded there. `--carries` names the old
+#       question, so one raised under older rules (no option saying what
+#       happens next, say) is taken as it is stored: nothing in it is filled
+#       in, and what it lacks is named to the owner. Then it parks its steps on it
 #       (parked/<step> and parked_ever, as park.sh does). Each carried
 #       question's new identity is written back into <file> before the next
 #       one, so a carry that stops part way is resumed by the next open. Once
@@ -194,7 +197,7 @@ do_carry() {
         content_file=$(mktemp "$dir/.question.XXXXXX") || fail "could not write the content of $q"
         jq -c --arg q "$q" 'first(.questions[] | select(.identity == $q)) | .content' "$file" > "$content_file" \
             || { rm -f -- "$content_file"; fail "could not write the content of $q"; }
-        set -- --in "$run" --content "$content_file" --to person:owner
+        set -- --in "$run" --content "$content_file" --to person:owner --carries "$q"
         if [ "$need" = decision ]; then
             what=$(jq -r '.label // "a question carried from the retired batch"' "$content_file") \
                 || { rm -f -- "$content_file"; fail "could not read the label of $q"; }

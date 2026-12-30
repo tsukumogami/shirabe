@@ -83,9 +83,17 @@ prompt unchanged, so `render` never alters a field koto compares:
 - a question text, the context, the problem and the question joined by blank
   lines, of at most 8,192 bytes;
 - an option label of at most 64 bytes, with no control character;
-- a description of at most 1,024 bytes. A longer reason is shortened at
-  render with a fixed ` [shortened]` marker, except on a question or option
-  carrying the standing mark, which `raise` refuses instead.
+- a description of at most 1,024 bytes: the option's reason, and on a line of
+  its own what happens next. A longer reason on an option with no `next` is
+  shortened at render with a fixed ` [shortened]` marker, except on a question
+  or option carrying the standing mark. `raise` refuses that one, and any
+  option whose reason and `next` are too long together.
+
+It also refuses content that says too little: a context or a problem under ten
+words, a reason under five words or one with no word its label lacks, two
+options with the same reason, and a context, problem and question that repeat
+each other. The refusal names the part, and that of an option shows a complete
+one to copy.
 
 These are shirabe's bounds, not limits the question tool publishes. The
 8,192-byte question text is an estimate: the length the tool accepts hasn't

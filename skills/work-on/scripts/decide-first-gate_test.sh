@@ -254,12 +254,12 @@ attempt() {
 }
 content() {
     jq -n --arg label "${2:-build cache store}" '{
-        context: "The build cache is lost on every runner restart.",
+        context: "The build cache is lost on every runner restart, so each run fills it again.",
         problem: "Two stores fit, and they differ in what an operator has to run.",
         question: "Which store should the build cache use?",
         options: [
-            {label: "SQLite", reason: "One file beside the runner, no server to run."},
-            {label: "Postgres", reason: "Shared across runners, but a server to keep up."}
+            {label: "SQLite", reason: "One file beside the runner, no server to run.", next: "I move the cache to a file today."},
+            {label: "Postgres", reason: "Shared across runners, but a server to keep up.", next: "I set up the server and move the cache to it."}
         ],
         ground: "Picking a server changes what the team operates.",
         waiting: ["issue-12"],
@@ -268,11 +268,15 @@ content() {
 }
 content "$T/q.json"
 jq -n '{
-    context: "Publishing the package needs the registry token.",
+    context: "Publishing the package needs the registry token, and the release is ready to go.",
     problem: "The token is not in the environment and only the owner holds it.",
     question: "Can you provide the registry token?",
     need: "credential",
     needed: "A registry token with publish rights, set as NPM_TOKEN.",
+    options: [
+        {label: "I set the token", reason: "The package can be published as soon as it is there.", next: "I publish the package and close the issue."},
+        {label: "Do not publish", reason: "Nothing leaves this repository until you are ready.", next: "I stop before publishing and leave the issue open."}
+    ],
     ground: "Only the owner holds the token.",
     waiting: ["issue-12"],
     label: "registry token"

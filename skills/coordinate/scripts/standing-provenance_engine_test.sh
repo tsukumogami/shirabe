@@ -298,14 +298,14 @@ rulef() { jq -c '[.governs, .rule]' "$T/out/$1" 2>&1; }
 # never sets one.
 qcontent() {
     jq -n --arg l "$2" --argjson q "$3" --arg o "$4" '{
-        context: "Two lanes merged on a Friday evening last month.",
-        problem: "Nothing says when a merge may land.",
+        context: "Two lanes merged on a Friday evening last month, and both broke the build.",
+        problem: "Nothing says when a merge may land, so each lane decides for itself.",
         question: "From now on, merge nothing after Friday noon?",
         options: [
-            ({label: "Yes", reason: "Merges wait for Monday."}
+            ({label: "Yes", reason: "Merges wait for Monday, when somebody is around to fix them.", next: "I hold every merge from Friday noon to Monday."}
                 + (if $q or $o == "Yes" then {rule: "Merge nothing after Friday noon."} else {} end)
                 + (if $o == "Yes" then {standing: true} else {} end)),
-            ({label: "No", reason: "Merges land whenever checks pass."} + (if $o == "No" then {standing: true} else {} end))
+            ({label: "No", reason: "Merges land whenever checks pass.", next: "I go on merging as each unit turns green."} + (if $o == "No" then {standing: true} else {} end))
         ],
         ground: "It binds every lane.",
         waiting: [],
