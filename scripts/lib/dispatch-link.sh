@@ -20,8 +20,8 @@
 #   asks koto, once (`<koto> status <name>`), whether it holds the session a
 #   caller was given as a dispatcher, before the caller opens or links
 #   anything. koto links a run to any name, held or not, and a run linked to a
-#   name koto doesn't hold passes its questions up past the session that did
-#   dispatch it. Sets DL_SAID, empty or one line for the caller to print on
+#   name koto doesn't hold can't pass its questions up to the session that
+#   dispatched it. Sets DL_SAID, empty or one line for the caller to print on
 #   stderr after its own prefix, and returns:
 #     0, DL_SAID empty  koto holds <name>, or holds it for another folder
 #                       (code session_unlocated).

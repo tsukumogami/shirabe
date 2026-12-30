@@ -263,8 +263,8 @@ and checked against koto's own session-name rule before any koto call, so a
 name koto would refuse fails early with the same refusal; koto, not this
 document, defines that rule. `open` then asks koto whether it holds a session
 of that name, before it opens anything. koto writes a link to any name, and a
-session linked to a name koto doesn't hold passes its questions up past the
-session that did dispatch it. So a name koto plainly doesn't hold, such as a
+session linked to a name koto doesn't hold can't pass its questions up to
+the session that dispatched it. So a name koto plainly doesn't hold, such as a
 Claude session's name, is a usage error that says what to give instead, and
 nothing is opened or linked. Three cases are a notice on stderr, and the open
 goes on: a coordinator run's name koto doesn't hold here, since the run may be
