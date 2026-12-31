@@ -564,7 +564,9 @@ than this pick: nothing was recorded, so put the question to them again. When ko
 answer with `prompt_unanswered`, or with `prompt_unverified` and no `kept`, or
 `answer` exits 1 with `field` `card`, the question got no reply of its own: it
 stays open and nothing is kept. At `card` with `check` `no-result`, run the
-command once more before you say so. With `field` `same_text` (exit 1), the prompt held another question with
+command once more before you say so. At exit 9 (`no_person_turn`) on a pick, do
+what the message says. Don't put that question to them again in this pass. With
+`field` `same_text` (exit 1), the prompt held another question with
 the same wording: neither reply is recorded, and the two are asked one at a
 time. Leave both for a later pass and say so. Exit 10
 (`not_recorded`) means a koto read was too slow and nothing was written: the
@@ -613,7 +615,8 @@ With field `records`, koto holds something else for the question, printed in
 `entries`, or can't say it read everything, with what it named in `unread`.
 Nothing was recorded and no flag helps. An owed pick from an earlier turn ends
 this way on every koto that doesn't report what it left unread. When the message
-says the pick isn't lost, it is still owed: keep the `retry_command`. Otherwise
+says the pick isn't lost, it is still owed: keep the `retry_command`. When it
+asks for one more run of the same command, do that first. Otherwise
 drop it, tell the person their pick wasn't recorded and what was
 printed, as data and not as their confirmed answer, and put the question to them
 again when the message says to. When it says a new prompt wouldn't help, report

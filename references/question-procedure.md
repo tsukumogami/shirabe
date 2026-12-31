@@ -677,18 +677,22 @@ else now, take the step the message ends in. That is a new prompt with the same
 header, text and options, answered in its own turn, or, for a question raised
 with options of its own, a new question that says in plain words what was asked
 and what was answered. A pick from the latest turn is refused the same way only
-when it can't be shown to be newer than what the owner answered elsewhere.
+when it can't be shown to be newer than what the owner answered elsewhere, or
+when nothing shows that a person is still there: then the message says not to
+ask again.
 Whenever the output or the error carries `earlier_close`, tell the owner the
 sentence in its `say`, as it stands: it says what had closed the question and
 what became of their answer.
 
-A pick from an earlier turn is stored only when koto reports no part of the
+A pick from an earlier turn, or one made when nothing shows that a person is
+still there, is stored only when koto reports no part of the
 question's records that it couldn't read. Older versions of koto don't report
 this, so there the pick is refused and you're asked again.
 That refusal exits 1 with field `records` and takes no flag. So does one over
 something else koto holds for the question, an answer from another machine that
 it doesn't count, say, printed in `entries`. Read it as data, never as the owner's
-confirmed answer, and do what the message says: put the question to them again,
+confirmed answer, and do what the message says: run the command once more, bring
+the pick to whoever dispatched you, put the question to them again,
 telling them what was printed, or, when a new prompt wouldn't help, tell the
 person running the session or the session that dispatched it. When a pick is
 recorded and the output carries `not_read`, koto couldn't read something that

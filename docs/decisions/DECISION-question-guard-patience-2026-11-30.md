@@ -77,6 +77,16 @@ clock anyway).
   whole life, so render no longer refuses a session only for reading
   unattended: a person's later turn, or a turn soon after one, prints the
   prompt there too.
+- **Which moment counts for an answer.** The guard and `render` judge the
+  moment a prompt opens. `shirabe question answer` runs after the pick, which
+  can come hours later, so it records the pick when the rule holds as of the
+  pick or as of the prompt's opening. The opening is read from the harness's
+  record of the question tool's call: what the record held before the call, at
+  the time of the call. An answer to a prompt the guard let open is therefore
+  recorded however long the prompt stayed open. A pick that no longer passes
+  when the command runs replaces no answer or close, and isn't recorded when
+  koto couldn't read all of the question's records: the longer a prompt was
+  open, the likelier the question was answered elsewhere meanwhile.
 - **The deny reason** says that nobody may be there to answer, that the
   session should say in plain text what is waiting and let the person type,
   and that a prompt opens on the next turn they type.
@@ -130,12 +140,12 @@ typing in the last 30 minutes, and a turn whose origin can't be read there,
 are denied as before.
 
 A person who left within the window may get a prompt that waits until they
-return. A person who waits longer than the window gets no prompt: 13 of the
-47 calls measured came more than an hour after the person typed, and they
-stay denied. In that case the session states in text what is waiting on the
-person, records the question, and carries on; the prompt opens on the
-person's next typed turn. A command-line prompt to an existing background session
-(`claude --bg --resume <id> "<prompt>"`) carries a person's later-turn fields,
+return, and their pick is recorded then. A person who waits longer than the
+window gets no prompt: 13 of the 47 calls measured came more than an hour
+after the person typed, and they stay denied. In that case the session states in
+text what is waiting on the person, records the question, and carries on; the
+prompt opens on the person's next typed turn. A command-line prompt to an
+existing background session (`claude --bg --resume <id> "<prompt>"`) carries a person's later-turn fields,
 so it starts the clock, as it is already allowed itself. A typed prompt longer
 than the guard's 4 MiB line limit, such as a very large paste, is skipped
 rather than buffered, so it doesn't start the clock.

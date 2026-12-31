@@ -28,7 +28,7 @@ standard error. `ruling` alone prints a plain line when it succeeds.
 | 6 | a koto call ran past its time bound and was stopped (`code: koto_timeout`) |
 | 7 | koto recorded the owner's answer, but reading it back failed; or koto stored a close and its reply doesn't say whether it counts |
 | 8 | `render`, and `answer --relayed` of a kept entry whose reply can't be relayed: the question given is no longer open |
-| 9 | `render` in any form (`--person owner`, `--need`, named identities) or `answer`: no person is attending, where the question guard would deny a prompt (code `no_person_turn`); nothing is printed for a prompt and nothing is recorded. A host that shows the session's prompts counts as a person attending. `ruling`: the latest turn isn't the owner's word on the unit, and nothing is recorded; `check` names the case ([below](#shirabe-question-ruling)) |
+| 9 | `render` in any form (`--person owner`, `--need`, named identities) or `answer`: no person is attending, where the question guard would deny a prompt (code `no_person_turn`; for `answer`, [which moment counts](#which-moment-counts) says as of when); nothing is printed for a prompt and nothing is recorded. A host that shows the session's prompts counts as a person attending. `ruling`: the latest turn isn't the owner's word on the unit, and nothing is recorded; `check` names the case ([below](#shirabe-question-ruling)) |
 | 10 | `answer` or `settle`: a koto read before the write didn't finish in time, so nothing was written and the answer is owed (`code: not_recorded`); the error carries the command that records it |
 | 11 | `raise` and `provisional --review`: koto stored the question and its content couldn't be read back; the question is open, so don't raise it again (`code: raised_unconfirmed`) |
 
@@ -1193,25 +1193,27 @@ Every form of `render` (`--person owner`, `--need` and named identities)
 prints input for the question tool only where a person is attending, and
 `answer` records a pick as the person's only by the same rule, applied to a
 turn of the harness session's record (which copy of the record each reads is
-below). The rule is the question guard's, in every run mode: what started the
-turn doesn't decide it, whether a person is there does. A turn a person typed
-counts, and so does a turn a background notification, another session's
-message, a scheduled wake, a hook's continuation or a skill the agent invoked
-started, when the person typed in the session within the guard's 30 minutes,
-in a background session they are attached to as well. A dispatch brief counts
-only as the guard counts it, in an opening turn niwa marked `interactive`.
-In a session whose host set `SHIRABE_QUESTION_HOST` to its id, any turn counts.
-Where the rule refuses, both exit 9 with code `no_person_turn` and a message
-saying the questions wait on the record; `render` prints no `questions` and
-`answer` records nothing. In a session that reads as unattended the check reads the record
-`answer` reads, under `.claude/projects` in the account's home directory, so
-with no harness session id, or with `CLAUDE_CONFIG_DIR` set, it refuses, as
-`answer` does, whatever the host says. In any other session it reads the harness session's record under
-the `projects` folder of the Claude configuration directory
-(`CLAUDE_CONFIG_DIR`, else `.claude` in the home directory), and when there's
-no harness session or no record to read it doesn't refuse, leaving the
-question guard as the check at the prompt itself. The
-limit: the check reads only those variables and that record, so a session
+below), as of the pick or as of the prompt's opening
+([which moment counts](#which-moment-counts)). The rule is the question guard's,
+in every run mode: what started the turn doesn't decide it, whether a person is
+there does. A turn a person typed counts, and so does a turn a background
+notification, another session's message, a scheduled wake, a hook's continuation
+or a skill the agent invoked started, when the person typed in the session within
+the guard's 30 minutes, in a background session they are attached to as well. A
+dispatch brief counts only as the guard counts it, in an opening turn niwa marked
+`interactive`. In a session whose host set `SHIRABE_QUESTION_HOST` to its id, any
+turn counts. Where the rule refuses, both exit 9 with code `no_person_turn`.
+`render` prints no `questions`, and its message says the questions wait on the
+record. `answer` records nothing. For a pick, its message says what to do with it,
+and `say` holds the sentence for the person. In a session that reads as unattended
+the check reads the record `answer` reads, under `.claude/projects` in the
+account's home directory, so with no harness session id, or with
+`CLAUDE_CONFIG_DIR` set, it refuses, as `answer` does, whatever the host says. In
+any other session it reads the harness session's record under the `projects`
+folder of the Claude configuration directory (`CLAUDE_CONFIG_DIR`, else `.claude`
+in the home directory), and when there's no harness session or no record to read
+it doesn't refuse, leaving the question guard as the check at the prompt itself.
+The limit: the check reads only those variables and that record, so a session
 that unsets or changes them gets past it. It keeps an agent from opening a
 prompt by mistake; the guard, which reads the record at the prompt, is the
 stop.
@@ -1347,16 +1349,18 @@ Refusals:
   `CLAUDE_CONFIG_DIR` set). It reads those two environment variables only: it
   doesn't read koto's recorded run mode, and a skill started with `--auto` sets
   neither, so this check can't see it. koto's own reading of the run mode still
-  applies;
+  applies. For a pick, `cause_kind` is `unread`, and the message asks for one
+  more run of the same command;
 - exit 9 with code `no_person_turn` when the question-tool call isn't in a turn
   where `render` would have printed the prompt (the same rule, applied to the turn
   the call's result is recorded in), so in an unattended run the opening turn
   records no answer unless niwa marked it or the session's host shows its
-  prompts. For a call in an
-  earlier turn than the session's latest, the rule is applied as of the time
-  the owner picked. Nothing is recorded and the question stays open;
-- exit 1 with `field: turn` when the call is in an earlier turn and the owner
-  may have changed their mind since
+  prompts. [Which moment counts](#which-moment-counts) says as of when. Nothing
+  is recorded or kept, and the question stays open. When the record couldn't be
+  read to the end, `cause_kind` is `unread` and the message asks for one more run
+  of the same command;
+- exit 1 with `field: turn` when the call is in an earlier turn, or the rule
+  above doesn't hold as of now, and the owner may have changed their mind since
   ([a pick from an earlier turn](#a-pick-from-an-earlier-turn)), or when
   `--typed-turn` names a turn that can't be shown to be the session's latest;
 - exit 1 with `field: records` when koto holds something for the question that
@@ -1480,11 +1484,52 @@ Refusals:
   turn only for a typed reply
   ([When a read is slow](#when-a-read-is-slow)).
 
+### Which moment counts
+
+A prompt can stay open for hours before the owner answers it. `answer` records
+the pick when the question guard's rule holds at either of two moments:
+
+- **The pick.** For a call in the session's latest turn, the rule is applied as
+  of now first. When it doesn't hold then, and for a call in an earlier turn,
+  it's applied as of the time the owner picked. The time that passes before the
+  command runs doesn't count against the pick.
+- **The opening of the prompt.** `answer` asks this only when the rule doesn't
+  hold at the pick. The rule is applied to what the session's record held before
+  the question-tool call, as of the time of that call. So a prompt that the guard
+  let open can be answered hours later, by an option or in the owner's own words.
+
+Both times come from the harness's record of the session, never from an argument
+or a variable. The record is a file of the user's own, and `answer` doesn't guard
+against somebody rewriting it. A call with no time in the record counts at the
+opening only in a turn a person started. The other checks apply whichever moment
+counts: a prompt that closed by itself, or a result that doesn't show that the
+owner answered, is refused. When the rule doesn't hold as of now, what the owner
+typed after the pick is given back to be read, as for
+[a pick from an earlier turn](#a-pick-from-an-earlier-turn).
+
+The question may have been answered elsewhere while the prompt was open. So a
+pick from the latest turn for which the rule doesn't hold as of now, but holds
+at one of the two moments, is treated like a pick from an earlier turn in two
+more respects:
+
+- It replaces no answer and no close, even an older one. The command exits 1
+  with `field: answered`, or 0 with `already_recorded: true` when the pick is
+  the owner's answer in effect.
+- It's stored only when koto reports no part of the question's records that it
+  couldn't read, and holds nothing else that could be an answer. Otherwise the
+  command exits 1 with `field: records`, and the question stays open. When a part
+  couldn't be read, the message asks for one more run of the same command, which
+  records the pick once koto can read the part.
+
+In both cases the question isn't put to the person again: the message says whom
+to tell instead.
+
 ### A pick from an earlier turn
 
 A pick the owner made in a prompt can still be recorded after its turn ends,
 from the same harness session, with the command that failed or its `retry`. A
-person has to have been able to answer in the turn the pick was made.
+person has to have been there at the pick or when the prompt was opened
+([which moment counts](#which-moment-counts)).
 
 A pick from an earlier turn is stored only when koto reports no part of the
 question's records that it couldn't read. Older versions of koto don't report
@@ -1605,16 +1650,19 @@ An answer given on another machine, and not yet in this machine's koto store,
 can't be seen, so it doesn't hold a pick back. Neither does one recorded
 elsewhere in the moment between the command's read and its write.
 
-A pick made in the latest turn still replaces the owner's earlier answer. When
+A pick made in the latest turn still replaces the owner's earlier answer when
+the rule holds as of now ([which moment counts](#which-moment-counts)). When
 it can't be shown to be newer, because an answer or a close on the owner's
 quoted words came after it from another session, it is refused the same way,
 with `field: answered`.
 
 What a session closed on its own, by settling the question itself or saying it
 is no longer needed, is the one kind of close the two picks treat differently
-whatever the times are. A pick from the latest turn replaces it, since the
-owner's word outranks the session's. A pick from an earlier turn doesn't: it is
-refused and the close is printed, so the agent asks the owner.
+whatever the times are. A pick from the latest turn for which the rule holds as
+of now replaces it, since the owner's word outranks the session's. Any other
+pick doesn't: it is refused and the close is printed. For a pick from an earlier
+turn the agent then asks the owner; for one from the latest turn it tells them
+what closed the question.
 
 When no record of the harness session can be found, the pick is refused, with
 or without `--call`: nothing says when it was made.
@@ -1627,16 +1675,17 @@ the owner may have answered it. So `answer` reads the whole list before it
 records a pick, and for a question a session inherited, the original question's
 list too:
 
-- **A pick from an earlier turn** is refused when the list holds anything that
+- **A pick from an earlier turn**, or one from the latest turn for which the rule
+  doesn't hold as of now, is refused when the list holds anything that
   could be an answer or a close, counted or not, whatever its time. The command
   doesn't weigh which is better.
-- **A pick from the latest turn** passes over an entry koto doesn't count only
+- **Any other pick from the latest turn** passes over an entry koto doesn't count only
   when the entry's time is before the prompt the pick was made in. With a later
   time, no time, or one that can't be read, it is refused. An entry koto
   counts beside the answer or close in effect, a session's own close included,
   is passed over only when its time is before the pick itself.
 - **A file koto couldn't read**, listed as `unreadable` or named in koto's
-  `unread`, stops a pick from an earlier turn. A pick from the latest turn is
+  `unread`, stops the first kind of pick. The second kind is
   recorded, and the output's `not_read` names the file or part and says it could
   hold another answer. Tell the owner about it.
 - **An original question koto can't read here**, because this machine doesn't
