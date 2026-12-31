@@ -129,6 +129,16 @@ read, on machine build-02 (timed out). What is open there is unknown." A part
 that wasn't read is unknown, never empty: don't mark it empty and don't say
 nothing is pending there.
 
+When `unplaced` holds any, only some answers are missing from `answered` or
+`unseen`. Name each one: its `label`, the session it was given in and why it
+couldn't be read, from its `message`; when that holds an identity or an error
+code, say the reason in your own words. It may have reached this session or not, so never
+count it as either. One with `answer` null is a question this session raised:
+say that whether it has been answered isn't known. Then print what
+`partly_read` holds in place of the null list, under that list's heading, and
+say there that it isn't all of them. A `partly_read` list that is empty means
+that nothing else was found, not that there is nothing.
+
 Then print the open questions under three headings, in this order, from
 `groups`, each printed even when it has nothing and then marked empty:
 
@@ -205,7 +215,10 @@ now, and a later pass may give it. One with a `root` and no `relay_command` has 
 `why`: pass it on. After that print `held`, `provisional`, `answered`, `unseen` and
 `incomplete`, each under its heading and each marked empty when there is
 nothing. An `unseen` answer with a `program`, or an `answered` entry whose
-`answer` has one, was given through that app: say so.
+`answer` has one, was given through that app: say so. An `unseen` answer with a
+`question_error` is shown without its question: say beside it that the question
+couldn't be read this time, with that error's `message`. One whose `question` is
+null and that has no `question_error` answers a question koto no longer holds.
 An `incomplete` entry with `needs_newer_shirabe` has nothing wrong with it: say
 the ask needs a newer shirabe to be shown, and don't withdraw it.
 When the output has `kept_not_read`, end the listing with one short note for each
@@ -723,8 +736,11 @@ Anywhere else it exits 9, the refusal a prompt gets, and links nothing.
 
 ## 5. Answers not yet seen
 
-Report each `unseen` answer with the question it answers, and one with a
-`program` as given through that app. Once this session has
+Report each `unseen` answer, or each in `partly_read.unseen` when `unseen` is
+null, with the question it answers, and one with a `program` as given through
+that app. For one with a `question_error`, say that its question couldn't be
+read this time, and why. An answer in `unplaced` isn't marked: the next listing
+reads it again. Once this session has
 acted on one, mark it. The answer to a review question is marked only after the
 look of step 3 has worked and you have told the session that decided, or put
 the decision in your report, whichever step 3 asks for. After `stands` with

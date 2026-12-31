@@ -454,7 +454,28 @@ fn at_or_below(
     session: &str,
     cache: &mut BTreeMap<String, bool>,
 ) -> Result<bool, Failure> {
-    walk_up(s, session, cache, &mut Walked::default()).map_err(Failure::from)
+    walk_up(s, session, cache, &mut Walked::default(), origin_of).map_err(Failure::from)
+}
+
+/// Whether the raising session `raiser` is `session` or below it, on origins
+/// from `origin`, which may keep them for other walks.
+pub(crate) fn raised_below(
+    raiser: &str,
+    session: &str,
+    origin: impl FnMut(&str) -> Result<Value, koto::Refused>,
+) -> Result<bool, koto::Refused> {
+    walk_up(
+        raiser,
+        session,
+        &mut BTreeMap::new(),
+        &mut Walked::default(),
+        origin,
+    )
+}
+
+/// `koto session origin` for `s`.
+pub(crate) fn origin_of(s: &str) -> Result<Value, koto::Refused> {
+    koto::run(&["session", "origin", "--", s])
 }
 
 fn walk_up(
@@ -462,6 +483,7 @@ fn walk_up(
     session: &str,
     cache: &mut BTreeMap<String, bool>,
     walked: &mut Walked,
+    mut origin: impl FnMut(&str) -> Result<Value, koto::Refused>,
 ) -> Result<bool, koto::Refused> {
     let mut path: Vec<String> = Vec::new();
     let mut cur = s.to_string();
@@ -481,7 +503,7 @@ fn walk_up(
             break;
         }
         walked.at = cur.clone();
-        let o = match koto::run(&["session", "origin", "--", &cur]) {
+        let o = match origin(&cur) {
             Ok(o) => o,
             Err(r) if r.not_found() => {
                 verdict = Some(false);
@@ -517,25 +539,36 @@ fn walk_up(
     }
 }
 
+/// Whether an owner answer reached `session`, when koto's precedent row tells
+/// by itself. `None` when it takes the raiser of the question it answers.
+pub(crate) fn settled_by_row(row: &Value, session: &str) -> Option<bool> {
+    if row.get("below").and_then(Value::as_bool) == Some(true)
+        || row.get("session").and_then(Value::as_str) == Some(session)
+    {
+        return Some(true);
+    }
+    match row.get("identity").and_then(Value::as_str) {
+        Some(_) => None,
+        None => Some(false),
+    }
+}
+
 /// Whether an owner answer koto's precedent read lists for `session`'s chain
 /// reached `session` from below: koto marks it `below`, it was given in
 /// `session`, or the question it answers was raised at or below `session`.
 /// The last is an answer the person gave beside the raiser, in a harness
 /// session's anchor, which koto does not count as below anything. `pending`'s
-/// `unseen` and `seen` both apply it, so `seen` takes what `unseen` lists.
-pub(crate) fn reached_from_below(
+/// `unseen` (`arrived`) applies the same rule through [`settled_by_row`] and
+/// [`raised_below`], so `seen` takes what `unseen` lists.
+fn reached_from_below(
     row: &Value,
     session: &str,
     cache: &mut BTreeMap<String, bool>,
 ) -> Result<bool, Failure> {
-    if row.get("below").and_then(Value::as_bool) == Some(true)
-        || row.get("session").and_then(Value::as_str) == Some(session)
-    {
-        return Ok(true);
+    if let Some(reached) = settled_by_row(row, session) {
+        return Ok(reached);
     }
-    let Some(identity) = row.get("identity").and_then(Value::as_str) else {
-        return Ok(false);
-    };
+    let identity = row.get("identity").and_then(Value::as_str).unwrap_or("");
     let raiser = match History::read(identity) {
         Ok(h) => h.raiser(),
         Err(r) if r.not_found() => return Ok(false),
@@ -586,7 +619,7 @@ fn on_question_chains(h: &History, session: &str) -> Result<BTreeMap<String, boo
     cache.insert(session.to_string(), true);
     let mut walked = Walked::default();
     for (n, s) in starts.iter().enumerate() {
-        if let Err(r) = walk_up(s, session, &mut cache, &mut walked) {
+        if let Err(r) = walk_up(s, session, &mut cache, &mut walked, origin_of) {
             if !r.timed_out() {
                 return Err(r.into());
             }

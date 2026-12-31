@@ -44,6 +44,7 @@
 
 pub mod about;
 pub mod answer;
+mod arrived;
 pub mod attempt;
 pub mod content;
 pub mod earlier;
@@ -3732,141 +3733,6 @@ fn epoch_nanos(t: &str) -> Option<i128> {
     Some(secs * 1_000_000_000 + nanos)
 }
 
-/// The answers that have arrived for `session` and that no decision in its
-/// run cites yet: to questions it raised (`answered_listed`), and owner
-/// answers that reached it from below (`reached`), by identity.
-fn answered(mut listed: BTreeMap<String, Value>, reached: &[Value]) -> Vec<Value> {
-    for a in reached {
-        let Some(identity) = a.get("identity").and_then(Value::as_str) else {
-            continue;
-        };
-        listed
-            .entry(identity.to_string())
-            .or_insert_with(|| json!({"identity": identity, "answer": a}));
-    }
-    let mut out: Vec<Value> = listed.into_values().collect();
-    out.iter_mut().for_each(untrusted::programs);
-    out
-}
-
-/// The owner's answers in effect for `session`'s chain (koto's precedent
-/// read, `prec`) that reached it from below (`ladder::reached_from_below`):
-/// given at or below it, and cited by no decision in its run yet.
-fn reached(session: &str, prec: &Value) -> Result<Vec<Value>, Failure> {
-    let mut cache = BTreeMap::new();
-    let mut out = Vec::new();
-    for a in prec
-        .get("answers")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default()
-    {
-        if a.get("cited").and_then(Value::as_bool) != Some(false)
-            || !ladder::reached_from_below(&a, session, &mut cache)?
-        {
-            continue;
-        }
-        if a.get("identity").and_then(Value::as_str).is_some() {
-            out.push(a);
-        }
-    }
-    Ok(out)
-}
-
-/// The answers to questions `session` raised that have arrived and that no
-/// decision in its run cites yet, by identity: koto's list of the session's
-/// escalations, and the history of each.
-fn answered_listed(session: &str) -> Result<BTreeMap<String, Value>, Failure> {
-    let mut out: BTreeMap<String, Value> = BTreeMap::new();
-    let listed = koto::run(&[
-        "decisions",
-        "list",
-        "--format=v1",
-        "--kind=escalate",
-        "--",
-        session,
-    ])?;
-    let identities: Vec<String> = listed
-        .get("decisions")
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or(&[])
-        .iter()
-        .filter_map(|d| {
-            let sid = d.pointer("/decision/session/id").and_then(Value::as_str)?;
-            let id = d.get("id").and_then(Value::as_str)?;
-            Some(format!("{sid}/{id}"))
-        })
-        .collect();
-    // Each escalation's history on the bounded pool, in listing order.
-    let histories = koto::pooled(&identities, koto::READ_POOL, |i| history_if_any(i));
-    for (identity, h) in identities.into_iter().zip(histories) {
-        let Some(h) = h? else {
-            continue;
-        };
-        let Some(ans) = h.answer() else { continue };
-        if ans.get("outcome").and_then(Value::as_str) != Some("answered") {
-            continue;
-        }
-        let ans_id = ans.get("id").and_then(Value::as_str);
-        let ans_session = ans.get("session").and_then(Value::as_str);
-        let cited = h.entries().iter().any(|e| {
-            e.get("entry").and_then(Value::as_str) == Some("citing")
-                && e.get("session").and_then(Value::as_str) == Some(session)
-        });
-        if cited || ans_id.is_none() || ans_session.is_none() {
-            continue;
-        }
-        out.insert(
-            identity.clone(),
-            json!({"identity": identity, "answer": ans}),
-        );
-    }
-    Ok(out)
-}
-
-/// The owner's answers that reached the session from below (`reached`):
-/// what reached it as knowledge and that it has not marked seen (`shirabe
-/// question seen`). Each carries the question it answers, its label, the
-/// answer's text, the session it was given in and koto's `reading`, as koto
-/// prints them.
-fn unseen(reached: &[Value]) -> Result<Vec<Value>, Failure> {
-    let mut out = Vec::new();
-    for a in reached {
-        let Some(identity) = a.get("identity").and_then(Value::as_str) else {
-            continue;
-        };
-        let question = match history_if_any(identity)? {
-            Some(h) => h
-                .raw
-                .pointer("/question/text")
-                .cloned()
-                .unwrap_or(Value::Null),
-            None => Value::Null,
-        };
-        let answer_session = a.get("session").cloned().unwrap_or(Value::Null);
-        let answer_id = a.get("id").cloned().unwrap_or(Value::Null);
-        let answer = match (answer_session.as_str(), answer_id.as_str()) {
-            (Some(s), Some(i)) => json!(format!("{s}:{i}")),
-            _ => Value::Null,
-        };
-        let mut entry = json!({
-            "identity": identity,
-            "question": question,
-            "label": a.get("label").cloned().unwrap_or(Value::Null),
-            "text": a.get("text").cloned().unwrap_or(Value::Null),
-            "session": answer_session,
-            "id": answer_id,
-            "answer": answer,
-            "reading": a.get("reading").cloned().unwrap_or(Value::Null),
-            "time": a.get("time").cloned().unwrap_or(Value::Null),
-        });
-        set_program(&mut entry, a);
-        out.push(entry);
-    }
-    Ok(out)
-}
-
 fn owner_only(person: Option<&str>) -> Result<bool, Failure> {
     match person {
         None => Ok(false),
@@ -4112,6 +3978,8 @@ fn pending_read(a: &PendingArgs, kept_not_read: &mut Vec<Value>) -> Result<Value
             out.insert("provisional".into(), json!([]));
             out.insert("answered".into(), json!([]));
             out.insert("unseen".into(), json!([]));
+            out.insert("unplaced".into(), json!([]));
+            out.insert("partly_read".into(), Value::Null);
         }
         (None, Some(f)) => {
             errors.in_ = Some(part_error(
@@ -4127,7 +3995,13 @@ fn pending_read(a: &PendingArgs, kept_not_read: &mut Vec<Value>) -> Result<Value
                 "the owner's answers that reached the session",
                 f,
             ));
-            for part in ["provisional", "answered", "unseen"] {
+            for part in [
+                "provisional",
+                "answered",
+                "unseen",
+                "unplaced",
+                "partly_read",
+            ] {
                 out.insert(part.into(), Value::Null);
             }
         }
@@ -4151,32 +4025,13 @@ fn pending_read(a: &PendingArgs, kept_not_read: &mut Vec<Value>) -> Result<Value
                     ));
                 }
             }
-            // One owner-precedent read and its ladder walks serve `answered`
-            // and `unseen`. When they fail both are null: an `answered`
-            // without the owner's answers would read as complete.
-            match (optional.reached, optional.listed) {
-                (Ok((reached, unseen)), Ok(listed)) => {
-                    out.insert("answered".into(), json!(answered(listed, &reached)));
-                    out.insert("unseen".into(), json!(unseen));
-                }
-                (Ok((_, unseen)), Err(f)) => {
-                    out.insert("answered".into(), Value::Null);
-                    out.insert("unseen".into(), json!(unseen));
-                    errors.answered = Some(part_error(
-                        &f.code,
-                        format!(
-                            "the answers to questions {here} raised were not read: {}",
-                            f.message
-                        ),
-                    ));
-                }
-                (Err(e), _) => {
-                    out.insert("answered".into(), Value::Null);
-                    out.insert("unseen".into(), Value::Null);
-                    errors.answered = Some(e.clone());
-                    errors.unseen = Some(e);
-                }
-            }
+            let a = arrived::arrived(here, optional.reached, optional.listed);
+            out.insert("answered".into(), a.answered);
+            out.insert("unseen".into(), a.unseen);
+            out.insert("unplaced".into(), a.unplaced);
+            out.insert("partly_read".into(), a.partly_read);
+            errors.answered = a.answered_error;
+            errors.unseen = a.unseen_error;
         }
     }
     let Some((tree_unread, unread_questions)) = gathered else {
@@ -4452,11 +4307,11 @@ fn no_position(part: &str, cause: &Failure) -> Value {
 /// The optional reads from a resolved position, run side by side.
 struct Optional {
     provisional: Result<Value, Failure>,
-    /// The owner's answers that reached the position and its `unseen`
-    /// list, or the error both `answered` and `unseen` carry.
-    reached: Result<(Vec<Value>, Vec<Value>), Value>,
+    /// The owner's answers that reached the position, or the error both
+    /// `answered` and `unseen` carry.
+    reached: Result<arrived::Reached, Value>,
     /// The answers to questions the position raised.
-    listed: Result<BTreeMap<String, Value>, Failure>,
+    listed: Result<arrived::Listed, Failure>,
 }
 
 /// Run the optional reads from `here` side by side, each thread held to
@@ -4467,45 +4322,20 @@ fn read_optional(here: &str, deadline: Instant) -> Optional {
     fn join<T>(h: std::thread::ScopedJoinHandle<'_, T>) -> T {
         h.join().unwrap_or_else(|e| std::panic::resume_unwind(e))
     }
+    // One reader for both threads: a question that is in both lists is read
+    // once.
+    let reader = &arrived::Reader::new();
     std::thread::scope(|s| {
         let provisional = s.spawn(move || koto::by(deadline, || provisional::list(here, true)));
-        let reached = s.spawn(move || koto::by(deadline, || read_reached(here)));
-        let listed = s.spawn(move || koto::by(deadline, || answered_listed(here)));
+        let reached =
+            s.spawn(move || koto::by(deadline, || arrived::read_reached(here, reader, deadline)));
+        let listed = s.spawn(move || koto::by(deadline, || arrived::read_listed(here, reader)));
         Optional {
             provisional: join(provisional),
             reached: join(reached),
             listed: join(listed),
         }
     })
-}
-
-/// koto's owner-precedent read for `here`'s chain, the answers in it that
-/// reached `here` (`reached`), and `unseen` from those. On a failure, the
-/// error `answered` and `unseen` both carry.
-fn read_reached(here: &str) -> Result<(Vec<Value>, Vec<Value>), Value> {
-    let chain_arg = format!("--chain={here}");
-    let prec =
-        koto::run(&["decisions", "precedent", "--person=owner", &chain_arg]).map_err(|r| {
-            part_error(
-                &r.code,
-                format!(
-                    "koto decisions precedent --person owner --chain {here} failed: {}",
-                    r.error
-                ),
-            )
-        })?;
-    let walked = reached(here, &prec)
-        .and_then(|r| unseen(&r).map(|u| (r, u)))
-        .map_err(|f| {
-            part_error(
-                &f.code,
-                format!(
-                    "the owner's answers that reached {here} were not read: {}",
-                    f.message
-                ),
-            )
-        })?;
-    Ok(walked)
 }
 
 // ---------------------------------------------------------------------------

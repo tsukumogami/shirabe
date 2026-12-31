@@ -104,8 +104,8 @@ Then say what the listing adds, in this order, leaving out what has nothing:
 
 1. What is stopped: open needs with `waiting` above 0 (the rest, **The first line**).
 2. What couldn't be read, when `listing` is `partial`: each part in the
-   listing's `unread`, with its `<part>_error`. What waits there is unknown, not
-   none. The `unread` this command prints isn't read out either.
+   listing's `unread`, with its `<part>_error`, and each answer in `unplaced`. That is
+   unknown, not none. The `unread` this command prints isn't read out either.
 3. Each step under `met`: its last check found it done, and you check it again.
    One they were just shown may need nothing more from them.
 4. The questions and steps still open for them, by what each asks: those `say`
@@ -128,7 +128,7 @@ Read a part of the rest only for a line that applies:
 | Always: run `shirabe question provisional --in <at>`, and once for each name in `also_at`. It prints a decision or fails, or an answer to a review question was recorded | step 3, and **Recording a reply**, its second paragraph |
 | `met` isn't empty | step 4, **The needs**, on `met` |
 | A question or step is open for them, or one this session sent up is open, and they haven't ended the pass | step 4 |
-| `unseen` isn't empty | step 5 |
+| `unseen`, or `partly_read` in its place, holds an answer | step 5 |
 
 The question tool blocks this session, so this is one bounded pass, never a wait
 for more. If the first prompt was opened and held steps, no second prompt for steps

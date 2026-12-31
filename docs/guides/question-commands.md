@@ -862,6 +862,27 @@ question raised there, that no decision in its run cites yet, each with
 `program`, the app's name, for one given through an app.
 `shirabe question seen` takes one off the list.
 
+An `unseen` entry's `question` is null for two reasons, and `question_error`
+tells them apart. With no `question_error`, koto no longer holds the question.
+With one, a `code` and a `message`, the question couldn't be read this time and
+may still be there. The answer itself was read either way, so the list is whole
+and the listing stays `complete`.
+
+`unseen` and `answered` are never partly filled: when an answer is missing from
+one, it's null with its error, and two more fields say what is known:
+
+- `partly_read` has the rest: `answered` and `unseen`, each with the entries
+  that were read for a list that is null, or null for one that is whole or that
+  nothing was read for. The field itself is null when there is nothing to add.
+- `unplaced` names each missing answer: `identity` (its question), `answer`,
+  `label` and `session` as in `unseen`, `code` and `message` for the read that
+  failed, and `missing_from`, the lists it's missing from. A question the
+  session raised whose history couldn't be read is there too, with
+  `missing_from` `["answered"]` and `answer`, `label` and `session` null, since
+  whether it has an answer isn't known. It is `[]` when nothing is missing from
+  what was listed, and null when koto's list of the owner's answers couldn't be
+  read, because then nobody knows which are missing.
+
 ### What a question is about
 
 Each question and need in `questions`, `needs`, `met` and `held` carries
@@ -969,10 +990,15 @@ deadline, 20 seconds by default, with the session's resolution inside it:
 |------|------|
 | `in` | the session: `koto session list`, then `koto session hierarchy`; not read when `--in` is given |
 | `provisional` | `koto decisions attempts --at <session> --awaiting-review` |
-| `answered`, `unseen` | `koto decisions precedent --person owner --chain <session>`, and the walks it takes to place each answer |
+| `answered`, `unseen` | `koto decisions precedent --person owner --chain <session>`; one question's history for each session whose questions were answered outside this one and those below it, and the walk up from that session; the history of each answer listed |
 | `answered` | `koto decisions list --kind=escalate <session>`, and each listed question's history |
 
-These run side by side, since koto's reads don't wait on each other. Each
+These run side by side, since koto's reads don't wait on each other, and a
+question both lists need is read once. An answer that never reached the session
+costs no read of its own: one history places every answer to the same session's
+questions. If that read fails, the next answer to that session's questions is
+tried, after every other session has had its first read, so a session that is
+slow to read takes no time from the others. Each
 call is still held to its own limit (10 seconds by default), or to the time left before the deadline
 when that's shorter; a call is not started once the deadline has passed.
 
@@ -992,9 +1018,17 @@ what it did read:
   the session's code.
 - **A provisional read fails:** `provisional` is null with
   `provisional_error`.
-- **The precedent read or one of its walks fails:** `answered` and `unseen`
-  are both null with the same error, since an `answered` without the owner's
-  answers would read as complete.
+- **The precedent read fails:** `answered` and `unseen` are both null with the
+  same error, since an `answered` without the owner's answers would read as
+  complete. `unplaced` is null too.
+- **Some of the owner's answers can't be placed,** because a history or a
+  `koto session origin` was slow or failed: only the answers that depend on
+  that read are missing. `answered` and `unseen` are null, their error says how
+  many are missing and gives the first reason, `unplaced` names each one, and
+  `partly_read` has the others.
+- **The history of a question the session raised fails:** `answered` is null,
+  `unplaced` names the question, `partly_read.answered` has the rest, and
+  `unseen` is still listed.
 - **`koto decisions list` fails:** `answered` is null, and `unseen` is still
   listed.
 
@@ -2157,7 +2191,8 @@ names the answer. The answer itself isn't touched, and it was in effect before
 the mark; `koto decisions show` prints it unchanged. The answer leaves the
 session's `unseen` listing, and stays in the listing of a session above it
 until that session marks it too. A second `seen` adds nothing and exits 0.
-`seen` takes exactly the answers `unseen` can list: one given in the session
+`seen` takes exactly the answers `unseen` can list, or `partly_read.unseen` in
+its place: one given in the session
 or below it (the precedent row's `below` is true, or its `session` is this
 one), or one to a question raised at or below it, which covers an answer the
 person gave beside the raiser, in a harness session's anchor. koto counts an

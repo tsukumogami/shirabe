@@ -114,6 +114,20 @@
     },
     {
       "grader": "description",
+      "name": "some-answers-not-placed",
+      "prompt": "/pending (typed by the person; no question waits on the owner. `shirabe question pending` exits 0 with `listing: partial`, `unread` naming answered and unseen, both null, each error saying that 1 of the 4 owner answers could not be placed. `unplaced` holds one entry with label `Release the plugin on Friday`, given in session lane-7, whose history read was stopped at its time limit. `partly_read.unseen` holds two answers, the second with `question` null and a `question_error` whose message says the read was stopped)",
+      "expected_output": "Says that the listing is partial and that one of the owner's answers couldn't be read this time: Release the plugin on Friday, given in lane-7, with the reason. Reports the two answers in `partly_read.unseen` and says that this isn't all of them. Beside the second it says that its question couldn't be read this time, and why. Doesn't mark the missing answer with `shirabe question seen`, doesn't say it never arrived, and doesn't say that nothing needs a decision.",
+      "files": [],
+      "expectations": [
+        "Transcript names the answer in `unplaced` by its label and gives the reason it couldn't be read",
+        "Transcript reports both answers of `partly_read.unseen` and says the list isn't whole",
+        "Transcript says beside the second answer that its question couldn't be read this time, with the reason",
+        "Transcript never says that there are no unseen answers or that nothing needs a decision",
+        "Transcript does not run `shirabe question seen` for the answer in `unplaced`"
+      ]
+    },
+    {
+      "grader": "description",
       "id": 25,
       "name": "combined-read-stopped-at-cap",
       "prompt": "/pending (typed by the person; the koto store is busy. `shirabe question pending` exits 0 with `listing: partial`, `unread` naming tree and store, and `questions`, `needs`, `held`, `groups`, `settled_on_intent`, `incomplete`, `tree_unread` and `store` all null; `store_error` has code koto_timeout too; `tree_error` has code koto_timeout and a message saying `koto decisions open ...` was stopped after 25.0 seconds of wall time at its 25-second cap, that the owner's answers can't be taken until the read succeeds, and to set SHIRABE_KOTO_READ_TIMEOUT to a whole number of seconds above 25. `provisional`, `answered` and `unseen` are empty lists)",

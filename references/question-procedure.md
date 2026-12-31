@@ -826,8 +826,11 @@ When a read past what waits on the owner fails or runs out of time,
 `pending` still lists what it read and marks the listing `partial`: each part
 it couldn't read (`in`, `below`, `provisional`, `answered`, `unseen`) is null,
 named in `unread`, with its own `<part>_error` saying why. When the precedent
-read fails, `answered` and `unseen` are both null. Treat a null part as
-unknown, not as none, and read again before acting on an answer. Allow it,
+read fails, `answered` and `unseen` are both null. They are null too when only
+some answers couldn't be read: `unplaced` then names those with the reason, and
+`partly_read` holds the others. Treat a null part as
+unknown, not as none, and read again before acting on an answer that isn't
+listed. Allow it,
 and `render --person owner`, 90 seconds each, plus what `SHIRABE_KOTO_READ_TIMEOUT` has above 25 and six
 for each second `SHIRABE_KOTO_CALL_TIMEOUT` has above 10. When koto's
 combined read of the tree (what waits on the owner) is partial, is refused or
