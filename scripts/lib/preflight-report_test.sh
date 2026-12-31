@@ -1305,6 +1305,37 @@ for TOOL in koto shirabe; do
 done
 assert_lacks "bare host, a new shell: no install command is offered" "$BARE" "install.sh"
 
+# A download that fails once, on an empty HOME. The command runs as a person
+# pastes it, so without pipefail: it must still end in a failure and show curl's
+# own message, and the same command must work the next time.
+FAILONCE=$(mktmp)
+{
+    printf '#!/bin/bash\n'
+    printf 'if [ ! -e "%s/failed" ]; then\n' "$FAILONCE"
+    printf '    : >"%s/failed"\n' "$FAILONCE"
+    printf '    echo "curl: (22) The requested URL returned error: 503" >&2\n'
+    printf '    exit 22\n'
+    printf 'fi\n'
+    printf 'exec "%s/curl" "$@"\n' "$STANDIN"
+} >"$FAILONCE/curl"
+chmod +x "$FAILONCE/curl"
+STANDPATH="$FAILONCE:$STANDPATH"
+STANDHOME=$(mktmp)
+BAREINSTALL=$(mktmp)/install.sh
+BARE=$(bare_run "$BARECHECK")
+for TOOL in koto shirabe; do
+    rm -f "$FAILONCE/failed"
+    printf '%s\n' "$BARE" | sed -n 's/^  \([^ ]\)/\1/p' | grep "/$TOOL/" >"$BAREINSTALL"
+    FAILED=$(bare_run "$BAREINSTALL")
+    FAILED_RC=$?
+    assert_eq "a failed download: $TOOL's command as printed ends in a failure" \
+        "failure" "$([ "$FAILED_RC" -ne 0 ] && echo failure || echo success)"
+    assert_has "a failed download: curl's message for $TOOL is shown" "$FAILED" "curl: (22)"
+    assert_has "a failed download: $TOOL's missing env file is named" "$FAILED" "/.$TOOL/env"
+    bare_run "$BAREINSTALL" >/dev/null
+    assert_eq "a failed download: $TOOL's same command works the next time" "0" "$?"
+done
+
 echo
 echo "preflight-report_test.sh: $PASS_COUNT passed, $FAIL_COUNT failed"
 [ "$FAIL_COUNT" -eq 0 ]

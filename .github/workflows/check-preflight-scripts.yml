@@ -34,6 +34,7 @@ on:
       - 'scripts/check-skill-injection_test.sh'
       - 'scripts/check-tool-diagnostic-discards.sh'
       - 'scripts/check-tool-diagnostic-discards_test.sh'
+      - 'scripts/ci/start-check-trial.sh'
   push:
     branches: [main]
     # Must match the pull_request paths list above. A merge cancels the pull
@@ -61,6 +62,7 @@ on:
       - 'scripts/check-skill-injection_test.sh'
       - 'scripts/check-tool-diagnostic-discards.sh'
       - 'scripts/check-tool-diagnostic-discards_test.sh'
+      - 'scripts/ci/start-check-trial.sh'
   # build-and-test.yml's proof run calls this with inject-download-failure
   # set, so every tool download here fails its first attempt on purpose.
   workflow_call:
@@ -244,3 +246,19 @@ jobs:
       - name: Scan the committed declarations (Linux)
         if: runner.os == 'Linux'
         run: bash scripts/check-skill-requires.sh
+
+      # The install commands the reports print, run as they stand on a PATH
+      # without tsuku: it downloads and runs koto's and shirabe's own install
+      # scripts, in a HOME of its own.
+      # It goes by path on both systems: the commands and the check run on
+      # /bin/bash with a PATH of their own, which is bash 3.2 on macOS, and the
+      # script stops there if it isn't. Only the outer script runs on the
+      # runner's newer bash.
+      # It is a step of its own and not in the `preflight` suite above: that
+      # suite runs without the job's token, and a release waits for it. It comes
+      # last, so a failed download keeps no other step from running. The proof
+      # run leaves it out, since no failure is injected into its downloads.
+      - name: The printed commands, on a host without tsuku
+        if: ${{ !inputs.inject-download-failure }}
+        timeout-minutes: 10
+        run: scripts/ci/start-check-trial.sh
