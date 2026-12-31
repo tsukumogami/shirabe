@@ -75,6 +75,118 @@ fn a_question_stored_without_next_is_carried_byte_for_byte_and_named() {
     assert_eq!(bytes, old);
 }
 
+/// `solo`'s question `old`, raised by `raiser` and waiting on `addressee`.
+fn waiting(s: &Standin, raiser: &str, addressee: Value, open: bool) -> String {
+    let stored = stored_of(&good());
+    let identity = s.serve(raiser, OLD, &stored, "");
+    let key = identity.replace('/', "_");
+    let mut h = json(&std::fs::read(s.data.join("history").join(&key)).unwrap());
+    h["addressee"] = addressee;
+    h["open"] = json!(open);
+    s.write(&format!("history/{key}"), h.to_string());
+    identity
+}
+
+/// The real koto runs the printed commands in scripts/question-commands_test.sh.
+#[test]
+fn carrying_an_open_question_says_how_to_withdraw_it() {
+    let owner = json!({"kind": "person", "name": "owner"});
+    let manager = json!({"kind": "session", "name": "manager"});
+    let continued = json!({"v": 1, "stretches": [{"complete": true, "members": [
+        {"name": "old", "joined_by": null, "newest": false},
+        {"name": "solo", "joined_by": "supersede", "newest": true}
+    ]}]});
+    let cant = "solo can't: only old, which raised it, or a session that continues it can.";
+    for (what, raiser, chain, addressee, in_, waits, other) in [
+        (
+            "its raiser",
+            "solo",
+            None,
+            &owner,
+            "solo",
+            "wait on the owner",
+            false,
+        ),
+        (
+            "a continuing session",
+            "old",
+            Some(&continued),
+            &owner,
+            "solo",
+            "wait on the owner",
+            false,
+        ),
+        (
+            "another session",
+            "old",
+            None,
+            &owner,
+            "old",
+            "wait on the owner",
+            true,
+        ),
+        (
+            "a session's question",
+            "solo",
+            None,
+            &manager,
+            "solo",
+            "wait for an answer",
+            false,
+        ),
+    ] {
+        let s = Standin::new();
+        undecided_attempt(&s, "solo");
+        if let Some(c) = chain {
+            s.write("chain/solo", c.to_string());
+        }
+        let first = waiting(&s, raiser, addressee.clone(), true);
+        let v = taken_back(&stored_of(&good()));
+        let (code, out, _) = carry(&s, &v, &first, &CITED);
+        assert_eq!(code, Some(0), "{what}: {out}");
+        let new = out["identity"].as_str().unwrap();
+        let said = &out["first_still_open"];
+        assert_eq!(said["identity"], json!(first), "{what}");
+        let command = format!(
+            "shirabe question withdraw {first} --in {in_} --reason 'raised again as {new}'"
+        );
+        assert_eq!(said["withdraw_command"], json!(command), "{what}");
+        let message = said["message"].as_str().unwrap();
+        assert!(
+            message.starts_with(&format!(
+                "{first} is still open, so both questions {waits} until it is withdrawn. Withdraw it now: `{command}`."
+            )),
+            "{what}: {message}"
+        );
+        assert_eq!(message.contains(cant), other, "{what}: {message}");
+        assert!(
+            message.ends_with(&format!(
+                "`shirabe question withdraw {new} --in solo --reason '{first} was answered'`."
+            )),
+            "{what}: {message}"
+        );
+        // It is said, and nothing is withdrawn.
+        assert!(
+            !s.writes().iter().any(|w| w.contains("withdrawn")),
+            "{what}: {:?}",
+            s.writes()
+        );
+    }
+}
+
+#[test]
+fn carrying_a_closed_question_says_nothing_about_withdrawing() {
+    let s = Standin::new();
+    undecided_attempt(&s, "solo");
+    let owner = json!({"kind": "person", "name": "owner"});
+    let first = waiting(&s, "solo", owner, false);
+    let v = taken_back(&stored_of(&good()));
+    let (code, out, _) = carry(&s, &v, &first, &CITED);
+    assert_eq!(code, Some(0), "{out}");
+    assert_eq!(out["carries"], json!(first));
+    assert!(out.get("first_still_open").is_none(), "{out}");
+}
+
 #[test]
 fn a_question_stored_with_next_is_carried_byte_for_byte() {
     let old = stored_of(&good());

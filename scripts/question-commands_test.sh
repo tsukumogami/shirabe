@@ -108,6 +108,13 @@
 #     nothing recorded; a stored key this version doesn't know is named and
 #     the ask still rendered, and one that opens with must_ is not rendered,
 #     with no command to withdraw it
+#   a question raised again with --carries while the first is open: the output
+#     says that both wait until the first is withdrawn, and the command it
+#     prints, run as printed, withdraws the first, from the session that raised
+#     both, from one that took it over, and, for a caller koto wouldn't take the
+#     withdrawal from, in the raiser's name. A first question answered in
+#     between isn't withdrawn, and the second command printed withdraws the new
+#     one. Nothing is said for a first question that is closed already
 #   a twenty-first question for the owner is refused by koto
 #
 # Usage: bash scripts/question-commands_test.sh
@@ -1831,6 +1838,109 @@ if [ "$RC" -eq 5 ] && jq -e '.error.code == "needs_newer_shirabe"' "$T/hand.out"
     pass "an ask with a must_ key is not rendered: it needs a newer shirabe, and no command to withdraw it is offered"
 else
     fail "an ask with a must_ key: render exited $RC: $(cat "$T/hand.out" "$T/hand-pending.out" "$T/hand.err")"
+fi
+
+# --- a question raised again while the first is open ------------------------
+
+mkdir -p "$T/as-printed"
+ln -s "$SHIRABE" "$T/as-printed/shirabe"
+# as_printed <command>: run a command shirabe printed, word for word -> $T/printed.out, $RC
+as_printed() {
+    printf '%s\n' "$1" > "$T/printed.sh"
+    PATH="$T/as-printed:$PATH" bash "$T/printed.sh" >"$T/printed.out" 2>"$T/printed.err"
+    RC=$?
+}
+is_open() { koto decisions history "$1" 2>/dev/null | jq -r '.open'; }
+# first_of <session> <label> [raise args...]: a question raised there -> $FIRST
+first_of() {
+    local s=$1
+    content "$T/again.json" "$2" "Which store, asked twice?"
+    shift 2
+    raise "$s" "$T/again.json" --attempt "$(attempt "$s")" "$@"
+    FIRST=$(jq -r '.identity // empty' "$T/raise.out")
+    [ -n "$FIRST" ] || { fail "the first question in $s: $(cat "$T/raise.out" "$T/raise.err")"; finish; }
+}
+# again_in <session> [raise args...]: $FIRST raised again there -> $SECOND, and
+# the withdraw command and the message printed for the first
+again_in() {
+    local s=$1
+    shift
+    raise "$s" "$T/again.json" --attempt "$(attempt "$s")" --carries "$FIRST" "$@"
+    SECOND=$(jq -r '.identity // empty' "$T/raise.out")
+    [ -n "$SECOND" ] || { fail "$FIRST raised again in $s: $(cat "$T/raise.out" "$T/raise.err")"; finish; }
+    WITHDRAW=$(jq -r '.first_still_open.withdraw_command // empty' "$T/raise.out")
+    SAID=$(jq -r '.first_still_open.message // empty' "$T/raise.out")
+}
+# withdrawn_as_printed <what>: the printed command closes the first alone
+withdrawn_as_printed() {
+    as_printed "$WITHDRAW"
+    if [ "$RC" -eq 0 ] && [ "$(is_open "$FIRST") $(is_open "$SECOND")" = "false true" ]; then
+        pass "$1: the printed command withdraws the first and leaves the new one open"
+    else
+        fail "$1: [$WITHDRAW] exited $RC, first open $(is_open "$FIRST"), new open $(is_open "$SECOND"): $(cat "$T/printed.out" "$T/printed.err")"
+    fi
+}
+
+start twice
+first_of twice "asked twice" --to person:owner
+again_in twice --to person:owner
+case "$SAID" in
+    *"$FIRST is still open, so both questions wait on the owner until it is withdrawn."*"Withdraw it now: "*)
+        pass "raising an open question again says that both wait on the owner until the first is withdrawn" ;;
+    *) fail "raising $FIRST again said [$SAID]: $(cat "$T/raise.out")" ;;
+esac
+withdrawn_as_printed "the same session"
+FIRST_CLOSED=$FIRST
+again_in twice --to person:owner
+if [ "$FIRST" = "$FIRST_CLOSED" ] && jq -e --arg q "$FIRST" '.carries == $q and (has("first_still_open") | not)' "$T/raise.out" >/dev/null; then
+    pass "nothing is said about withdrawing a first question that is closed already"
+else
+    fail "raising the closed $FIRST again printed $(cat "$T/raise.out")"
+fi
+
+# A session that took the raiser over withdraws in its own name.
+first_of twice "asked before" --to person:owner
+start twice2 --continues twice --supersede --expect-state "$(koto status twice 2>/dev/null | jq -r .current_state)"
+again_in twice2 --to person:owner
+case "$WITHDRAW" in *" --in twice2 "*) ;; *) fail "the successor's command names another session: [$WITHDRAW]" ;; esac
+withdrawn_as_printed "a session that took the raiser over"
+
+# A session koto wouldn't take the withdrawal from is told who can.
+start teller
+first_of teller "asked by another" --to person:owner
+start asker-too
+again_in asker-too --to person:owner
+case "$SAID" in
+    *"asker-too can't: only teller, which raised it, or a session that continues it can."*)
+        pass "a session that can't withdraw the first is told who can" ;;
+    *) fail "asker-too was told [$SAID]" ;;
+esac
+if "$SHIRABE" question withdraw "$FIRST" --in asker-too --reason "not mine" >"$T/printed.out" 2>&1; then
+    fail "koto took a withdrawal of $FIRST from asker-too"
+fi
+withdrawn_as_printed "another session, in the raiser's name"
+
+# The first is answered between the raise and the withdrawal.
+start asked
+start asking --dispatched-by asked
+first_of asking "answered in between"
+again_in asking
+case "$SAID" in *"both questions wait for an answer"*) ;; *) fail "a question to a session said [$SAID]" ;; esac
+settled "$FIRST" asked
+[ "$RC" -eq 0 ] || fail "asked's answer exited $RC: $(cat "$T/settle.out" "$T/settle.err")"
+as_printed "$WITHDRAW"
+if [ "$RC" -eq 4 ] && [ "$(koto decisions history "$FIRST" 2>/dev/null | jq -r '.answer.outcome')" != withdrawn ]; then
+    pass "a first question answered in between isn't withdrawn: koto refuses it and the answer stands"
+else
+    fail "withdrawing the answered $FIRST exited $RC: $(cat "$T/printed.out" "$T/printed.err")"
+fi
+# The message's last command, between backquotes, is the one for this case.
+OTHER=$(printf '%s\n' "$SAID" | awk -F '`' '{ print $(NF - 1) }')
+as_printed "$OTHER"
+if [ "$RC" -eq 0 ] && [ "$(is_open "$SECOND")" = false ]; then
+    pass "and the second command printed withdraws the new question"
+else
+    fail "[$OTHER] exited $RC: $(cat "$T/printed.out" "$T/printed.err")"
 fi
 
 # --- the twenty-question limit ---------------------------------------------

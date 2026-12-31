@@ -102,7 +102,7 @@ fn need_of(h: &History) -> String {
         .to_string()
 }
 
-fn addressee_of(h: &History) -> String {
+pub(super) fn addressee_of(h: &History) -> String {
     recipient_string(h.raw.get("addressee").unwrap_or(&Value::Null))
         .as_str()
         .unwrap_or("")

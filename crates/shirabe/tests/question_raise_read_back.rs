@@ -392,3 +392,25 @@ fn a_read_back_of_white_space_leaves_the_question_open_and_says_so() {
     assert_left_open(&s, &raise(&s));
     assert_eq!(count(&s, READ), 2, "{:?}", s.log());
 }
+
+/// Raised again with `--carries` while the first is open, the new question's
+/// content has to be confirmed before the first is withdrawn.
+#[test]
+fn an_unconfirmed_carry_says_to_confirm_the_new_question_before_withdrawing_the_first() {
+    let s = Standin::new();
+    undecided_attempt(&s, "solo");
+    let first = s.serve("solo", "000000000009", &stored_of(&good()), "");
+    // The first's own content is read, and only the new question's isn't.
+    s.write(
+        "fail",
+        "decisions content read sid-solo/000000000003|store_error|koto could not read its store\n",
+    );
+    let out = raise_with(&s, &["--carries", &first]);
+    let j = assert_left_open(&s, &out);
+    let new = j["identity"].as_str().unwrap();
+    let said = j["error"]["first_still_open"]["message"].as_str().unwrap();
+    let confirm = format!(
+        "First see that the new question can be read (`koto decisions content read {new}`). Withdraw it now: `"
+    );
+    assert!(said.contains(&confirm), "{said}");
+}

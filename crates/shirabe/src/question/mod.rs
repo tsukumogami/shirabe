@@ -2176,12 +2176,80 @@ fn raise_pre(a: &RaiseArgs) -> Result<(), Failure> {
     Ok(())
 }
 
+/// The question `--carries` names, when it was open as `raise` read it.
+struct StillOpen {
+    identity: String,
+    raiser: String,
+    addressee: String,
+}
+
+impl StillOpen {
+    /// What `raise` run in `in_` says beside the new question `new`, addressed
+    /// to `recipient`: that both wait for an answer, and the command that
+    /// withdraws this one. `raise` doesn't withdraw it itself, so that a
+    /// failure in between never leaves a person with no question. `confirmed`
+    /// is false when the new question's content couldn't be read back.
+    fn said(&self, in_: &str, new: &str, recipient: &str, confirmed: bool) -> Value {
+        let (old, raiser) = (&self.identity, &self.raiser);
+        let withdraw = |identity: &str, session: &str, why: String| {
+            format!(
+                "shirabe question withdraw {} --in {} --reason {}",
+                shell_word(identity),
+                shell_word(session),
+                shell_word(&why)
+            )
+        };
+        // koto takes a withdrawal from the raiser or a session continuing it.
+        // A chain that can't be read shows no such session, so the raiser is
+        // named.
+        let own = in_ == raiser
+            || matches!(koto::succession(in_), Ok(Some((before, _))) if before.contains(raiser));
+        let command = withdraw(
+            old,
+            if own { in_ } else { raiser },
+            format!("raised again as {new}"),
+        );
+        let owner = format!("person:{OWNER}");
+        let waits = if self.addressee == owner && recipient == owner {
+            "both questions wait on the owner"
+        } else {
+            "both questions wait for an answer"
+        };
+        let first = if confirmed {
+            String::new()
+        } else {
+            format!(
+                " First see that the new question can be read (`koto decisions content read {}`).",
+                shell_word(new)
+            )
+        };
+        let who = if own {
+            String::new()
+        } else {
+            format!(
+                " {} can't: only {}, which raised it, or a session that continues it can.",
+                untrusted::text(in_),
+                untrusted::text(raiser)
+            )
+        };
+        json!({
+            "identity": old,
+            "withdraw_command": command,
+            "message": format!(
+                "{old} is still open, so {waits} until it is withdrawn.{first} Withdraw it now: `{command}`.{who} If koto refuses because it was answered in the meantime, that answer counts, and the new question is the one to withdraw: `{}`.",
+                withdraw(new, in_, format!("{old} was answered"))
+            ),
+        })
+    }
+}
+
 /// The content `raise` was given, held to the rules on a new question or, with
-/// `--carries`, compared with the question it names.
-fn raise_content(a: &RaiseArgs) -> Result<content::Given, Failure> {
+/// `--carries`, compared with the question it names, which is returned too
+/// when it is still open.
+fn raise_content(a: &RaiseArgs) -> Result<(content::Given, Option<StillOpen>), Failure> {
     let bytes = read_content(&a.content)?;
     let Some(old) = &a.carries else {
-        return Ok(content::parse_raised(&bytes)?);
+        return Ok((content::parse_raised(&bytes)?, None));
     };
     check_identity(old)?;
     let h = History::read(old)?;
@@ -2194,7 +2262,13 @@ fn raise_content(a: &RaiseArgs) -> Result<content::Given, Failure> {
             ))
         }
     };
-    content::parse_carried(&bytes, &stored).map_err(|r| not_the_same(r, old))
+    let given = content::parse_carried(&bytes, &stored).map_err(|r| not_the_same(r, old))?;
+    let still_open = h.open().then(|| StillOpen {
+        identity: old.clone(),
+        raiser: h.raiser(),
+        addressee: ladder::addressee_of(&h),
+    });
+    Ok((given, still_open))
 }
 
 /// `r`, a refusal under the rules on a new question, of content `--carries`
@@ -2210,7 +2284,7 @@ fn not_the_same(mut r: Refusal, old: &str) -> Failure {
 fn raise(a: &RaiseArgs, in_: &str) -> Result<Value, Failure> {
     check_name("in", "--in", in_)?;
     koto::check_version()?;
-    let content::Given { content, let_off } = raise_content(a)?;
+    let (content::Given { content, let_off }, still_open) = raise_content(a)?;
     if let Some(s) = &a.state {
         if !state_ok(s) {
             return Err(Failure::refused(
@@ -2282,6 +2356,7 @@ fn raise(a: &RaiseArgs, in_: &str) -> Result<Value, Failure> {
         a.state.as_deref(),
         &extra,
     );
+    let confirmed = raised.is_ok();
     // What the output holds past the question itself, whether its content was
     // confirmed or not: either way the question is open.
     let out = match &mut raised {
@@ -2296,6 +2371,11 @@ fn raise(a: &RaiseArgs, in_: &str) -> Result<Value, Failure> {
         }
         if let Some(old) = &a.carries {
             out.insert("carries".into(), json!(old));
+        }
+        let new = out.get("identity").and_then(Value::as_str);
+        if let Some((first, new)) = still_open.as_ref().zip(new) {
+            let said = first.said(in_, new, &recipient, confirmed);
+            out.insert("first_still_open".into(), said);
         }
         if let Some(l) = &about {
             out.insert("about".into(), json!(l.url()));
