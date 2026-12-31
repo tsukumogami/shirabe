@@ -2952,7 +2952,9 @@ const PREDECESSOR_READS: usize = 3;
 /// - for each of the `PREDECESSOR_READS` nearest earlier runs, the combined
 ///   read from it is taken under what is left of `cap`, and each item there
 ///   waiting on `own` or `position` that `v` doesn't already list is added,
-///   with its raiser, machine and age as koto gives them. An earlier run's
+///   with its raiser, machine and age as koto gives them. From a run known
+///   only by the two keys a carry leaves, so is each item that still waits
+///   on the owner. An earlier run's
 ///   read that fails or runs out of time is named in `unread`, never taken
 ///   as nothing carried in.
 ///
@@ -3030,8 +3032,9 @@ fn with_succession(
                 }
                 earlier.push(r.clone());
             }
-            match koto::by(deadline, || koto::carried_from(&r)) {
-                Some(p) if p != own => r = p,
+            // A read that fails is taken as no carry.
+            match koto::by(deadline, || koto::carried_from_read(&r, None)) {
+                Ok(Some(p)) if p != own => r = p,
                 _ => break,
             }
         }
@@ -3048,13 +3051,19 @@ fn with_succession(
         } else {
             koto::fleet_read(OWNER, pred, left).map_err(|r| r.error)
         };
+        // koto's chain doesn't name a run only the two carry keys know, so
+        // nothing else lists what waits on the owner below it.
+        let by_keys = !older.contains(pred);
+        let owners = |item: &Value| {
+            by_keys && item.get("waiting_on").and_then(Value::as_str) == Some("person:owner")
+        };
         match read {
             Ok(p) => {
                 for item in p["items"].as_array().cloned().unwrap_or_default() {
                     let Some(id) = item.get("identity").and_then(Value::as_str) else {
                         continue;
                     };
-                    if waits_on(&item, &here) && seen.insert(id.to_string()) {
+                    if (owners(&item) || waits_on(&item, &here)) && seen.insert(id.to_string()) {
                         added.push(item);
                     }
                 }

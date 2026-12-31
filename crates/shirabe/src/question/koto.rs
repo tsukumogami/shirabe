@@ -1459,7 +1459,7 @@ fn predecessor(session: &str) -> Option<String> {
 /// names, counted only when that run's `coord/predecessor` names `session`
 /// back. A key left behind by a carry that didn't hold (or written by hand)
 /// then names no successor, and the raise and the pending listing, which
-/// reads the same pair from the other end ([`carried_from`]), agree on
+/// reads the same pair from the other end ([`carried_from_read`]), agree on
 /// every carry. `None` when either key is absent or a read fails.
 pub fn carried_to(session: &str) -> Option<String> {
     let to = carried_by(session)?;
@@ -1522,13 +1522,7 @@ fn context_text_in(keys: &[String], session: &str, key: &str) -> Result<Option<S
 /// names, counted only when that run's [`CARRIED_BY`] names `session` back.
 /// `coord/predecessor` also names a run a takeover fenced or a brief started
 /// from, which never point forward, so the pair is what marks a carry. `None`
-/// when either key is absent or a read fails.
-pub fn carried_from(session: &str) -> Option<String> {
-    let pred = predecessor(session)?;
-    (carried_by(&pred).as_deref() == Some(session)).then_some(pred)
-}
-
-/// [`carried_from`], with a read that fails an error rather than no carry.
+/// when either key is absent.
 /// The keys are listed before one is read, so a run without them leaves no
 /// trace of the look: koto notes each read of a key in the run's own folder.
 /// `keys` are `session`'s, when the caller has listed them.
