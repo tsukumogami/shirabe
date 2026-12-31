@@ -2,10 +2,10 @@
 the same store, for pending-first_engine_test.sh, and judges the times.
 
 time_reads.py run <shirabe> <koto> <planted> <first.rs> <limit> <rounds> <wanted> <checks>
-    Prints a `figure: ` line as soon as it is measured, so a run that is cut
-    off keeps the earlier ones. Writes a line per check to the file <checks>:
-    `PASS` or `FAIL`, a tab and what was checked. Exits 0 when it came to its
-    end, whether the checks passed or not.
+    Prints a round's `figure: ` lines when the round ends, so a run that is
+    cut off keeps those of the rounds before. Writes a line per check to the
+    file <checks>: `PASS` or `FAIL`, a tab and what was checked. Exits 0 when
+    it came to its end, whether the checks passed or not.
 time_reads.py judge <best ms> <worst ms> <plain ms> <limit> <first.rs>
     Judges made-up times by the same rule: prints why they fail, or nothing.
 time_reads.py planted <best ms> <worst ms> <plain ms> <limit> <first.rs>
@@ -64,14 +64,18 @@ def judge(best, worst, plain, limit, stop):
 
 
 def judge_planted(name, best, worst, plain, limit, stop):
-    """Whether a planted run was caught, and which rule caught it."""
+    """Whether a planted run was caught, which rule caught it, and whether its
+    ratio may be used to work the limit out."""
     ratio, stopped = judge(best, worst, plain, limit, stop)
+    # A run that was stopped would have taken longer.
+    bound = ". A stopped run's ratio is only a lower bound: leave it out of LIMIT's sum"
     if ratio:
-        return True, "%s is caught by the ratio: %s" % (name, "; ".join(filter(None, (ratio, stopped))))
+        return True, "%s is caught by the ratio: %s%s" % (
+            name, "; ".join(filter(None, (ratio, stopped))), bound if stopped else "")
     if stopped:
         return True, ("%s is caught by the %d ms alone: %s. Its ratio was %.2f, under the limit of %.2f, "
-                      "so this machine doesn't show that the ratio catches it"
-                      % (name, stop, stopped, best / plain, limit))
+                      "so this machine doesn't show that the ratio catches it%s"
+                      % (name, stop, stopped, best / plain, limit, bound))
     return False, ("%s isn't caught: %.2f of the plain read, under the limit of %.2f. One more read of the "
                    "whole store has to fail; look at LIMIT, not at the command" % (name, best / plain, limit))
 
@@ -114,7 +118,7 @@ def figure(text):
     print("figure: " + text, flush=True)
 
 
-def take(label, ways, wanted):
+def take(label, ways, wanted, limit):
     """One round: each way in turn, RUNS times. Prints a line per way and
     returns the wall times by name, and what was wrong with a run by name."""
     wall = {name: [] for name, _, _ in ways}
@@ -133,7 +137,11 @@ def take(label, ways, wanted):
                 broken[name] = "exit %s, prompt %s" % (status, json.dumps(shown(output)))
     for name, _, _ in ways:
         line = "%s: %s %s ms, processor time %s" % (label, name, three(wall[name]), three(cpu[name]))
-        if name != PLAIN and PLAIN not in broken:
+        if name == PLAIN and PLAIN not in broken:
+            most = limit * min(wall[PLAIN])
+            line += "; the limit, %.2f of its best, is %d ms, %s %d" % (
+                limit, most, "under" if most < TARGET_MS else "not under", TARGET_MS)
+        elif PLAIN not in broken:
             line += ", ratio %.2f, of processor time %.2f; best %s %d ms" % (
                 min(wall[name]) / min(wall[PLAIN]), min(cpu[name]) / min(cpu[PLAIN]),
                 "under" if min(wall[name]) < TARGET_MS else "not under", TARGET_MS)
@@ -171,7 +179,7 @@ def run(shirabe, koto, planted, source, limit, rounds, wanted, checks):
         ratios = {name: [] for name, _, _ in real}
         for number in range(1, rounds + 1):
             label = "round %d" % number
-            wall, broken = take(label, plain + real, wanted)
+            wall, broken = take(label, plain + real, wanted, limit)
             judged = usable(label, broken)
             for name, _, _ in real:
                 check(name not in broken, "%s: %s holds the whole prompt in each run%s"
@@ -187,10 +195,13 @@ def run(shirabe, koto, planted, source, limit, rounds, wanted, checks):
         for name, taken in ratios.items():
             if taken:
                 figure("%s, ratio over %d rounds: %.2f to %.2f" % (name, len(taken), min(taken), max(taken)))
-        wall, broken = take("planted round", plain + slowed, wanted)
+        wall, broken = take("planted round", plain + slowed, wanted, limit)
         if usable("planted round", broken):
             for name, _, _ in slowed:
-                check(*judge_planted(name, min(wall[name]), max(wall[name]), min(wall[PLAIN]), limit, stop))
+                caught, what = judge_planted(name, min(wall[name]), max(wall[name]), min(wall[PLAIN]), limit, stop)
+                check(caught, what)
+                # A pass shows only figures, and which rule caught it is one.
+                figure(what)
 
 
 if __name__ == "__main__":

@@ -63,7 +63,9 @@ pass() { PASS=$((PASS + 1)); echo "PASS: $1"; }
 fail() { FAIL=$((FAIL + 1)); echo "FAIL: $1"; }
 # same <what> <got> <wanted>
 same() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1: got $2, wanted $3"; fi; }
-# phase <what>: prints how long the part that ends here took.
+# phase <what>: prints how long the part that ends here took. A case that comes
+# near its time limit on a slow machine then shows, while it still passes, how
+# near it came and which part takes the time.
 SINCE=$SECONDS
 phase() { echo "figure: $1: $((SECONDS - SINCE)) s"; SINCE=$SECONDS; }
 must() { "$@" >"$T/out" 2>&1 || { echo "FAIL: $*: $(head -c 600 "$T/out")"; exit 1; }; }
@@ -188,23 +190,36 @@ phase "checks 1 and 2"
 # in each round and the others with planted runs once per run of this suite.
 # Provisional: those rounds are from one machine.
 #
-# To work it out again, run this suite by its path on each machine, with
-# PENDING_FIRST_ROUNDS=<n> for more rounds, and take the ratios of both ways of
-# calling from the `figure: ` lines. LIMIT times the plain read's best has to
-# stay under 2000 ms on each machine at its normal speed. If the highest real
-# ratio reaches the lowest planted one on a machine, there is no such limit.
+# To work it out again, take the ratios of both ways of calling from the
+# `figure: ` lines of each machine. By hand, run this suite by its path, with
+# PENDING_FIRST_ROUNDS=<n> for more rounds. On a hosted machine they come from
+# its ordinary runs: the case runner's closed environment drops that variable.
+#   - A planted ratio counts only if the command's own 4 seconds stopped none of
+#     the runs behind it. A stopped run would have taken longer, so its ratio is
+#     only a lower bound. Its line says so.
+#   - A machine that gives no other planted ratio adds only its real ones.
+#   - If the highest real ratio on any machine reaches the lowest planted one
+#     that counts, there is no such limit.
+#   - LIMIT times the plain read's best has to stay under 2000 ms on each
+#     machine at its normal speed. The plain read's line gives that number.
 #
 # A slow machine slows both reads, but not by exactly the same factor: the
-# command reads with several koto processes at once, the plain read is one. And
-# a koto whose plain read became faster raises the ratio with the command
-# unchanged. So when a ratio fails:
+# command reads with several koto processes at once, the plain read is one, so
+# with fewer processors the ratio can be higher and nothing slower. And a koto
+# whose plain read became faster raises the ratio with the command unchanged.
+# So when a ratio fails:
 #   - run the suite again with nothing beside it;
-#   - compare the plain read's time and koto's version with the `figure: ` lines
-#     of an earlier pass on that machine;
+#   - compare the ratio, the plain read's time and koto's version with the
+#     `figure: ` lines of an earlier pass on the same kind of machine;
+#   - if there is no earlier pass, take that machine into LIMIT's sum;
 #   - if koto's plain read became faster, work LIMIT out again;
 #   - otherwise the command became slower.
+# A koto whose plain read became slower does the opposite: every ratio falls,
+# and a slower command can pass. So when koto's version changes, compare the
+# plain read's time too, and work LIMIT out again if it moved.
 LIMIT=0.98
-ROUNDS=${PENDING_FIRST_ROUNDS:-3}
+# 6 while LIMIT is provisional, 3 with the final one.
+ROUNDS=${PENDING_FIRST_ROUNDS:-6}
 TIMES="$HERE/testdata/time_reads.py"
 FIRST_RS="$ROOT/crates/shirabe/src/question/first.rs"
 
@@ -219,7 +234,9 @@ same "3: a run of 4 seconds fails whatever the ratio" "$(judged 2500 4000 9000)"
 same "3: a planted run over the limit names the ratio" "$(planted 1500 1600 1000)" \
     "PASS a planted run is caught by the ratio: 1.50 of the plain read, the limit is 0.75"
 same "3: a planted run stopped at 4 seconds says the ratio wasn't shown" "$(planted 3900 4000 6000)" \
-    "PASS a planted run is caught by the 4000 ms alone: a run took 4000 ms, and the command stops its reads at 4000. Its ratio was 0.65, under the limit of 0.75, so this machine doesn't show that the ratio catches it"
+    "PASS a planted run is caught by the 4000 ms alone: a run took 4000 ms, and the command stops its reads at 4000. Its ratio was 0.65, under the limit of 0.75, so this machine doesn't show that the ratio catches it. A stopped run's ratio is only a lower bound: leave it out of LIMIT's sum"
+same "3: a planted run over the limit that was stopped too stays out of the sum" "$(planted 3900 4000 4000)" \
+    "PASS a planted run is caught by the ratio: 0.97 of the plain read, the limit is 0.75; a run took 4000 ms, and the command stops its reads at 4000. A stopped run's ratio is only a lower bound: leave it out of LIMIT's sum"
 same "3: a planted run within both fails the suite" "$(planted 700 800 1000)" \
     "FAIL a planted run isn't caught: 0.70 of the plain read, under the limit of 0.75. One more read of the whole store has to fail; look at LIMIT, not at the command"
 echo 'const LIMIT: Duration = other();' >"$T/no-limit.rs"
@@ -252,6 +269,18 @@ planted round: koto session list --state: exit 3"
 else
     fail "3: a failed plain read reports only itself: $(head -c 600 "$T/out")"
 fi
+
+# A pass shows only the `figure: ` lines, so they say too what the limit is in
+# ms and which rule caught each planted run. At a limit of 0 every ratio fails.
+printf '#!/bin/sh\necho koto\n' >"$T/failing/koto"
+python3 "$TIMES" run "$T/failing/shirabe" "$T/failing/koto" "$T/failing" "$FIRST_RS" 0 1 "[[],0,0,[]]" "$T/checks" \
+    >"$T/figures" 2>"$T/out" || fail "3: the stand-ins could not be timed: $(head -c 600 "$T/out")"
+same "3: the plain read's line gives the limit in ms" \
+    "$(grep -c '^figure: .*koto session list --state .*; the limit, 0.00 of its best, is 0 ms, under 2000$' "$T/figures")" 2
+same "3: a figure line says which rule caught each planted run" \
+    "$(sed -n 's/^figure: \(planted first.* is caught by the ratio\): .*/\1/p' "$T/figures")" \
+    "planted first is caught by the ratio
+planted first --in is caught by the ratio"
 
 # The figures go straight to this suite's output, so a run that is cut off
 # keeps those already taken; the checks made so far are reported too.
