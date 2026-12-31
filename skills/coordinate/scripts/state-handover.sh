@@ -398,7 +398,8 @@ if [ "$CHECK" = 0 ] && [ -n "$US" ]; then
             UERR="shirabe question pending printed no unseen list: $(head -n 1 "$WD/unseen.err" | lib_scrub)"
         }
         if [ -z "$UERR" ] && jq -e 'has("error")' "$WD/unseen.json" > /dev/null; then
-            UERR="shirabe question pending printed no unseen list: $(jq -r '.error' "$WD/unseen.json" | head -n 1 | lib_scrub)"
+            UERR=$(jq -r '.error' "$WD/unseen.json" | head -n 1 | lib_scrub)
+            UERR="shirabe question pending printed no unseen list: $UERR"
         fi
     else
         UERR="shirabe question pending failed: $(head -n 1 "$WD/pending.err" | lib_scrub)"

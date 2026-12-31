@@ -232,5 +232,6 @@ koto	session flush	-	mode:carry
 #not-a-call-site	skills/coordinate/scripts/testdata/engine-questions.sh	koto	--help	a test fixture the engine suites source; the skill never runs it
 # state-handover.sh's `head -n 1` reads shirabe's error text; it passes shirabe no -n.
 #not-a-call-site	skills/coordinate/scripts/state-handover.sh	shirabe	-n	head -n 1 on shirabe question pending's stderr, not a shirabe flag
+#not-a-call-site	skills/coordinate/scripts/testdata/state-handover-0.75.0.sh	shirabe	-n	the released copy state-handover_test.sh runs; the same head -n 1, not a shirabe flag
 #not-a-call-site	skills/coordinate/scripts/teardown-questions.sh	koto	-r	read -r in the loop over koto decisions open output, not a koto flag
 #not-a-call-site	skills/coordinate/scripts/testdata/owed-answer-lib.sh	shirabe	--args	jq's own flag, on the line that builds the refusal; the library never runs shirabe with it
