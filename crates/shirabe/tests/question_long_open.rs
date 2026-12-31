@@ -639,21 +639,69 @@ fn a_refused_pick_that_is_the_answer_already_is_no_failure() {
     }
 }
 
-/// A prompt nobody answered holds no pick to pass on, so it keeps its own words
-/// on a closed question too.
+/// A prompt dismissed without an answer holds no pick to pass on, whoever was
+/// there as it opened. On a closed question it's refused in its own words, or,
+/// where the question's own options were settled, with what closed it.
 #[test]
-fn a_prompt_nobody_answered_keeps_its_words_on_a_closed_question() {
-    let mut rows = nobody_there();
-    rows.last_mut().unwrap()["toolUseResult"]["answers"] = json!({});
-    for close in &closes(&stamp(now_ms() - 8 * HOUR), "SQLite")[2..] {
-        for mode in MODES {
-            let s = session(&rows, false);
-            closed_by(&s, close, false);
-            let case = format!("{}, attended: {mode:?}", close.1["kind"]);
-            let e = held_back(&s, &answer(&s, mode, CALL, &[]), "card", &case);
-            let message = e["message"].as_str().unwrap();
-            assert!(message.starts_with("No reply to"), "{case}: {message}");
+fn a_dismissed_prompt_on_a_closed_question_has_no_pick_to_bring() {
+    let opened = now_ms() - 9 * HOUR;
+    let prompts = [
+        (
+            "passes at the opening",
+            long_open(opened, 12 * MIN, &[], ""),
+        ),
+        ("nobody there", nobody_there()),
+    ];
+    for (way, mut rows) in prompts {
+        rows.last_mut().unwrap()["toolUseResult"]["answers"] = json!({});
+        for close in &closes(&stamp(now_ms() - 8 * HOUR), "SQLite") {
+            let settled = close.1["kind"] != json!("moot");
+            for options in [false, true] {
+                for mode in MODES {
+                    let s = session(&rows, false);
+                    closed_by(&s, close, options);
+                    let case = format!(
+                        "{way}, {}, options: {options}, attended: {mode:?}",
+                        close.1["kind"]
+                    );
+                    let out = answer(&s, mode, CALL, &[]);
+                    // koto takes no other pick once such a question is settled.
+                    let field = if options && settled {
+                        "answered"
+                    } else {
+                        "card"
+                    };
+                    let e = held_back(&s, &out, field, &case);
+                    let message = e["message"].as_str().unwrap();
+                    assert!(!message.contains("bring their pick"), "{case}: {message}");
+                    assert!(!message.contains("still open"), "{case}: {message}");
+                    if field == "card" {
+                        assert!(message.starts_with("No reply to"), "{case}: {message}");
+                        assert!(
+                            message.ends_with(". The question was closed already, so don't put it to the person again."),
+                            "{case}: {message}"
+                        );
+                    }
+                }
+            }
         }
+    }
+}
+
+/// On an open question the same refusal says how to record a reply typed now.
+#[test]
+fn a_dismissed_prompt_on_an_open_question_says_how_to_record_a_typed_reply() {
+    let mut rows = long_open(now_ms() - 9 * HOUR, 12 * MIN, &[], "");
+    rows.last_mut().unwrap()["toolUseResult"]["answers"] = json!({});
+    for mode in MODES {
+        let s = session(&rows, false);
+        let case = format!("attended: {mode:?}");
+        let e = held_back(&s, &answer(&s, mode, CALL, &[]), "card", &case);
+        let message = e["message"].as_str().unwrap();
+        assert!(
+            message.ends_with(". The question is still open. If the owner types their reply now, record it with `shirabe question answer sid-solo/000000000001 --typed` and --option <label> or --words, in the turn they type it."),
+            "{case}: {message}"
+        );
     }
 }
 

@@ -1394,8 +1394,9 @@ Refusals:
   accepted the prompt), `unreadable` (the call's question, the result or its
   `answers` isn't in a form that can be read), `no-result` (the record has no
   result for it, or not yet) or `no-decision` (the result doesn't say who
-  answered, in a session whose host shows its prompts). Nothing new is recorded or kept, and the question
-  stays open, for a new prompt or a typed reply. A relay of a kept answer is
+  answered, in a session whose host shows its prompts). Nothing new is recorded or kept. An open
+  question stays open, for a new prompt or a typed reply; when the question was
+  closed already, the message says so. A relay of a kept answer is
   refused with the same field, with one more check, `no-call` (the record
   doesn't hold the prompt), and with `unreadable` for a reply that isn't text
   too, which koto refuses for a new pick (`prompt_unverified`, `shape`). When a

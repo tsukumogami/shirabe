@@ -6292,7 +6292,8 @@ fn answer_reads(
         _ => None,
     };
     if nobody != Some(CauseKind::Unread) {
-        let late = late || nobody.is_some();
+        // A prompt nobody answered holds no pick to pass on, so it isn't late.
+        let late = no_reply.is_none() && (late || nobody.is_some());
         let closed = against_close(&a.identity, &h, record.as_deref(), &call, position, late)?;
         if let Some(out) = closed {
             return Ok(Ready::Stands(out));
@@ -6301,7 +6302,7 @@ fn answer_reads(
     // A prompt nobody answered is refused in its own words, before koto and
     // before anything could keep it. One with an answer goes on.
     if let Some(why) = no_reply {
-        return Err(card_refusal(&a.identity, why));
+        return Err(card_refusal(&a.identity, why, h.open()));
     }
     // An answer kept before that its record doesn't show holds nothing back,
     // but it may be the owner's newer word: only a later pick replaces it.
@@ -6607,12 +6608,21 @@ fn kept_refusal(identity: &str, raiser: &str, k: &kept::Kept) -> Result<Failure,
     .with("relay_command", json!(relay_command(identity, &root))))
 }
 
-/// The refusal of a pick from a prompt the person didn't answer. A reply kept
-/// from an earlier prompt stays: nothing replaces it.
-fn card_refusal(identity: &str, why: answer::NoAnswer) -> Failure {
+/// The refusal of a pick from a prompt the person didn't answer, with the way
+/// on when the question is `open`. A reply kept from an earlier prompt stays:
+/// nothing replaces it.
+fn card_refusal(identity: &str, why: answer::NoAnswer, open: bool) -> Failure {
+    let next = if open {
+        format!("The question is still open. If the owner types their reply now, record it with `shirabe question answer {identity} --typed` and --option <label> or --words, in the turn they type it.")
+    } else {
+        "The question was closed already, so don't put it to the person again.".to_string()
+    };
     let mut f = Failure::refused(
         "card",
-        format!("No reply to {identity} was recorded or kept: {}. The question is still open. If the owner types their reply now, record it with `shirabe question answer {identity} --typed` and --option <label> or --words, in the turn they type it.", why.words()),
+        format!(
+            "No reply to {identity} was recorded or kept: {}. {next}",
+            why.words()
+        ),
     )
     .with("identity", json!(identity))
     .cause_kind(match why {
