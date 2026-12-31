@@ -22,15 +22,16 @@
 //!   7  koto recorded the owner's answer, but reading it back failed
 //!   8  `render` was given a question that is no longer open
 //!   9  no person is attending to answer a prompt: `render` in any form
-//!      (`--person`, `--need` or named identities) prints no prompt input,
-//!      and `answer` records no pick, wherever the question guard would deny
-//!      a prompt (no person typed in the session recently enough, or a turn
-//!      that can't be placed in an unattended session); code
-//!      `no_person_turn`. `ruling` exits 9 with that code when the latest
-//!      turn isn't one the owner typed, and with `unit_not_named`,
-//!      `not_after_dispatch` or `text_too_long` when the turn doesn't name
-//!      the unit, isn't later than the unit's latest dispatch, or is longer
-//!      than koto takes; its `check` names the case
+//!      (`--person`, `--need` or named identities) prints no prompt input
+//!      wherever the question guard would deny a prompt (no person typed in
+//!      the session recently enough, or a turn that can't be placed in an
+//!      unattended session), and `answer` records no pick when the guard's
+//!      rule holds neither now, nor at the pick, nor at the prompt's
+//!      opening; code `no_person_turn`. `ruling` exits 9 with that code
+//!      when the latest turn isn't one the owner typed, and with
+//!      `unit_not_named`, `not_after_dispatch` or `text_too_long` when the
+//!      turn doesn't name the unit, isn't later than the unit's latest
+//!      dispatch, or is longer than koto takes; its `check` names the case
 //!   10 `answer` or `settle` stopped on a koto read before its write: nothing
 //!      was written and the answer is owed; code `not_recorded`
 //!   11 `raise`, or `provisional --review`: koto stored the question and its
