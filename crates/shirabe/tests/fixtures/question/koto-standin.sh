@@ -28,6 +28,8 @@
 #   session-list.json  the JSON `session list` prints (default: [])
 #   hierarchy/<name>   the JSON `session hierarchy --json <name>` prints
 #                      (default: <name> alone, running)
+#   workflows/<id>     the JSON `session workflows --harness-session <id>`
+#                      prints (default: no anchor, no run, read whole)
 #   context/<session>/<key> the bytes `context get -- <session> <key>`
 #                      prints (default: a refusal, as for a missing key);
 #                      `context list -- <session>` lists the keys written
@@ -382,6 +384,12 @@ case "${1:-} ${2:-}" in
     "session hierarchy")
         if [ -f "$D/hierarchy/$3" ]; then cat "$D/hierarchy/$3"; else
             printf '{"v":1,"root":"%s","unreadable":[],"members":[{"name":"%s","alive":true,"close_kind":null}]}\n' "$3" "$3"
+        fi
+        ;;
+    "session workflows")
+        # `session workflows --harness-session <id> --json`
+        if [ -f "$D/workflows/$4" ]; then cat "$D/workflows/$4"; else
+            printf '{"v":1,"harness_session":"%s","store":"local","complete":true,"stop":null,"refused":0,"current":null,"anchors":[],"workflows":[]}\n' "$4"
         fi
         ;;
     "session anchor")
