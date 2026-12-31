@@ -80,6 +80,8 @@ PREFLIGHT_RESOLVE_DATA=""
 preflight_split_roots() {
     local home="${HOME-}" raw fallback=""
 
+    # A program's own folder listed here needs its case in preflight_path_remedy
+    # too; without one the report gives tsuku's env file.
     if [ -n "$home" ]; then
         fallback="$home/.tsuku/tools/current:$home/.koto/bin:$home/.shirabe/bin:$home/.local/bin"
     fi

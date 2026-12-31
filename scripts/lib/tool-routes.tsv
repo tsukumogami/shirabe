@@ -37,10 +37,10 @@
 # enumeration a report prints, with its reason, or a reader concludes the
 # maintainers forgot about it.
 #
-# The koto, shirabe and niwa commands name the distributed source, so they work
-# before that source is registered, and their records check the route with
-# tsuku-source, whose dry run resolves there too (#1450, #1471). They carry no
-# version, so tsuku installs the newest or updates to it.
+# The koto, shirabe and niwa commands that go through tsuku name the distributed
+# source, so they work before that source is registered, and their records check
+# the route with tsuku-source, whose dry run resolves there too (#1450, #1471).
+# They carry no version, so tsuku installs the newest or updates to it.
 #
 # koto and shirabe also have an install script of their own, for a host without
 # tsuku (#3757). It puts the program in a folder of its own and writes the env

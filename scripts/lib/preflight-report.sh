@@ -336,9 +336,10 @@ preflight_report_advertises() {
 # resolving a route.
 #
 # The record that wins is the first one for the tool whose OS matches and whose
-# probe succeeds. Every record that does not win is kept with the reason it did
+# probe succeeds. A record that does not win is kept with the reason it did
 # not, because the no-route enumeration is the thing that tells a reader the
-# maintainers did not simply forget a route.
+# maintainers did not simply forget a route. The one exception is a `no-tsuku`
+# record on a host with tsuku: it is left out.
 # ---------------------------------------------------------------------------
 
 # The host OS, resolved once, on the report path only. It sets a global rather
@@ -582,6 +583,8 @@ preflight_route_available() {
     # record beats an unconfirmed one above it, and <driver> resolving is all
     # the confirmation this one needs. So it is out as soon as tsuku resolves,
     # whatever tsuku says about the tool, and before <driver> is looked at.
+    # A tsuku that refuses the tool keeps this route out too: the report then
+    # names tsuku's refusal, as it did before there was a script route.
     if [ "$verb" = "no-tsuku" ]; then
         preflight_route_driver_path tsuku
         if [ "$?" != "1" ]; then
