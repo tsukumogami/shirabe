@@ -164,6 +164,42 @@ fn write_ledger(state: &Path, hid: &str, at_ms: i64) {
     std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600)).unwrap();
 }
 
+/// koto takes a typed reply past a session's "no longer needed" and past no
+/// other close.
+#[test]
+fn a_typed_answer_to_a_closed_question_says_what_had_closed_it() {
+    let now = stamp(now_ms());
+    let moot = json!({"kind": "moot", "session": "solo", "id": "000000000007",
+        "written_by": "session", "time": now, "reason": "no longer needed"});
+    let answered = json!({"session": "elsewhere", "id": "000000000007", "outcome": "answered",
+        "text": "SQLite", "decider": {"kind": "person", "handle": "owner"}, "time": now});
+    for (key, close, code, say) in [
+        ("closed_by", moot, 0, "Nobody is waiting for this any more: the session that asked withdrew it. Your answer may change nothing."),
+        ("answer", answered, 4, "You had already answered this with SQLite. That can't be changed here, so your new answer wasn't recorded."),
+    ] {
+        let s = Standin::new();
+        typed_koto(&s);
+        let printed = "history/sid-solo_000000000001";
+        let mut h: Value =
+            serde_json::from_slice(&std::fs::read(s.data.join(printed)).unwrap()).unwrap();
+        h["open"] = json!(false);
+        h[key] = close;
+        s.write(printed, h.to_string());
+        if code != 0 {
+            s.write(
+                "fail",
+                "decisions answer|invalid_decision|decision 1 is already closed (answered)|id\n",
+            );
+        }
+        let home = harness(&s, Some("typed-later-turn"));
+        let out = answer_typed(&s, &home, &["--option", "Postgres"], &ATTENDED);
+        assert_eq!(out.status.code(), Some(code), "{out:?}");
+        let v = json(&out.stdout);
+        let v = v.get("error").unwrap_or(&v);
+        assert_eq!(v["earlier_close"]["say"], json!(say), "{v}");
+    }
+}
+
 #[test]
 fn a_typed_answer_is_refused_unless_the_owner_typed_the_latest_turn() {
     // Each of these is refused with exit 9 and code no_person_turn before

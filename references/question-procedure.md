@@ -677,6 +677,9 @@ header, text and options, answered in its own turn, or, for a question raised
 with options of its own, a new question that says in plain words what was asked
 and what was answered. A pick from the latest turn is refused the same way only
 when it can't be shown to be newer than what the owner answered elsewhere.
+Whenever the output or the error carries `earlier_close`, tell the owner the
+sentence in its `say`, as it stands: it says what had closed the question and
+what became of their answer.
 
 A pick from an earlier turn is stored only when koto reports no part of the
 question's records that it couldn't read. Older versions of koto don't report

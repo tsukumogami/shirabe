@@ -46,6 +46,7 @@ pub mod about;
 pub mod answer;
 pub mod attempt;
 pub mod content;
+pub mod earlier;
 pub mod first;
 pub mod held;
 pub mod kept;
@@ -5487,6 +5488,8 @@ struct AnswerReady {
     /// The digest koto holds of the question's content, for the comparison a
     /// refused pick needs ([`wording`]). None for a typed reply.
     packet: Option<String>,
+    /// What had closed the question already, for the output to say.
+    earlier: Option<earlier::Earlier>,
 }
 
 /// What `answer`'s reads found.
@@ -5542,17 +5545,55 @@ fn answer_picked_or_typed(
         }
     };
     match ready {
-        Ready::Write(r) => {
+        Ready::Write(mut r) => {
             // The new answer replaces a kept one, or removes it once koto
             // counts it, and then nothing may say that one stays.
             let before = kept::get(&a.identity);
-            let done = answer_write(a, *r);
+            let had = r.earlier.take();
+            let done = with_earlier_close(&a.identity, answer_write(a, *r), had);
             if kept::get(&a.identity) != before {
                 kept_not_read.clear();
             }
             done
         }
         Ready::Stands(out) => Ok(out),
+    }
+}
+
+/// `done`, with what had closed the question before this answer.
+fn with_earlier_close(
+    identity: &str,
+    done: Result<Value, Failure>,
+    had: Option<earlier::Earlier>,
+) -> Result<Value, Failure> {
+    use earlier::{Earlier, Now};
+    match done {
+        Ok(mut out) => {
+            if let Some(had) = had {
+                out["earlier_close"] = had.to_json(Now::Recorded(out["text"].as_str()));
+            }
+            Ok(out)
+        }
+        Err(f) => {
+            // koto names the question's `id` when it is closed for good. A
+            // close written since the question was read is read now.
+            let closed = f.exit == EXIT_KOTO_REFUSED && f.field.as_deref() == Some("id");
+            let had = match had {
+                None if closed => History::read(identity).ok().and_then(|h| Earlier::of(&h)),
+                had => had,
+            };
+            let now = if f.code == "answer_unconfirmed" {
+                Now::Recorded(None)
+            } else if closed {
+                Now::Final
+            } else {
+                Now::Unknown
+            };
+            Err(match had {
+                Some(had) => f.with("earlier_close", had.to_json(now)),
+                None => f,
+            })
+        }
     }
 }
 
@@ -6154,6 +6195,7 @@ fn answer_reads(
             since: Vec::new(),
             not_read: Vec::new(),
             packet: None,
+            earlier: earlier::Earlier::of(&h),
         })));
     }
     let redirected = a.in_.as_deref() == Some(raiser.as_str());
@@ -6328,6 +6370,7 @@ fn answer_reads(
         since,
         not_read,
         packet: h.packet(),
+        earlier: earlier::Earlier::of(&h),
     })))
 }
 
@@ -6374,6 +6417,7 @@ fn against_close(
         field("session").unwrap_or_default(),
         field("id").unwrap_or_default(),
     );
+    let had = |now| earlier::Earlier::of(h).map(|e| e.to_json(now));
     if same {
         return Ok(Some(json!({
             "v": 1,
@@ -6383,6 +6427,7 @@ fn against_close(
             "reading": reading_of(close),
             "text": close["text"],
             "already_recorded": true,
+            "earlier_close": had(earlier::Now::Stands),
         })));
     }
     let text = ["text", "words", "reason"].iter().find_map(|k| field(k));
@@ -6416,6 +6461,14 @@ fn against_close(
             "time": close["time"],
             "text": text.filter(|_| !hidden).map(untrusted::text),
         }),
+    )
+    .with(
+        "earlier_close",
+        json!(had(if settled {
+            earlier::Now::Final
+        } else {
+            earlier::Now::Unclear
+        })),
     )
     .cause_kind(CauseKind::Refused))
 }
@@ -7134,6 +7187,7 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
         since,
         not_read,
         packet,
+        earlier: _, // the caller's, for whatever comes back from here
     } = r;
     let in_arg = format!("--in={}", resolved.name);
     let by_arg = format!("--by=person:{OWNER}");

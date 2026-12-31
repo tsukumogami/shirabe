@@ -56,6 +56,7 @@
 #                      items, no unread parts)
 #   open-fleet/<x>     the same for one position, ahead of open-fleet.json
 #   history/<key>      the JSON `decisions history <identity>` prints
+#   history-after/<key> the same once `decisions answer` has been called
 #   content/<key>      the bytes `decisions content read <identity>` prints
 #   other-content      the bytes it prints instead, whatever the identity
 #   write-unnamed      `decisions content write` answers without `question`
@@ -484,6 +485,9 @@ case "${1:-} ${2:-}" in
         ;;
     "decisions history")
         key="${3/\//_}"
+        if [ -f "$D/history-after/$key" ] && grep -q '^decisions answer ' "$D/log"; then
+            cat "$D/history-after/$key"; exit 0
+        fi
         if [ -f "$D/history/$key" ]; then cat "$D/history/$key"; exit 0; fi
         [ -f "$D/raised/$key" ] || refuse decision_not_found "no question $3"
         { read -r session; read -r packet; } < "$D/raised/$key"

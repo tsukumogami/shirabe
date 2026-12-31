@@ -1427,6 +1427,14 @@ question, decide the rest:
   in. A question raised with options of its own takes no other pick once it has
   an answer: what is recorded stands, and a different wish is a new question
   that says in plain words what was asked and what was answered.
+
+  Whenever the question was closed already, the output or the error carries
+  `earlier_close`, for a pick from the latest turn too: the close's `kind`,
+  `text`, `by` and `time`, and `say`, one plain sentence for the owner on what
+  had closed it and what became of their answer. `text` is null when koto
+  prints none or it has a secret's shape. A question a session closed as no
+  longer needed still takes the pick, a step included. One its own asker
+  withdrew without `--moot` doesn't: koto refuses it with `field: id`.
 - **koto holds something else for the question, or can't say it read
   everything:** refused with `field: records`, flag or not. See
   [what koto holds besides the answer](#what-koto-holds-besides-the-answer).

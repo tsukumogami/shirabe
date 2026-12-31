@@ -74,7 +74,7 @@
 #      that decided shows the pick, and a further --review raises nothing.
 #
 # The cases that need a person's answer or typed turn (11, 12, 13, the answers
-# of 13b and 13c, 14b, 15, 16 and 16b) install harness records. They go under a
+# of 13b and 13c, 13d, 14b, 15, 16 and 16b) install harness records. They go under a
 # stand-in account home, which only debug builds of koto and shirabe read
 # (KOTO_TEST_ACCOUNT_HOME). With release builds they go under the real one
 # only on a GitHub-hosted Actions runner; anywhere else each of those cases
@@ -459,7 +459,8 @@ owner_yes() {
 # owner_pick <host> <render args...> -> runs answer for $QA on that host (in
 # $PICK_IN, else anchor-top), the
 # owner having picked the first option of the prompt that render builds for
-# it; the answer's output in $T/pick.out, its exit in PICK_RC and the
+# it, after the function $PICK_MEANWHILE names has run, if it's set; the
+# answer's output in $T/pick.out, its exit in PICK_RC and the
 # seconds it took in PICK_SECS.
 owner_pick() {
     local h=$1 i pos pick hid
@@ -489,6 +490,8 @@ owner_pick() {
     pick=$(jq -r --argjson i "$i" '.prompts[$i].questions[0].options[0].label' "$T/render.json")
     # The answer has to come from a call made after the prompt was rendered.
     sleep 1
+    # What another session does while the prompt is on the screen.
+    [ -z "${PICK_MEANWHILE:-}" ] || "$PICK_MEANWHILE" >"$T/meanwhile.out" 2>&1
     hid=$(record "$T/render.json" "$i" "$pick")
     PICK_SECS=$(date +%s)
     on "$h" env CLAUDE_CODE_SESSION_ID="$hid" "$SH" question answer "$QA" --in "${PICK_IN:-anchor-top}" \
@@ -676,6 +679,47 @@ else
     fail "answer of a carried owner need at anchor-carry-mid (exit $PICK_RC, answer ${ans:-none}): $(head -c 600 "$T/pick.out")"
 fi
 fi # 13c's answer
+
+# 13d. the owner picks for a step only they can take, or a question, that a
+# session closed while the prompt was on their screen. koto takes the pick
+# after a moot close and refuses it after the asker's own withdrawal, and
+# answer's sentence says which.
+if [ -z "$RECORDS" ]; then
+    skip_record "13d. the owner's pick after a session closed what it answers"
+else
+moot_it() { on a "$SH" question withdraw "$QA" --moot --reason "the column is gone" --in anchor-carry-wk; }
+withdraw_it() { on a "$SH" question withdraw "$QA" --reason "the column is gone" --in anchor-carry-wk; }
+GONE="Nobody is waiting for this any more: the session that asked withdrew it."
+# closed_first <what> <content> <moot_it|withdraw_it> <answered|none> <sentence>
+#   [<attempt>], the attempt for a question, and none for a step
+closed_first() {
+    local got want
+    QA=$(on a "$SH" question raise --in anchor-carry-wk --content "$2" --to person:owner \
+        ${6:+--attempt "$6"} | jq -r .identity)
+    PICK_IN=anchor-carry-mid PICK_MEANWHILE=$3
+    if [ -n "${6:-}" ]; then
+        owner_pick a --person owner --in anchor-carry-mid
+    else
+        owner_pick a --need "$QA" --in anchor-carry-mid
+    fi
+    PICK_IN='' PICK_MEANWHILE=
+    # The file holds what answer said on stderr too.
+    got=$(jq -R -r 'fromjson? | (.error // .).earlier_close.say // empty' "$T/pick.out" 2>/dev/null)
+    want=$(on a koto decisions history -- "$QA" | jq -r 'if .answer.outcome == "answered" then "answered" else "none" end')
+    if [ "$got" = "$5" ] && [ "$want" = "$4" ] && { [ "$PICK_RC" -eq 0 ] || [ "$4" = none ]; }; then
+        pass "$1: answer says what became of the pick (koto holds: $4)"
+    else
+        fail "$1 (exit $PICK_RC, koto holds $want, said: ${got:-nothing}): $(head -c 900 "$T/pick.out") | $(head -c 300 "$T/meanwhile.out")"
+    fi
+}
+undecided() { on a "$SH" question attempt --in anchor-carry-wk --what store --result undecided | jq -r .id; }
+closed_first "a step closed as no longer needed" "$T/need.json" moot_it answered \
+    "$GONE Your answer may change nothing."
+closed_first "a step its asker withdrew" "$T/need.json" withdraw_it none \
+    "$GONE Your answer wasn't recorded."
+closed_first "a question its asker withdrew" "$CONTENT" withdraw_it none \
+    "$GONE Your answer wasn't recorded." "$(undecided)"
+fi # 13d
 
 # 14. the read bound on a tree of 50 more anchors.
 # The leaves are opened five at a time because each open waits about a second

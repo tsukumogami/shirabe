@@ -968,6 +968,274 @@ fn a_pick_from_the_latest_turn_replaces_only_an_older_answer() {
     stored(&s, &answer(&s, "1", &[]));
 }
 
+/// The sentence for the owner in `v`, the output or the error, which holds no
+/// name, identity or command from the question.
+#[track_caller]
+fn said(v: &Value) -> &str {
+    let say = v["earlier_close"]["say"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no sentence: {v}"));
+    for word in ["sid-", "0000", "elsewhere", "solo", "manager", "koto", "`"] {
+        assert!(!say.contains(word), "{word} in: {say}");
+    }
+    say
+}
+
+/// Make the question a step: koto holds options of its own for it.
+fn step(s: &Standin) {
+    holds(s, |h| {
+        h["question"]["options"] = json!([{"label": "Postgres"}, {"label": "SQLite"}])
+    });
+}
+
+#[test]
+fn a_pick_that_replaces_the_owners_answer_elsewhere_says_what_it_was() {
+    let s = closed(&[], "answer", &owners("SQLite", -MINUTE));
+    let out = stored(&s, &answer(&s, "1", &[]));
+    assert_eq!(
+        said(&out),
+        "You had already answered this with SQLite; your new answer replaces it."
+    );
+    let close = &out["earlier_close"];
+    assert_eq!(close["kind"], json!("answer"), "{out}");
+    assert_eq!(close["text"], json!("SQLite"), "{out}");
+    assert_eq!(close["by"], json!("person"), "{out}");
+    assert!(close["time"].is_string(), "{out}");
+    // The answer itself is printed as before.
+    assert_eq!(out["reading"], json!("verified"), "{out}");
+    assert_eq!(out["text"], json!("Postgres"), "{out}");
+
+    // The same answer once more.
+    let s = closed(&[], "answer", &owners("Postgres", -MINUTE));
+    let out = stored(&s, &answer(&s, "1", &[]));
+    assert_eq!(
+        said(&out),
+        "You had already given this answer, and it's recorded again."
+    );
+}
+
+#[test]
+fn a_pick_on_an_open_question_names_no_earlier_close() {
+    let s = session(&[]);
+    let out = stored(&s, &answer(&s, "1", &[]));
+    assert!(out.get("earlier_close").is_none(), "{out}");
+}
+
+/// A step takes the pick too once a session says it's no longer needed.
+#[test]
+fn a_pick_on_something_no_longer_needed_says_nobody_waits() {
+    for is_step in [false, true] {
+        for (by, superseded, why) in [
+            ("solo", false, "the session that asked withdrew it."),
+            ("elsewhere", false, "it was closed as no longer needed."),
+            ("elsewhere", true, "a newer question replaced it."),
+        ] {
+            let mut close = quoted("moot", MINUTE);
+            close["session"] = json!(by);
+            close["reason"] = json!("the store was dropped");
+            if superseded {
+                close["superseded_by"] = json!("sid-solo/000000000005");
+            }
+            let s = closed(&[], "closed_by", &close);
+            if is_step {
+                step(&s);
+            }
+            let out = stored(&s, &answer(&s, "1", &[]));
+            assert_eq!(
+                said(&out),
+                format!(
+                    "Nobody is waiting for this any more: {why} Your answer may change nothing."
+                )
+            );
+            assert_eq!(out["earlier_close"]["kind"], json!("moot"), "{out}");
+        }
+    }
+}
+
+/// koto keeps the asking session's own withdrawal as an answer entry, and
+/// takes no answer after it.
+#[test]
+fn a_pick_on_a_question_its_asker_withdrew_says_it_was_not_recorded() {
+    let mut close = owners("no longer needed", -MINUTE);
+    close["session"] = json!("solo");
+    close["outcome"] = json!("withdrawn");
+    close["decider"] = json!({"kind": "session"});
+    let say = "Nobody is waiting for this any more: the session that asked withdrew it. Your answer wasn't recorded.";
+
+    let s = closed(&[], "answer", &close);
+    s.write(
+        "fail",
+        "decisions answer|invalid_decision|decision 1 is already closed (withdrawn)|id\n",
+    );
+    let out = answer(&s, "1", &[]);
+    assert_eq!(out.status.code(), Some(4), "{out:?}");
+    let e = json(&out.stdout)["error"].clone();
+    assert_eq!(said(&e), say, "{e}");
+    assert_eq!(e["earlier_close"]["kind"], json!("withdrawn"), "{e}");
+
+    // A step is refused before koto is asked.
+    let s = closed(&[], "answer", &close);
+    step(&s);
+    let out = answer(&s, "1", &[]);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let e = json(&out.stdout)["error"].clone();
+    assert_eq!(said(&e), say, "{e}");
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+}
+
+#[test]
+fn a_pick_that_replaces_a_decision_in_the_owners_name_says_what_it_was() {
+    let quoted = quoted("settled-on-intent", -MINUTE);
+    let mut kept = quoted.clone();
+    kept["words"] =
+        json!("SQLite (the owner's answer in the question prompt on 2026-01-02T03:04:05Z, kept after koto refused it)");
+    for (close, was) in [(quoted, "use SQLite"), (kept, "SQLite")] {
+        let s = closed(&[], "closed_by", &close);
+        let out = stored(&s, &answer(&s, "1", &[]));
+        assert_eq!(
+            said(&out),
+            format!("This had been decided in your name as {was}, from something you said earlier. Your answer now replaces that.")
+        );
+        assert_eq!(
+            out["earlier_close"]["kind"],
+            json!("settled-on-intent"),
+            "{out}"
+        );
+        assert_eq!(out["earlier_close"]["by"], json!("session"), "{out}");
+    }
+}
+
+#[test]
+fn a_pick_that_replaces_a_sessions_own_settle_says_what_it_was() {
+    let mut close = owners("SQLite.", MINUTE);
+    close["outcome"] = json!("settled");
+    close["decider"] = json!({"kind": "session"});
+    let s = closed(&[], "answer", &close);
+    let out = stored(&s, &answer(&s, "1", &[]));
+    assert_eq!(
+        said(&out),
+        "A session had already settled this as SQLite. Your answer now replaces that."
+    );
+    assert_eq!(out["earlier_close"]["kind"], json!("settled"), "{out}");
+}
+
+#[test]
+fn a_step_answered_elsewhere_refuses_another_pick() {
+    for ms in [MINUTE, -MINUTE] {
+        let s = closed(&[], "answer", &owners("SQLite", ms));
+        step(&s);
+        let e = left_alone(&s, &answer(&s, "1", &[]));
+        assert_eq!(
+            said(&e),
+            "You had already answered this with SQLite. That can't be changed here, so your new answer wasn't recorded."
+        );
+    }
+    // The same pick again isn't refused.
+    let s = closed(&[], "answer", &owners("Postgres", -MINUTE));
+    step(&s);
+    let out = answer(&s, "1", &[]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let out = json(&out.stdout);
+    assert_eq!(out["already_recorded"], json!(true), "{out}");
+    assert_eq!(said(&out), "That's already recorded.");
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+}
+
+#[test]
+fn a_pick_that_may_be_the_older_one_says_so() {
+    let s = closed(&[], "answer", &owners("SQLite", MINUTE));
+    let e = left_alone(&s, &answer(&s, "1", &[]));
+    assert_eq!(
+        said(&e),
+        "You had already answered this with SQLite. It isn't clear that your new answer is the later one, so it wasn't recorded."
+    );
+}
+
+/// koto holds the answer though it couldn't be read back, and an answer koto
+/// refused for another reason replaced nothing.
+#[test]
+fn a_failed_command_says_only_what_is_known_of_the_earlier_close() {
+    for (fail, code, end) in [
+        (
+            "decisions show|broken|not now\n",
+            7,
+            "; your new answer replaces it.",
+        ),
+        ("decisions answer|no_space|the store is full\n", 4, "."),
+    ] {
+        let s = closed(&[], "answer", &owners("SQLite", -MINUTE));
+        s.write("fail", fail);
+        let out = answer(&s, "1", &[]);
+        assert_eq!(out.status.code(), Some(code), "{out:?}");
+        let e = json(&out.stdout)["error"].clone();
+        assert_eq!(
+            said(&e),
+            format!("You had already answered this with SQLite{end}")
+        );
+    }
+}
+
+/// The question was open when it was read, and closed before koto took the
+/// answer.
+#[test]
+fn a_close_that_came_in_between_is_said_too() {
+    const CLOSED: &str =
+        "decisions answer|invalid_decision|decision 1 is already closed (answered)|id\n";
+    let printed = "history/sid-solo_000000000001";
+    let s = session(&[]);
+    let mut h: Value =
+        serde_json::from_slice(&std::fs::read(s.data.join(printed)).unwrap()).unwrap();
+    h["open"] = json!(false);
+    h["answer"] = owners("SQLite", MINUTE);
+    s.write("history-after/sid-solo_000000000001", h.to_string());
+    s.write("fail", CLOSED);
+    let out = answer(&s, "1", &[]);
+    assert_eq!(out.status.code(), Some(4), "{out:?}");
+    let e = json(&out.stdout)["error"].clone();
+    assert_eq!(
+        said(&e),
+        "You had already answered this with SQLite. That can't be changed here, so your new answer wasn't recorded."
+    );
+
+    // When that can't be read, koto's own refusal is still the error.
+    let s = session(&[]);
+    s.write("history-after/sid-solo_000000000001", "not json");
+    s.write("fail", CLOSED);
+    let e = json(&answer(&s, "1", &[]).stdout)["error"].clone();
+    assert_eq!(e["field"], json!("id"), "{e}");
+    assert!(e.get("earlier_close").is_none(), "{e}");
+}
+
+/// An answer too long for a sentence, or on more than one line, is left out
+/// of it and stays in `text`.
+#[test]
+fn a_long_answer_is_left_out_of_the_sentence() {
+    for text in ["word ".repeat(60), "SQLite\nnow".to_string()] {
+        let s = closed(&[], "answer", &owners(&text, -MINUTE));
+        let out = stored(&s, &answer(&s, "1", &[]));
+        assert_eq!(
+            said(&out),
+            "You had already answered this; your new answer replaces it."
+        );
+        assert!(out["earlier_close"]["text"].is_string(), "{out}");
+    }
+}
+
+#[test]
+fn a_replaced_answer_with_a_secrets_shape_is_not_printed() {
+    let key = format!("AKIA{}", "ABCDEFGHIJKLMNOP");
+    let s = closed(&[], "answer", &owners(&format!("use {key}"), -MINUTE));
+    let ran = answer(&s, "1", &[]);
+    let out = stored(&s, &ran);
+    assert_eq!(out["earlier_close"]["text"], Value::Null, "{out}");
+    assert_eq!(
+        said(&out),
+        "You had already answered this; your new answer replaces it."
+    );
+    let all = [ran.stdout, ran.stderr].concat();
+    assert!(!String::from_utf8_lossy(&all).contains(&key));
+}
+
 #[test]
 fn an_answer_with_a_secrets_shape_is_not_printed() {
     let key = format!("AKIA{}", "ABCDEFGHIJKLMNOP");
