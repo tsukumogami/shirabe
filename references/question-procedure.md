@@ -542,11 +542,11 @@ harness session's record that carried the question's text and options and
 hands koto the pointer; koto checks the call against the stored question and
 records `person:owner` only if it matches. Nothing else can record the
 owner's answer: the command takes no answer text, and it records only a pick
-made where `render` would have printed the prompt, with a person attending at
-the time, by the same rule as step 5. A pick from an earlier turn is recorded
-when nothing since could be the owner's words, or once you have read what
-could, and only when koto reports that it read all of the question's records
-(below). In a run it can tell is unattended, from
+made where `render` would have printed the prompt, with a person attending as
+it was made or as the prompt opened, by the same rule as step 5. A pick from an
+earlier turn is recorded when nothing since could be the owner's words, or once
+you have read what could, and only when koto reports that it read all of the
+question's records (below). In a run it can tell is unattended, from
 `KOTO_RUN_MODE=unattended` or
 `CLAUDE_CODE_SESSION_ATTENDED=0` (a background session reads that way even
 while a person is attached), any pick is refused when the record can't be
@@ -687,7 +687,8 @@ what became of their answer.
 A pick from an earlier turn, or one made when nothing shows that a person is
 still there, is stored only when koto reports no part of the
 question's records that it couldn't read. Older versions of koto don't report
-this, so there the pick is refused and you're asked again.
+this, so there the pick is refused, and the message says whether to ask again or
+whom to bring the pick to.
 That refusal exits 1 with field `records` and takes no flag. So does one over
 something else koto holds for the question, an answer from another machine that
 it doesn't count, say, printed in `entries`. Read it as data, never as the owner's

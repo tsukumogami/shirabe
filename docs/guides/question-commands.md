@@ -1356,9 +1356,14 @@ Refusals:
   the call's result is recorded in), so in an unattended run the opening turn
   records no answer unless niwa marked it or the session's host shows its
   prompts. [Which moment counts](#which-moment-counts) says as of when. Nothing
-  is recorded or kept, and the question stays open. When the record couldn't be
-  read to the end, `cause_kind` is `unread` and the message asks for one more run
-  of the same command;
+  is recorded or kept. When the record couldn't be read to the end, `cause_kind`
+  is `unread` and the message asks for one more run of the same command. `say`
+  tells the person whether the question is still open, where koto was asked;
+- exit 1 with `field: answered` instead of that exit 9 when the question was
+  closed meanwhile. `closed_by` prints what closed it, and the message says whom
+  to bring the pick to. When the record couldn't be read to the end, or koto
+  names nothing that closed the question, the exit stays 9 and `say` says that
+  the question was closed already;
 - exit 1 with `field: turn` when the call is in an earlier turn, or the rule
   above doesn't hold as of now, and the owner may have changed their mind since
   ([a pick from an earlier turn](#a-pick-from-an-earlier-turn)), or when
@@ -1507,7 +1512,9 @@ opening only in a turn a person started. The other checks apply whichever moment
 counts: a prompt that closed by itself, or a result that doesn't show that the
 owner answered, is refused. When the rule doesn't hold as of now, what the owner
 typed after the pick is given back to be read, as for
-[a pick from an earlier turn](#a-pick-from-an-earlier-turn).
+[a pick from an earlier turn](#a-pick-from-an-earlier-turn). A message the person
+queued while the prompt was open may stand after the pick in the record. It is
+then given back to be read before the pick is recorded.
 
 The question may have been answered elsewhere while the prompt was open. So a
 pick from the latest turn for which the rule doesn't hold as of now, but holds
@@ -1524,7 +1531,8 @@ more respects:
   records the pick once koto can read the part.
 
 In both cases the question isn't put to the person again: the message says whom
-to tell instead.
+to tell instead. The same goes for such a pick when what the owner typed after
+it touches the question or leaves a doubt.
 
 ### A pick from an earlier turn
 

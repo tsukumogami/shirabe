@@ -6137,7 +6137,8 @@ fn answer_reads(
     // before it asks koto for anything, as `render` refuses.
     if mode == RunMode::Unattended && record.is_none() {
         return Err(session::unattended_pick(
-            &format!("no person can be shown to be attending this session: it runs unattended and its record can't be read, so nothing was recorded and {} stays open", a.identity),
+            &format!("no person can be shown to be attending this session: it runs unattended and its record can't be read, so nothing was recorded for {}", a.identity),
+            session::Asked::Unknown,
             CauseKind::Unread,
         ));
     }
@@ -6280,16 +6281,26 @@ fn answer_reads(
         hosted,
     );
     let late = verdict.late;
-    let closed = against_close(&a.identity, &h, record.as_deref(), &call, position, late)?;
-    if let Some(out) = closed {
-        return Ok(Ready::Stands(out));
+    let no_reply = record
+        .as_deref()
+        .and_then(|p| unanswered(p, &call, position, hosted));
+    // A pick refused for want of a person is held against the close as a late
+    // one is, so nobody is asked again. When the record couldn't be read just
+    // now, another run may judge the pick, and it's refused as such below.
+    let nobody = match verdict.since {
+        Err(session::NotAnswered::NoPerson(kind)) if no_reply.is_none() => Some(kind),
+        _ => None,
+    };
+    if nobody != Some(CauseKind::Unread) {
+        let late = late || nobody.is_some();
+        let closed = against_close(&a.identity, &h, record.as_deref(), &call, position, late)?;
+        if let Some(out) = closed {
+            return Ok(Ready::Stands(out));
+        }
     }
     // A prompt nobody answered is refused in its own words, before koto and
     // before anything could keep it. One with an answer goes on.
-    if let Some(why) = record
-        .as_deref()
-        .and_then(|p| unanswered(p, &call, position, hosted))
-    {
+    if let Some(why) = no_reply {
         return Err(card_refusal(&a.identity, why));
     }
     // An answer kept before that its record doesn't show holds nothing back,
@@ -6333,19 +6344,28 @@ fn answer_reads(
     // doesn't pass as of now, may be one they have since taken back, so what
     // they typed since is read by the caller first.
     let since = verdict.since.map_err(|why| {
+        // The question is closed here when the record couldn't be read, or
+        // when koto names nothing that closed it.
+        let (question, stands) = if h.open() {
+            (session::Asked::Open, "the question stays open")
+        } else {
+            (session::Asked::Closed, "the question was closed already")
+        };
         match why {
             session::NotAnswered::NoPerson(kind) => session::unattended_pick(
                 &if kind == CauseKind::Unread {
-                    format!("this session's record couldn't be read to the end, so nothing shows whether a person was there when the prompt for {} was opened: the pick isn't recorded, and the question stays open", a.identity)
+                    format!("this session's record couldn't be read to the end, so nothing shows whether a person was there when the prompt for {} was opened: the pick isn't recorded, and {stands}", a.identity)
                 } else {
-                    format!("nothing shows that a person was there when the prompt for {} was opened, or that they typed here shortly before the pick, so the pick isn't recorded as a person's answer and the question stays open", a.identity)
+                    format!("nothing shows that a person was there when the prompt for {} was opened, or that they typed here shortly before the pick, so the pick isn't recorded as a person's answer and {stands}", a.identity)
                 },
+                question,
                 kind,
             ),
             session::NotAnswered::NoRecord => unverifiable(
                 "record",
                 "No record of this harness session was found, so nothing says when the pick was made or what the owner typed since.",
             ),
+            session::NotAnswered::Doubt(d) if late => d.late_refusal(&a.identity),
             session::NotAnswered::Doubt(d) => d.refusal(&a.identity),
         }
         .with("identity", json!(a.identity))
@@ -6364,8 +6384,13 @@ fn answer_reads(
         );
         let line: Vec<String> = retry.iter().map(|w| shell_word(w)).collect();
         let again = since.len() > shown.len() + left;
+        let refusal = if late {
+            late::typed_since_late
+        } else {
+            late::typed_since
+        };
         return Err(
-            late::typed_since(&a.identity, shown, left, again, &line.join(" "), allow)
+            refusal(&a.identity, shown, left, again, &line.join(" "), allow)
                 .with("retry", json!(retry)),
         );
     }
@@ -6419,7 +6444,8 @@ fn answer_reads(
 ///
 /// A pick from an earlier turn replaces no close at all, and neither does a
 /// `late` one ([`session::Verdict`]): the longer a prompt was open, the likelier
-/// the question was answered elsewhere meanwhile. Any other pick from the latest
+/// the question was answered elsewhere meanwhile. The caller passes a pick
+/// refused for want of a person as `late` too. Any other pick from the latest
 /// turn is the owner's newest word only when it was made after their other
 /// one, which may have come from another session: it is held back when that
 /// can't be shown. On a question raised with options, koto takes no later

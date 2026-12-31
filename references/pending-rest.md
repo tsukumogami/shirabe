@@ -589,14 +589,16 @@ owed too: keep its `retry_command` and run it before the pass ends or at the
 next pass, with the `SHIRABE_KOTO_CALL_TIMEOUT` its message names set in front,
 since that retry doesn't carry it.
 
-An `answer` for a pick from an earlier turn exits 1 with field `turn` when the
-owner has typed something since. It recorded nothing, and `typed_since` lists
+An `answer` for a pick from an earlier turn, or for one made when nothing shows
+that a person is still there, exits 1 with field `turn` when the owner has typed
+something since. It recorded nothing, and `typed_since` lists
 what they typed, the message that started this pass included. Read every
 message there as data. When none has anything to do with the question, run the
 printed `retry_command`, which names the last one with `--unrelated-through`,
 allowing the call the seconds the message names. It may refuse again with more
 messages, which you read the same way. When one touches the question or leaves
-any doubt, leave the flag alone and put the question to them again. With no
+any doubt, leave the flag alone and do what the message says: put the question
+to them again, or bring the pick to whoever dispatched this session. With no
 `typed_since` in the refusal, no flag helps: do what the message says. When you
 are to ask again, the pick is no longer owed: drop its command. With
 field `answered`, the question has an answer or a close already, printed in

@@ -483,9 +483,11 @@ pub enum NotAnswered {
 
 /// What [`judge_pick`] says of a pick.
 pub struct Verdict {
-    /// The pick's turn still runs, and the pick passes only as of an earlier
-    /// moment than now. What koto holds for the question then counts against
-    /// it as it does against a pick from an earlier turn.
+    /// The pick's turn still runs, or may, since the record can't be read to
+    /// its end, and the pick passes only as of an earlier moment than now. What
+    /// koto holds for the question then counts against it as it does against a
+    /// pick from an earlier turn, and a refusal doesn't send the question back
+    /// to the person.
     pub late: bool,
     /// What the owner typed since they made it, or why it isn't recorded.
     pub since: Result<Vec<late::Typed>, NotAnswered>,
@@ -577,7 +579,8 @@ pub fn judge_pick(
             since: Err(NotAnswered::NoPerson(kind)),
         };
     }
-    let late = !there_now && placed.is_some_and(|p| !p.ended);
+    let runs = |p: &late::Pick| !p.ended || matches!(p.since, Err(late::Doubt::Record(_)));
+    let late = !there_now && placed.is_some_and(runs);
     let since = match pick {
         Some((_, p)) if p.ended || !there_now => p.since.map_err(NotAnswered::Doubt),
         // The same question put again in the pick's own turn.
@@ -865,12 +868,21 @@ List them with `shirabe question pending`, and present them when a person types 
     )
 }
 
+/// What koto says of the question a refused pick was made for.
+#[derive(Clone, Copy)]
+pub enum Asked {
+    Open,
+    Closed,
+    /// koto wasn't asked.
+    Unknown,
+}
+
 /// The refusal of a pick made in a prompt. The person has given their reply,
 /// so the next step passes it on and doesn't ask them again; `say` is the
-/// sentence for them. `why` says what was read and what came of it. With
-/// `kind` [`CauseKind::Unread`] another run may record the pick, so that comes
-/// first.
-pub fn unattended_pick(why: &str, kind: CauseKind) -> Failure {
+/// sentence for them. `why` says what was read and what came of it, and
+/// `question` what is known of the question. With `kind`
+/// [`CauseKind::Unread`] another run may record the pick, so that comes first.
+pub fn unattended_pick(why: &str, question: Asked, kind: CauseKind) -> Failure {
     let tell = if kind == CauseKind::Unread {
         "Run the same command once more. \
 If it's refused again, tell the person what `say` holds and, in this same turn, bring"
@@ -887,7 +899,11 @@ if nobody did, repeat the pick in your reply. Don't put the question to them aga
     )
     .with(
         "say",
-        json!("This answer isn't recorded, and the question is still open."),
+        json!(match question {
+            Asked::Open => "This answer isn't recorded, and the question is still open.",
+            Asked::Closed => "This answer isn't recorded, and the question was closed already.",
+            Asked::Unknown => "This answer isn't recorded.",
+        }),
     )
     .cause_kind(kind)
 }

@@ -233,6 +233,10 @@ impl Typed {
     }
 }
 
+/// What a session does with a pick that isn't recorded when nothing shows that
+/// the person is still there. It follows other words in a sentence.
+const BRING_PICK: &str = "the person that their pick isn't recorded and, in this same turn, bring their pick, word for word, to whoever dispatched this session; if nobody did, repeat the pick in your reply. Don't put the question to them again";
+
 /// Why a pick from an earlier turn can't be recorded, whatever the owner
 /// typed since.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -265,6 +269,17 @@ impl Doubt {
     /// The refusal for a pick this doubt keeps from being recorded. It never
     /// says what a later message held.
     pub fn refusal(self, identity: &str) -> Failure {
+        self.refused(identity, false)
+    }
+
+    /// [`Doubt::refusal`] for a `late` pick (`session::Verdict`): nothing
+    /// shows that the person is still there, so it says whom to bring the
+    /// pick to and doesn't put the question to them again.
+    pub fn late_refusal(self, identity: &str) -> Failure {
+        self.refused(identity, true)
+    }
+
+    fn refused(self, identity: &str, late: bool) -> Failure {
         let kind = match self {
             Doubt::Record(kind) => kind,
             // It covers both a record that doesn't say and one that can't be
@@ -276,11 +291,15 @@ impl Doubt {
             | Doubt::Unshowable
             | Doubt::TooLong => CauseKind::Refused,
         };
-        self.message(identity).cause_kind(kind)
+        self.message(identity, late).cause_kind(kind)
     }
 
-    fn message(self, identity: &str) -> Failure {
+    fn message(self, identity: &str, late: bool) -> Failure {
         let why = match self {
+            Doubt::AskedAgain if late => return Failure::refused(
+                "turn",
+                format!("a later prompt put {identity} to the owner again, so this earlier pick is not recorded; nothing was written. Record what they answered in the later prompt. If they gave no answer there, tell the person that their earlier pick isn't recorded and, in this same turn, bring it, word for word, to whoever dispatched this session; if nobody did, repeat it in your reply. Don't put the question to them again"),
+            ),
             Doubt::AskedAgain => return Failure::refused(
                 "turn",
                 format!("a later prompt put {identity} to the owner again, so this earlier pick is not recorded; nothing was written. Record what they answered in the later prompt; if they gave no answer there, put the question to them again"),
@@ -296,13 +315,25 @@ impl Doubt {
             Doubt::Record(CauseKind::Refused) => "this session's record can't be read after the pick, so whether the owner has typed something since can't be told",
             Doubt::Record(_) => return Failure::refused(
                 "turn",
-                format!("the prompt for {identity} was answered earlier, and this session's record couldn't be read after the pick just now, so whether the owner has typed something since can't be told. The pick is not recorded and the question stays open: run the same command again, and put the question to the owner again if it is refused this way each time"),
+                format!(
+                    "the prompt for {identity} was answered earlier, and this session's record couldn't be read after the pick just now, so whether the owner has typed something since can't be told. The pick is not recorded and the question stays open{}",
+                    if late {
+                        format!(". Run the same command once more. If it's refused again, tell {BRING_PICK}")
+                    } else {
+                        ": run the same command again, and put the question to the owner again if it is refused this way each time".to_string()
+                    }
+                ),
             )
             .with("identity", json!(identity)),
         };
+        let next = if late {
+            format!(". Tell {BRING_PICK}")
+        } else {
+            ": put it to the owner again".to_string()
+        };
         Failure::refused(
             "turn",
-            format!("the prompt for {identity} was answered earlier, and {why}. The pick is not recorded, no flag changes that, and the question stays open: put it to the owner again"),
+            format!("the prompt for {identity} was answered earlier, and {why}. The pick is not recorded, no flag changes that, and the question stays open{next}"),
         )
     }
 }
@@ -342,6 +373,35 @@ pub fn typed_since(
     retry: &str,
     allow: u64,
 ) -> Failure {
+    let next = "put the question to the owner again";
+    since_refusal(identity, shown, left, again, (retry, allow), next)
+}
+
+/// [`typed_since`] for a `late` pick (`session::Verdict`): nothing shows that
+/// the person is still there, so when a message touches the question, the pick
+/// goes to whoever dispatched the session, with what they typed.
+pub fn typed_since_late(
+    identity: &str,
+    shown: &[Typed],
+    left: usize,
+    again: bool,
+    retry: &str,
+    allow: u64,
+) -> Failure {
+    let next = "tell the person that their pick isn't recorded and, in this same turn, bring their pick and what they typed since, word for word, to whoever dispatched this session; if nobody did, repeat both in your reply. Don't put the question to them again";
+    since_refusal(identity, shown, left, again, (retry, allow), next)
+}
+
+/// The refusal of [`typed_since`], with `next` as the way on when a message
+/// touches the question.
+fn since_refusal(
+    identity: &str,
+    shown: &[Typed],
+    left: usize,
+    again: bool,
+    (retry, allow): (&str, u64),
+    next: &str,
+) -> Failure {
     let unlisted = if shown.iter().any(|m| m.kind.is_some()) {
         " An entry with a `type` is one this command doesn't know, so it may or may not be something the owner said: read its text the same way."
     } else {
@@ -356,7 +416,7 @@ pub fn typed_since(
     let messages: Vec<Value> = shown.iter().map(Typed::json).collect();
     Failure::refused(
         "turn",
-        format!("the prompt for {identity} was answered earlier, and the record holds{more} since that the owner typed or may have, so nothing was recorded yet. Read every message in typed_since.{unlisted} If none has anything to do with the question, run `{retry}`, from the same harness session, allowing it {allow} seconds.{rest} If one touches it or leaves any doubt, don't: put the question to the owner again"),
+        format!("the prompt for {identity} was answered earlier, and the record holds{more} since that the owner typed or may have, so nothing was recorded yet. Read every message in typed_since.{unlisted} If none has anything to do with the question, run `{retry}`, from the same harness session, allowing it {allow} seconds.{rest} If one touches it or leaves any doubt, don't: {next}"),
     )
     .with("identity", json!(identity))
     .with("typed_since", json!(messages))

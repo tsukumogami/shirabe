@@ -297,7 +297,9 @@ fn a_pick_soon_after_typing_is_recorded_however_late_the_command_runs() {
 }
 
 /// What the person typed after such a pick is given back to be read, in the
-/// pick's own turn as in a later one, and nothing is recorded.
+/// pick's own turn as in a later one, and nothing is recorded. When it touches
+/// the question, the pick goes to whoever dispatched the session while its own
+/// turn runs: nothing shows that the person is still there to be asked.
 #[test]
 fn what_was_typed_after_a_late_recorded_pick_is_given_back() {
     let rows = typed_while_open(10 * MIN, &[5 * MIN]);
@@ -313,7 +315,107 @@ fn what_was_typed_after_a_late_recorded_pick_is_given_back() {
             assert_eq!(typed.len(), 1, "{case}: {e}");
             assert_eq!(typed[0]["text"], json!("while the prompt is open"));
             assert!(s.writes().is_empty(), "{case}: {:?}", s.writes());
+            let message = e["message"].as_str().unwrap();
+            let end = if later {
+                "If one touches it or leaves any doubt, don't: put the question to the owner again"
+            } else {
+                "If one touches it or leaves any doubt, don't: tell the person that their pick isn't recorded and, in this same turn, bring their pick and what they typed since, word for word, to whoever dispatched this session; if nobody did, repeat both in your reply. Don't put the question to them again"
+            };
+            assert!(message.ends_with(end), "{case}: {message}");
         }
+    }
+}
+
+/// A message queued while the prompt was open may be written after the pick. It
+/// counts as typed since, so it is given back, and the pick is recorded once it
+/// was read.
+#[test]
+fn a_queued_message_written_after_the_pick_is_given_back() {
+    let opened = now_ms() - 9 * HOUR;
+    let mut rows = long_open(opened, 12 * MIN, &[], "Postgres");
+    let message = queued(opened + 4 * HOUR);
+    rows.push(message.clone());
+    for later in TURNS {
+        for mode in MODES {
+            let s = session(&rows, later);
+            let case = format!("later turn: {later}, attended: {mode:?}");
+            let e = held_back(&s, &answer(&s, mode, CALL, &[]), "turn", &case);
+            assert_eq!(e["typed_since"].as_array().unwrap().len(), 1, "{case}: {e}");
+            assert_eq!(
+                e["typed_since"][0]["text"],
+                json!("while the prompt is open")
+            );
+            let read = message["uuid"].as_str().unwrap();
+            let out = answer(&s, mode, CALL, &["--unrelated-through", read]);
+            assert_eq!(out.status.code(), Some(0), "{case}: {out:?}");
+        }
+    }
+}
+
+/// What the record holds after a pick that passes at the prompt's opening alone
+/// leaves a doubt. The refusal says whom to bring the pick to while the pick's
+/// turn runs, or may still run because the record can't be read to its end.
+#[test]
+fn a_doubt_after_a_late_pick_doesnt_send_the_question_back() {
+    let opened = now_ms() - 9 * HOUR;
+    let mut rows = untyped_turn(opened, 12 * MIN);
+    rows.push(replied("P4", opened + 2 * HOUR, "Postgres"));
+    let mut secret = queued(opened + 3 * HOUR);
+    secret["attachment"]["prompt"] = json!(format!("AKIA{}", "ABCDEFGHIJKLMNOP"));
+    let mut again = ask(opened + 3 * HOUR);
+    again["message"]["content"][0]["id"] = json!("toolu_again");
+    let general = format!(
+        "The pick is not recorded, no flag changes that, and the question stays open. T{HAND_OVER}"
+    );
+    let cases = [
+        ("a secret's shape", format!("{secret}\n"), general.clone(), "refused"),
+        ("a line that can't be read", "{cut\n".to_string(), general, "refused"),
+        (
+            "a line still being written",
+            "{\"type\": \"us".to_string(),
+            format!("The pick is not recorded and the question stays open. Run the same command once more. If it's refused again, t{HAND_OVER}"),
+            "unread",
+        ),
+        (
+            "the question put again",
+            format!("{again}\n"),
+            "Record what they answered in the later prompt. If they gave no answer there, tell the person that their earlier pick isn't recorded and, in this same turn, bring it, word for word, to whoever dispatched this session; if nobody did, repeat it in your reply. Don't put the question to them again".to_string(),
+            "refused",
+        ),
+    ];
+    for (what, after, end, kind) in &cases {
+        for mode in MODES {
+            let s = session(&rows, false);
+            let record = s
+                .root
+                .join(format!("account/.claude/projects/long-open/{HID}.jsonl"));
+            let held = std::fs::read_to_string(&record).unwrap();
+            std::fs::write(&record, format!("{held}{after}")).unwrap();
+            let case = format!("{what}, attended: {mode:?}");
+            let e = held_back(&s, &answer(&s, mode, CALL, &[]), "turn", &case);
+            assert_eq!(e["cause_kind"], json!(kind), "{case}: {e}");
+            let message = e["message"].as_str().unwrap();
+            assert!(message.ends_with(end.as_str()), "{case}: {message}");
+        }
+    }
+}
+
+/// In a later turn the same doubt puts the question to the owner again.
+#[test]
+fn a_doubt_in_a_later_turn_puts_the_question_again() {
+    let mut rows = long_open(now_ms() - 9 * HOUR, 12 * MIN, &[], "Postgres");
+    let mut secret = queued(now_ms() - MIN / 2);
+    secret["attachment"]["prompt"] = json!(format!("AKIA{}", "ABCDEFGHIJKLMNOP"));
+    rows.push(secret);
+    for mode in MODES {
+        let s = session(&rows, true);
+        let case = format!("attended: {mode:?}");
+        let e = held_back(&s, &answer(&s, mode, CALL, &[]), "turn", &case);
+        let message = e["message"].as_str().unwrap();
+        assert!(
+            message.ends_with("and the question stays open: put it to the owner again"),
+            "{case}: {message}"
+        );
     }
 }
 
@@ -398,13 +500,12 @@ fn a_pick_that_passes_late_isnt_recorded_past_another_entry() {
     }
 }
 
-/// A question closed elsewhere before the pick stays as it was closed, whoever
-/// closed it and whether or not it has options of its own.
-#[test]
-fn a_pick_that_passes_late_replaces_no_close() {
-    let closed_at = stamp(now_ms() - 8 * HOUR + MIN);
+/// The three ways a question is closed elsewhere at `closed_at`, each with the
+/// field koto prints it in: answered by the owner as `text`, settled on their
+/// words, and no longer needed.
+fn closes(closed_at: &str, text: &str) -> [(&'static str, Value); 3] {
     let answered = json!({
-        "session": "elsewhere", "id": "000000000007", "outcome": "answered", "text": "SQLite",
+        "session": "elsewhere", "id": "000000000007", "outcome": "answered", "text": text,
         "decider": {"kind": "person", "handle": "owner"}, "run_mode": "attended",
         "time": closed_at, "settled_by": "person", "reading": "verified",
     });
@@ -414,43 +515,177 @@ fn a_pick_that_passes_late_replaces_no_close() {
             "written_by": "session", "time": closed_at, "words": "use SQLite",
         })
     };
-    let closes = [
+    [
         ("answer", answered),
         ("closed_by", quoted("settled-on-intent")),
         ("closed_by", quoted("moot")),
-    ];
+    ]
+}
+
+/// koto reads the question as closed by `close`, one of [`closes`].
+fn closed_by(s: &Standin, (key, close): &(&str, Value), options: bool) {
+    holds(s, |h| {
+        h["open"] = json!(false);
+        h[*key] = close.clone();
+        if options {
+            h["question"]["options"] = json!([{"label": "Postgres"}, {"label": "SQLite"}]);
+        }
+    });
+}
+
+/// The refusal of a pick on a closed question: it prints the close, and sends
+/// the pick to whoever dispatched the session. Nothing was written or kept.
+#[track_caller]
+fn stays_closed(s: &Standin, out: &Output, closed_at: &str, case: &str) {
+    let e = held_back(s, out, "answered", case);
+    assert_eq!(e["closed_by"]["time"], json!(closed_at), "{case}: {e}");
+    assert_eq!(
+        e["closed_by"]["entry"],
+        json!("elsewhere:000000000007"),
+        "{case}: {e}"
+    );
+    let message = e["message"].as_str().unwrap();
+    assert!(message.contains("is already closed"), "{case}: {message}");
+    assert!(
+        message.ends_with("The question stays closed. Tell the person what closed it. In this same turn, bring their pick, word for word, to whoever dispatched this session; if nobody did, repeat the pick in your reply. Don't put the question to them again"),
+        "{case}: {message}"
+    );
+    assert!(!message.contains("new prompt"), "{case}: {message}");
+    assert!(
+        !message.contains("raise a new question"),
+        "{case}: {message}"
+    );
+    assert!(!s.data.join("context/manager").exists(), "{case}");
+    assert!(
+        !s.root.join("state/shirabe/kept-answers").exists(),
+        "{case}"
+    );
+}
+
+/// A question closed elsewhere before the pick stays as it was closed, whoever
+/// closed it and whether or not it has options of its own.
+#[test]
+fn a_pick_that_passes_late_replaces_no_close() {
+    let closed_at = stamp(now_ms() - 8 * HOUR + MIN);
     for (way, rows) in passing_late() {
-        for (key, close) in &closes {
+        for close in &closes(&closed_at, "SQLite") {
             for options in [false, true] {
                 for mode in MODES {
                     let s = session(&rows, false);
-                    holds(&s, |h| {
-                        h["open"] = json!(false);
-                        h[*key] = close.clone();
-                        if options {
-                            h["question"]["options"] =
-                                json!([{"label": "Postgres"}, {"label": "SQLite"}]);
-                        }
-                    });
+                    closed_by(&s, close, options);
                     let case = format!(
                         "{way}, {}, options: {options}, attended: {mode:?}",
-                        close["kind"]
+                        close.1["kind"]
                     );
-                    let e = held_back(&s, &answer(&s, mode, CALL, &[]), "answered", &case);
-                    assert_eq!(e["closed_by"]["time"], json!(closed_at), "{case}: {e}");
-                    let message = e["message"].as_str().unwrap();
-                    assert!(message.contains("is already closed"), "{case}: {message}");
-                    assert!(
-                        message.ends_with("The question stays closed. Tell the person what closed it. In this same turn, bring their pick, word for word, to whoever dispatched this session; if nobody did, repeat the pick in your reply. Don't put the question to them again"),
-                        "{case}: {message}"
-                    );
-                    assert!(!message.contains("new prompt"), "{case}: {message}");
-                    assert!(
-                        !message.contains("raise a new question"),
-                        "{case}: {message}"
-                    );
+                    let out = answer(&s, mode, CALL, &[]);
+                    stays_closed(&s, &out, &closed_at, &case);
                 }
             }
+        }
+    }
+}
+
+/// A prompt nobody was there for, at its opening or at the pick.
+fn nobody_there() -> Vec<Value> {
+    long_open(now_ms() - 9 * HOUR, 2 * HOUR, &[], "Postgres")
+}
+
+/// A pick refused for want of a person, on a question closed meanwhile, exits 1
+/// and prints the close. It doesn't say that the question is still open.
+#[test]
+fn a_refused_pick_on_a_closed_question_prints_what_closed_it() {
+    let closed_at = stamp(now_ms() - 8 * HOUR);
+    for close in &closes(&closed_at, "SQLite") {
+        for options in [false, true] {
+            for later in TURNS {
+                for mode in MODES {
+                    let s = session(&nobody_there(), later);
+                    closed_by(&s, close, options);
+                    let case = format!(
+                        "{}, options: {options}, later turn: {later}, attended: {mode:?}",
+                        close.1["kind"]
+                    );
+                    let out = answer(&s, mode, CALL, &[]);
+                    stays_closed(&s, &out, &closed_at, &case);
+                }
+            }
+        }
+    }
+}
+
+/// When the refused pick is the owner's answer in effect, there is nothing to
+/// record or to pass on: exit 0 with `already_recorded`, and nothing is written.
+#[test]
+fn a_refused_pick_that_is_the_answer_already_is_no_failure() {
+    let [answered, ..] = closes(&stamp(now_ms() - 8 * HOUR), "Postgres");
+    // The result names the questions asked, which is how the pick's text is read.
+    let mut rows = nobody_there();
+    let asked = rows.iter().find(|r| r["type"] == "assistant").unwrap();
+    let asked = asked["message"]["content"][0]["input"]["questions"].clone();
+    rows.last_mut().unwrap()["toolUseResult"]["questions"] = asked;
+    for options in [false, true] {
+        for later in TURNS {
+            for mode in MODES {
+                let s = session(&rows, later);
+                closed_by(&s, &answered, options);
+                let out = answer(&s, mode, CALL, &[]);
+                let case = format!("options: {options}, later turn: {later}, attended: {mode:?}");
+                assert_eq!(out.status.code(), Some(0), "{case}: {out:?}");
+                let said = json(&out.stdout);
+                assert_eq!(said["already_recorded"], json!(true), "{case}: {said}");
+                assert!(s.writes().is_empty(), "{case}: {:?}", s.writes());
+            }
+        }
+    }
+}
+
+/// A prompt nobody answered holds no pick to pass on, so it keeps its own words
+/// on a closed question too.
+#[test]
+fn a_prompt_nobody_answered_keeps_its_words_on_a_closed_question() {
+    let mut rows = nobody_there();
+    rows.last_mut().unwrap()["toolUseResult"]["answers"] = json!({});
+    for close in &closes(&stamp(now_ms() - 8 * HOUR), "SQLite")[2..] {
+        for mode in MODES {
+            let s = session(&rows, false);
+            closed_by(&s, close, false);
+            let case = format!("{}, attended: {mode:?}", close.1["kind"]);
+            let e = held_back(&s, &answer(&s, mode, CALL, &[]), "card", &case);
+            let message = e["message"].as_str().unwrap();
+            assert!(message.starts_with("No reply to"), "{case}: {message}");
+        }
+    }
+}
+
+/// The refusal for want of a person on a question koto reads as closed: it says
+/// so to the session and to the person.
+#[track_caller]
+fn says_closed(e: &Value, case: &str) {
+    assert_eq!(
+        e["say"],
+        json!("This answer isn't recorded, and the question was closed already."),
+        "{case}: {e}"
+    );
+    let message = e["message"].as_str().unwrap();
+    assert!(
+        message.contains("the question was closed already. "),
+        "{case}: {message}"
+    );
+    assert!(!message.contains("stays open"), "{case}: {message}");
+}
+
+/// koto can read a question as closed and name nothing that closed it, so there
+/// is nothing to print.
+#[test]
+fn a_refused_pick_on_a_question_closed_by_nothing_named_says_it_was_closed() {
+    for later in TURNS {
+        for mode in MODES {
+            let s = session(&nobody_there(), later);
+            holds(&s, |h| h["open"] = json!(false));
+            let case = format!("later turn: {later}, attended: {mode:?}");
+            let e = no_person(&s, &answer(&s, mode, CALL, &[]), &case);
+            assert_eq!(e["cause_kind"], json!("refused"), "{case}: {e}");
+            says_closed(&e, &case);
         }
     }
 }
@@ -560,6 +795,43 @@ fn no_opening_time_can_be_handed_in() {
         &answer(&s, Some("0"), "toolu_other", &[]),
         "a call the record doesn't hold",
     );
+
+    // Two hours before this the person had typed; at it, ten minutes before.
+    let passing = now_ms() - 11 * HOUR + 10 * MIN;
+    let at = stamp(passing);
+    for later in TURNS {
+        let s = session(&rows, later);
+        let mut c = answer_command(&s, Some("0"), CALL, &[]);
+        for name in [
+            "SHIRABE_ASKED_AT",
+            "SHIRABE_OPENED_AT",
+            "SHIRABE_NOW",
+            "KOTO_NOW",
+            "CLAUDE_CODE_NOW",
+        ] {
+            c.env(name, &at);
+        }
+        c.env("SOURCE_DATE_EPOCH", (passing / 1000).to_string());
+        no_person(
+            &s,
+            &c.output().unwrap(),
+            "an opening time in the environment",
+        );
+    }
+
+    let mut told = rows;
+    let call = told.iter_mut().find(|r| r["type"] == "assistant").unwrap();
+    for holder in [
+        "/message/content/0/input/questions/0",
+        "/message/content/0/input",
+        "/message/content/0",
+        "/message",
+    ] {
+        for name in ["timestamp", "at", "time", "asked_at", "opened_at"] {
+            call.pointer_mut(holder).unwrap()[name] = json!(at);
+        }
+    }
+    refused_everywhere("an opening time in the call's input", &told);
 }
 
 /// The refusal holds a sentence for the person and says where their pick goes.
@@ -633,29 +905,35 @@ fn a_subagents_prompt_is_refused_after_hours_too() {
     no_person(&s, &out, "a subagent's prompt");
 }
 
+/// Whether `record` opens although it was made unreadable, which it does for a
+/// user no permission holds back. `case` can't run then, and a line says so.
+fn can_still_read(record: &Path, case: &str) -> bool {
+    let opens = std::fs::File::open(record).is_ok();
+    if opens {
+        eprintln!("not run: {case}: this user can read every file");
+    }
+    opens
+}
+
 /// `answer` in an unattended session whose record `hide` keeps from being
 /// read, and again once `show` has brought it back: refused with a next step
-/// that starts with the same command, which then records the pick.
+/// that starts with the same command, which then records the pick. `say` is the
+/// sentence for the person.
 #[track_caller]
-fn unread_then_recorded(why: &str, hide: fn(&Path), show: fn(&Path)) {
+fn unread_then_recorded(why: &str, say: &str, hide: fn(&Path), show: fn(&Path)) {
     let rows = long_open(now_ms() - 9 * HOUR, 12 * MIN, &[], "Postgres");
     let s = session(&rows, false);
     let record = s
         .root
         .join(format!("account/.claude/projects/long-open/{HID}.jsonl"));
     hide(&record);
-    if std::fs::File::open(&record).is_ok() {
-        // No permission holds this user back.
+    if can_still_read(&record, why) {
         return;
     }
     let e = no_person(&s, &answer(&s, Some("0"), CALL, &[]), why);
     show(&record);
     assert_eq!(e["cause_kind"], json!("unread"), "{e}");
-    assert_eq!(
-        e["say"],
-        json!("This answer isn't recorded, and the question is still open."),
-        "{e}"
-    );
+    assert_eq!(e["say"], json!(say), "{e}");
     let message = e["message"].as_str().unwrap();
     assert!(message.contains(why), "{message}");
     assert!(
@@ -672,7 +950,8 @@ fn unread_then_recorded(why: &str, hide: fn(&Path), show: fn(&Path)) {
 #[test]
 fn a_record_that_cant_be_found_is_worth_another_run() {
     unread_then_recorded(
-        "it runs unattended and its record can't be read",
+        "it runs unattended and its record can't be read, so nothing was recorded for sid-solo/000000000001. ",
+        "This answer isn't recorded.",
         |p| std::fs::rename(p, p.with_extension("away")).unwrap(),
         |p| std::fs::rename(p.with_extension("away"), p).unwrap(),
     );
@@ -682,9 +961,42 @@ fn a_record_that_cant_be_found_is_worth_another_run() {
 fn a_record_that_cant_be_read_is_worth_another_run() {
     unread_then_recorded(
         "this session's record couldn't be read to the end",
+        "This answer isn't recorded, and the question is still open.",
         |p| std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o000)).unwrap(),
         |p| std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o600)).unwrap(),
     );
+}
+
+/// On a closed question the same refusal says that it was closed, and still asks
+/// for one more run: with the record read, that run judges the pick.
+#[test]
+fn a_record_that_cant_be_read_on_a_closed_question_says_it_was_closed() {
+    let closed_at = stamp(now_ms() - 8 * HOUR);
+    let rows = long_open(now_ms() - 9 * HOUR, 12 * MIN, &[], "Postgres");
+    for close in &closes(&closed_at, "SQLite") {
+        let s = session(&rows, false);
+        closed_by(&s, close, false);
+        let case = format!("unreadable, {}", close.1["kind"]);
+        let record = s
+            .root
+            .join(format!("account/.claude/projects/long-open/{HID}.jsonl"));
+        let mode = |m| std::fs::set_permissions(&record, std::fs::Permissions::from_mode(m));
+        mode(0o000).unwrap();
+        if can_still_read(&record, &case) {
+            return;
+        }
+        let e = no_person(&s, &answer(&s, Some("0"), CALL, &[]), &case);
+        mode(0o600).unwrap();
+        assert_eq!(e["cause_kind"], json!("unread"), "{case}: {e}");
+        says_closed(&e, &case);
+        let message = e["message"].as_str().unwrap();
+        assert!(
+            message.contains("the pick isn't recorded, and the question was closed already. Run the same command once more."),
+            "{case}: {message}"
+        );
+        let out = answer(&s, Some("0"), CALL, &[]);
+        stays_closed(&s, &out, &closed_at, &case);
+    }
 }
 
 /// The question guard's word on a prompt opened now in the turn `rows` ends in.
