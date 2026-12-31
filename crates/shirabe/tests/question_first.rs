@@ -7,7 +7,7 @@ use question_support::*;
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
-const ID: &str = "11111111-2222-4333-8444-555555555555";
+const ID: &str = "harness-1";
 
 fn anchor() -> String {
     format!("anchor-{ID}")
@@ -337,6 +337,159 @@ fn what_the_time_limit_cuts_off_is_counted_and_named() {
         said(&v)[0],
         "Besides these, one more waits on you in this session."
     );
+}
+
+/// On a day when every list is slower than the limit, nothing was found out,
+/// and the output says that rather than a number or an error.
+#[test]
+fn a_store_slower_than_the_limit_still_gets_an_honest_answer() {
+    let s = Standin::new();
+    let q = raised(&s, "worker", 1, &good());
+    waiting_in_the_tree(&s, &[&q]);
+    s.write("slow", "decisions open |30\n");
+    let started = Instant::now();
+    let v = first(&s);
+    let took = started.elapsed();
+    assert!(took >= Duration::from_secs(4), "the limit cut it: {took:?}");
+    assert!(took < Duration::from_secs(8), "{took:?}");
+    assert_eq!(
+        (&v["found"], &v["elsewhere"], &v["prompt"]),
+        (&json!(null), &json!(null), &json!(null)),
+        "{v}"
+    );
+    assert_eq!(
+        said(&v),
+        ["This machine's questions couldn't be read.", REST],
+        "{v}"
+    );
+    // Both trees and the whole store are named.
+    assert_eq!(v["unread"].as_array().unwrap().len(), 3, "{v}");
+}
+
+/// Each koto `first` starts is told to read this machine's store, whichever
+/// part of the command starts it; `pending`'s are told nothing, so they read
+/// the store koto is configured with.
+#[test]
+fn every_call_reads_this_machines_store_and_pending_keeps_its_own() {
+    let s = Standin::new();
+    let plain = raised(&s, "worker", 1, &good());
+    let behind = stored_with(
+        &stored_of(&asking("Which queue?", &["a"])),
+        &[("depends_on", &format!("\"{plain}\""))],
+    );
+    let behind = s.serve("worker", "000000000002", &behind, "");
+    let need = raised(&s, "worker", 3, &step("Will you add the token?", &["a"]));
+    waiting_in_the_tree(&s, &[&plain, &behind, &need]);
+    s.write("context/boss/coord/predecessor", "older");
+    s.write("context/older/coord/carried-by", "boss");
+    // A run of another session: its links name its anchors, one of them gone.
+    open_at(&s, "far", &[listed(&plain, "worker", "below")]);
+    s.write("context/far/koto/links/held-by/anchor-gone", "{}");
+    s.write("no-session", "anchor-gone\n");
+
+    let v = first(&s);
+    assert_eq!(v["left_to_listing"], json!(1), "{v}");
+    first_with(&s, &["--in", "far", "--elsewhere"]);
+    let calls = s.stores();
+    for part in [
+        "version",
+        "session workflows",
+        "session reports",
+        "decisions open --person",
+        "decisions open --at",
+        "decisions history",
+        "decisions content read",
+        "context list",
+        "context get",
+    ] {
+        assert!(
+            calls.iter().any(|c| c.contains(part)),
+            "no {part} in {calls:#?}"
+        );
+    }
+    let others: Vec<_> = calls.iter().filter(|c| !c.starts_with("local ")).collect();
+    assert!(others.is_empty(), "not told which store: {others:#?}");
+
+    // Whatever the caller's own setting is, `first` alone overrides it.
+    for (set, seen) in [(None, "configured "), (Some("cloud"), "cloud ")] {
+        s.write("storelog", "");
+        let mut c = s.cmd(&["pending", "--in", "boss"]);
+        if let Some(set) = set {
+            c.env("KOTO_SESSION_BACKEND", set);
+        }
+        c.output().unwrap();
+        let calls = s.stores();
+        assert!(calls.len() > 3, "{calls:#?}");
+        assert!(calls.iter().all(|c| c.starts_with(seen)), "{calls:#?}");
+    }
+}
+
+/// `far` is a run of another session, held by the anchors its links name.
+fn held_by(s: &Standin, anchors: &[&str]) {
+    driving(s, "boss");
+    for a in anchors {
+        s.write(&format!("context/far/koto/links/held-by/{a}"), "{}");
+    }
+}
+
+#[test]
+fn a_run_given_by_name_brings_the_trees_of_every_anchor_holding_it() {
+    let s = Standin::new();
+    let own = raised(&s, "worker", 1, &good());
+    let one = raised(&s, "worker", 2, &asking("Which queue?", &["a"]));
+    let two = raised(&s, "worker", 3, &asking("Which cache?", &["a"]));
+    held_by(&s, &["anchor-one", "anchor-two"]);
+    open_at(&s, "far", &[listed(&own, "worker", "below")]);
+    open_at(&s, "anchor-one", &[listed(&one, "worker", "below")]);
+    open_at(&s, "anchor-two", &[listed(&two, "worker", "below")]);
+    let v = first_with(&s, &["--in", "far"]);
+    assert_eq!(v["found"], json!(3), "{v}");
+    assert_eq!(v["unread"], json!([]), "{v}");
+    let log = s.log();
+    let count = |p: &str| log.iter().filter(|l| l.starts_with(p)).count();
+    assert_eq!(count("context list far"), 1, "one list for both: {log:#?}");
+    assert_eq!(count("session hierarchy"), 0, "{log:#?}");
+}
+
+/// koto says that one linked anchor doesn't exist and fails on the other for
+/// a reason of its own: the first has nothing to read, the second went unread.
+#[test]
+fn a_removed_anchor_is_left_out_and_a_failing_one_is_unread() {
+    let s = Standin::new();
+    let own = raised(&s, "worker", 1, &good());
+    held_by(&s, &["anchor-gone", "anchor-stuck"]);
+    open_at(&s, "far", &[listed(&own, "worker", "below")]);
+    s.write("no-session", "anchor-gone\n");
+    // The same code and field, and words that say it is gone: only koto's
+    // own list of unknown names counts.
+    s.write(
+        "fail",
+        "decisions open --at anchor-stuck|invalid_decision|no session or anchor named 'anchor-stuck' in the local store|at\n",
+    );
+    let v = first_with(&s, &["--in", "far"]);
+    assert_eq!(identities(&v), [own], "{v}");
+    let unread = v["unread"].as_array().unwrap();
+    assert_eq!(unread.len(), 1, "{v}");
+    assert_eq!(unread[0]["part"], json!("the tree of anchor-stuck"), "{v}");
+}
+
+#[test]
+fn a_run_whose_only_anchor_was_removed_is_read_from_its_own_tree() {
+    let s = Standin::new();
+    let own = raised(&s, "worker", 1, &good());
+    held_by(&s, &["anchor-gone"]);
+    open_at(&s, "far", &[listed(&own, "worker", "below")]);
+    s.write("no-session", "anchor-gone\n");
+    let v = first_with(&s, &["--in", "far"]);
+    assert_eq!(identities(&v), [own], "{v}");
+    assert_eq!(v["found"], json!(1), "{v}");
+    assert_eq!(v["unread"], json!([]), "{v}");
+
+    // With nothing in that tree it is still a read that found none.
+    open_at(&s, "far", &[]);
+    let v = first_with(&s, &["--in", "far"]);
+    assert_eq!(v["found"], json!(0), "{v}");
+    assert_eq!(v["unread"], json!([]), "{v}");
 }
 
 /// A read that failed is null, never a zero, and never ends in an error.

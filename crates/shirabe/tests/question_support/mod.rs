@@ -59,6 +59,7 @@ impl Standin {
             .env_remove("CLAUDE_CODE_SESSION_ID")
             .env_remove("SHIRABE_QUESTION_HOST")
             .env_remove("KOTO_ANCHOR")
+            .env_remove("KOTO_SESSION_BACKEND")
             .env_remove("NIWA_SESSION_STATE_DIR")
             .env_remove("SHIRABE_KOTO_READ_TIMEOUT")
             .env_remove("SHIRABE_KOTO_CALL_TIMEOUT")
@@ -145,6 +146,16 @@ impl Standin {
     /// reorders it.
     pub fn rawlog(&self) -> Vec<String> {
         std::fs::read_to_string(self.data.join("rawlog"))
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// Every koto call behind the store it was told to use, `configured` when
+    /// it was told none.
+    pub fn stores(&self) -> Vec<String> {
+        std::fs::read_to_string(self.data.join("storelog"))
             .unwrap_or_default()
             .lines()
             .map(str::to_string)

@@ -378,7 +378,7 @@ pub fn for_listing(given: Option<&str>) -> Result<Listing, Failure> {
 /// The anchors `session` holds a held-by link to, by name. Only an anchor
 /// koto still lists counts, closed or not: a removed one has no tree to
 /// read. The session itself may have ended.
-pub(super) fn anchors_of(session: &str) -> Result<Vec<String>, koto::Refused> {
+fn anchors_of(session: &str) -> Result<Vec<String>, koto::Refused> {
     let h = koto::run(&["session", "hierarchy", "--json", "--", session])?;
     let members = h
         .get("members")

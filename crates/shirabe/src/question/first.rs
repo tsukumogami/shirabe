@@ -21,8 +21,9 @@ use super::content::Body;
 use super::koto::{self, History, Refused};
 use super::render::{self, Source};
 use super::{
-    check_name, epoch_seconds, history_if_any, item_of, kept, listing_order, needcheck,
-    now_seconds, read_stored_by, recipient_string, session, untrusted, Failure, FirstArgs, OWNER,
+    check_name, epoch_seconds, history_if_any, item_of, kept, listing_order, name_ok, needcheck,
+    now_seconds, read_stored_by, recipient_string, session, untrusted, Failure, FirstArgs, HELD_BY,
+    OWNER,
 };
 
 /// How long the whole command may take. A safety net for a slow store, not
@@ -42,6 +43,16 @@ struct Place {
     positions: Vec<String>,
     /// The run whose earlier runs are looked up.
     run: Option<String>,
+    /// The run's context keys, when its anchors were taken from the links
+    /// among them. A link can outlive its anchor.
+    keys: Option<Vec<String>>,
+}
+
+impl Place {
+    /// Whether `at` is only known from a link of the run's.
+    fn linked(&self, at: &str) -> bool {
+        self.keys.is_some() && self.run.as_deref() != Some(at)
+    }
 }
 
 /// What came of one question that may be the person's.
@@ -83,7 +94,7 @@ struct Read {
 
 pub(super) fn run(a: &FirstArgs) -> Value {
     let started = Instant::now();
-    let read = koto::by(started + LIMIT, || {
+    let read = koto::by_local(started + LIMIT, || {
         let checked = match &a.in_ {
             Some(s) => check_name("in", "--in", s),
             None => Ok(()),
@@ -119,7 +130,7 @@ fn read(given: Option<&str>, deadline: Instant) -> Read {
         // The whole store's list doesn't need the session's place, so it runs
         // beside the look-up as well as beside the trees.
         let store = s.spawn(move || {
-            koto::by(deadline, || {
+            koto::by_local(deadline, || {
                 questions(&["decisions", "open", "--person=owner"]).map_err(|r| r.error)
             })
         });
@@ -127,13 +138,21 @@ fn read(given: Option<&str>, deadline: Instant) -> Read {
             Ok(None) => {}
             Ok(Some((p, unread))) => {
                 r.unread.extend(unread);
-                let run = p.run.clone();
-                let earlier =
-                    s.spawn(move || koto::by(deadline, || run.map(|run| earlier_trees(&run))));
-                let trees = koto::pooled(&p.positions, koto::READ_POOL, |at| open_at(at));
+                let (run, keys) = (p.run.clone(), p.keys.clone());
+                let earlier = s.spawn(move || {
+                    koto::by_local(deadline, || {
+                        run.map(|run| earlier_trees(&run, keys.as_deref()))
+                    })
+                });
+                let trees = koto::pooled(&p.positions, koto::READ_POOL, |at| match open_at(at) {
+                    // A removed anchor has no tree to miss.
+                    Err(_) if p.linked(at) && koto::holds_none(at) => Ok(None),
+                    read => read.map(Some),
+                });
                 for (at, t) in p.positions.iter().zip(trees) {
                     match t {
-                        Ok(qs) => {
+                        Ok(None) => {}
+                        Ok(Some(qs)) => {
                             read_any = true;
                             keep(&mut tree, qs);
                         }
@@ -304,14 +323,15 @@ fn open_at(position: &str) -> Result<Vec<Value>, String> {
 
 /// What the trees of the runs `run` was carried from hold, and what of them
 /// wasn't read. Only a run named by the two keys a carry leaves is read here:
-/// the tree of the session's anchor holds the others.
-fn earlier_trees(run: &str) -> (Vec<Value>, Vec<Value>) {
+/// the tree of the session's anchor holds the others. `keys` are `run`'s, when
+/// they were listed already.
+fn earlier_trees(run: &str, mut keys: Option<&[String]>) -> (Vec<Value>, Vec<Value>) {
     let mut held = Vec::new();
     let mut unread = Vec::new();
     let mut met = BTreeSet::from([run.to_string()]);
     let mut at = run.to_string();
     loop {
-        match koto::carried_from_read(&at) {
+        match koto::carried_from_read(&at, keys.take()) {
             Ok(None) => break,
             Ok(Some(p)) if !met.insert(p.clone()) => break,
             Ok(Some(p)) if met.len() > EARLIER_RUNS + 1 => {
@@ -377,16 +397,21 @@ fn place(given: Option<&str>) -> Result<Option<(Place, Vec<Value>)>, String> {
             Err(r) => unread.push(left("the runs this session drives", &r.error)),
         }
     }
+    let mut keys = None;
     let run = match given {
         Some(g) if anchors.iter().any(|a| a == g) => None,
         Some(g) => {
             if !known.contains(g) {
-                match session::anchors_of(g) {
-                    Ok(of) => anchors = of,
-                    Err(r) => {
-                        anchors.clear();
-                        unread.push(left(&format!("the tree of {g}'s anchor"), &r.error));
+                anchors.clear();
+                // Not `session::anchors_of`: it reads the whole hierarchy,
+                // more than a second in a large tree.
+                match koto::context_keys(g) {
+                    Ok(of) => {
+                        let links = of.iter().filter_map(|k| k.strip_prefix(HELD_BY));
+                        anchors = links.filter(|a| name_ok(a)).map(str::to_string).collect();
+                        keys = Some(of);
                     }
+                    Err(r) => unread.push(left(&format!("the tree of {g}'s anchor"), &r.error)),
                 }
             }
             Some(g.to_string())
@@ -414,6 +439,7 @@ fn place(given: Option<&str>) -> Result<Option<(Place, Vec<Value>)>, String> {
             name,
             positions,
             run,
+            keys,
         },
         unread,
     )))
