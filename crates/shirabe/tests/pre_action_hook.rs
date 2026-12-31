@@ -444,6 +444,57 @@ fn a_look_at_the_remote_branch_may_come_before_the_push() {
     assert!(r.contains(" subject: feat: add x\n"), "{r}");
 }
 
+/// The rows of `rows` whose deny reason, for a command run in `/`, fails
+/// `want`, each with that reason. A push checked there is denied for its work
+/// tree, so an empty reason means that no push was checked.
+fn rows_failing(rows: &[&str], want: impl Fn(&str) -> bool) -> Vec<String> {
+    rows.iter()
+        .map(|cmd| (cmd, plugin(cmd, &[])))
+        .filter(|(_, r)| !want(r))
+        .map(|(cmd, r)| format!("{cmd:?}: {r:?}"))
+        .collect()
+}
+
+const SAME_COMMAND: &str = "(same command: ";
+
+/// The requirements' words for a remote that may come before a push.
+const REMOTE_NAME: &str = "a name of ASCII letters, digits, `.`, `_` and `-` \
+    that starts with neither `.` nor `-`";
+
+#[test]
+fn a_refused_ls_remote_names_the_form_that_passes() {
+    let failing = rows_failing(
+        &[
+            "git ls-remote --heads origin topic; git push",
+            "git ls-remote; git push",
+            "git ls-remote https://example.com/r.git; git push",
+            "echo $(git ls-remote --heads origin); git push",
+            "git ls-remote origin topic || true; git push",
+            "git ls-remote origin | cat; git push",
+            "make &&\ngit ls-remote origin; git push",
+            "git ls-remote \"origin\"; git push",
+            "git ls-remote origin refs/heads/v1.*; git push",
+            "git ls-remote origin feature@2; git push",
+            "git ls-remote team/fork; git push",
+            "git ls-remote origin refs/heads/\u{e9}; git push",
+            "(ls; git ls-remote origin; ls); git push",
+            "make ||\ngit ls-remote origin; git push",
+            "make |\ngit ls-remote origin; git push",
+            "ls; \\\ngit ls-remote origin; git push",
+        ],
+        |r| {
+            r.contains(SAME_COMMAND)
+                && r.contains("`git ls-remote <remote> [<pattern>...]` without options, in ASCII letters, digits, spaces and `/._+-` only")
+                && r.contains(REMOTE_NAME)
+                && r.contains("only `;`, `&&` or a newline directly before or after it")
+                && r.contains("no newline in front that continues a `|`, `&&` or `||` or follows a backslash")
+                && r.contains("no parentheses or backquotes around it")
+                && !r.contains("only `;`, `&&`, `||`")
+        },
+    );
+    assert!(failing.is_empty(), "{failing:#?}");
+}
+
 /// The first executable `git` on this process's `PATH`.
 fn real_git() -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
