@@ -225,10 +225,13 @@ fn file_body(w: &Word, seg: &GhSegment, classified: &Classified) -> Result<Strin
         }
     };
     if classified.earlier_names_file(seg.index, &normalize(&path), &w.text) {
-        return Err(Case::SameCommand(format!(
-            "an earlier part of the same command names the body file `{}`, which it may write after the hook reads it",
-            w.text
-        )));
+        return Err(Case::SameCommand(
+            format!(
+                "an earlier part of the same command names the body file `{}`, which it may write after the hook reads it",
+                w.text
+            )
+            .into(),
+        ));
     }
     read_bounded(&path)
 }
