@@ -235,7 +235,8 @@ fn read(given: Option<&str>, deadline: Instant, listed: Option<Option<&BTreeSet<
     });
     // The lists are read side by side, so a question passed up to the person
     // between the reads can still name a session in the tree's. The store's
-    // entry counts then.
+    // entry counts then. It can also be the older of the two, for a question
+    // sent back to a session: `look` settles that from the history.
     if let Ok(all) = &store {
         let theirs: BTreeMap<_, _> = all
             .iter()
@@ -243,9 +244,9 @@ fn read(given: Option<&str>, deadline: Instant, listed: Option<Option<&BTreeSet<
             .filter_map(|q| Some((identity(q)?, q)))
             .collect();
         for q in tree.values_mut().chain(&mut earlier) {
-            if let Some(newer) = identity(q).and_then(|i| theirs.get(i)) {
+            if let Some(in_store) = identity(q).and_then(|i| theirs.get(i)) {
                 if !waits_on_owner(q) {
-                    *q = (*newer).clone();
+                    *q = (*in_store).clone();
                 }
             }
         }
@@ -324,10 +325,19 @@ fn identity(q: &Value) -> Option<&str> {
     q.get("identity").and_then(Value::as_str)
 }
 
+/// Add a list's questions to the tree. Lists read side by side can disagree on
+/// who a question waits on, so an entry that names the person counts over one
+/// that doesn't, in either order. Otherwise the first one stays.
 fn keep(tree: &mut BTreeMap<String, Value>, questions: Vec<Value>) {
     for q in questions {
-        if let Some(i) = identity(&q).map(str::to_string) {
-            tree.entry(i).or_insert(q);
+        let Some(i) = identity(&q).map(str::to_string) else {
+            continue;
+        };
+        match tree.get(&i) {
+            Some(kept) if waits_on_owner(kept) || !waits_on_owner(&q) => {}
+            _ => {
+                tree.insert(i, q);
+            }
         }
     }
 }
@@ -402,6 +412,8 @@ fn look(identity: &str, listed: bool) -> Result<Seen, Failure> {
     let h = History::read(identity)?;
     // The history is read after the lists, so its word on who the question
     // waits on now is the newer one: it may have been sent back to a session.
+    // A history that names nobody says nothing on that, so the list's word
+    // stands rather than losing a question of the person's.
     let now = h.raw.get("addressee").filter(|a| !a.is_null());
     let theirs = now.map_or(listed, is_owner);
     if !h.open() || !(theirs || h.carried_from_person(&format!("person:{OWNER}"))) {

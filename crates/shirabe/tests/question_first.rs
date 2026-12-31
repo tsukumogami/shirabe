@@ -687,6 +687,81 @@ fn a_question_of_an_earlier_run_passed_up_between_the_reads_is_asked() {
     );
 }
 
+/// The store's list and one of the session's two trees were read before the
+/// pass-up, and the other tree after it. The entry that names the person
+/// counts, whichever tree comes first, and the history still has the last word.
+#[test]
+fn a_question_only_one_of_the_two_trees_has_under_the_person_is_asked() {
+    for person_in in ["the anchor's tree", "the run's tree"] {
+        let s = Standin::new();
+        let stored = stored_of(&good());
+        let serve = |id: usize, h: &str| s.serve("worker", &format!("{id:012}"), &stored, h);
+        let passed_up = serve(1, WITH_THE_PERSON);
+        let up_and_closed = serve(2, CLOSED);
+        let up_and_sent_back = serve(3, WITH_BOSS);
+        let all = [&passed_up, &up_and_closed, &up_and_sent_back];
+        let before = all.map(|q| still_with_boss(q));
+        let after = all.map(|q| listed(q, "worker", "below"));
+        driving(&s, "boss");
+        let (anchors, runs) = if person_in == "the anchor's tree" {
+            (&after, &before)
+        } else {
+            (&before, &after)
+        };
+        open_at(&s, &anchor(), anchors);
+        open_at(&s, "boss", runs);
+        open_for_owner(&s, &[]);
+        let v = first(&s);
+        assert_eq!(identities(&v), [passed_up], "only {person_in} has it: {v}");
+        assert_eq!(
+            (&v["found"], &v["elsewhere"]),
+            (&json!(1), &json!(0)),
+            "{v}"
+        );
+    }
+}
+
+/// The same where the later list is an earlier run's tree.
+#[test]
+fn a_question_only_an_earlier_runs_tree_has_under_the_person_is_asked() {
+    let s = Standin::new();
+    let q = raised(&s, "worker", 1, &good());
+    driving(&s, "boss2");
+    open_at(&s, &anchor(), &[]);
+    open_at(&s, "boss2", &[still_with_boss(&q)]);
+    open_at(&s, "boss", &[listed(&q, "worker", "below")]);
+    open_for_owner(&s, &[]);
+    s.write("context/boss2/coord/predecessor", "boss");
+    s.write("context/boss/coord/carried-by", "boss2");
+    let v = first(&s);
+    assert_eq!(identities(&v), [q], "{v}");
+    assert_eq!(v["found"], json!(1), "{v}");
+}
+
+/// koto's history names the session a question was carried to. The question
+/// stays the person's, whether the lists were read before the carry or after.
+#[test]
+fn a_carried_question_whose_history_names_the_session_is_still_asked() {
+    let owner = json!({"kind": "person", "handle": "owner"});
+    let boss = json!({"kind": "session", "name": "boss"});
+    let s = Standin::new();
+    let history = format!("{}{WITH_BOSS}", carried_history(owner.clone()));
+    let q = s.serve("worker", "000000000001", &stored_of(&good()), &history);
+    let before = listed(&q, "worker", "below");
+    let mut after = before.clone();
+    after["addressee"] = boss.clone();
+    after["addressees"] = json!([owner, boss]);
+    driving(&s, "boss");
+    for l in [before, after] {
+        open_at(&s, &anchor(), &[l.clone()]);
+        open_at(&s, "boss", &[l]);
+        open_for_owner(&s, &[]);
+        let v = first(&s);
+        assert_eq!(identities(&v), [q.as_str()], "{v}");
+        assert_eq!(v["found"], json!(1), "{v}");
+    }
+}
+
 /// A question passed up between the reads costs its own two calls, and a pass
 /// in which nothing was passed up costs what it did.
 #[test]
