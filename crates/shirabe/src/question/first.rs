@@ -252,7 +252,8 @@ fn read(given: Option<&str>, deadline: Instant, listed: Option<Option<&BTreeSet<
         }
     }
     // A question an earlier run's tree holds is this session's only where it
-    // still is the person's.
+    // still is the person's. That is judged only now: before the store's entry
+    // replaced it, a question just passed up would have been left out here.
     earlier.retain(may_be_owners);
     keep(&mut tree, earlier);
     let tree_unread = r
@@ -394,7 +395,7 @@ fn waits_on_owner(q: &Value) -> bool {
 
 /// Whether a listed question waits on the person, or did before it was moved:
 /// a carry readdresses the question to a session, and it stays the person's.
-/// [`look`] settles the second case from the question's history.
+/// [`look`] settles either case from the question's history.
 fn may_be_owners(q: &Value) -> bool {
     waits_on_owner(q)
         || q.get("addressees")
