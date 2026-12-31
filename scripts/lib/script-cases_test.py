@@ -372,5 +372,80 @@ class OneSignal(unittest.TestCase):
         self.misses("blocked", self.FOR, **self.building())
 
 
+# Notes its start and its end. One that isn't alone waits for the other of its
+# pair to have started, for ten seconds at most, so a run that starts only one
+# case at a time leaves a different log.
+NOTES = """#!/bin/sh
+echo "start $1" >> log
+case "$1" in
+    a1) other=a2 ;; a2) other=a1 ;; b1) other=b2 ;; b2) other=b1 ;; *) other= ;;
+esac
+if [ -n "$other" ]; then
+    n=0
+    until grep -q "^start $other$" log || [ "$n" -ge 100 ]; do sleep 0.1; n=$((n + 1)); done
+else
+    sleep 0.7
+fi
+echo "end $1" >> log
+"""
+
+
+class CasesAlone(unittest.TestCase):
+    """A case whose entry says `"alone": true` (shirabe#3754)."""
+
+    write = OneSignal.write
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="script-cases-test.")
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.runner = os.path.join(self.root, "scripts", "lib", "script-cases.py")
+        os.makedirs(os.path.dirname(self.runner))
+        shutil.copy(RUNNER, self.runner)
+        self.write("scripts/cases/notes.sh", NOTES, 0o755)
+        subprocess.run(["git", "init", "-q", self.root], check=True)
+        subprocess.run(["git", "-C", self.root, "add", "scripts"], check=True)
+
+    def run_cases(self, cases, args):
+        """Run a skill with these cases; the exit status, the output, and the
+        lines the cases noted."""
+        self.write("skills/demo/evals/evals.json", json.dumps({"skill_name": "demo", "evals": cases}))
+        self.write("log", "")
+        environment = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+        environment.pop("SHIRABE_BIN", None)
+        proc = subprocess.run([sys.executable, self.runner] + args, cwd=self.root, env=environment,
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True, timeout=COMES)
+        with open(os.path.join(self.root, "log"), encoding="utf-8") as fh:
+            return proc.returncode, proc.stdout, fh.read().splitlines()
+
+    @staticmethod
+    def case(name, **more):
+        return dict({"name": name, "grader": "script", "run": "scripts/cases/notes.sh " + name}, **more)
+
+    def test_it_runs_with_no_other_case(self):
+        orders = (["a1", "a2", "x", "b1", "b2"], ["x", "a1", "a2", "b1", "b2"],
+                  ["a1", "a2", "b1", "b2", "x"], ["a1", "a2", "x", "y", "b1", "b2"])
+        for way in ["--for", "demo"], ["--all"]:
+            for jobs in 2, 3, 9:
+                for order in orders:
+                    with self.subTest(way=way, jobs=jobs, order=order):
+                        cases = [self.case(name, **({"alone": True} if name in "xy" else {})) for name in order]
+                        status, out, log = self.run_cases(cases, way + ["--jobs", str(jobs)])
+                        self.assertEqual(status, 0, out)
+                        self.assertEqual(sorted(log), sorted("%s %s" % (what, name) for name in order
+                                                             for what in ("start", "end")))
+                        going = set()
+                        for line in log:
+                            what, name = line.split()
+                            if what == "end":
+                                going.remove(name)
+                                continue
+                            self.assertFalse(
+                                going if name in "xy" else going & {"x", "y"},
+                                "a case that runs alone may start only when no other case is running, and no "
+                                "other starts until it has ended: %s" % ", ".join(log))
+                            going.add(name)
+
+
 if __name__ == "__main__":
     unittest.main()
