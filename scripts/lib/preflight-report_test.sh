@@ -720,6 +720,92 @@ for TOOL in koto shirabe; do
     assert_lacks "shipped table: $TOOL on a tsuku with no source registered is not a no-route report" \
         "$(prose "$ROUTE_OUT")" "No install route is available"
 done
+
+echo
+echo "--- a host without tsuku ---"
+
+# koto and shirabe each have an install script that needs only curl. The table
+# holds it as a second record, for a host without tsuku (#3757). The commands
+# stand in the table alone: these cases read them from there.
+
+# table_command <tool> <route> -- the command of one shipped record.
+table_command() {
+    awk -F '\t' -v tool="$1" -v route="$2" \
+        '$1 == tool && $2 == route { print $5 }' "$REPO/scripts/lib/tool-routes.tsv"
+}
+
+CURLCALLS=$(mktmp)/calls
+: >"$CURLCALLS"
+CURLONLY=$(mktmp)
+{
+    printf '#!/bin/bash\n'
+    printf 'printf "%%s\\n" "$*" >> %s\n' "$CURLCALLS"
+    printf 'exit 1\n'
+} >"$CURLONLY/curl"
+chmod +x "$CURLONLY/curl"
+NODRIVER=$(mktmp)
+
+for TOOL in koto shirabe; do
+    WANT=$(table_command "$TOOL" install-script)
+    if [ -n "$WANT" ]; then
+        pass "without tsuku: the table has an install-script record for $TOOL"
+    else
+        fail "without tsuku: the table has no install-script record for $TOOL"
+    fi
+    route_case linux "$CURLONLY" "$TOOL" install
+    assert_eq "without tsuku: $TOOL gets the script's command, and only that" \
+        "  $WANT" "$(printf '%s\n' "$ROUTE_OUT" | grep '^  [^ ]')"
+    assert_lacks "without tsuku: $TOOL is not a no-route report" \
+        "$(prose "$ROUTE_OUT")" "No install route is available"
+
+    # With neither driver there is still no command, and the list of what was
+    # checked names both routes.
+    route_case linux "$NODRIVER" "$TOOL" install
+    assert_has "without tsuku or curl: $TOOL is a no-route report" \
+        "$(prose "$ROUTE_OUT")" "No install route is available on this host"
+    assert_has "without tsuku or curl: $TOOL's list gives tsuku's reason" \
+        "$(prose "$ROUTE_OUT")" "tsuku tsuku does not resolve"
+    assert_has "without tsuku or curl: $TOOL's list gives the script's reason" \
+        "$(prose "$ROUTE_OUT")" "install-script curl does not resolve"
+done
+assert_eq "without tsuku: choosing the route runs no curl" "" "$(cat "$CURLCALLS")"
+
+# With tsuku there, the report is the one the tsuku record alone gives, byte
+# for byte: whether tsuku knows the tool, refuses it, or is too slow to answer.
+# The slow case is the one a plain `curl -` probe would get wrong, since a
+# confirmed record beats an unconfirmed one above it.
+TSUKUONLY=$(mktmp)
+awk -F '\t' '$2 != "install-script"' "$REPO/scripts/lib/tool-routes.tsv" >"$TSUKUONLY/tool-routes.tsv"
+KNOWS=$(mktmp)
+REFUSES=$(mktmp)
+SLOWANDCURL=$(mktmp)
+cp "$NOSRC/tsuku" "$KNOWS/tsuku"
+{
+    printf '#!/bin/bash\n'
+    printf 'exit 6\n'
+} >"$REFUSES/tsuku"
+chmod +x "$REFUSES/tsuku"
+cp "$SLOWDRIVER/tsuku" "$SLOWANDCURL/tsuku"
+cp "$CURLONLY/curl" "$KNOWS/curl"
+cp "$CURLONLY/curl" "$REFUSES/curl"
+cp "$CURLONLY/curl" "$SLOWANDCURL/curl"
+for TOOL in koto shirabe; do
+    for CASE in "knows it:$KNOWS" "refuses it:$REFUSES" "is slow:$SLOWANDCURL"; do
+        if [ "${CASE%%:*}" = "is slow" ]; then
+            PREFLIGHT_PROBE_BUDGET=1
+        fi
+        PREFLIGHT_LIB="$TSUKUONLY"
+        route_case linux "${CASE#*:}" "$TOOL" install
+        WANT="$ROUTE_OUT"
+        PREFLIGHT_LIB="$REPO/scripts/lib"
+        route_case linux "${CASE#*:}" "$TOOL" install
+        PREFLIGHT_PROBE_BUDGET="$SAVED_BUDGET"
+        assert_eq "with a tsuku that ${CASE%%:*}: $TOOL's report is unchanged" "$WANT" "$ROUTE_OUT"
+    done
+    # The last case above is the slow one.
+    assert_has "with a tsuku that is slow:$TOOL still gets tsuku's command" \
+        "$ROUTE_OUT" "  $(table_command "$TOOL" tsuku)"
+done
 PREFLIGHT_LIB="$ROUTEDIR"
 
 echo
@@ -1165,6 +1251,59 @@ assert_lacks "unregistered niwa end to end: no no-route statement" \
     "$(prose "$RUN_OUT")" "No install route is available"
 assert_lacks "unregistered niwa end to end: tsuku is not said to not know niwa" \
     "$(prose "$RUN_OUT")" "does not know"
+
+# --- no tsuku, and the commands as printed -----------------------------------
+# koto and shirabe both missing on a host without tsuku. The commands are read
+# from the report and run as they stand, then the same check runs again: in
+# that shell, where it has nothing to say, and in a new one, where it finds
+# both off PATH and names the right env files. curl and the two install scripts
+# are stand-ins here, so nothing is downloaded.
+STANDIN=$(mktmp)
+{
+    printf '#!/bin/bash\n'
+    printf 'for url in "$@"; do :; done\n'
+    printf 'case "$url" in\n'
+    printf '  https://raw.githubusercontent.com/tsukumogami/koto/main/install.sh) tool=koto ;;\n'
+    printf '  https://raw.githubusercontent.com/tsukumogami/shirabe/main/install.sh) tool=shirabe ;;\n'
+    printf '  *) exit 22 ;;\n'
+    printf 'esac\n'
+    printf 'printf "mkdir -p \\"\\$HOME/.%%s/bin\\"\\n" "$tool"\n'
+    printf 'printf "cp %s/%%s \\"\\$HOME/.%%s/bin/%%s\\"\\n" "$tool" "$tool" "$tool"\n' "$BIN"
+    printf 'printf "echo '"'"'export PATH=\\"\\$HOME/.%%s/bin:\\$PATH\\"'"'"' > \\"\\$HOME/.%%s/env\\"\\n" "$tool" "$tool"\n'
+} >"$STANDIN/curl"
+chmod +x "$STANDIN/curl"
+STANDPATH="$STANDIN:$OSPATH_LINUX:/usr/bin:/bin"
+STANDHOME=$(mktmp)
+write_decl "$ROOT" "bare" 'koto\t-\t-\talways' 'shirabe\t-\t-\talways'
+
+# bare_run <script> -- one shell on the bare host: its own HOME, no root list.
+bare_run() {
+    (
+        cd "$NEUTRAL" || exit 111
+        unset SHIRABE_PREFLIGHT_ROOTS
+        HOME="$STANDHOME" PATH="$STANDPATH" CLAUDE_PLUGIN_ROOT="$ROOT" "$BASH_BIN" "$1"
+    ) 2>&1
+}
+BARECHECK=$(mktmp)/check.sh
+printf '"%s" "%s/scripts/skill-preflight.sh" bare\n' "$BASH_BIN" "$ROOT" >"$BARECHECK"
+BARE=$(bare_run "$BARECHECK")
+assert_eq "bare host: one command for each of the two programs" "2" "$(indented_lines "$BARE")"
+BAREINSTALL=$(mktmp)/install.sh
+{
+    printf '%s\n' "$BARE" | sed -n 's/^  \([^ ]\)/\1/p'
+    printf 'echo "the check again:"\n'
+    cat "$BARECHECK"
+} >"$BAREINSTALL"
+assert_eq "bare host: after the printed commands the same check has nothing to say" \
+    "the check again:" "$(bare_run "$BAREINSTALL")"
+BARE=$(bare_run "$BARECHECK")
+for TOOL in koto shirabe; do
+    assert_has "bare host, a new shell: $TOOL is found off PATH" \
+        "$(prose "$BARE")" "Do not reinstall $TOOL. It is already here."
+    assert_has "bare host, a new shell: $TOOL's own env file is named" \
+        "$BARE" "  . \"\$HOME/.$TOOL/env\""
+done
+assert_lacks "bare host, a new shell: no install command is offered" "$BARE" "install.sh"
 
 echo
 echo "preflight-report_test.sh: $PASS_COUNT passed, $FAIL_COUNT failed"

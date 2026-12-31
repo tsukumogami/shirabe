@@ -388,6 +388,66 @@ assert_prose_contains "the default list names the tsuku root first" \
     "Checked PATH first, then $FAKEHOME/.tsuku/tools/current,"
 assert_prose_contains "the default list carries the shirabe and local roots" \
     "$FAKEHOME/.shirabe/bin, and $FAKEHOME/.local/bin."
+assert_prose_contains "the default list carries koto's own folder after tsuku's" \
+    "$FAKEHOME/.tsuku/tools/current, $FAKEHOME/.koto/bin, $FAKEHOME/.shirabe/bin,"
+assert_contains "a program in tsuku's folder still gets tsuku's env file" \
+    "  . ~/.tsuku/env"
+
+# koto's and shirabe's own install scripts each put their program in a folder
+# of their own, with an env file beside it. A program found there is installed,
+# and the line that puts it on PATH is that folder's, not tsuku's (#3733).
+
+# remedy_finds <home> <tool>
+#
+# Runs the report's one command line in a new shell and prints where that shell
+# then finds the tool, so a case tests the line and not only its wording.
+remedy_finds() {
+    local home="$1" tool="$2" line script
+    line=$(sed -n 's/^  \([^ ]\)/\1/p' <<<"$OUT")
+    script=$(mktmp)/remedy.sh || exit 1
+    printf '%s\ncommand -v %s\n' "$line" "$tool" >"$script"
+    HOME="$home" PATH="/usr/bin:/bin" "$BASH_BIN" "$script" 2>&1
+}
+
+for TOOL in koto shirabe; do
+    run_reset
+    ROOT=$(new_root)
+    FAKEHOME=$(mktmp)
+    fake_bin "$FAKEHOME/.$TOOL/bin" "$TOOL"
+    printf 'export PATH="$HOME/.%s/bin:$PATH"\n' "$TOOL" >"$FAKEHOME/.$TOOL/env"
+    write_decl "$ROOT" "ownfolder" '#schema\tskill-requires/v1' "$TOOL"'\tversion\t-\talways'
+    RUN_ROOTS_MODE="unset"
+    RUN_HOME="$FAKEHOME"
+    run_preflight "$ROOT" "ownfolder" "$TOOL in its own folder"
+    assert_prose_not_contains "$TOOL in its own folder: not reported as missing" \
+        "$TOOL is not installed on this host"
+    assert_prose_contains "$TOOL in its own folder: nothing needs installing" \
+        "prerequisite not met, and nothing needs installing."
+    assert_contains "$TOOL in its own folder: the report names that folder's env file" \
+        "  . \"\$HOME/.$TOOL/env\""
+    assert_not_contains "$TOOL in its own folder: tsuku's env file isn't named" ".tsuku/env"
+    FOUND=$(remedy_finds "$FAKEHOME" "$TOOL")
+    if [ "$FOUND" = "$FAKEHOME/.$TOOL/bin/$TOOL" ]; then
+        pass "$TOOL in its own folder: the line printed puts it on PATH"
+    else
+        fail "$TOOL in its own folder: after the line printed, the shell found [$FOUND]"
+    fi
+
+    # The same folder without its env file, as when only the program was copied
+    # there: a line that sources a missing file would fail, so the report gives
+    # the PATH line for the folder itself.
+    rm "$FAKEHOME/.$TOOL/env"
+    run_preflight "$ROOT" "ownfolder" "$TOOL in its own folder, no env file"
+    assert_contains "$TOOL with no env file: the report gives the folder's PATH line" \
+        "  export PATH=\"\$HOME/.$TOOL/bin:\$PATH\""
+    assert_not_contains "$TOOL with no env file: no env file is named" "/env"
+    FOUND=$(remedy_finds "$FAKEHOME" "$TOOL")
+    if [ "$FOUND" = "$FAKEHOME/.$TOOL/bin/$TOOL" ]; then
+        pass "$TOOL with no env file: the line printed puts it on PATH"
+    else
+        fail "$TOOL with no env file: after the line printed, the shell found [$FOUND]"
+    fi
+done
 
 # A root entry that fails the path allowlist is not rendered.
 run_reset
