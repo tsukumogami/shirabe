@@ -23,8 +23,8 @@ pub enum Now<'a> {
     /// Refused: the question takes no other answer.
     Final,
     /// Refused: the pick is late, or nothing that counts for it shows that a
-    /// person was there. The question isn't settled with options of its own, so
-    /// a later pick could still change it.
+    /// person was there. The question isn't settled with options of its own, so,
+    /// unless its asker withdrew it, a later pick could still change it.
     NotReplaced,
     /// Refused: it can't be shown to be newer than what is there.
     Unclear,

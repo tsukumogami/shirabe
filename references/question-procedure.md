@@ -680,8 +680,8 @@ with options of its own, a new question that says in plain words what was asked
 and what was answered. A pick from the latest turn is refused the same way only
 when it can't be shown to be newer than what the owner answered elsewhere, or
 when it counts only as of when it was made or its prompt was opened: then the
-message says not to ask again. It says the same of a pick from an earlier turn
-when nothing that counts for it shows that a person was there.
+message says not to ask again. It says the same of any pick when nothing that
+counts for it shows that a person was there.
 Whenever the output or the error carries `earlier_close`, tell the owner the
 sentence in its `say`, as it stands: it says what had closed the question and
 what became of their answer.

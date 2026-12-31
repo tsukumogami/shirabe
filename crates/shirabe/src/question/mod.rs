@@ -6480,7 +6480,7 @@ fn against_close(
     let Some(close) = h.closing() else {
         return Ok(None);
     };
-    // Nobody can be asked again.
+    // The question isn't put to the person again.
     let late = shown != Shown::Person;
     let field = |k: &str| close.get(k).and_then(Value::as_str);
     let answered = close.pointer("/decider/kind").and_then(Value::as_str) == Some("person");

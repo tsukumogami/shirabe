@@ -656,6 +656,8 @@ fn a_record_that_breaks_off_after_a_typed_turn_doesnt_say_that_nobody_is_here() 
                 let case = format!("{}, options: {options}, attended: {mode:?}", close.1);
                 let out = answer(&s, mode, CALL, &[]);
                 stays_closed(&s, &out, &closed_at, COUNTS_EARLIER, &case);
+                let said = String::from_utf8_lossy(&out.stdout);
+                assert!(!said.contains("is here now"), "{case}: {said}");
             }
         }
     }
@@ -699,6 +701,38 @@ fn a_person_at_the_opening_in_another_turn_isnt_denied() {
 /// A prompt nobody was there for, at its opening or at the pick.
 fn nobody_there() -> Vec<Value> {
     long_open(now_ms() - 9 * HOUR, 2 * HOUR, &[], "Postgres")
+}
+
+/// koto keeps the asking session's own withdrawal as an answer entry. A pick
+/// that replaces no close says that the question was withdrawn, not that the
+/// close stands.
+#[test]
+fn a_pick_on_a_question_its_asker_withdrew_says_nobody_is_waiting() {
+    let closed_at = stamp(now_ms() - 8 * HOUR);
+    let [(key, mut close), ..] = closes(&closed_at, "no longer needed");
+    close["session"] = json!("solo");
+    close["outcome"] = json!("withdrawn");
+    close["decider"] = json!({"kind": "session"});
+    let withdrawn = (key, close);
+    let [at_the_pick, at_the_opening] = passing_late();
+    for (way, rows) in [at_the_pick, at_the_opening, ("refused", nobody_there())] {
+        for mode in MODES {
+            let s = session(&rows, false);
+            closed_by(&s, &withdrawn, false);
+            let case = format!("{way}, attended: {mode:?}");
+            let e = held_back(&s, &answer(&s, mode, CALL, &[]), "answered", &case);
+            assert_eq!(
+                e["earlier_close"]["kind"],
+                json!("withdrawn"),
+                "{case}: {e}"
+            );
+            assert_eq!(
+                e["earlier_close"]["say"],
+                json!("Nobody is waiting for this any more: the session that asked withdrew it. Your answer wasn't recorded."),
+                "{case}: {e}"
+            );
+        }
+    }
 }
 
 /// A pick refused for want of a person, on a question closed meanwhile, exits 1

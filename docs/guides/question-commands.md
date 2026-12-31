@@ -1612,8 +1612,9 @@ question, decide the rest:
   say which turn the pick was made in, or who started a later turn, a line
   after the pick can't be read, a later message can't be shown in full (it
   holds an image, say, or is longer than one refusal can print), or one has the
-  shape of a secret, which is never printed or stored. Put the question to the
-  owner again.
+  shape of a secret, which is never printed or stored. Do what the message
+  says: put the question to the owner again, or bring the pick to whoever
+  dispatched the session.
 
 With `--unrelated-through`, the pick is stored first, with the later messages'
 ids as its reason. What the owner typed then goes into the answering session's
@@ -1681,10 +1682,10 @@ What a session closed on its own, by settling the question itself or saying it
 is no longer needed, is the one kind of close the two picks treat differently
 whatever the times are. Unless the question was settled and has options of its
 own, a pick from the latest turn for which the rule holds as of now replaces it,
-since the owner's word outranks the session's. Any other pick doesn't: it is
-refused, the close is printed, and the message says what comes next: putting the
-question to the owner in a new prompt, raising a new question, or telling them
-what closed it.
+since the owner's word outranks the session's. Any other pick doesn't. When the
+session's record could be read, it is refused, the close is printed, and the
+message says what comes next: putting the question to the owner in a new prompt,
+raising a new question, or telling them what closed it.
 
 When no record of the harness session can be found, the pick is refused, with
 or without `--call`: nothing says when it was made.
