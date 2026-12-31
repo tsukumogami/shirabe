@@ -555,8 +555,8 @@ own non-interactive flag (`--auto`), so a session run that way doesn't call
 `answer` at all.
 
 When the question was the review of a provisional decision, take the look that
-`/shirabe:pending` describes at the start of its step 3 once the answer is on
-record: after a pick, whether koto recorded it or the command closed the
+`references/pending-rest.md` describes at the start of its step 3 once the
+answer is on record: after a pick, whether koto recorded it or the command closed the
 question on the owner's intent, a typed reply, a retry, a relayed close or a
 `settle --on-intent`. koto doesn't tell the session that decided. The look lists
 only decisions made at this session's place or below. When it doesn't list this
@@ -678,6 +678,9 @@ header, text and options, answered in its own turn, or, for a question raised
 with options of its own, a new question that says in plain words what was asked
 and what was answered. A pick from the latest turn is refused the same way only
 when it can't be shown to be newer than what the owner answered elsewhere.
+Whenever the output or the error carries `earlier_close`, tell the owner the
+sentence in its `say`, as it stands: it says what had closed the question and
+what became of their answer.
 
 A pick from an earlier turn is stored only when koto reports no part of the
 question's records that it couldn't read. Older versions of koto don't report

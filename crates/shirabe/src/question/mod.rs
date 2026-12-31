@@ -46,12 +46,15 @@ pub mod about;
 pub mod answer;
 pub mod attempt;
 pub mod content;
+pub mod earlier;
+pub mod first;
 pub mod held;
 pub mod kept;
 pub mod koto;
 pub mod ladder;
 pub mod late;
 pub mod lifecycle;
+pub mod listing_file;
 pub mod needcheck;
 pub mod provisional;
 pub mod render;
@@ -302,6 +305,11 @@ enum QuestionCommands {
     /// session, the ones held behind another, the incomplete ones, and the
     /// answers that have arrived and that no decision cites yet. Reads only.
     Pending(PendingArgs),
+    /// The first prompt for the person, from this machine's store alone: the
+    /// steps only they can take, else the questions to decide, in the
+    /// listing's order, with what to say beside it. Quick, and never the
+    /// whole list: `pending` is. Reads only, and always exits 0.
+    First(FirstArgs),
     /// Render stored questions into the question tool's input and a plain
     /// text form. The output holds no time, path or session name.
     Render(RenderArgs),
@@ -522,6 +530,24 @@ struct RaiseArgs {
 }
 
 #[derive(Args)]
+struct FirstArgs {
+    /// The session whose questions are asked.
+    /// Without it, the session resolved for the harness session.
+    #[arg(long = "in", value_name = "SESSION")]
+    in_: Option<String>,
+    /// List the questions in this machine's store that this session's tree
+    /// doesn't hold, not only how many there are.
+    #[arg(long)]
+    elsewhere: bool,
+    /// The file holding what `pending` printed: the one `--listing-file` put
+    /// it in, or the one its output went to. Then no prompt is made, and
+    /// `say`, `missing_here` and `not_listed` cover only what waits on the
+    /// person and isn't in that listing.
+    #[arg(long, value_name = "FILE")]
+    listing: Option<std::path::PathBuf>,
+}
+
+#[derive(Args)]
 struct PendingArgs {
     /// The session listing its questions.
     /// Without it, the session resolved for the harness session.
@@ -533,6 +559,11 @@ struct PendingArgs {
     /// List the questions at and below this session or anchor.
     #[arg(long, value_name = "SESSION_OR_ANCHOR")]
     at: Option<String>,
+    /// Write the listing to this file as well, the `listing_file` that
+    /// `first` printed. It appears there whole or not at all, and nothing is
+    /// replaced. A listing that can't be written is printed all the same.
+    #[arg(long, value_name = "FILE")]
+    listing_file: Option<std::path::PathBuf>,
 }
 
 #[derive(Args)]
@@ -893,6 +924,10 @@ pub fn run(args: QuestionArgs) -> ExitCode {
     };
     let (name, result) = match koto::set_call_timeout(flag) {
         Ok(()) => dispatch(args.command),
+        // It always exits 0, so that a caller goes on with the full listing.
+        Err(f) if matches!(args.command, QuestionCommands::First(_)) => {
+            ("first", Ok(first::not_started(&f)))
+        }
         Err(f) => ("", Err(f)),
     };
     report(name, result)
@@ -904,6 +939,7 @@ fn dispatch(command: QuestionCommands) -> (&'static str, Result<Value, Failure>)
             ("raise", with_in(&a.in_, || raise_pre(&a), |s| raise(&a, s)))
         }
         QuestionCommands::Pending(a) => ("pending", pending_cmd(&a)),
+        QuestionCommands::First(a) => ("first", Ok(first::run(&a))),
         QuestionCommands::Render(a) => ("render", render_cmd(&a)),
         QuestionCommands::Answer(a) => (
             "answer",
@@ -1979,12 +2015,21 @@ enum Stored {
 /// question is never reported broken during a stall. An empty answer, or one
 /// of white space alone, is an error too ([`Refused::no_answer`]).
 fn read_stored(identity: &str, packet_want: Option<&str>) -> Result<Stored, Refused> {
+    read_stored_by(identity, packet_want, koto::run_raw)
+}
+
+/// [`read_stored`], with koto run by `run`.
+fn read_stored_by(
+    identity: &str,
+    packet_want: Option<&str>,
+    run: impl Fn(&[&str]) -> Result<Vec<u8>, Refused>,
+) -> Result<Stored, Refused> {
     let Some(want) = packet_want else {
         return Ok(Stored::NoPacket);
     };
     let read = ["decisions", "content", "read", "--", identity];
-    let answer = match koto::run_raw(&read) {
-        Err(r) if r.not_found() => koto::run_raw(&read),
+    let answer = match run(&read) {
+        Err(r) if r.not_found() => run(&read),
         first => first,
     };
     match answer {
@@ -2914,7 +2959,9 @@ const PREDECESSOR_READS: usize = 3;
 /// - for each of the `PREDECESSOR_READS` nearest earlier runs, the combined
 ///   read from it is taken under what is left of `cap`, and each item there
 ///   waiting on `own` or `position` that `v` doesn't already list is added,
-///   with its raiser, machine and age as koto gives them. An earlier run's
+///   with its raiser, machine and age as koto gives them. From a run known
+///   only by the two keys a carry leaves, so is each item that still waits
+///   on the owner. An earlier run's
 ///   read that fails or runs out of time is named in `unread`, never taken
 ///   as nothing carried in.
 ///
@@ -2992,8 +3039,9 @@ fn with_succession(
                 }
                 earlier.push(r.clone());
             }
-            match koto::by(deadline, || koto::carried_from(&r)) {
-                Some(p) if p != own => r = p,
+            // A read that fails is taken as no carry.
+            match koto::by(deadline, || koto::carried_from_read(&r, None)) {
+                Ok(Some(p)) if p != own => r = p,
                 _ => break,
             }
         }
@@ -3010,13 +3058,19 @@ fn with_succession(
         } else {
             koto::fleet_read(OWNER, pred, left).map_err(|r| r.error)
         };
+        // koto's chain doesn't name a run only the two carry keys know, so
+        // nothing else lists what waits on the owner below it.
+        let by_keys = !older.contains(pred);
+        let owners = |item: &Value| {
+            by_keys && item.get("waiting_on").and_then(Value::as_str) == Some("person:owner")
+        };
         match read {
             Ok(p) => {
                 for item in p["items"].as_array().cloned().unwrap_or_default() {
                     let Some(id) = item.get("identity").and_then(Value::as_str) else {
                         continue;
                     };
-                    if waits_on(&item, &here) && seen.insert(id.to_string()) {
+                    if (owners(&item) || waits_on(&item, &here)) && seen.insert(id.to_string()) {
                         added.push(item);
                     }
                 }
@@ -3629,16 +3683,25 @@ fn finish(g: Gathered, position: Option<&str>, passed_at: Option<Option<&str>>) 
         });
     }
     questions.sort_by(|a, b| {
-        a.held
-            .cmp(&b.held)
-            .then(b.waiting.cmp(&a.waiting))
-            .then(epoch_order(&a.time).cmp(&epoch_order(&b.time)))
-            .then(a.identity.as_bytes().cmp(b.identity.as_bytes()))
+        listing_order(
+            (a.held, a.waiting, &a.time, &a.identity),
+            (b.held, b.waiting, &b.time, &b.identity),
+        )
     });
     Pending {
         questions,
         incomplete: g.incomplete.into_values().collect(),
     }
+}
+
+/// The order questions are listed and presented in, each given as whether it
+/// is held behind another, how much waits on it, its time and its identity:
+/// held ones last, then the most waited on first, then the oldest.
+fn listing_order(a: (bool, usize, &str, &str), b: (bool, usize, &str, &str)) -> std::cmp::Ordering {
+    a.0.cmp(&b.0)
+        .then(b.1.cmp(&a.1))
+        .then(epoch_order(a.2).cmp(&epoch_order(b.2)))
+        .then(a.3.as_bytes().cmp(b.3.as_bytes()))
 }
 
 /// A koto time as nanoseconds since the epoch, its fraction included, so
@@ -3949,7 +4012,16 @@ fn naming_unread_kept(
 }
 
 fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
-    naming_unread_kept(|not_read| pending_read(a, not_read))
+    let listing = naming_unread_kept(|not_read| pending_read(a, not_read))?;
+    if let Some(file) = &a.listing_file {
+        if let Err(why) = listing_file::write(file, &listing) {
+            eprintln!(
+                "shirabe question pending: the listing is only printed, not written to its \
+                 file: {why}"
+            );
+        }
+    }
+    Ok(listing)
 }
 
 fn pending_read(a: &PendingArgs, kept_not_read: &mut Vec<Value>) -> Result<Value, Failure> {
@@ -4470,16 +4542,27 @@ fn render_item(identity: &str) -> Result<render::Item, Failure> {
         // Presenting a closed question would ask the owner again.
         return Err(closed(identity, &h, "a closed question is not presented"));
     }
-    match read_stored(identity, h.packet().as_deref())? {
-        Stored::Good(c) => {
-            let header = koto::prompt_header(&h.raiser(), &h.id())?;
-            Ok(render::Item {
-                identity: identity.to_string(),
-                session: h.raiser(),
-                header,
-                content: *c,
-            })
-        }
+    let stored = read_stored(identity, h.packet().as_deref())?;
+    item_of(identity, &h, stored, || {
+        koto::prompt_header(&h.raiser(), &h.id())
+    })
+}
+
+/// The question ready to render from its history and stored content, or why
+/// it can't be presented. `header` is asked for only when it can.
+fn item_of(
+    identity: &str,
+    h: &History,
+    stored: Stored,
+    header: impl FnOnce() -> Result<String, Refused>,
+) -> Result<render::Item, Failure> {
+    match stored {
+        Stored::Good(c) => Ok(render::Item {
+            identity: identity.to_string(),
+            session: h.raiser(),
+            header: header()?,
+            content: *c,
+        }),
         Stored::NoPacket => Err(Failure::unpresentable(
             "no_content",
             format!("{identity} was raised with no stored content; it cannot be presented"),
@@ -5436,6 +5519,8 @@ struct AnswerReady {
     /// The digest koto holds of the question's content, for the comparison a
     /// refused pick needs ([`wording`]). None for a typed reply.
     packet: Option<String>,
+    /// What had closed the question already, for the output to say.
+    earlier: Option<earlier::Earlier>,
 }
 
 /// What `answer`'s reads found.
@@ -5491,17 +5576,55 @@ fn answer_picked_or_typed(
         }
     };
     match ready {
-        Ready::Write(r) => {
+        Ready::Write(mut r) => {
             // The new answer replaces a kept one, or removes it once koto
             // counts it, and then nothing may say that one stays.
             let before = kept::get(&a.identity);
-            let done = answer_write(a, *r);
+            let had = r.earlier.take();
+            let done = with_earlier_close(&a.identity, answer_write(a, *r), had);
             if kept::get(&a.identity) != before {
                 kept_not_read.clear();
             }
             done
         }
         Ready::Stands(out) => Ok(out),
+    }
+}
+
+/// `done`, with what had closed the question before this answer.
+fn with_earlier_close(
+    identity: &str,
+    done: Result<Value, Failure>,
+    had: Option<earlier::Earlier>,
+) -> Result<Value, Failure> {
+    use earlier::{Earlier, Now};
+    match done {
+        Ok(mut out) => {
+            if let Some(had) = had {
+                out["earlier_close"] = had.to_json(Now::Recorded(out["text"].as_str()));
+            }
+            Ok(out)
+        }
+        Err(f) => {
+            // koto names the question's `id` when it is closed for good. A
+            // close written since the question was read is read now.
+            let closed = f.exit == EXIT_KOTO_REFUSED && f.field.as_deref() == Some("id");
+            let had = match had {
+                None if closed => History::read(identity).ok().and_then(|h| Earlier::of(&h)),
+                had => had,
+            };
+            let now = if f.code == "answer_unconfirmed" {
+                Now::Recorded(None)
+            } else if closed {
+                Now::Final
+            } else {
+                Now::Unknown
+            };
+            Err(match had {
+                Some(had) => f.with("earlier_close", had.to_json(now)),
+                None => f,
+            })
+        }
     }
 }
 
@@ -6103,6 +6226,7 @@ fn answer_reads(
             since: Vec::new(),
             not_read: Vec::new(),
             packet: None,
+            earlier: earlier::Earlier::of(&h),
         })));
     }
     let redirected = a.in_.as_deref() == Some(raiser.as_str());
@@ -6277,6 +6401,7 @@ fn answer_reads(
         since,
         not_read,
         packet: h.packet(),
+        earlier: earlier::Earlier::of(&h),
     })))
 }
 
@@ -6323,6 +6448,7 @@ fn against_close(
         field("session").unwrap_or_default(),
         field("id").unwrap_or_default(),
     );
+    let had = |now| earlier::Earlier::of(h).map(|e| e.to_json(now));
     if same {
         return Ok(Some(json!({
             "v": 1,
@@ -6332,6 +6458,7 @@ fn against_close(
             "reading": reading_of(close),
             "text": close["text"],
             "already_recorded": true,
+            "earlier_close": had(earlier::Now::Stands),
         })));
     }
     let text = ["text", "words", "reason"].iter().find_map(|k| field(k));
@@ -6365,6 +6492,14 @@ fn against_close(
             "time": close["time"],
             "text": text.filter(|_| !hidden).map(untrusted::text),
         }),
+    )
+    .with(
+        "earlier_close",
+        json!(had(if settled {
+            earlier::Now::Final
+        } else {
+            earlier::Now::Unclear
+        })),
     )
     .cause_kind(CauseKind::Refused))
 }
@@ -7083,6 +7218,7 @@ fn answer_write(a: &AnswerArgs, r: AnswerReady) -> Result<Value, Failure> {
         since,
         not_read,
         packet,
+        earlier: _, // the caller's, for whatever comes back from here
     } = r;
     let in_arg = format!("--in={}", resolved.name);
     let by_arg = format!("--by=person:{OWNER}");

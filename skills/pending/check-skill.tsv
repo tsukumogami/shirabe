@@ -5,8 +5,11 @@
 #
 # cost <suite> <seconds>: the suite's CPU seconds (user plus system). Suites
 # launch costliest first. pending_test.sh drives the real koto through every
-# group; thin-skill_test.sh reads two files. Both rows are estimates from the
-# work each suite does, to be replaced by a measured run.
+# group; thin-skill_test.sh reads three files and runs one small script. Both
+# rows are estimates from the work each suite does, to be replaced by a
+# measured run.
+# pending-first_engine_test.sh is measured.
 cost	pending_test.sh	90
 cost	thin-skill_test.sh	1
 cost	question-lifecycle_engine_test.sh	60
+cost	pending-first_engine_test.sh	29

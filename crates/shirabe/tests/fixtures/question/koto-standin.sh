@@ -26,8 +26,13 @@
 #   status/<session>   the JSON `status <session>` prints (default: a
 #                      running session, is_terminal false)
 #   session-list.json  the JSON `session list` prints (default: [])
+#   no-session         names koto holds no session or anchor for, one per line:
+#                      `session reports` and `decisions open --at` refuse one
+#                      as koto does
 #   hierarchy/<name>   the JSON `session hierarchy --json <name>` prints
 #                      (default: <name> alone, running)
+#   workflows/<id>     the JSON `session workflows --harness-session <id>`
+#                      prints (default: no anchor, no run, read whole)
 #   context/<session>/<key> the bytes `context get -- <session> <key>`
 #                      prints (default: a refusal, as for a missing key);
 #                      `context list -- <session>` lists the keys written
@@ -51,6 +56,7 @@
 #                      items, no unread parts)
 #   open-fleet/<x>     the same for one position, ahead of open-fleet.json
 #   history/<key>      the JSON `decisions history <identity>` prints
+#   history-after/<key> the same once `decisions answer` has been called
 #   content/<key>      the bytes `decisions content read <identity>` prints
 #   other-content      the bytes it prints instead, whatever the identity
 #   write-unnamed      `decisions content write` answers without `question`
@@ -124,11 +130,13 @@
 # caller values as `--option=value`. The stand-in records each call exactly
 # as given in $KOTO_STANDIN/rawlog, then rewrites it to subcommand words,
 # positionals, then options, each `--option=value` split in two, and logs and
-# serves that form.
+# serves that form. $KOTO_STANDIN/storelog has the same calls, each behind the
+# store the caller asked koto for (KOTO_SESSION_BACKEND, or "configured").
 set -euo pipefail
 
 D="${KOTO_STANDIN:?KOTO_STANDIN is not set}"
 printf '%s\n' "$*" >> "$D/rawlog"
+printf '%s %s\n' "${KOTO_SESSION_BACKEND:-configured}" "$*" >> "$D/storelog"
 
 words=()
 pos=()
@@ -333,6 +341,22 @@ if [ -f "$D/fail" ]; then
     done < "$D/fail"
 fi
 
+if [ -f "$D/no-session" ]; then
+    case "$*" in
+        "session reports "*)
+            if grep -qxF -- "$3" "$D/no-session"; then
+                printf '{"command":"session reports","error":"no such name here","unknown":["%s"]}\n' "$3" >&2
+                exit 4
+            fi
+            ;;
+        "decisions open --at "*)
+            if grep -qxF -- "$4" "$D/no-session"; then
+                refuse invalid_decision "no such name here" at
+            fi
+            ;;
+    esac
+fi
+
 # sha256sum is GNU coreutils; macOS ships shasum instead. Either prints the
 # same hex digest first, so the header is the same on both.
 sha256_of_stdin() {
@@ -363,6 +387,9 @@ case "${1:-} ${2:-}" in
             printf '{"session":"%s","via":null,"origin":{"state":"none"}}\n' "$3"
         fi
         ;;
+    "session reports")
+        printf '{"v":1,"store":"local","session":"%s","reports":[]}\n' "$3"
+        ;;
     "status "*)
         if [ -f "$D/status/$2" ]; then cat "$D/status/$2"; else
             printf '{"name":"%s","current_state":"work","is_terminal":false}\n' "$2"
@@ -382,6 +409,12 @@ case "${1:-} ${2:-}" in
     "session hierarchy")
         if [ -f "$D/hierarchy/$3" ]; then cat "$D/hierarchy/$3"; else
             printf '{"v":1,"root":"%s","unreadable":[],"members":[{"name":"%s","alive":true,"close_kind":null}]}\n' "$3" "$3"
+        fi
+        ;;
+    "session workflows")
+        # `session workflows --harness-session <id> --json`
+        if [ -f "$D/workflows/$4" ]; then cat "$D/workflows/$4"; else
+            printf '{"v":1,"harness_session":"%s","store":"local","complete":true,"stop":null,"refused":0,"current":null,"anchors":[],"workflows":[]}\n' "$4"
         fi
         ;;
     "session anchor")
@@ -452,6 +485,9 @@ case "${1:-} ${2:-}" in
         ;;
     "decisions history")
         key="${3/\//_}"
+        if [ -f "$D/history-after/$key" ] && grep -q '^decisions answer ' "$D/log"; then
+            cat "$D/history-after/$key"; exit 0
+        fi
         if [ -f "$D/history/$key" ]; then cat "$D/history/$key"; exit 0; fi
         [ -f "$D/raised/$key" ] || refuse decision_not_found "no question $3"
         { read -r session; read -r packet; } < "$D/raised/$key"

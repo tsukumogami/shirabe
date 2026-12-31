@@ -71,7 +71,7 @@ into two subcommands, and each is matched against `allowed-tools` on its own. A
 single `Bash(shirabe:*)` entry would leave the `echo` half undeclared, and an
 undeclared subcommand deletes the skill silently rather than degrading it.
 
-`/inflight` is the only skill carrying two injected lines, so its `allowed-tools`
+`/inflight` carries two injected lines, so its `allowed-tools`
 carries four patterns rather than two: the pair above, plus
 `Bash(${CLAUDE_PLUGIN_ROOT}/scripts/skill-preflight.sh *), Bash(true)` for
 the preflight line every skill now has at the top of its body. The list is

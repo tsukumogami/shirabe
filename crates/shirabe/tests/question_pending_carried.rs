@@ -78,6 +78,33 @@ fn a_chain_of_carries_is_read_back_to_the_first_run() {
 }
 
 #[test]
+fn a_question_for_the_owner_below_a_run_that_was_carried_is_listed() {
+    // koto's read at the new run doesn't reach the carried run's tree, so a
+    // question there that still waits on the owner is in no other list the
+    // new run makes.
+    let (s, q) = worker_question("manager", "person:owner");
+    carried(&s, "manager", "manager2");
+    let p = pending(&s, "manager2");
+    assert_eq!(listed(&p, &q), 1, "{p}");
+    // One that waits on some other session is still not this run's.
+    let (s, q) = worker_question("manager", "session:other");
+    carried(&s, "manager", "manager2");
+    let p = pending(&s, "manager2");
+    assert_eq!(listed(&p, &q), 0, "{p}");
+}
+
+#[test]
+fn a_question_for_the_owner_below_a_superseded_run_is_not_added() {
+    // koto's own chain names this earlier run, so what it lists for the
+    // owner is koto's to place: only what waits on the session is added.
+    let (s, q) = worker_question("boss", "person:owner");
+    superseded(&s, "boss", "boss2");
+    let p = pending(&s, "boss2");
+    assert_eq!(listed(&p, &q), 0, "{p}");
+    assert!(read_tree_of(&s, "boss"), "{:?}", s.log());
+}
+
+#[test]
 fn a_predecessor_that_does_not_name_the_run_back_is_not_read() {
     // A later run whose coord/predecessor names an earlier one it didn't
     // carry (a run started from a brief naming it): the earlier tree isn't
@@ -122,7 +149,9 @@ fn a_carry_key_read_that_fails_drops_only_that_earlier_tree() {
 }
 
 #[test]
-fn a_run_nothing_carried_costs_one_key_read() {
+fn a_run_nothing_carried_costs_one_list_of_its_keys() {
+    // The list, not the key: koto notes each read of a key in the run's own
+    // folder, and a listing leaves no trace in a run that was never carried.
     let (s, _) = worker_question("manager", "session:manager");
     let _ = pending(&s, "manager");
     let reads: Vec<String> = s
@@ -130,10 +159,7 @@ fn a_run_nothing_carried_costs_one_key_read() {
         .into_iter()
         .filter(|l| l.starts_with("context "))
         .collect();
-    assert_eq!(
-        reads,
-        vec!["context get manager coord/predecessor".to_string()]
-    );
+    assert_eq!(reads, vec!["context list manager".to_string()]);
 }
 
 #[test]

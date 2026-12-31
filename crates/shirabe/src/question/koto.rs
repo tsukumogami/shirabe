@@ -474,6 +474,32 @@ pub fn by<T>(deadline: Instant, f: impl FnOnce() -> T) -> T {
     f()
 }
 
+/// The variable koto takes its store from ahead of its configuration, and the
+/// value that names this machine's own.
+const STORE: (&str, &str) = ("KOTO_SESSION_BACKEND", "local");
+
+thread_local! {
+    /// Whether every koto this thread starts reads this machine's store
+    /// alone, while [`by_local`] runs.
+    static LOCAL: Cell<bool> = const { Cell::new(false) };
+}
+
+/// [`by`], with every koto call `f` makes on this thread reading this
+/// machine's store alone, whatever store koto is configured with. A bucket
+/// costs each call seconds. The setting goes to the koto started and never
+/// into this process's environment. As with the deadline, a thread `f` spawns
+/// sets its own; [`pooled`] hands both on.
+pub fn by_local<T>(deadline: Instant, f: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            LOCAL.with(|l| l.set(self.0));
+        }
+    }
+    let _restore = Restore(LOCAL.with(|l| l.replace(true)));
+    by(deadline, f)
+}
+
 /// Run `f`, a read with a cap of its own ([`fleet_read`]), without charging
 /// its time to the deadline [`by`] set: that deadline moves out by as long as
 /// `f` took, so the calls after it have the time they had before it. The
@@ -494,8 +520,9 @@ pub const READ_POOL: usize = 8;
 /// Run `f` over `items`, at most `limit` at a time, and return the results
 /// in the items' order. Each worker thread is held to the deadline [`by`]
 /// set on the calling thread, when there is one, so the pool spends the same
-/// shared budget a serial loop would, just not one call after another. One
-/// item or fewer runs on the calling thread.
+/// shared budget a serial loop would, just not one call after another, and
+/// reads the store the calling thread reads ([`by_local`]). One item or fewer
+/// runs on the calling thread.
 pub fn pooled<T: Sync, R: Send>(items: &[T], limit: usize, f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let n = items.len();
@@ -503,12 +530,14 @@ pub fn pooled<T: Sync, R: Send>(items: &[T], limit: usize, f: impl Fn(&T) -> R +
         return items.iter().map(&f).collect();
     }
     let deadline = DEADLINE.with(Cell::get);
+    let local = LOCAL.with(Cell::get);
     let next = AtomicUsize::new(0);
     let slots: Vec<Mutex<Option<R>>> = (0..n).map(|_| Mutex::new(None)).collect();
     std::thread::scope(|s| {
         for _ in 0..limit.min(n) {
             s.spawn(|| {
                 DEADLINE.with(|d| d.set(deadline));
+                LOCAL.with(|l| l.set(local));
                 loop {
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     if i >= n {
@@ -682,6 +711,9 @@ fn run_bounded(
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    if LOCAL.with(Cell::get) {
+        cmd.env(STORE.0, STORE.1);
+    }
     let mut child = start(&mut cmd).map_err(|e| match e.kind() {
         ErrorKind::NotFound => ExecError::NotFound,
         _ => ExecError::Spawn(e),
@@ -765,7 +797,7 @@ fn kind_of(args: &[&str]) -> Kind {
         ["version" | "status", ..]
         | ["owner", "trust", ..]
         | ["context", "get" | "list", ..]
-        | ["session", "list" | "origin" | "chain" | "hierarchy", ..]
+        | ["session", "list" | "origin" | "chain" | "hierarchy" | "workflows" | "reports", ..]
         | ["decisions", "content", "read", ..]
         | ["decisions", "list" | "show" | "open" | "attempts" | "history" | "precedent" | "chain", ..] => {
             Kind::Read
@@ -1125,6 +1157,69 @@ pub fn run_raw_input(args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, Ref
     }
 }
 
+/// Run a koto read and return its stdout unchanged, stopped right at the
+/// limit [`by`] set. [`run_raw`] asks koto whether it takes a deadline flag
+/// first, and lets a call that carries the flag run [`DEADLINE_BACKSTOP`]
+/// past its limit: a call and a wait the first prompt has no time for.
+pub fn read_raw(args: &[&str]) -> Result<Vec<u8>, Refused> {
+    let out = read_out(args).map_err(|e| not_run(args, e))?;
+    if out.ok {
+        Ok(out.stdout)
+    } else {
+        Err(refusal(args, &out))
+    }
+}
+
+/// What koto answered the read `args`, a refusal included.
+fn read_out(args: &[&str]) -> Result<Output, ExecError> {
+    exec_for(args, bound_now().ok_or(ExecError::NoTime)?, None)
+}
+
+/// [`read_raw`], with koto's JSON parsed.
+pub fn read(args: &[&str]) -> Result<Value, Refused> {
+    serde_json::from_slice(&read_raw(args)?).map_err(|_| Refused {
+        code: "koto_output".into(),
+        field: None,
+        check: None,
+        reason: None,
+        session: None,
+        machine: None,
+        fields: Vec::new(),
+        stopped: None,
+        error: format!("{} printed something that is not JSON", command_line(args)),
+    })
+}
+
+/// Whether koto says that it holds no session or anchor named `name`. koto's
+/// refusal of a list at that name doesn't tell this apart from other faults
+/// by its code, and `session origin` gives none. `session reports` lists the
+/// sessions it doesn't know in a field of its own, `unknown`, on standard
+/// error, so no sentence is read here. Any other failure is no answer, so
+/// false.
+pub fn holds_none(name: &str) -> bool {
+    let Ok(out) = read_out(&["session", "reports", "--json", "--", name]) else {
+        return false;
+    };
+    let said: Value = serde_json::from_slice(&out.stderr).unwrap_or_default();
+    let unknown = said.get("unknown").and_then(Value::as_array);
+    !out.ok && unknown.is_some_and(|u| u.iter().any(|n| n == name))
+}
+
+/// The error for a listing that printed JSON with no `questions` list.
+pub fn not_a_list(args: &[&str]) -> Refused {
+    Refused {
+        code: "koto_output".into(),
+        field: None,
+        check: None,
+        reason: None,
+        session: None,
+        machine: None,
+        fields: Vec::new(),
+        stopped: None,
+        error: format!("{} printed no `questions` list", command_line(args)),
+    }
+}
+
 /// The name and session id of every session `koto session list` prints one
 /// for. A session held only on another machine is listed with no id, so it
 /// is left out.
@@ -1364,7 +1459,7 @@ fn predecessor(session: &str) -> Option<String> {
 /// names, counted only when that run's `coord/predecessor` names `session`
 /// back. A key left behind by a carry that didn't hold (or written by hand)
 /// then names no successor, and the raise and the pending listing, which
-/// reads the same pair from the other end ([`carried_from`]), agree on
+/// reads the same pair from the other end ([`carried_from_read`]), agree on
 /// every carry. `None` when either key is absent or a read fails.
 pub fn carried_to(session: &str) -> Option<String> {
     let to = carried_by(session)?;
@@ -1387,25 +1482,35 @@ pub fn carried_to_read(session: &str) -> Result<Option<String>, Refused> {
 /// The text `session`'s context key `key` holds, trimmed; `None` when koto
 /// lists no such key, or it is empty.
 pub fn context_text(session: &str, key: &str) -> Result<Option<String>, Refused> {
+    context_text_in(&context_keys(session)?, session, key)
+}
+
+/// The names of `session`'s context keys. koto answers a name it holds no
+/// session for with an empty list too.
+pub fn context_keys(session: &str) -> Result<Vec<String>, Refused> {
     let list = ["context", "list", "--", session];
     let keys = run(&list)?;
-    let Some(keys) = keys
-        .as_array()
-        .and_then(|a| a.iter().map(Value::as_str).collect::<Option<Vec<_>>>())
-    else {
-        return Err(Refused {
-            code: "koto_output".into(),
-            field: None,
-            check: None,
-            reason: None,
-            session: None,
-            machine: None,
-            fields: Vec::new(),
-            stopped: None,
-            error: format!("{} printed no list of keys", command_line(&list)),
-        });
+    let names = |a: &Vec<Value>| {
+        a.iter()
+            .map(|k| k.as_str().map(str::to_string))
+            .collect::<Option<Vec<_>>>()
     };
-    if !keys.contains(&key) {
+    keys.as_array().and_then(names).ok_or_else(|| Refused {
+        code: "koto_output".into(),
+        field: None,
+        check: None,
+        reason: None,
+        session: None,
+        machine: None,
+        fields: Vec::new(),
+        stopped: None,
+        error: format!("{} printed no list of keys", command_line(&list)),
+    })
+}
+
+/// [`context_text`], with `session`'s keys already listed.
+fn context_text_in(keys: &[String], session: &str, key: &str) -> Result<Option<String>, Refused> {
+    if !keys.iter().any(|k| k == key) {
         return Ok(None);
     }
     let raw = run_raw(&["context", "get", "--", session, key])?;
@@ -1417,10 +1522,30 @@ pub fn context_text(session: &str, key: &str) -> Result<Option<String>, Refused>
 /// names, counted only when that run's [`CARRIED_BY`] names `session` back.
 /// `coord/predecessor` also names a run a takeover fenced or a brief started
 /// from, which never point forward, so the pair is what marks a carry. `None`
-/// when either key is absent or a read fails.
-pub fn carried_from(session: &str) -> Option<String> {
-    let pred = predecessor(session)?;
-    (carried_by(&pred).as_deref() == Some(session)).then_some(pred)
+/// when either key is absent.
+/// The keys are listed before one is read, so a run without them leaves no
+/// trace of the look: koto notes each read of a key in the run's own folder.
+/// `keys` are `session`'s, when the caller has listed them.
+pub fn carried_from_read(
+    session: &str,
+    keys: Option<&[String]>,
+) -> Result<Option<String>, Refused> {
+    const PREDECESSOR: &str = "coord/predecessor";
+    let pred = match keys {
+        Some(keys) => context_text_in(keys, session, PREDECESSOR)?,
+        None => context_text(session, PREDECESSOR)?,
+    };
+    let Some(pred) = pred else {
+        return Ok(None);
+    };
+    if pred == session {
+        return Ok(None);
+    }
+    let forward = match context_text(&pred, CARRIED_BY) {
+        Err(r) if r.not_found() => None,
+        read => read?,
+    };
+    Ok((forward.as_deref() == Some(session)).then_some(pred))
 }
 
 pub struct History {
@@ -1912,6 +2037,7 @@ mod tests {
             &["version"][..],
             &["decisions", "answer", "--help"],
             &["decisions", "content", "read", "--", "s/1"],
+            &["session", "workflows", "--harness-session", "h", "--json"],
             &["owner", "trust", "--list"],
         ] {
             assert_eq!(kind_of(read), Kind::Read, "{read:?}");
