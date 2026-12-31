@@ -63,19 +63,26 @@ def judge(best, worst, plain, limit, stop):
     return ratio, stopped
 
 
-def judge_planted(name, best, worst, plain, limit, stop):
+def judge_planted(name, best, worst, plain, limit, stop, short=""):
     """Whether a planted run was caught, which rule caught it, and whether its
-    ratio may be used to work the limit out."""
-    ratio, stopped = judge(best, worst, plain, limit, stop)
-    # A run that was stopped would have taken longer.
+    ratio may be used to work the limit out. <short> is what a run without the
+    whole prompt gave, empty when each held it."""
+    ratio, late = judge(best, worst, plain, limit, stop)
+    if short:
+        short = "a run came back without the whole prompt (%s)" % short
+    # A run that was stopped would have taken longer. koto can stop a read
+    # before the command's own limit, and then only the prompt shows it.
+    stopped = "; ".join(filter(None, (late, short)))
     bound = ". A stopped run's ratio is only a lower bound: leave it out of LIMIT's sum"
     if ratio:
         return True, "%s is caught by the ratio: %s%s" % (
             name, "; ".join(filter(None, (ratio, stopped))), bound if stopped else "")
     if stopped:
-        return True, ("%s is caught by the %d ms alone: %s. Its ratio was %.2f, under the limit of %.2f, "
+        # A real run fails by either of the two as well.
+        rule = " and ".join(filter(None, ("the %d ms" % stop if late else "", "its prompt" if short else "")))
+        return True, ("%s is caught by %s alone: %s. Its ratio was %.2f, under the limit of %.2f, "
                       "so this machine doesn't show that the ratio catches it%s"
-                      % (name, stop, stopped, best / plain, limit, bound))
+                      % (name, rule, stopped, best / plain, limit, bound))
     return False, ("%s isn't caught: %.2f of the plain read, under the limit of %.2f. One more read of the "
                    "whole store has to fail; look at LIMIT, not at the command" % (name, best / plain, limit))
 
@@ -129,11 +136,11 @@ def take(label, ways, wanted, limit):
             took, used, status, output = timed(argv, env)
             wall[name].append(took)
             cpu[name].append(used)
-            # A quick run that found less proves nothing. A planted one may run
-            # into the command's own limit, which is a way to fail.
+            # A quick run that found less proves nothing. A planted one may have
+            # been stopped, which is a way to fail: judge_planted() says so.
             if name == PLAIN and status != 0:
                 broken[name] = "exit %s" % status
-            elif name in ("first", "first --in") and (status != 0 or shown(output) != wanted):
+            elif name != PLAIN and (status != 0 or shown(output) != wanted):
                 broken[name] = "exit %s, prompt %s" % (status, json.dumps(shown(output)))
     for name, _, _ in ways:
         line = "%s: %s %s ms, processor time %s" % (label, name, three(wall[name]), three(cpu[name]))
@@ -198,7 +205,8 @@ def run(shirabe, koto, planted, source, limit, rounds, wanted, checks):
         wall, broken = take("planted round", plain + slowed, wanted, limit)
         if usable("planted round", broken):
             for name, _, _ in slowed:
-                caught, what = judge_planted(name, min(wall[name]), max(wall[name]), min(wall[PLAIN]), limit, stop)
+                caught, what = judge_planted(name, min(wall[name]), max(wall[name]), min(wall[PLAIN]), limit, stop,
+                                             broken.get(name, ""))
                 check(caught, what)
                 # A pass shows only figures, and which rule caught it is one.
                 figure(what)

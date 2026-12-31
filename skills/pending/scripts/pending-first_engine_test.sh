@@ -194,14 +194,24 @@ phase "checks 1 and 2"
 # `figure: ` lines of each machine. By hand, run this suite by its path, with
 # PENDING_FIRST_ROUNDS=<n> for more rounds. On a hosted machine they come from
 # its ordinary runs: the case runner's closed environment drops that variable.
-#   - A planted ratio counts only if the command's own 4 seconds stopped none of
-#     the runs behind it. A stopped run would have taken longer, so its ratio is
-#     only a lower bound. Its line says so.
+#   - A planted ratio counts only if none of the runs behind it was stopped: none
+#     took the command's own 4 seconds or came back without the whole prompt. A
+#     stopped run would have taken longer, so its ratio is only a lower bound.
+#     Its line says so.
 #   - A machine that gives no other planted ratio adds only its real ones.
 #   - If the highest real ratio on any machine reaches the lowest planted one
 #     that counts, there is no such limit.
 #   - LIMIT times the plain read's best has to stay under 2000 ms on each
-#     machine at its normal speed. The plain read's line gives that number.
+#     machine at its normal speed. The plain read's line gives that number. If
+#     it reaches 2000 ms on a machine, a passing ratio no longer shows that the
+#     command stays under 2000 ms there: don't fit LIMIT to it, decide anew how
+#     that machine is judged.
+#
+# A run can be cut off before the command's 4 seconds. The command gives koto
+# the time it has left in whole seconds, rounded down (exec_bounded in
+# crates/shirabe/src/question/koto.rs), and koto stops a read there. So from a
+# little over 3 s a real run may come back without the whole prompt, which
+# fails. That follows from the code and wasn't measured.
 #
 # A slow machine slows both reads, but not by exactly the same factor: the
 # command reads with several koto processes at once, the plain read is one, so
@@ -218,7 +228,10 @@ phase "checks 1 and 2"
 # and a slower command can pass. So when koto's version changes, compare the
 # plain read's time too, and work LIMIT out again if it moved.
 LIMIT=0.98
-# 6 while LIMIT is provisional, 3 with the final one.
+# 6 while LIMIT is provisional, 3 with the final one: the figures for hosted
+# macOS come from a single run started by hand, which has to give enough of
+# them. The suite's `cost` row in check-skill.tsv was measured with 6 and
+# changes with this number.
 ROUNDS=${PENDING_FIRST_ROUNDS:-6}
 TIMES="$HERE/testdata/time_reads.py"
 FIRST_RS="$ROOT/crates/shirabe/src/question/first.rs"
@@ -281,6 +294,27 @@ same "3: a figure line says which rule caught each planted run" \
     "$(sed -n 's/^figure: \(planted first.* is caught by the ratio\): .*/\1/p' "$T/figures")" \
     "planted first is caught by the ratio
 planted first --in is caught by the ratio"
+
+# A planted run can be cut off before the 4 seconds. This stand-in's prompts
+# aren't whole: `first` finds less, and `--in` fails. The first limit is under
+# every ratio, the second over every one.
+mkdir -p "$T/short"
+printf '#!/bin/sh\n[ "$3" != --in ] || exit 3\necho %s\n' \
+    "'{\"prompt\": null, \"found\": null, \"elsewhere\": 0, \"unread\": []}'" >"$T/short/shirabe"
+chmod +x "$T/short/shirabe"
+# cut_short <limit>: the planted runs' lines, with R for each measured ratio.
+cut_short() {
+    python3 "$TIMES" run "$T/short/shirabe" "$T/failing/koto" "$T/failing" "$FIRST_RS" "$1" 1 "[[],0,0,[]]" "$T/checks" 2>&1 |
+        sed -n 's/^figure: \(planted first.* caught.*\)/\1/p' |
+        sed -e 's/[0-9.]* of the plain read,/R of the plain read,/' -e 's/ratio was [0-9.]*,/ratio was R,/'
+}
+SUM="A stopped run's ratio is only a lower bound: leave it out of LIMIT's sum"
+same "3: a planted run over the limit without the whole prompt stays out of the sum" "$(cut_short 0)" \
+    "planted first is caught by the ratio: R of the plain read, the limit is 0.00; a run came back without the whole prompt (exit 0, prompt [[], null, 0, []]). $SUM
+planted first --in is caught by the ratio: R of the plain read, the limit is 0.00; a run came back without the whole prompt (exit 3, prompt \"unreadable\"). $SUM"
+same "3: a planted run under the limit without the whole prompt is caught by that alone" "$(cut_short 100000)" \
+    "planted first is caught by its prompt alone: a run came back without the whole prompt (exit 0, prompt [[], null, 0, []]). Its ratio was R, under the limit of 100000.00, so this machine doesn't show that the ratio catches it. $SUM
+planted first --in is caught by its prompt alone: a run came back without the whole prompt (exit 3, prompt \"unreadable\"). Its ratio was R, under the limit of 100000.00, so this machine doesn't show that the ratio catches it. $SUM"
 
 # The figures go straight to this suite's output, so a run that is cut off
 # keeps those already taken; the checks made so far are reported too.
