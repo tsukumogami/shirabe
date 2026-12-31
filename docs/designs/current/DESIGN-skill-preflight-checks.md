@@ -1750,9 +1750,15 @@ path by which report text becomes an arbitrary command line. The `gh`-on-Linux
 exclusion is the first entry and the reason the table exists: emitting a command
 known to produce a segfaulting binary is a real harm, and leaving that knowledge
 in a TOML comment is what R20 exists to end. The koto, shirabe and niwa commands
-name their source, and running one on a host that never registered it registers
-it in tsuku's user configuration. tsuku asks first on a terminal; without one it
-registers the source without asking, unless `strict_registries` is on.
+that go through tsuku name their source, and running one on a host that never
+registered it registers it in tsuku's user configuration. tsuku asks first on a
+terminal; without one it registers the source without asking, unless
+`strict_registries` is on. The install-script commands for koto and shirabe,
+offered only where tsuku doesn't resolve, run a script from the tool's main branch
+as the user, without asking. The script checks its download against the release's
+checksum when `sha256sum` or `shasum` is there and only warns when neither is.
+When the user's shell is bash or zsh, it also adds a line to their startup files,
+unless it's there already.
 
 **The check never refuses a skill.** R17 is a security property as much as a
 usability one. A check that could refuse would give anyone who can influence the
