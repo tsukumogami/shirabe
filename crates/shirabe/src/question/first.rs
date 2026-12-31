@@ -152,7 +152,12 @@ pub(super) fn run(a: &FirstArgs) -> Value {
         }
     });
     if let Some(l) = &listed {
-        read.after.get_or_insert_with(After::default).unreadable = l.is_none();
+        // Without it the read stopped before it reached the session's tree.
+        let unstarted = || After {
+            tree_unread: true,
+            ..After::default()
+        };
+        read.after.get_or_insert_with(unstarted).unreadable = l.is_none();
     }
     printed(read, a.elsewhere)
 }

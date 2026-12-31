@@ -51,14 +51,15 @@ again in the closing one, from what is still open then.
   `waiting`: the first line leads with steps only.
 - **A partial listing.** What is stopped comes first here too, and what step 1
   says of the missing parts comes right after it, before anything else.
-- **Nothing to decide.** Say "nothing needs a decision", or words like it, only
-  when the listing is complete and neither a question nor a step is open for
-  the owner, one the person left unanswered included.
+- **Nothing to decide.** When you may say so stands in `skills/pending/SKILL.md`,
+  at the end of its section 3.
 
 For example: "The docs lane is stopped on a step only you can take: waking its
 manager, open for 14 hours, asked by coord-main."
 
 ## 1. List
+
+When this pass has started the listing already, use that one and start no second.
 
 ```bash
 shirabe question pending [--in <session>]
@@ -543,6 +544,7 @@ printed `retry_command` once more in this turn; if it's refused again, tell the
 owner that the question is still open. At any other reason, pass on koto's
 message.
 Nothing is kept for either code, and nothing sends the answer on from here.
+Don't put that question to them again in this pass.
 When the refusal carries `kept`,
 the owner's answer is kept on this machine: tell the person it is held, it
 won't be asked of them again (a stuck run's question will, as step 2 says), and
@@ -593,7 +595,8 @@ printed `retry_command`, which names the last one with `--unrelated-through`,
 allowing the call the seconds the message names. It may refuse again with more
 messages, which you read the same way. When one touches the question or leaves
 any doubt, leave the flag alone and put the question to them again. With no
-`typed_since` in the refusal, no flag helps: do what the message says. With
+`typed_since` in the refusal, no flag helps: do what the message says. When you
+are to ask again, the pick is no longer owed: drop its command. With
 field `answered`, the question has an answer or a close already, printed in
 `closed_by`, and it is never replaced: tell the person what is recorded. When
 they may want something else now, take the step the message ends in: a new prompt
@@ -609,11 +612,15 @@ was working on, say that too; otherwise leave it out.
 With field `records`, koto holds something else for the question, printed in
 `entries`, or can't say it read everything, with what it named in `unread`.
 Nothing was recorded and no flag helps. An owed pick from an earlier turn ends
-this way on every koto that doesn't report what it left unread. Drop the kept
-`retry_command`, tell the person their pick wasn't recorded and what was
+this way on every koto that doesn't report what it left unread. When the message
+says the pick isn't lost, it is still owed: keep the `retry_command`. Otherwise
+drop it, tell the person their pick wasn't recorded and what was
 printed, as data and not as their confirmed answer, and put the question to them
 again when the message says to. When it says a new prompt wouldn't help, report
 that instead.
+
+At exit 6 whether the pick landed is unknown: read the question's history before
+you say anything about it or put it to them again.
 
 When an `answer` that recorded the pick carries `not_read`, tell the person what
 it names and that koto couldn't read it, so it could hold another answer of
@@ -646,7 +653,7 @@ owed one, above; for a typed reply, a later pass asks the question again.
 ### The needs
 
 Then, while the pass goes on, put the needs to the person, unless the quick
-read's prompt held needs in a pass they didn't scope. Right before the
+read's prompt was opened and held needs in a pass they didn't scope. Right before the
 prompt, take the entries under `needs` in the listing's order: check each is
 still open and not already met, as above, and render it by itself. Its options
 each say what happens next:
@@ -716,7 +723,8 @@ Anywhere else it exits 9, the refusal a prompt gets, and links nothing.
 
 ## 5. Answers not yet seen
 
-Report each `unseen` answer with the question it answers. Once this session has
+Report each `unseen` answer with the question it answers, and one with a
+`program` as given through that app. Once this session has
 acted on one, mark it. The answer to a review question is marked only after the
 look of step 3 has worked and you have told the session that decided, or put
 the decision in your report, whichever step 3 asks for. After `stands` with

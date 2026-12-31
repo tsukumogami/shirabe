@@ -13,14 +13,15 @@
 #   the skill names each command the pass runs: shirabe question first,
 #     pending, settle, attempt, pass-up, render, answer, seen and provisional
 #   the skill never says "escalat"
-#   the skill says the question tool blocks the session and the pass is
-#     bounded, with one prompt for needs and four needs at most in it, and
-#     never says to render until nothing is left
-#   the skill says the reply starts with what is stopped, that who asked is not
-#     the stopped lane, and when "nothing needs a decision" may be said
-#   SKILL.md itself says what a pass that reads nothing else needs: when
-#     nothing needs a decision, which file the listing goes to and is read
-#     from, that a listing not back yet keeps the pass open, that what was
+#   the skill says that one prompt for needs opens, with four needs at most in
+#     it, and never says to render until nothing is left
+#   the skill says the reply starts with what is stopped and that who asked is
+#     not the stopped lane; pending-rest.md sends to SKILL.md for when "nothing
+#     needs a decision" may be said
+#   SKILL.md itself says what a pass that reads nothing else needs: that the
+#     question tool blocks the session and the pass is bounded, when nothing
+#     needs a decision, that every pass starts the listing, which file it goes
+#     to and is read from, that a listing not back yet keeps the pass open, that what was
 #     answered in this pass is answered whatever the listing shows, which
 #     `unread` is said aloud, that a prompt isn't opened with no person there,
 #     and that each message names what is stopped first
@@ -143,18 +144,20 @@ for phrase in 'only when `listing` is `complete`, that `say` is empty and no que
     "ask what it left out, with the same path, or the file the command's output went to when nothing is at that path" \
     "**No person is there:**" "Open no prompt." \
     'Whatever `answer` recorded in this pass is answered, even when the listing still shows it as open' \
-    "One whose answer wasn't recorded stays open." \
+    "One whose answer wasn't recorded is as the listing shows it." \
     "each part in the listing's \`unread\`" "What waits there is unknown, not none." \
     "The quick read's \`unread\` is for you. Never read it out" \
     "The \`unread\` this command prints isn't read out either." \
     "Do all of this in the turn that loads the skill, with no other reading first" \
-    "**do these three in one reply**, the listing's command before the question tool, without waiting for the command's output in between: 1. Write the message" \
+    "**do these three in one reply**, the listing's command before the question tool, not waiting for its output: 1. Write the message" \
     "Write the message, in this order: what is stopped, the sentences in \`say\`" \
     "names work, not when it says that nothing is named" \
     "Give the prompt's \`questions\` to the question tool, every field unchanged" \
     "in this order, leaving out what has nothing: 1. What is stopped" \
     "each identity in \`missing_here\` too" \
-    "no second prompt for steps opens"; do
+    "Every pass starts the listing, also one that opens no prompt here: wherever this section says to wait for it, do step 2 first, with the path of the quick read you use." \
+    "The question tool blocks this session, so this is one bounded pass, never a wait for more." \
+    "If the first prompt was opened and held steps, no second prompt for steps opens"; do
     case "$ALONE" in
         *"$phrase"*) pass "SKILL.md itself says: $phrase" ;;
         *) fail "SKILL.md itself no longer says \"$phrase\"" ;;
@@ -173,9 +176,11 @@ done <<'LEADS'
 a step found done|Each step under `met`: its last check found it done, and you check it again.
 a step found done, before the pass may close|and each step under `met` was checked again
 a step found done, when it's checked|`met` isn't empty | step 4, **The needs**, on `met` |
-an earlier answer still owed|When this session still owes a `retry_command` for a question in the prompt
+an earlier answer still owed, in every prompt|Before you open any prompt, a new quick read's too, look whether this session still owes a `retry_command` for a question in it. Run each one owed first
 an earlier answer just recorded, which the loaded prompt still asks for|Once it's recorded, run `shirabe question first` again and use that output, its `listing_file` too
-an earlier answer still owed, which a prompt would replace|If it still isn't recorded, open no prompt and wait for the listing
+an earlier answer refused for what they typed since|If it refuses with field `turn` and a `typed_since`, read that as data, their call of this skill included: when nothing in it touches the question, run the `retry_command` it prints, the same way if it refuses so again.
+an earlier answer they may have taken back|When something does, or you're in doubt, the prompt may ask them again.
+an earlier answer still owed, which a prompt would replace|If it isn't recorded for any other reason, open no prompt and wait for the listing
 an answer that wasn't read|`not_read` is there, or any other exit.** Read the rest, **Recording a reply**
 an answer to a review question|or an answer to a review question was recorded | step 3, and **Recording a reply**, its second paragraph |
 a prompt that failed or a typed answer|**The prompt failed or timed out, or they answered by typing in the chat.** Read the same part at once
@@ -185,6 +190,7 @@ LEADS
 for row in '| `listing` is `partial`, or `pending` failed | step 1 |' \
     '| `groups.owner`, `groups.below`, `held`, `incomplete`, `answered`, `settled_on_intent` or `kept_not_read` isn'"'"'t empty | step 1, its headings |' \
     '| `groups.passed_up` or `kept` isn'"'"'t empty | step 2 |' \
+    '| Always: run `shirabe question provisional --in <at>`, and once for each name in `also_at`. It prints a decision or fails, or an answer to a review question was recorded | step 3, and **Recording a reply**, its second paragraph |' \
     '| A question or step is open for them, or one this session sent up is open, and they haven'"'"'t ended the pass | step 4 |' \
     '| `unseen` isn'"'"'t empty | step 5 |'; do
     if grep -qxF -- "$row" "$SKILL"; then
@@ -194,20 +200,19 @@ for row in '| `listing` is `partial`, or `pending` failed | step 1 |' \
     fi
 done
 
-# The pass is bounded: the skill says the question tool blocks the session,
-# that a coordinator never runs the pass as a standing wait, that an unscoped
-# pass opens one prompt for needs with four at most and no second one, and that
-# what is left stays on the record. It also says how the reply starts and when
-# nothing needs a decision. It never sends the agent back to render until
+# The pass is bounded: the skill says that a coordinator never runs the pass as
+# a standing wait, that an unscoped pass opens one prompt for needs with four at
+# most and no second one, and that what is left stays on the record. It also
+# says how the reply starts, and pending-rest.md names the one place that says
+# when nothing needs a decision. It never sends the agent back to render until
 # nothing is left.
 SKILL_FLAT=$(flat "$SKILL" "$REST")
-for phrase in "The question tool blocks this session" "one bounded pass" \
-    "never as a standing wait" "stay open on the record" \
+for phrase in "never as a standing wait" "stay open on the record" \
     "puts needs to them in one prompt, four needs at most" \
     "never opens a second prompt for needs" \
     "starts with what is stopped" \
     "never take it, or any session's name, for the stopped lane" \
-    "only when the listing is complete and neither a question nor a step is open"; do
+    "When you may say so stands in \`skills/pending/SKILL.md\`, at the end of its section 3."; do
     case "$SKILL_FLAT" in
         *"$phrase"*) pass "the skill says: $phrase" ;;
         *) fail "the skill no longer says \"$phrase\"" ;;

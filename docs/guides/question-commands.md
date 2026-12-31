@@ -1055,8 +1055,10 @@ session wrote. The list is null when the store wasn't read.
 `--listing <file>` is for the moment `pending` is back, with its output in that
 file. The store is read again and no prompt is made (`prompt` and `found` are
 null). `say` then covers only what waits on the person and that listing doesn't
-show them. It's empty when nothing was left out and the session's own tree could
-be read again. Two fields are added:
+show them, and what couldn't be read this time: part of the session's own tree,
+this machine's store, or the listing itself. It's empty when nothing was left out
+and all of that was read. Earlier runs past the nearest three aren't in it, since
+the listing reports them itself. Two fields are added:
 
 - `missing_here`: the identities in the session's own tree that the listing
   doesn't show the person. `render <identity>`, or `render --need <identity>`,

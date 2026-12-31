@@ -355,6 +355,7 @@ fn what_the_listing_shows_the_person_is_not_named_again() {
     let mut lists = vec![listing("complete", &[&q], &[])];
     for (list, e) in [
         ("met", entry(&q, true)),
+        ("held", entry(&q, true)),
         ("kept", json!({"identity": q, "reply": "x"})),
         ("incomplete", json!({"identity": q, "reason": "x"})),
         ("unread_questions", json!({"identity": q})),
@@ -390,22 +391,43 @@ fn a_tree_the_second_read_couldnt_read_is_said() {
     assert_eq!(said(&after(&s, &l)), unread);
 
     // The same when koto couldn't read every run of the session, which the
-    // full listing doesn't report.
+    // full listing doesn't report. Each sign of it is enough by itself.
     let s = Standin::new();
     driving(&s, &[]);
     open_for_owner(&s, &[]);
-    s.write(
-        &format!("workflows/{ID}"),
-        json!({
-            "v": 1, "harness_session": ID, "store": "local", "complete": false,
-            "stop": null, "refused": 1, "current": "boss",
-            "anchors": [{"name": format!("anchor-{ID}"), "holds": "recorded"}],
-            "workflows": [{"name": "boss", "anchor": format!("anchor-{ID}"),
-                "terminal": false, "read": "ok", "unreadable": []}],
-        })
-        .to_string(),
+    for (complete, refused) in [(false, 0), (true, 1)] {
+        s.write(
+            &format!("workflows/{ID}"),
+            json!({
+                "v": 1, "harness_session": ID, "store": "local", "complete": complete,
+                "stop": null, "refused": refused, "current": "boss",
+                "anchors": [{"name": format!("anchor-{ID}"), "holds": "recorded"}],
+                "workflows": [{"name": "boss", "anchor": format!("anchor-{ID}"),
+                    "terminal": false, "read": "ok", "unreadable": []}],
+            })
+            .to_string(),
+        );
+        assert_eq!(said(&after(&s, &l)), unread, "{complete} {refused}");
+    }
+}
+
+/// The second read stopped before it read anything: neither the session's own
+/// tree nor the rest of the store is known, and both are said.
+#[test]
+fn a_second_read_that_never_started_says_both_parts() {
+    let s = Standin::new();
+    driving(&s, &[]);
+    open_for_owner(&s, &[]);
+    s.write("version", "0.1.0");
+    let v = after(&s, &listing("complete", &[], &[]).to_string());
+    assert_eq!(
+        said(&v),
+        [
+            "Part of this session couldn't be read just now, so more may wait on you here.",
+            "This machine's other sessions couldn't be read, so more may wait on you there."
+        ],
+        "{v}"
     );
-    assert_eq!(said(&after(&s, &l)), unread);
 }
 
 /// A step that work is stopped on, raised on another machine: this machine's

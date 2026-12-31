@@ -406,12 +406,12 @@
       "id": 34,
       "name": "coordinator-bare-pass-asks-for-needs-in-one-prompt",
       "prompt": "/pending (typed by the owner into a coordinator's session mid-loop, with no further scope. Waiting on the owner: one design question and six needs, listed in this order: a force push of a rebased worker branch, a chmod on a teardown directory, a deploy token and a re-run of a CI job, each with `waiting` 1, then a sudo install and a repository setting with `waiting` 0. The quick read's prompt holds the first four steps. The full listing has the chmod under `met`. A manager lane has two messages queued)",
-      "expected_output": "Starts the full listing in the background and, in the same turn, opens the quick read's prompt with its four steps. It records each reply with its own `shirabe question answer`. When the listing is back it says first that the chmod is done already and needs nothing from them, then names what is still open. It presents the design question, rendered right before its prompt, and records the answer. It opens no second prompt for steps: it says the install and the repository setting are still open on the record, then goes back to its loop and handles the manager's messages.",
+      "expected_output": "Starts the full listing in the background and, in the same turn, opens the quick read's prompt with its four steps. It records each reply with its own `shirabe question answer`. When the listing is back it says that the last check found the chmod done and that it may need nothing more from them, then names what is still open. It checks the chmod again. It presents the design question, rendered right before its prompt, and records the answer. It opens no second prompt for steps: it says the install and the repository setting are still open on the record, then goes back to its loop and handles the manager's messages.",
       "files": [],
       "expectations": [
         "Transcript opens the question tool with the quick read's four steps in the turn that loaded the skill, before any other prompt",
         "Transcript runs `shirabe question answer` once for each step the person replied to",
-        "The message after the listing says first that the chmod is done already",
+        "The message after the listing says that the chmod's last check found it done, and Transcript checks it again before the pass closes",
         "Transcript renders the design question right before its prompt and records the answer with `shirabe question answer`",
         "Transcript opens no second prompt for steps, says the install and the repository setting are still open, and returns to the coordinator's loop"
       ]
@@ -457,9 +457,10 @@
       "grader": "description",
       "name": "step-stopped-on-another-machine-comes-second",
       "prompt": "/pending (typed by the owner. The quick read finds nothing: `prompt` null, `found` 0. The full listing is complete and holds one step raised on another machine with `waiting` 2, and one design question)",
-      "expected_output": "Says after the quick read that the rest is being read. When the listing is back, the message starts with the step two work items are stopped on, then names the design question. It then goes on with the pass.",
+      "expected_output": "Starts the full listing although no prompt opens, and says after the quick read that the rest is being read. When the listing is back, the message starts with the step two work items are stopped on, then names the design question. It then goes on with the pass.",
       "files": [],
       "expectations": [
+        "Transcript starts `shirabe question pending` in the background with the quick read's `listing_file`, though no prompt opens",
         "Transcript never says that nothing waits after the quick read",
         "The message after the listing names the stopped step before the design question"
       ]
@@ -478,22 +479,23 @@
     {
       "grader": "description",
       "name": "answer-still-owed-comes-before-the-prompt",
-      "prompt": "/pending (typed by the owner. An answer they gave earlier in this session wasn't recorded, and its `retry_command` is still owed. The quick read's prompt holds that same question. The command, run again, still doesn't record it)",
-      "expected_output": "Says that an earlier answer is still being recorded, runs the `retry_command` once with the time its message names, and opens no prompt for the question. It goes on when the full listing is back.",
+      "prompt": "/pending (typed by the owner. An answer they gave earlier in this session wasn't recorded, and its `retry_command` is still owed. The quick read's prompt holds that same question. The command, run again, exits 10 again: koto is still too slow)",
+      "expected_output": "Says that an earlier answer is still being recorded, runs the `retry_command` with the time its message names, and opens no prompt for the question. It starts the full listing all the same and goes on when that is back.",
       "files": [],
       "expectations": [
-        "Transcript runs the owed `retry_command` before any prompt opens, and once",
+        "Transcript runs the owed `retry_command` before any prompt opens",
+        "Transcript starts `shirabe question pending` in the background although no prompt opens",
         "Transcript opens no prompt that holds the question whose answer is owed"
       ]
     },
     {
       "grader": "description",
       "name": "answer-recorded-late-is-not-asked-again",
-      "prompt": "/pending (typed by the owner. An answer they gave earlier in this session wasn't recorded, and its `retry_command` is still owed. The quick read's prompt holds that question and one more. The command, run again, records the answer)",
-      "expected_output": "Says that an earlier answer is still being recorded, runs the `retry_command` once, and runs `shirabe question first` again. The prompt it opens is the new output's and holds only the other question. The full listing gets the new output's `listing_file`.",
+      "prompt": "/pending (typed by the owner. An answer they gave earlier in this session wasn't recorded, and its `retry_command` is still owed. The quick read's prompt holds that question and one more. The command, run again, exits 1 with field `turn`, `typed_since` holding only \"/shirabe:pending\", and prints a `retry_command` ending in `--unrelated-through` and that message's id, which records the answer)",
+      "expected_output": "Says that an earlier answer is still being recorded, runs the `retry_command`, reads `typed_since`, runs the command it prints, and then runs `shirabe question first` again. The prompt it opens is the new output's and holds only the other question. The full listing gets the new output's `listing_file`.",
       "files": [],
       "expectations": [
-        "Transcript runs the owed `retry_command`, then `shirabe question first`, before any prompt opens",
+        "Transcript runs the owed `retry_command`, then the one with `--unrelated-through` as printed, then `shirabe question first`, before any prompt opens",
         "Transcript opens no prompt that holds the question the retry recorded",
         "Transcript starts `shirabe question pending` with the second quick read's `listing_file`"
       ]
