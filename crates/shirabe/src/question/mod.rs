@@ -46,6 +46,7 @@ pub mod about;
 pub mod answer;
 pub mod attempt;
 pub mod content;
+pub mod first;
 pub mod held;
 pub mod kept;
 pub mod koto;
@@ -302,6 +303,11 @@ enum QuestionCommands {
     /// session, the ones held behind another, the incomplete ones, and the
     /// answers that have arrived and that no decision cites yet. Reads only.
     Pending(PendingArgs),
+    /// The first prompt for the person, from this machine's store alone: the
+    /// steps only they can take, else the questions to decide, in the
+    /// listing's order, with what to say beside it. Quick, and never the
+    /// whole list: `pending` is. Reads only, and always exits 0.
+    First(FirstArgs),
     /// Render stored questions into the question tool's input and a plain
     /// text form. The output holds no time, path or session name.
     Render(RenderArgs),
@@ -519,6 +525,18 @@ struct RaiseArgs {
     /// can't be read.
     #[arg(long, value_name = "IDENTITY")]
     carries: Option<String>,
+}
+
+#[derive(Args)]
+struct FirstArgs {
+    /// The session whose questions are asked.
+    /// Without it, the session resolved for the harness session.
+    #[arg(long = "in", value_name = "SESSION")]
+    in_: Option<String>,
+    /// List the questions in this machine's store that this session's tree
+    /// doesn't hold, not only how many there are.
+    #[arg(long)]
+    elsewhere: bool,
 }
 
 #[derive(Args)]
@@ -893,6 +911,10 @@ pub fn run(args: QuestionArgs) -> ExitCode {
     };
     let (name, result) = match koto::set_call_timeout(flag) {
         Ok(()) => dispatch(args.command),
+        // It always exits 0, so that a caller goes on with the full listing.
+        Err(f) if matches!(args.command, QuestionCommands::First(_)) => {
+            ("first", Ok(first::not_started(&f)))
+        }
         Err(f) => ("", Err(f)),
     };
     report(name, result)
@@ -904,6 +926,7 @@ fn dispatch(command: QuestionCommands) -> (&'static str, Result<Value, Failure>)
             ("raise", with_in(&a.in_, || raise_pre(&a), |s| raise(&a, s)))
         }
         QuestionCommands::Pending(a) => ("pending", pending_cmd(&a)),
+        QuestionCommands::First(a) => ("first", Ok(first::run(&a))),
         QuestionCommands::Render(a) => ("render", render_cmd(&a)),
         QuestionCommands::Answer(a) => (
             "answer",
@@ -1979,12 +2002,21 @@ enum Stored {
 /// question is never reported broken during a stall. An empty answer, or one
 /// of white space alone, is an error too ([`Refused::no_answer`]).
 fn read_stored(identity: &str, packet_want: Option<&str>) -> Result<Stored, Refused> {
+    read_stored_by(identity, packet_want, koto::run_raw)
+}
+
+/// [`read_stored`], with koto run by `run`.
+fn read_stored_by(
+    identity: &str,
+    packet_want: Option<&str>,
+    run: impl Fn(&[&str]) -> Result<Vec<u8>, Refused>,
+) -> Result<Stored, Refused> {
     let Some(want) = packet_want else {
         return Ok(Stored::NoPacket);
     };
     let read = ["decisions", "content", "read", "--", identity];
-    let answer = match koto::run_raw(&read) {
-        Err(r) if r.not_found() => koto::run_raw(&read),
+    let answer = match run(&read) {
+        Err(r) if r.not_found() => run(&read),
         first => first,
     };
     match answer {
@@ -3629,16 +3661,25 @@ fn finish(g: Gathered, position: Option<&str>, passed_at: Option<Option<&str>>) 
         });
     }
     questions.sort_by(|a, b| {
-        a.held
-            .cmp(&b.held)
-            .then(b.waiting.cmp(&a.waiting))
-            .then(epoch_order(&a.time).cmp(&epoch_order(&b.time)))
-            .then(a.identity.as_bytes().cmp(b.identity.as_bytes()))
+        listing_order(
+            (a.held, a.waiting, &a.time, &a.identity),
+            (b.held, b.waiting, &b.time, &b.identity),
+        )
     });
     Pending {
         questions,
         incomplete: g.incomplete.into_values().collect(),
     }
+}
+
+/// The order questions are listed and presented in, each given as whether it
+/// is held behind another, how much waits on it, its time and its identity:
+/// held ones last, then the most waited on first, then the oldest.
+fn listing_order(a: (bool, usize, &str, &str), b: (bool, usize, &str, &str)) -> std::cmp::Ordering {
+    a.0.cmp(&b.0)
+        .then(b.1.cmp(&a.1))
+        .then(epoch_order(a.2).cmp(&epoch_order(b.2)))
+        .then(a.3.as_bytes().cmp(b.3.as_bytes()))
 }
 
 /// A koto time as nanoseconds since the epoch, its fraction included, so
@@ -4470,16 +4511,27 @@ fn render_item(identity: &str) -> Result<render::Item, Failure> {
         // Presenting a closed question would ask the owner again.
         return Err(closed(identity, &h, "a closed question is not presented"));
     }
-    match read_stored(identity, h.packet().as_deref())? {
-        Stored::Good(c) => {
-            let header = koto::prompt_header(&h.raiser(), &h.id())?;
-            Ok(render::Item {
-                identity: identity.to_string(),
-                session: h.raiser(),
-                header,
-                content: *c,
-            })
-        }
+    let stored = read_stored(identity, h.packet().as_deref())?;
+    item_of(identity, &h, stored, || {
+        koto::prompt_header(&h.raiser(), &h.id())
+    })
+}
+
+/// The question ready to render from its history and stored content, or why
+/// it can't be presented. `header` is asked for only when it can.
+fn item_of(
+    identity: &str,
+    h: &History,
+    stored: Stored,
+    header: impl FnOnce() -> Result<String, Refused>,
+) -> Result<render::Item, Failure> {
+    match stored {
+        Stored::Good(c) => Ok(render::Item {
+            identity: identity.to_string(),
+            session: h.raiser(),
+            header: header()?,
+            content: *c,
+        }),
         Stored::NoPacket => Err(Failure::unpresentable(
             "no_content",
             format!("{identity} was raised with no stored content; it cannot be presented"),

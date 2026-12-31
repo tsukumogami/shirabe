@@ -86,3 +86,443 @@ fn the_first_prompt_comes_in_under_two_seconds() {
         "the command prints the first prompt in under 2 seconds: the best of three took {best:?}"
     );
 }
+
+/// What every output ends on, whatever was found: only the full listing shows
+/// everything that waits.
+const REST: &str =
+    "I'm reading the full list now, and only that shows everything that waits on you.";
+
+fn first_with(s: &Standin, args: &[&str]) -> Value {
+    let mut all = vec!["first"];
+    all.extend(args);
+    let out = s
+        .cmd(&all)
+        .env("CLAUDE_CODE_SESSION_ID", ID)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let v = json(&out.stdout);
+    // Whatever happened, it is never the whole list, and says so.
+    assert_eq!(v["complete"], json!(false), "{v}");
+    assert_eq!(said(&v).last().map(String::as_str), Some(REST), "{v}");
+    v
+}
+
+fn first(s: &Standin) -> Value {
+    first_with(s, &[])
+}
+
+fn said(v: &Value) -> Vec<String> {
+    serde_json::from_value(v["say"].clone()).unwrap()
+}
+
+/// good.json asking `question`, with `waiting` waiting on it.
+fn asking(question: &str, waiting: &[&str]) -> Value {
+    let mut v = good();
+    v["question"] = json!(question);
+    v["waiting"] = json!(waiting);
+    v
+}
+
+/// The same as a step only the person can take.
+fn step(question: &str, waiting: &[&str]) -> Value {
+    let mut v = asking(question, waiting);
+    v["need"] = json!("credential");
+    v["needed"] = json!("A deploy token for the staging account.");
+    v
+}
+
+/// Serve `content` as raised by `session` and return its identity.
+fn raised(s: &Standin, session: &str, id: usize, content: &Value) -> String {
+    s.serve(session, &format!("{id:012}"), &stored_of(content), "")
+}
+
+/// A driven session whose tree and whose store hold `ids`, all waiting on
+/// the owner.
+fn waiting_in_the_tree(s: &Standin, ids: &[&String]) {
+    let all: Vec<Value> = ids.iter().map(|q| listed(q, "worker", "below")).collect();
+    driving(s, "boss");
+    open_at(s, &anchor(), &all);
+    open_at(s, "boss", &all);
+    open_for_owner(s, &all);
+}
+
+fn identities(v: &Value) -> Vec<String> {
+    serde_json::from_value(v["prompt"]["identities"].clone()).unwrap_or_default()
+}
+
+#[test]
+fn steps_come_first_in_a_prompt_of_their_own_in_the_listings_order() {
+    let s = Standin::new();
+    let decision = raised(&s, "worker", 1, &asking("Which store?", &["a", "b", "c"]));
+    let little = raised(&s, "worker", 2, &step("Will you add the token?", &["a"]));
+    let much = raised(&s, "worker", 3, &step("Will you add the key?", &["a", "b"]));
+    waiting_in_the_tree(&s, &[&decision, &little, &much]);
+    let v = first(&s);
+    assert_eq!(identities(&v), [much, little], "{v}");
+    assert_eq!(v["found"], json!(3), "{v}");
+    assert_eq!(
+        said(&v),
+        [
+            "Besides these, one more waits on you in this session.",
+            REST
+        ],
+        "{v}"
+    );
+}
+
+/// The prompt has the short form, the message beside it the rest, and the
+/// only code in the message is on its last line, the reference.
+#[test]
+fn the_message_holds_every_part_and_one_code_on_its_last_line() {
+    let s = Standin::new();
+    let q = raised(&s, "worker", 1, &good());
+    waiting_in_the_tree(&s, &[&q]);
+    let v = first(&s);
+    let p = &v["prompt"];
+    let asked = p["questions"][0]["question"].as_str().unwrap();
+    for part in ["context", "problem", "question"] {
+        assert!(asked.contains(good()[part].as_str().unwrap()), "{part}");
+    }
+    let options = p["questions"][0]["options"].as_array().unwrap();
+    assert_eq!(options.len(), 3);
+    assert!(
+        options[0]["description"]
+            .as_str()
+            .unwrap()
+            .contains("ecommend"),
+        "{options:?}"
+    );
+    let message = p["message"].as_str().unwrap();
+    let (body, last) = message.rsplit_once('\n').unwrap();
+    assert_eq!(last, format!("Reference: {}", header(&q)));
+    for code in [q.as_str(), "worker", "boss", "sid-", "#", "anchor-"] {
+        assert!(!body.contains(code), "`{code}` in {body}");
+        assert!(!said(&v).join(" ").contains(code), "`{code}` in {v}");
+    }
+}
+
+#[test]
+fn a_question_outside_the_tree_is_counted_and_never_shown() {
+    let s = Standin::new();
+    let here = raised(&s, "worker", 1, &good());
+    waiting_in_the_tree(&s, &[&here]);
+    let far = "sid-stranger/000000000009";
+    open_for_owner(
+        &s,
+        &[
+            listed(&here, "worker", "below"),
+            listed(far, "stranger", "raised"),
+        ],
+    );
+    let v = first(&s);
+    assert_eq!(identities(&v), [here], "{v}");
+    assert_eq!(v["elsewhere"], json!(1), "{v}");
+    assert_eq!(
+        said(&v)[0],
+        "One more waits on you that I haven't found under this session."
+    );
+    assert!(!v.to_string().contains("stranger"), "{v}");
+    // Asked for, it is listed with who asked and since when, and no text.
+    let v = first_with(&s, &["--elsewhere"]);
+    let e = &v["elsewhere_questions"][0];
+    assert_eq!(
+        (e["identity"].as_str(), e["session"].as_str()),
+        (Some(far), Some("stranger")),
+        "{v}"
+    );
+    assert!(e["age_seconds"].is_i64(), "{v}");
+    assert!(!e.to_string().contains("Which store?"), "{v}");
+}
+
+/// A step the reads of the tree don't list, though it is the person's: the
+/// count and the first sentence both hold it, with no prompt to hide behind.
+#[test]
+fn a_step_the_tree_read_misses_is_the_first_thing_said() {
+    let s = Standin::new();
+    waiting_in_the_tree(&s, &[]);
+    let mut missed = listed("sid-worker/000000000004", "worker", "raised");
+    missed["need"] = json!("reserved-step");
+    open_for_owner(&s, &[missed.clone()]);
+    let v = first(&s);
+    assert!(v["prompt"].is_null(), "{v}");
+    assert_eq!((&v["found"], &v["elsewhere"]), (&json!(0), &json!(1)));
+    assert_eq!(
+        said(&v)[0],
+        "One question waits on you that I haven't found under this session."
+    );
+    missed["identity"] = json!("sid-worker/000000000005");
+    let other = listed("sid-worker/000000000004", "worker", "raised");
+    open_for_owner(&s, &[missed, other]);
+    assert_eq!(
+        said(&first(&s))[0],
+        "Two questions wait on you that I haven't found under this session."
+    );
+}
+
+/// koto's number of calls: a fixed part, and two for each question that may
+/// be the person's. Neither the questions of other sessions nor those that
+/// wait on a session add to it.
+#[test]
+fn the_calls_are_a_fixed_part_and_two_for_each_question() {
+    const FIXED: usize = 6;
+    const EACH: usize = 2;
+    let calls = |asked: usize, others: usize| {
+        let s = Standin::new();
+        let stored = stored_of(&good());
+        let ids: Vec<String> = (1..=asked)
+            .map(|i| s.serve("worker", &format!("{i:012}"), &stored, ""))
+            .collect();
+        waiting_in_the_tree(&s, &ids.iter().collect::<Vec<_>>());
+        let mut tree: Vec<Value> = ids.iter().map(|q| listed(q, "worker", "below")).collect();
+        let mut store = tree.clone();
+        for i in 0..others {
+            store.push(listed(&format!("sid-far/{i:012}"), "far", "raised"));
+            let mut theirs = listed(&format!("sid-near/{i:012}"), "near", "below");
+            theirs["addressee"] = json!({"kind": "session", "name": "boss"});
+            theirs["addressees"] = json!([theirs["addressee"]]);
+            tree.push(theirs);
+        }
+        open_at(&s, "boss", &tree);
+        open_for_owner(&s, &store);
+        let v = first(&s);
+        assert_eq!(v["found"], json!(asked), "{v}");
+        s.log().len()
+    };
+    assert_eq!(calls(0, 0), FIXED);
+    assert_eq!(calls(3, 0), FIXED + 3 * EACH);
+    assert_eq!(calls(3, 40), FIXED + 3 * EACH);
+}
+
+#[test]
+fn twenty_five_waiting_questions_stay_under_two_seconds() {
+    let s = Standin::new();
+    let stored = stored_of(&good());
+    let ids: Vec<String> = (1..=25)
+        .map(|i| s.serve("worker", &format!("{i:012}"), &stored, ""))
+        .collect();
+    waiting_in_the_tree(&s, &ids.iter().collect::<Vec<_>>());
+    // One after another, the fifty reads alone would take five seconds.
+    s.write("slow", "decisions history |0.1\ndecisions content |0.1\n");
+    let mut best = Duration::MAX;
+    for _ in 0..3 {
+        let started = Instant::now();
+        let v = first(&s);
+        best = best.min(started.elapsed());
+        assert_eq!(v["found"], json!(25), "{v}");
+        assert!(!v["prompt"].is_null(), "{v}");
+    }
+    assert!(
+        best < Duration::from_secs(2),
+        "the best of three took {best:?}"
+    );
+}
+
+/// What the limit cuts off is still counted, is named as unread, and leaves
+/// the rest standing.
+#[test]
+fn what_the_time_limit_cuts_off_is_counted_and_named() {
+    let s = Standin::new();
+    let quick = raised(&s, "worker", 1, &good());
+    let stuck = raised(&s, "worker", 2, &asking("Which queue?", &["a"]));
+    waiting_in_the_tree(&s, &[&quick, &stuck]);
+    s.write("slow", format!("decisions history {stuck}|30\n"));
+    let started = Instant::now();
+    let v = first(&s);
+    assert!(started.elapsed() < Duration::from_secs(8), "{v}");
+    assert_eq!(identities(&v), [quick], "{v}");
+    assert_eq!(v["found"], json!(2), "{v}");
+    assert!(v["unread"].to_string().contains(&stuck), "{v}");
+    assert_eq!(
+        said(&v)[0],
+        "Besides these, one more waits on you in this session."
+    );
+}
+
+/// A read that failed is null, never a zero, and never ends in an error.
+#[test]
+fn a_failed_read_never_looks_like_nothing_found() {
+    let unread = "This machine's questions couldn't be read.";
+    let s = Standin::new();
+    waiting_in_the_tree(&s, &[]);
+    s.write("fail", "decisions open |session_lookup_failed|no\n");
+    let v = first(&s);
+    assert_eq!((&v["found"], &v["elsewhere"]), (&json!(null), &json!(null)));
+    assert_eq!(said(&v)[0], unread, "{v}");
+    assert_ne!(v["unread"], json!([]), "{v}");
+
+    // Only the whole store's list fails: the tree's questions still come.
+    let s = Standin::new();
+    let q = raised(&s, "worker", 1, &good());
+    waiting_in_the_tree(&s, &[&q]);
+    s.write("fail", "decisions open --person|session_lookup_failed|no\n");
+    let v = first(&s);
+    assert_eq!(identities(&v), [q], "{v}");
+    assert_eq!(v["elsewhere"], json!(null), "{v}");
+    assert!(
+        said(&v)[0].starts_with("This machine's other sessions"),
+        "{v}"
+    );
+
+    // No koto, a session name koto can't have, and a limit that is no number.
+    let out = s.cmd_without_koto(&["first"]).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(said(&json(&out.stdout))[0], unread);
+    assert_eq!(said(&first_with(&s, &["--in", "a b;c"]))[0], unread);
+    let out = s
+        .cmd(&["first"])
+        .env("SHIRABE_KOTO_CALL_TIMEOUT", "soon")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(said(&json(&out.stdout))[0], unread);
+}
+
+/// The history of a question carried to `boss`, first sent to `from`.
+fn carried_history(from: Value) -> String {
+    format!(
+        ",\"entries\":[{}]",
+        json!({"entry": "carried", "counted": true, "from": from,
+            "to": {"kind": "session", "name": "boss"}})
+    )
+}
+
+#[test]
+fn a_question_carried_while_it_waited_on_the_person_is_still_asked() {
+    let owner = json!({"kind": "person", "handle": "owner"});
+    let boss = json!({"kind": "session", "name": "boss"});
+    let s = Standin::new();
+    let stored = stored_of(&good());
+    let mut all = Vec::new();
+    // The list has the person among the addressees of both; only the first
+    // one's history says it was theirs when it was carried.
+    for (id, from) in [("000000000001", &owner), ("000000000002", &boss)] {
+        let q = s.serve("worker", id, &stored, &carried_history(from.clone()));
+        let mut l = listed(&q, "worker", "below");
+        l["addressee"] = boss.clone();
+        l["addressees"] = json!([owner, boss]);
+        all.push(l);
+    }
+    driving(&s, "boss");
+    open_at(&s, &anchor(), &[]);
+    open_at(&s, "boss", &all);
+    open_for_owner(&s, &[]);
+    let v = first(&s);
+    assert_eq!(identities(&v), ["sid-worker/000000000001"], "{v}");
+    assert_eq!(v["found"], json!(1), "{v}");
+}
+
+/// A run known only from the keys a carry leaves on both runs isn't in the
+/// tree of the session, so its tree is read too.
+#[test]
+fn an_earlier_runs_question_for_the_person_is_asked() {
+    let s = Standin::new();
+    let q = raised(&s, "worker", 1, &good());
+    driving(&s, "boss2");
+    open_at(&s, &anchor(), &[]);
+    open_at(&s, "boss2", &[]);
+    open_at(&s, "boss", &[listed(&q, "worker", "below")]);
+    open_for_owner(&s, &[listed(&q, "worker", "below")]);
+    s.write("context/boss2/coord/predecessor", "boss");
+    let v = first(&s);
+    assert!(v["prompt"].is_null(), "not carried, so not its own: {v}");
+    assert_eq!(v["elsewhere"], json!(1), "{v}");
+    s.write("context/boss/coord/carried-by", "boss2");
+    let v = first(&s);
+    assert_eq!(identities(&v), [q], "{v}");
+    assert_eq!(v["elsewhere"], json!(0), "{v}");
+}
+
+/// The earlier run's tree is all that was read: its question is no longer
+/// among those not found here, so it has to be asked.
+#[test]
+fn an_earlier_runs_question_is_asked_when_the_other_trees_fail() {
+    let s = Standin::new();
+    let q = raised(&s, "worker", 1, &good());
+    driving(&s, "boss2");
+    open_at(&s, "boss", &[listed(&q, "worker", "below")]);
+    open_for_owner(&s, &[listed(&q, "worker", "below")]);
+    s.write("context/boss2/coord/predecessor", "boss");
+    s.write("context/boss/coord/carried-by", "boss2");
+    s.write(
+        "fail",
+        format!(
+            "decisions open --at {}|session_lookup_failed|no\ndecisions open --at boss2|session_lookup_failed|no\n",
+            anchor()
+        ),
+    );
+    let v = first(&s);
+    assert_eq!(identities(&v), [q], "{v}");
+    assert_eq!(v["unread"].as_array().unwrap().len(), 2, "{v}");
+}
+
+/// A step stored without options can't be a prompt. It is counted and said.
+#[test]
+fn a_step_without_options_is_counted_and_said() {
+    let s = Standin::new();
+    let stored = stored_of(&step("Will you add the token?", &["a"]));
+    let mut v: Value = serde_json::from_slice(&stored).unwrap();
+    v.as_object_mut().unwrap().remove("options");
+    let q = s.serve(
+        "worker",
+        "000000000001",
+        &serde_json::to_vec(&v).unwrap(),
+        "",
+    );
+    waiting_in_the_tree(&s, &[&q]);
+    let v = first(&s);
+    assert!(v["prompt"].is_null(), "{v}");
+    assert_eq!(v["found"], json!(1), "{v}");
+    assert_eq!(
+        said(&v)[0],
+        "One question in this session waits on you, and the full list shows it.",
+        "{v}"
+    );
+}
+
+#[test]
+fn a_question_held_behind_an_open_one_is_left_to_the_listing() {
+    let s = Standin::new();
+    let before = raised(&s, "worker", 1, &good());
+    let stored = stored_with(
+        &stored_of(&asking("Which queue?", &["a"])),
+        &[("depends_on", &format!("\"{before}\""))],
+    );
+    let held = s.serve("worker", "000000000002", &stored, "");
+    waiting_in_the_tree(&s, &[&before, &held]);
+    let v = first(&s);
+    assert_eq!(identities(&v), [before], "{v}");
+    assert_eq!(v["left_to_listing"], json!(1), "{v}");
+}
+
+/// Every file under the stand-in's folder but the ones it logs its calls to.
+fn files(s: &Standin) -> Vec<(std::path::PathBuf, Vec<u8>)> {
+    let mut out = Vec::new();
+    let mut dirs = vec![s.root.clone()];
+    while let Some(d) = dirs.pop() {
+        for e in std::fs::read_dir(d).unwrap() {
+            let p = e.unwrap().path();
+            let name = p.file_name().unwrap().to_string_lossy().to_string();
+            if p.is_dir() {
+                dirs.push(p);
+            } else if !name.contains("log") && name != "counts" {
+                out.push((p.clone(), std::fs::read(&p).unwrap()));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+#[test]
+fn it_writes_nothing() {
+    let s = Standin::new();
+    let q = raised(&s, "worker", 1, &good());
+    let n = raised(&s, "worker", 2, &step("Will you add the token?", &["a"]));
+    waiting_in_the_tree(&s, &[&q, &n]);
+    s.write("context/boss/coord/predecessor", "older");
+    let before = files(&s);
+    first_with(&s, &["--elsewhere"]);
+    assert_eq!(s.writes(), Vec::<String>::new());
+    assert!(before == files(&s), "a file changed");
+}

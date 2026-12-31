@@ -765,7 +765,7 @@ fn kind_of(args: &[&str]) -> Kind {
         ["version" | "status", ..]
         | ["owner", "trust", ..]
         | ["context", "get" | "list", ..]
-        | ["session", "list" | "origin" | "chain" | "hierarchy", ..]
+        | ["session", "list" | "origin" | "chain" | "hierarchy" | "workflows", ..]
         | ["decisions", "content", "read", ..]
         | ["decisions", "list" | "show" | "open" | "attempts" | "history" | "precedent" | "chain", ..] => {
             Kind::Read
@@ -1125,6 +1125,53 @@ pub fn run_raw_input(args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, Ref
     }
 }
 
+/// Run a koto read and return its stdout unchanged, stopped right at the
+/// limit [`by`] set. [`run_raw`] asks koto whether it takes a deadline flag
+/// first, and lets a call that carries the flag run [`DEADLINE_BACKSTOP`]
+/// past its limit: a call and a wait the first prompt has no time for.
+pub fn read_raw(args: &[&str]) -> Result<Vec<u8>, Refused> {
+    let run = |bound| exec_for(args, bound, None);
+    let out = bound_now()
+        .ok_or(ExecError::NoTime)
+        .and_then(run)
+        .map_err(|e| not_run(args, e))?;
+    if out.ok {
+        Ok(out.stdout)
+    } else {
+        Err(refusal(args, &out))
+    }
+}
+
+/// [`read_raw`], with koto's JSON parsed.
+pub fn read(args: &[&str]) -> Result<Value, Refused> {
+    serde_json::from_slice(&read_raw(args)?).map_err(|_| Refused {
+        code: "koto_output".into(),
+        field: None,
+        check: None,
+        reason: None,
+        session: None,
+        machine: None,
+        fields: Vec::new(),
+        stopped: None,
+        error: format!("{} printed something that is not JSON", command_line(args)),
+    })
+}
+
+/// The error for a listing that printed JSON with no `questions` list.
+pub fn not_a_list(args: &[&str]) -> Refused {
+    Refused {
+        code: "koto_output".into(),
+        field: None,
+        check: None,
+        reason: None,
+        session: None,
+        machine: None,
+        fields: Vec::new(),
+        stopped: None,
+        error: format!("{} printed no `questions` list", command_line(args)),
+    }
+}
+
 /// The name and session id of every session `koto session list` prints one
 /// for. A session held only on another machine is listed with no id, so it
 /// is left out.
@@ -1421,6 +1468,23 @@ pub fn context_text(session: &str, key: &str) -> Result<Option<String>, Refused>
 pub fn carried_from(session: &str) -> Option<String> {
     let pred = predecessor(session)?;
     (carried_by(&pred).as_deref() == Some(session)).then_some(pred)
+}
+
+/// [`carried_from`], with a read that fails an error rather than no carry.
+/// The keys are listed before one is read, so a run without them leaves no
+/// trace of the look: koto notes each read of a key in the run's own folder.
+pub fn carried_from_read(session: &str) -> Result<Option<String>, Refused> {
+    let Some(pred) = context_text(session, "coord/predecessor")? else {
+        return Ok(None);
+    };
+    if pred == session {
+        return Ok(None);
+    }
+    let forward = match context_text(&pred, CARRIED_BY) {
+        Err(r) if r.not_found() => None,
+        read => read?,
+    };
+    Ok((forward.as_deref() == Some(session)).then_some(pred))
 }
 
 pub struct History {
@@ -1912,6 +1976,7 @@ mod tests {
             &["version"][..],
             &["decisions", "answer", "--help"],
             &["decisions", "content", "read", "--", "s/1"],
+            &["session", "workflows", "--harness-session", "h", "--json"],
             &["owner", "trust", "--list"],
         ] {
             assert_eq!(kind_of(read), Kind::Read, "{read:?}");

@@ -439,23 +439,50 @@ pub fn need_prompt(item: &Item, source: Source) -> Option<Value> {
     if !matches!(item.content.body, Body::Need { .. }) || item.content.need_without_options() {
         return None;
     }
-    let question = prompt_question(item, &item.content.prompt_options());
+    Some(json!({
+        "v": 1,
+        "prompts": [prompt_of(&[item], source)],
+        "requests": [],
+        "held": [],
+    }))
+}
+
+/// One prompt holding every item of `batch`, in its order, with the message
+/// shown beside it.
+fn prompt_of(batch: &[&Item], source: Source) -> Value {
+    let questions: Vec<Value> = batch
+        .iter()
+        .map(|i| prompt_question(i, &i.content.prompt_options()))
+        .collect();
+    let messages: Vec<String> = batch.iter().map(|i| message(i, source)).collect();
+    let texts: Vec<String> = batch.iter().map(|i| text(i, source)).collect();
     let mut prompt = json!({
-        "questions": [question],
-        "identities": [item.identity],
-        "message": message(item, source),
-        "text": text(item, source),
+        "questions": questions,
+        "identities": batch.iter().map(|i| i.identity.clone()).collect::<Vec<_>>(),
+        "message": messages.join("\n\n\n"),
+        "text": texts.join("\n\n\n"),
     });
     if source == Source::Untrusted {
         prompt["untrusted"] = json!(UNTRUSTED_PROMPT);
     }
-    set_beside(&mut prompt, &[item]);
-    Some(json!({
-        "v": 1,
-        "prompts": [prompt],
-        "requests": [],
-        "held": [],
-    }))
+    set_beside(&mut prompt, batch);
+    prompt
+}
+
+/// The first prompt of `items`, which are all needs or all questions to
+/// decide: as many from the front as one prompt holds, stopping before one
+/// whose text is already in it, as [`render`] does. `None` for no items. The
+/// caller leaves out a need stored without options.
+pub fn first_prompt(items: &[Item], source: Source) -> Option<Value> {
+    let mut batch: Vec<&Item> = Vec::new();
+    for item in items.iter().take(MAX_PER_PROMPT) {
+        let asked = item.content.question_text();
+        if batch.iter().any(|i| i.content.question_text() == asked) {
+            break;
+        }
+        batch.push(item);
+    }
+    (!batch.is_empty()).then(|| prompt_of(&batch, source))
 }
 
 /// The whole render: prompts of at most four questions, in the order given,
@@ -467,30 +494,10 @@ pub fn render(items: &[Item], held: &[String], source: Source) -> Value {
     let mut requests: Vec<Value> = Vec::new();
     let mut batch: Vec<&Item> = Vec::new();
     let flush = |batch: &mut Vec<&Item>, prompts: &mut Vec<Value>| {
-        if batch.is_empty() {
-            return;
+        if !batch.is_empty() {
+            prompts.push(prompt_of(batch, source));
+            batch.clear();
         }
-        let questions: Vec<Value> = batch
-            .iter()
-            .map(|i| match &i.content.body {
-                Body::Options(o) => prompt_question(i, o),
-                Body::Need { .. } => unreachable!("needs are never batched"),
-            })
-            .collect();
-        let messages: Vec<String> = batch.iter().map(|i| message(i, source)).collect();
-        let texts: Vec<String> = batch.iter().map(|i| text(i, source)).collect();
-        let mut prompt = json!({
-            "questions": questions,
-            "identities": batch.iter().map(|i| i.identity.clone()).collect::<Vec<_>>(),
-            "message": messages.join("\n\n\n"),
-            "text": texts.join("\n\n\n"),
-        });
-        if source == Source::Untrusted {
-            prompt["untrusted"] = json!(UNTRUSTED_PROMPT);
-        }
-        set_beside(&mut prompt, batch);
-        prompts.push(prompt);
-        batch.clear();
     };
     for item in items {
         match &item.content.body {

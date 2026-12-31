@@ -81,7 +81,7 @@ pub struct Resolved {
 
 /// Whether `name` is the anchor of harness session `id`, or a successor of
 /// it, and which successor (1 for the anchor itself).
-fn anchor_rank(name: &str, id: &str) -> Option<u64> {
+pub(super) fn anchor_rank(name: &str, id: &str) -> Option<u64> {
     let base = format!("anchor-{id}");
     if name == base {
         return Some(1);
@@ -378,7 +378,7 @@ pub fn for_listing(given: Option<&str>) -> Result<Listing, Failure> {
 /// The anchors `session` holds a held-by link to, by name. Only an anchor
 /// koto still lists counts, closed or not: a removed one has no tree to
 /// read. The session itself may have ended.
-fn anchors_of(session: &str) -> Result<Vec<String>, koto::Refused> {
+pub(super) fn anchors_of(session: &str) -> Result<Vec<String>, koto::Refused> {
     let h = koto::run(&["session", "hierarchy", "--json", "--", session])?;
     let members = h
         .get("members")
