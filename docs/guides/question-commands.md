@@ -1364,7 +1364,9 @@ Refusals:
   to bring the pick to. A refused pick that equals the owner's answer in effect
   exits 0 with `already_recorded`. When the record couldn't be read to the end,
   or koto names nothing that closed the question, the exit stays 9 and `say`
-  says that the question was closed already;
+  says that the question was closed already. Wherever `answer` exits 0 with
+  `already_recorded`, a text with the shape of a secret is left out, with
+  `text: null` and `text_hidden: true`;
 - exit 1 with `field: turn` when the call is in an earlier turn, or the rule
   above doesn't hold as of now, and the owner may have changed their mind since
   ([a pick from an earlier turn](#a-pick-from-an-earlier-turn)), or when
@@ -1382,8 +1384,13 @@ Refusals:
   open and how a relayed claim is recorded instead;
 - exit 1 with `field: reply` when the reply the owner typed in their own
   words has the shape of a secret (the shapes `shirabe question raise`
-  refuses). Nothing is recorded, the question stays open and the reply is
-  not printed;
+  refuses). Nothing is recorded, and the reply is not printed. For a reply given
+  in the prompt, the message says not to repeat it or pass it on, and whether
+  the question stays open or was closed already; `closed_by` prints the close
+  when koto names it. For such a reply this comes before the refusals with
+  `field` `answered`, `records` and `turn`, and before exit 9. Where the reply
+  can't be read, a refusal that has the pick passed on adds what to do if it is
+  a password, a token or a key; exit 9 with `cause_kind` `unread` always does;
 - exit 1 with `field: same_text` when the prompt held another question with the
   same text. The question tool records one reply for both, so it can't be told
   whose it is: nothing is recorded or kept, and both questions stay open, to be
@@ -1531,9 +1538,9 @@ more respects:
   the owner's answer in effect.
 - It's stored only when koto reports no part of the question's records that it
   couldn't read, and holds nothing else that could be an answer. Otherwise the
-  command exits 1 with `field: records`, and nothing is recorded. When a part
-  couldn't be read, the message asks for one more run of the same command, which
-  records the pick once koto can read the part.
+  command exits 1 with `field: records`, and nothing is recorded. When an unread
+  part is all that's in the way, the message asks for one more run of the same
+  command, which records the pick once koto can read the part.
 
 In both cases the question isn't put to the person again: the message says whom
 to tell instead. The same goes for such a pick when what the owner typed after

@@ -97,7 +97,8 @@ struct InTheWay<'a> {
     /// koto reads the question as closed and names nothing that closed it.
     unnamed: bool,
     unread: Option<&'a Unread>,
-    /// The pick is judged as one from an earlier turn while its own still runs.
+    /// The pick is `late` (`session::Verdict`): it is judged as one from an
+    /// earlier turn, and the question isn't put to the person again.
     late: bool,
 }
 
@@ -266,7 +267,8 @@ fn refusal(identity: &str, open: bool, found: &InTheWay, reply: Option<&str>) ->
         ));
     }
     if let Some(u) = found.unread {
-        // Every koto from `KOTO_MINIMUM` on reports it.
+        // Every koto from `KOTO_MINIMUM` on reports it. The words for one that
+        // doesn't are a guard, for a list that is missing or has another form.
         why.push(if found.late {
             "This pick counts only as of when it was made or its prompt was opened, and a pick like that is stored only when koto reports no part of the question's records that it couldn't read.".into()
         } else {
@@ -303,9 +305,9 @@ fn refusal(identity: &str, open: bool, found: &InTheWay, reply: Option<&str>) ->
         // A second run judges the pick by the same recorded times, so it
         // stores the pick once koto can read the part.
         if kind == CauseKind::Unread {
-            "Run the same command once more, since a part may be readable then. If it's refused again, tell the person that their pick isn't recorded and, in this same turn, bring their pick, word for word, to whoever dispatched this session; if nobody did, repeat the pick in your reply. Don't put the question to them again"
+            &format!("Run the same command once more, since a part may be readable then. If it's refused again, tell {}", late::BRING_PICK)
         } else {
-            "Tell the person that their pick isn't recorded and, in this same turn, bring their pick, word for word, to whoever dispatched this session; if nobody did, repeat the pick in your reply. Don't put the question to them again"
+            &format!("Tell {}", late::BRING_PICK)
         }
     } else if open {
         "Put the question to the owner again in a new prompt, with what is printed here, and record that pick in the turn it is made"
@@ -313,6 +315,8 @@ fn refusal(identity: &str, open: bool, found: &InTheWay, reply: Option<&str>) ->
         "Put the question to the owner again, with what is printed here, in a new prompt with the header, text and options of the one this pick was made in (`render` refuses a closed question), and record that pick in the turn it is made, without --call and --position"
     };
     let more = |all: &[Value]| json!(all.len().saturating_sub(MAX_PRINTED));
+    // `answer` refuses such a reply before this check. This is for a record that
+    // changed between the two reads.
     let hidden = reply.is_some_and(content::holds_secret);
     Failure::refused("records", format!("{} {stands} {next}", why.join(" ")))
         .with("identity", json!(identity))

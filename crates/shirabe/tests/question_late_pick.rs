@@ -1790,18 +1790,25 @@ fn a_refusal_prints_six_entries_and_counts_the_rest() {
 #[test]
 fn neither_a_pick_nor_an_entry_with_a_secrets_shape_is_printed() {
     let key = format!("AKIA{}", "ABCDEFGHIJKLMNOP");
-    let s = replied(&format!("use {key}"), &[notice("P3", 3)]);
-    let mut held = uncounted(MINUTE);
-    held["text"] = json!(format!("take {key}"));
-    with_entries(&s, &[held]);
-    let out = answer(&s, "1", &[]);
-    let e = in_the_way(&s, &out);
-    assert_eq!(e["pick"], Value::Null, "{e}");
-    assert_eq!(e["pick_hidden"], json!(true), "{e}");
+    let refused = |reply: &str| {
+        let s = replied(reply, &[notice("P3", 3)]);
+        let mut held = uncounted(MINUTE);
+        held["text"] = json!(format!("take {key}"));
+        with_entries(&s, &[held]);
+        let out = answer(&s, "1", &[]);
+        assert_eq!(out.status.code(), Some(1), "{reply}");
+        assert!(s.writes().is_empty(), "{:?}", s.writes());
+        let said = [out.stdout.clone(), out.stderr].concat();
+        assert!(!String::from_utf8_lossy(&said).contains(&key));
+        json(&out.stdout)["error"].clone()
+    };
+    // The reply's own shape is looked at before what koto holds.
+    let e = refused(&format!("use {key}"));
+    assert_eq!(e["field"], json!("reply"), "{e}");
+    let e = refused("Postgres");
+    assert_eq!(e["field"], json!("records"), "{e}");
     assert_eq!(e["entries"][0]["text"], Value::Null, "{e}");
     assert_eq!(e["entries"][0]["text_hidden"], json!(true), "{e}");
-    let said = [out.stdout, out.stderr].concat();
-    assert!(!String::from_utf8_lossy(&said).contains(&key));
 }
 
 #[test]

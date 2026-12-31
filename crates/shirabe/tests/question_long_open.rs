@@ -93,7 +93,10 @@ fn replied(turn: &str, at: i64, reply: &str) -> Value {
             {"type": "tool_result", "tool_use_id": CALL, "content": "answered"}
         ]},
         "permissionDecision": {"decision": "accept", "source": "user_temporary"},
-        "toolUseResult": {"questions": [], "answers": {"Which one?": reply}},
+        "toolUseResult": {
+            "questions": [{"header": header(QUESTION), "question": "Which one?", "options": []}],
+            "answers": {"Which one?": reply},
+        },
     })
 }
 
@@ -783,11 +786,7 @@ fn a_refused_pick_on_a_closed_question_doesnt_say_that_nobody_is_here_now() {
 #[test]
 fn a_refused_pick_that_is_the_answer_already_is_no_failure() {
     let [answered, ..] = closes(&stamp(now_ms() - 8 * HOUR), "Postgres");
-    // The result names the questions asked, which is how the pick's text is read.
-    let mut rows = nobody_there();
-    let asked = rows.iter().find(|r| r["type"] == "assistant").unwrap();
-    let asked = asked["message"]["content"][0]["input"]["questions"].clone();
-    rows.last_mut().unwrap()["toolUseResult"]["questions"] = asked;
+    let rows = replying(nobody_there(), "Postgres");
     for options in [false, true] {
         for later in TURNS {
             for mode in MODES {
@@ -911,6 +910,321 @@ fn a_secret_in_what_closed_the_question_is_never_printed() {
         assert!(e["closed_by"]["text"].is_null(), "{field}: {e}");
         let said = String::from_utf8_lossy(&out.stdout);
         assert!(!said.contains(&secret), "{field}");
+    }
+}
+
+/// `rows` with `reply` as what the person picked or typed into the prompt.
+fn replying(mut rows: Vec<Value>, reply: &str) -> Vec<Value> {
+    let result = rows.iter_mut().find(|r| r["uuid"] == "the-reply").unwrap();
+    result["toolUseResult"]["answers"]["Which one?"] = json!(reply);
+    rows
+}
+
+/// A reply with the shape of a secret.
+fn secret_reply() -> String {
+    format!("use AKIA{}", "ABCDEFGHIJKLMNOP")
+}
+
+/// `after` written past the last entry of the session's record.
+fn append(s: &Standin, after: &str) {
+    let record = s
+        .root
+        .join(format!("account/.claude/projects/long-open/{HID}.jsonl"));
+    let held = std::fs::read_to_string(&record).unwrap();
+    std::fs::write(&record, format!("{held}{after}")).unwrap();
+}
+
+/// A prompt answered with [`secret_reply`] is refused over the reply in every
+/// run mode and both turns, whatever else `change` puts in the pick's way.
+/// Nothing is written or kept, the reply is printed nowhere, and the message
+/// doesn't have it repeated or passed on.
+#[track_caller]
+fn never_passed_on(what: &str, rows: &[Value], change: impl Fn(&Standin)) {
+    let rows = replying(rows.to_vec(), &secret_reply());
+    for later in TURNS {
+        for mode in MODES {
+            let s = session(&rows, later);
+            change(&s);
+            let case = format!("{what}, later turn: {later}, attended: {mode:?}");
+            let out = answer(&s, mode, CALL, &[]);
+            let e = held_back(&s, &out, "reply", &case);
+            assert_eq!(e["cause_kind"], json!("refused"), "{case}: {e}");
+            assert_eq!(e["identity"], json!(QUESTION), "{case}: {e}");
+            let h = json(&std::fs::read(s.data.join("history/sid-solo_000000000001")).unwrap());
+            let stands = if h["open"] == json!(false) {
+                "the question was closed already"
+            } else {
+                "the question stays open"
+            };
+            let expected = format!("the reply to {QUESTION} has the shape of a secret, so it is not recorded and {stands}; a credential is supplied outside the prompt, and the prompt records only whether it was provided. Don't repeat the reply or pass it on");
+            assert_eq!(e["message"], json!(expected), "{case}");
+            let named = ["answer", "closed_by"].iter().any(|k| h[k].is_object());
+            assert_eq!(e["closed_by"].is_object(), named, "{case}: {e}");
+            let said = [out.stdout, out.stderr].concat();
+            let said = String::from_utf8_lossy(&said);
+            for never in ["AKIA", "word for word", "repeat the pick", "retry"] {
+                assert!(!said.contains(never), "{case}: {never}: {said}");
+            }
+            assert!(!s.data.join("context/manager").exists(), "{case}");
+            assert!(
+                !s.root.join("state/shirabe/kept-answers").exists(),
+                "{case}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_secret_in_a_reply_nobody_was_there_for_is_never_passed_on() {
+    never_passed_on("nobody there", &nobody_there(), |_| {});
+}
+
+/// The reply can be read although the record breaks off after it.
+#[test]
+fn a_secret_in_a_reply_is_never_passed_on_when_the_record_breaks_off() {
+    let cut = |s: &Standin| append(s, "{\"type\": \"us");
+    never_passed_on("nobody there", &nobody_there(), cut);
+    for (way, rows) in passing_late() {
+        never_passed_on(way, &rows, cut);
+    }
+}
+
+#[test]
+fn a_secret_in_a_reply_is_never_passed_on_over_a_doubt() {
+    let mut again = ask(now_ms() - MIN / 2);
+    again["message"]["content"][0]["id"] = json!("toolu_again");
+    let mut hidden = queued(now_ms() - MIN / 2);
+    hidden["attachment"]["prompt"] = json!(format!("AKIA{}", "ABCDEFGHIJKLMNOP"));
+    for (way, rows) in passing_late() {
+        for (doubt, after) in [
+            ("put again", format!("{again}\n")),
+            ("a secret typed since", format!("{hidden}\n")),
+            ("a line that can't be read", "{cut\n".to_string()),
+        ] {
+            never_passed_on(&format!("{way}, {doubt}"), &rows, |s| append(s, &after));
+        }
+    }
+}
+
+#[test]
+fn a_secret_in_a_reply_to_a_closed_question_is_never_passed_on() {
+    let closed_at = stamp(now_ms() - 8 * HOUR);
+    let just_typed = [queued(now_ms() - 2 * MIN)];
+    let as_of_now = long_open(now_ms() - 9 * HOUR, 2 * HOUR, &just_typed, "Postgres");
+    let [at_the_pick, at_the_opening] = passing_late();
+    for (way, rows) in [
+        at_the_pick,
+        at_the_opening,
+        ("nobody there", nobody_there()),
+        ("as of now", as_of_now),
+    ] {
+        for close in &closes(&closed_at, "SQLite") {
+            for options in [false, true] {
+                let what = format!("{way}, {}, options: {options}", close.1);
+                never_passed_on(&what, &rows, |s| closed_by(s, close, options));
+            }
+        }
+        never_passed_on(&format!("{way}, closed by nothing named"), &rows, |s| {
+            holds(s, |h| h["open"] = json!(false));
+        });
+    }
+}
+
+#[test]
+fn a_secret_in_a_reply_is_never_passed_on_over_kotos_records() {
+    let part = json!({"machine": "machine not known", "part": "answer 7", "reason": "cut short"});
+    let entry = json!({
+        "entry": "answer", "session": "elsewhere", "id": "000000000007",
+        "counted": false, "why": "unverified", "text": "SQLite",
+        "time": stamp(now_ms() - 20 * HOUR),
+    });
+    for (way, rows) in passing_late() {
+        never_passed_on(&format!("{way}, an unread part"), &rows, |s| {
+            holds(s, |h| h["unread"] = json!([part]));
+        });
+        never_passed_on(&format!("{way}, another entry"), &rows, |s| {
+            holds(s, |h| {
+                h["entries"].as_array_mut().unwrap().push(entry.clone());
+            });
+        });
+    }
+}
+
+#[test]
+fn a_secret_in_a_reply_is_never_passed_on_over_what_was_typed_since() {
+    never_passed_on(
+        "typed since",
+        &typed_while_open(10 * MIN, &[5 * MIN]),
+        |_| {},
+    );
+}
+
+/// Where the reply itself can't be read, nobody can tell whether it is a
+/// secret. A refusal that has the pick passed on says what to do with one, and
+/// says nothing of it where the reply was read.
+#[test]
+fn a_reply_that_cant_be_read_is_passed_on_with_a_word_about_secrets() {
+    const CARE: &str =
+        "If the pick is a password, a token or a key, say only that and don't repeat it";
+    let nameless = |mut rows: Vec<Value>| {
+        let result = rows.iter_mut().find(|r| r["uuid"] == "the-reply").unwrap();
+        result["toolUseResult"]["questions"] = json!([]);
+        rows
+    };
+    let [answered, ..] = closes(&stamp(now_ms() - 8 * HOUR), "SQLite");
+    let part = json!({"machine": "machine not known", "part": "answer 7", "reason": "cut short"});
+    type Change<'a> = Box<dyn Fn(&Standin) + 'a>;
+    let changes: [(&str, Change); 3] = [
+        ("closed", Box::new(|s| closed_by(s, &answered, false))),
+        (
+            "an unread part",
+            Box::new(|s| holds(s, |h| h["unread"] = json!([part]))),
+        ),
+        (
+            "a line that can't be read",
+            Box::new(|s| append(s, "{cut\n")),
+        ),
+    ];
+    let mut cases = Vec::new();
+    for (way, rows) in passing_late() {
+        for (what, change) in &changes {
+            // Such a line hides whether the pick's turn still runs, so a pick
+            // that passes at its own time is judged as one from an ended turn:
+            // the question is put again, and nothing is passed on.
+            if way == "at the pick" && what.starts_with("a line") {
+                continue;
+            }
+            cases.push((format!("{way}, {what}"), rows.clone(), Some(change)));
+        }
+    }
+    let typed_since = typed_while_open(10 * MIN, &[5 * MIN]);
+    cases.push(("typed since".into(), typed_since, None));
+    cases.push(("nobody there".into(), nobody_there(), None));
+    cases.push((
+        "nobody there, closed".into(),
+        nobody_there(),
+        Some(&changes[0].1),
+    ));
+    for (case, rows, change) in cases {
+        for (rows, care) in [(rows.clone(), false), (nameless(rows), true)] {
+            let s = session(&rows, false);
+            if let Some(change) = change {
+                change(&s);
+            }
+            let out = answer(&s, Some("1"), CALL, &[]);
+            let case = format!("{case}, the reply can't be read: {care}");
+            let e = json(&out.stdout)["error"].clone();
+            let message = e["message"].as_str().unwrap_or_default();
+            assert!(message.contains("word for word"), "{case}: {e}");
+            assert_eq!(message.contains(CARE), care, "{case}: {message}");
+            assert!(!message.contains(".."), "{case}: {message}");
+            assert!(s.writes().is_empty(), "{case}: {:?}", s.writes());
+        }
+    }
+}
+
+/// The same with a line in the record longer than koto reads, which keeps the
+/// whole reply from being read.
+#[test]
+fn a_reply_before_a_line_too_long_to_read_is_passed_on_with_a_word_about_secrets() {
+    let long = format!("{{\"type\": \"{}\"}}\n", "x".repeat(16 << 20));
+    let [_, at_the_opening] = passing_late();
+    for (way, rows) in [at_the_opening, ("nobody there", nobody_there())] {
+        let rows = replying(rows, &secret_reply());
+        let s = session(&rows, false);
+        append(&s, &long);
+        let out = answer(&s, Some("1"), CALL, &[]);
+        let e = json(&out.stdout)["error"].clone();
+        let message = e["message"].as_str().unwrap();
+        assert!(message.contains("word for word"), "{way}: {message}");
+        assert!(
+            message.contains("If the pick is a password, a token or a key, say only that"),
+            "{way}: {message}"
+        );
+        // The refusal for an unread record has the sentence whatever the reply.
+        assert_ne!(e["cause_kind"], json!("unread"), "{way}: {e}");
+        let said = [out.stdout, out.stderr].concat();
+        assert!(!String::from_utf8_lossy(&said).contains("AKIA"), "{way}");
+        assert!(s.writes().is_empty(), "{way}: {:?}", s.writes());
+    }
+}
+
+/// The refused reply can be the owner's answer in effect, recorded elsewhere
+/// before anything looked at its shape. That stays exit 0, and the text isn't
+/// printed.
+#[test]
+fn a_secret_in_the_answer_already_there_is_not_printed() {
+    let reply = secret_reply();
+    let [answered, ..] = closes(&stamp(now_ms() - 8 * HOUR), &reply);
+    let [at_the_pick, at_the_opening] = passing_late();
+    for (way, rows) in [
+        at_the_pick,
+        at_the_opening,
+        ("nobody there", nobody_there()),
+    ] {
+        let rows = replying(rows, &reply);
+        for later in TURNS {
+            for mode in MODES {
+                let s = session(&rows, later);
+                closed_by(&s, &answered, false);
+                let out = answer(&s, mode, CALL, &[]);
+                let case = format!("{way}, later turn: {later}, attended: {mode:?}");
+                assert_eq!(out.status.code(), Some(0), "{case}");
+                let v = json(&out.stdout);
+                assert_eq!(v["already_recorded"], json!(true), "{case}");
+                assert!(s.writes().is_empty(), "{case}: {:?}", s.writes());
+                let said = [out.stdout, out.stderr].concat();
+                assert!(
+                    !String::from_utf8_lossy(&said).contains("AKIA"),
+                    "{case}: the text is printed"
+                );
+                assert!(v.get("text").is_some_and(Value::is_null), "{case}: {v}");
+                assert_eq!(v["text_hidden"], json!(true), "{case}: {v}");
+            }
+        }
+    }
+}
+
+/// A pick that passes late and is the owner's answer in effect is no failure
+/// either.
+#[test]
+fn a_late_pick_that_is_the_answer_already_is_no_failure() {
+    let [answered, ..] = closes(&stamp(now_ms() - 8 * HOUR), "Postgres");
+    for (way, rows) in passing_late() {
+        let rows = replying(rows, "Postgres");
+        for options in [false, true] {
+            for mode in MODES {
+                let s = session(&rows, false);
+                closed_by(&s, &answered, options);
+                let out = answer(&s, mode, CALL, &[]);
+                let case = format!("{way}, options: {options}, attended: {mode:?}");
+                assert_eq!(out.status.code(), Some(0), "{case}: {out:?}");
+                let v = json(&out.stdout);
+                assert_eq!(v["already_recorded"], json!(true), "{case}: {v}");
+                assert_eq!(v["text"], json!("Postgres"), "{case}: {v}");
+                assert!(v.get("text_hidden").is_none(), "{case}: {v}");
+                assert!(s.writes().is_empty(), "{case}: {:?}", s.writes());
+            }
+        }
+    }
+}
+
+/// A koto that doesn't say whether it read everything stops a pick that passes
+/// late. A second run wouldn't change that, so none is asked for.
+#[test]
+fn a_pick_that_passes_late_isnt_recorded_when_koto_reports_no_unread_parts() {
+    for (way, rows) in passing_late() {
+        for mode in MODES {
+            let s = session(&rows, false);
+            holds(&s, |h| {
+                h.as_object_mut().unwrap().remove("unread");
+            });
+            let case = format!("{way}, attended: {mode:?}");
+            let e = held_back(&s, &answer(&s, mode, CALL, &[]), "records", &case);
+            assert_eq!(e["cause_kind"], json!("unclear"), "{case}: {e}");
+            let expected = format!("This pick counts only as of when it was made or its prompt was opened, and a pick like that is stored only when koto reports no part of the question's records that it couldn't read. The koto here doesn't report it. Nothing was recorded, no flag changes that, and the question stays open. T{HAND_OVER}");
+            assert_eq!(e["message"], json!(expected), "{case}");
+        }
     }
 }
 
@@ -1219,8 +1533,7 @@ fn a_prompt_nobody_answered_is_refused_after_hours_too() {
             let s = session(&rows, false);
             let out = answer(&s, mode, CALL, &[]);
             let case = format!("{what}, attended: {mode:?}");
-            assert_ne!(out.status.code(), Some(0), "{case}");
-            assert_eq!(answers(&s), 0, "{case}");
+            held_back(&s, &out, "card", &case);
         }
     }
 }
@@ -1274,7 +1587,7 @@ fn unread_then_recorded(why: &str, say: &str, hide: fn(&Path), show: fn(&Path)) 
     assert!(message.contains(why), "{message}");
     assert!(
         message.ends_with(
-            ". Run the same command once more. If it's refused again, tell the person what `say` holds and, in this same turn, bring their pick, word for word, to whoever dispatched this session; if nobody did, repeat the pick in your reply. Don't put the question to them again."
+            ". Run the same command once more. If it's refused again, tell the person what `say` holds and, in this same turn, bring their pick, word for word, to whoever dispatched this session; if nobody did, repeat the pick in your reply. If the pick is a password, a token or a key, say only that and don't repeat it. Don't put the question to them again."
         ),
         "{message}"
     );

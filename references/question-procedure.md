@@ -616,7 +616,9 @@ show that the person accepted the prompt), `unreadable` (the question, the
 result or its answers can't be read), `no-decision` (nothing says who did) or `no-result`. At `no-result` the
 result may not be written yet, so run the command once more first. Exit 4 with
 koto's `prompt_unanswered` means the same as `unanswered`. If the owner types
-their reply instead, record it with `--typed` (below). Two questions with the same wording are asked one at a time,
+their reply instead, record it with `--typed` (below). Exit 1 with `field`
+`reply` means that the reply has the shape of a secret: it isn't recorded, and
+you don't repeat it or pass it on. Two questions with the same wording are asked one at a time,
 since the question tool records one reply for both. `render` never puts them in
 one prompt; when a prompt held both, `answer` refuses each with `field`
 `same_text`, keeps nothing, and both stay open. A reply that
@@ -681,7 +683,8 @@ and what was answered. A pick from the latest turn is refused the same way only
 when it can't be shown to be newer than what the owner answered elsewhere, or
 when it counts only as of when it was made or its prompt was opened: then the
 message says not to ask again. It says the same of any pick when nothing that
-counts for it shows that a person was there.
+counts for it shows that a person was there, which is exit 9 (`no_person_turn`)
+unless koto names what closed the question meanwhile.
 Whenever the output or the error carries `earlier_close`, tell the owner the
 sentence in its `say`, as it stands: it says what had closed the question and
 what became of their answer.

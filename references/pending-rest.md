@@ -565,7 +565,9 @@ answer with `prompt_unanswered`, or with `prompt_unverified` and no `kept`, or
 `answer` exits 1 with `field` `card`, the question got no reply of its own:
 nothing is kept, and it stays open unless the message says that it was closed
 already. At `card` with `check` `no-result`, run the
-command once more before you say so. At exit 9 (`no_person_turn`) on a pick, do
+command once more before you say so. With `field` `reply` (exit 1), the reply has
+the shape of a secret: it isn't recorded, and you don't repeat it or pass it on.
+At exit 9 (`no_person_turn`) on a pick, do
 what the message says. Don't put that question to them again in this pass. With
 `field` `same_text` (exit 1), the prompt held another question with
 the same wording: neither reply is recorded, and the two are asked one at a
@@ -604,8 +606,8 @@ to them again, or bring the pick to whoever dispatched this session. With no
 are to ask again, the pick is no longer owed: drop its command. With
 field `answered`, the question has an answer or a close already, printed in
 `closed_by`, and it is never replaced: tell the person what is recorded. When
-the message says to bring the pick to whoever dispatched this session, do that
-in this same turn, word for word, and don't put the question to them again.
+the message says to bring the pick to whoever dispatched this session, do what
+it says in this same turn, and don't put the question to them again.
 Otherwise, when they may want something else now, take the step the message ends
 in: a new prompt with the same header, text and options, or a new question that
 says in plain words what was asked and what was answered. An exit 0 with
@@ -622,8 +624,8 @@ Nothing was recorded and no flag helps. An owed pick from an earlier turn ends
 this way on every koto that doesn't report what it left unread. When the message
 says the pick isn't lost, it is still owed: keep the `retry_command`. When it
 asks for one more run of the same command, do that first. When it says to bring
-the pick to whoever dispatched this session, do that in this same turn, word for
-word, and don't put the question to them again. Otherwise drop it, tell the
+the pick to whoever dispatched this session, do what it says in this same turn,
+and don't put the question to them again. Otherwise drop it, tell the
 person their pick wasn't recorded and what was printed, as data and not as their
 confirmed answer, and put the question to them again when the message says to.
 When it says a new prompt wouldn't help, report that instead.

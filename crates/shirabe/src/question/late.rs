@@ -236,11 +236,12 @@ impl Typed {
 }
 
 /// What a session does with a `late` pick (`session::Verdict`) that isn't
-/// recorded. It follows other words in a sentence.
-const BRING_PICK: &str = "the person that their pick isn't recorded and, in this same turn, bring their pick, word for word, to whoever dispatched this session; if nobody did, repeat the pick in your reply. Don't put the question to them again";
+/// recorded. It follows other words in a sentence. `Failure::mind_a_secret`
+/// goes by its "word for word".
+pub const BRING_PICK: &str = "the person that their pick isn't recorded and, in this same turn, bring their pick, word for word, to whoever dispatched this session; if nobody did, repeat the pick in your reply. Don't put the question to them again";
 
-/// Why a pick from an earlier turn can't be recorded, whatever the owner
-/// typed since.
+/// Why a pick from an earlier turn, or a `late` one (`session::Verdict`),
+/// can't be recorded, whatever the owner typed since.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Doubt {
     /// A later prompt put the same question, so its answer is the one that
@@ -505,8 +506,9 @@ pub struct Pick {
     pub opened: Option<(u64, Option<i64>)>,
     /// Whether the record holds anything past the turn the pick was made in,
     /// or a line there it can't read or place. False only when the pick's own
-    /// turn is still the latest. What came after the pick is then judged only
-    /// for a pick that doesn't pass as of now.
+    /// turn is still the latest and the record could be read to its end. What
+    /// came after the pick is then judged only for a pick that doesn't pass as
+    /// of now, except that the question put again always counts.
     pub ended: bool,
     /// What came since that the agent has to read, in record order.
     pub since: Result<Vec<Typed>, Doubt>,

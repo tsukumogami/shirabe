@@ -476,8 +476,10 @@ pub enum NotAnswered {
     NoPerson(CauseKind),
     /// No record was found, so nothing says when the pick was made.
     NoRecord,
-    /// The call sits in an earlier turn, and what the record holds after it
-    /// leaves open whether the pick still stands.
+    /// What the record holds after the pick leaves open whether it still
+    /// stands, or the record can't place the pick. A pick from the latest turn
+    /// gets here too: one that doesn't pass as of now, or whose question was put
+    /// again.
     Doubt(late::Doubt),
 }
 
@@ -492,10 +494,16 @@ pub struct Verdict {
     /// The refusals `same_text` and `older_pick` don't look at this: they come
     /// first and ask again for every pick, as before (tsukumogami/shirabe#3750).
     ///
-    /// Any other pick from an ended turn isn't late, and its refusals are the
-    /// ones it always had. Nor is a pick late that passes at its own time when
+    /// Any other pick from an ended turn isn't late. When something is in its
+    /// way, it is refused as before: the question is put to the person again.
+    /// Nor is a pick late that passes at its own time when
     /// the record can't be read after it: its turn counts as ended, and the
     /// pick's time is the one it is judged by.
+    ///
+    /// It is never set beside [`NotAnswered::NoPerson`] or
+    /// [`NotAnswered::NoRecord`], nor for a pick the record places in no turn
+    /// ([`late::Doubt::Place`]): that one can't be shown to be of a turn that
+    /// still runs.
     pub late: bool,
     /// What the owner typed since they made it, or why it isn't recorded.
     pub since: Result<Vec<late::Typed>, NotAnswered>,
@@ -521,7 +529,7 @@ pub struct Verdict {
 ///   here only in a turn whose rule needs no clock. A pick the record places in
 ///   a turn that began after the call doesn't pass here.
 ///
-/// Both read the harness's record. It is a file of the user's own, so a
+/// All three read the harness's record. It is a file of the user's own, so a
 /// process running as them can change it; this doesn't guard against that,
 /// and neither does koto, which reads the same file.
 ///
@@ -565,10 +573,10 @@ pub fn judge_pick(
             person_can_answer(&turn, mode, dispatch_mode, at)
         })
     };
-    let there_now = shown || person_can_answer(&turn, mode, dispatch_mode, now_ms);
+    let passes_as_before = shown || person_can_answer(&turn, mode, dispatch_mode, now_ms);
     // Above, a pick whose turn still runs was judged as of now.
     let running = placed.filter(|p| !p.ended && p.at.is_some());
-    if !there_now
+    if !passes_as_before
         && !running.is_some_and(|p| passed_at(p.end, p.at))
         && !placed
             .and_then(|p| p.opened)
@@ -588,9 +596,9 @@ pub fn judge_pick(
         };
     }
     let runs = |p: &late::Pick| !p.ended || matches!(p.since, Err(late::Doubt::Record(_)));
-    let late = !there_now && placed.is_some_and(runs);
+    let late = !passes_as_before && placed.is_some_and(runs);
     let since = match pick {
-        Some((_, p)) if p.ended || !there_now => p.since.map_err(NotAnswered::Doubt),
+        Some((_, p)) if p.ended || !passes_as_before => p.since.map_err(NotAnswered::Doubt),
         // The same question put again in the pick's own turn.
         Some((_, p)) if p.since == Err(late::Doubt::AskedAgain) => {
             Err(NotAnswered::Doubt(late::Doubt::AskedAgain))
@@ -885,24 +893,37 @@ pub enum Asked {
     Unknown,
 }
 
+/// What a session does with a pick it is told to pass on when nobody could look
+/// at the reply's shape.
+pub const IF_A_SECRET: &str =
+    "If the pick is a password, a token or a key, say only that and don't repeat it";
+
 /// The refusal of a pick made in a prompt. The person has given their reply,
 /// so the next step passes it on and doesn't ask them again; `say` is the
 /// sentence for them. `why` says what was read and what came of it, and
 /// `question` what is known of the question. With `kind`
 /// [`CauseKind::Unread`] another run may record the pick, so that comes first.
+/// The reply's shape may not have been looked at then, so the words say what to
+/// do with a secret; for the other kinds the caller adds that where it's needed.
 pub fn unattended_pick(why: &str, question: Asked, kind: CauseKind) -> Failure {
-    let tell = if kind == CauseKind::Unread {
-        "Run the same command once more. \
-If it's refused again, tell the person what `say` holds and, in this same turn, bring"
+    let (tell, secret) = if kind == CauseKind::Unread {
+        (
+            "Run the same command once more. \
+If it's refused again, tell the person what `say` holds and, in this same turn, bring",
+            format!(" {IF_A_SECRET}."),
+        )
     } else {
-        "Tell the person what `say` holds. In this same turn, bring"
+        (
+            "Tell the person what `say` holds. In this same turn, bring",
+            String::new(),
+        )
     };
     Failure::new(
         EXIT_NO_PERSON,
         "no_person_turn",
         format!(
             "{why}. {tell} their pick, word for word, to whoever dispatched this session; \
-if nobody did, repeat the pick in your reply. Don't put the question to them again."
+if nobody did, repeat the pick in your reply.{secret} Don't put the question to them again."
         ),
     )
     .with(

@@ -618,7 +618,8 @@ struct AnswerArgs {
     /// The question's position in that call, from 1.
     #[arg(long, value_name = "N", requires = "call", value_parser = clap::value_parser!(u32).range(1..))]
     position: Option<u32>,
-    /// For a pick made in an earlier turn, when the owner has typed something
+    /// For a pick made in an earlier turn, or one that counts only as of when
+    /// it was made or its prompt was opened, when the owner has typed something
     /// since: the id of the last message this command printed. It says those
     /// messages were read and have nothing to do with the question. If more is
     /// left, or typed by then, the command refuses again and prints that.
@@ -870,6 +871,21 @@ impl Failure {
     }
     fn with(mut self, key: &str, v: Value) -> Self {
         self.extra.insert(key.to_string(), v);
+        self
+    }
+    /// The refusal, when it has the pick passed on, with what to do if the pick
+    /// is a secret: for a reply whose text couldn't be read, so that nothing has
+    /// looked at its shape. "word for word" in the message is what marks such a
+    /// refusal, so every message that has a pick passed on keeps those words.
+    fn mind_a_secret(mut self) -> Self {
+        let said = self.message.contains(session::IF_A_SECRET);
+        if self.message.contains("word for word") && !said {
+            self.message = format!(
+                "{}. {}",
+                self.message.trim_end_matches('.'),
+                session::IF_A_SECRET
+            );
+        }
         self
     }
     /// `error.identity`, left out when it isn't known.
@@ -6290,20 +6306,37 @@ fn answer_reads(
     {
         return Err(card_refusal(&a.identity, why, &h));
     }
-    let person = match verdict.since {
+    let person = match &verdict.since {
         // Another run may judge the pick once the record can be read, so it's
         // refused as such below, whatever closed the question.
         Err(session::NotAnswered::NoPerson(CauseKind::Unread)) => None,
         Err(session::NotAnswered::NoPerson(_)) => Some(Shown::Nobody),
-        _ if late => Some(Shown::Late),
-        _ => Some(Shown::Person),
-    };
-    if let Some(person) = person {
-        let closed = against_close(&a.identity, &h, record.as_deref(), &call, position, person)?;
-        if let Some(out) = closed {
-            return Ok(Ready::Stands(out));
+        Ok(_) | Err(session::NotAnswered::Doubt(_)) if late => Some(Shown::Late),
+        Ok(_) | Err(session::NotAnswered::Doubt(_) | session::NotAnswered::NoRecord) => {
+            Some(Shown::Person)
         }
+    };
+    let closed = match person {
+        Some(person) => against_close(&a.identity, &h, record.as_deref(), &call, position, person),
+        None => Ok(None),
+    };
+    // The answer in effect already: there is nothing to record or to refuse.
+    if let Ok(Some(out)) = closed {
+        return Ok(Ready::Stands(out));
     }
+    // A reply typed in free text that carries a secret's shape is refused
+    // before koto sees it, and before every refusal below, some of which have
+    // the pick passed on. The text itself is never printed. Where the reply
+    // can't be read, those say what to do with a secret instead.
+    let reply = record
+        .as_deref()
+        .and_then(|p| answer::reply_text(p, &call, position));
+    if reply.as_deref().is_some_and(content::holds_secret) {
+        return Err(secret_refusal(&a.identity, &h));
+    }
+    let unseen = reply.is_none() && matches!(person, Some(Shown::Late | Shown::Nobody));
+    let with_care = |f: Failure| if unseen { f.mind_a_secret() } else { f };
+    closed.map_err(with_care)?;
     // An answer kept before that its record doesn't show holds nothing back,
     // but it may be the owner's newer word: only a later pick replaces it.
     // `kept_not_read` has an entry here only when `kept::blocking` above
@@ -6370,9 +6403,11 @@ fn answer_reads(
             session::NotAnswered::Doubt(d) => d.refusal(&a.identity),
         }
         .with("identity", json!(a.identity))
-    })?;
+    });
+    let since = since.map_err(with_care)?;
     // Before what was typed since: no flag passes over what koto holds.
-    let not_read = held::check(&a.identity, &h, record.as_deref(), &call, position, late)?;
+    let not_read = held::check(&a.identity, &h, record.as_deref(), &call, position, late)
+        .map_err(with_care)?;
     let (shown, left) = late::page(&since, a.unrelated_through.as_deref());
     if let Some(last) = shown.last() {
         let (retry, _, allow) = answer_retry(
@@ -6390,26 +6425,10 @@ fn answer_reads(
         } else {
             late::typed_since
         };
-        return Err(
+        return Err(with_care(
             refusal(&a.identity, shown, left, again, &line.join(" "), allow)
                 .with("retry", json!(retry)),
-        );
-    }
-    // A reply typed in free text that carries a secret's shape is refused
-    // before koto sees it, so no answer entry ever holds a credential's
-    // value. The text itself is never printed.
-    if let Some(reply) = record
-        .as_deref()
-        .and_then(|p| answer::reply_text(p, &call, position))
-    {
-        if content::holds_secret(&reply) {
-            return Err(Failure::refused(
-                "reply",
-                format!("the reply to {} has the shape of a secret, so it is not recorded and the question stays open; a credential is supplied outside the prompt, and the prompt records only whether it was provided", a.identity),
-            )
-            .with("identity", json!(a.identity))
-            .cause_kind(CauseKind::Refused));
-        }
+        ));
     }
     // Where the answer is recorded: --in, else the session resolved for the
     // harness session. An answer is never recorded in the raiser's own
@@ -6442,7 +6461,8 @@ fn answer_reads(
 /// [`against_close`] needs it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Shown {
-    /// The pick passes as of now, or its turn has ended.
+    /// The pick passes as of now, or its turn has ended, or no record was found
+    /// to judge it by.
     Person,
     /// It is `late` ([`session::Verdict`]): it counts only as of when it was
     /// made or its prompt was opened.
@@ -6480,8 +6500,7 @@ fn against_close(
     let Some(close) = h.closing() else {
         return Ok(None);
     };
-    // The question isn't put to the person again.
-    let late = shown != Shown::Person;
+    let dont_ask_again = shown != Shown::Person;
     let field = |k: &str| close.get(k).and_then(Value::as_str);
     let answered = close.pointer("/decider/kind").and_then(Value::as_str) == Some("person");
     let reply = record.and_then(|p| answer::reply_text(p, call, position));
@@ -6489,7 +6508,7 @@ fn against_close(
     // koto lets the owner's pick past a session's "no longer needed".
     let settled = h.has_options() && field("kind") != Some("moot");
     let pick = record.and_then(|p| late::read(p, call, position));
-    if let Some(p) = pick.filter(|p| !p.ended && !late && !settled) {
+    if let Some(p) = pick.filter(|p| !p.ended && !dont_ask_again && !settled) {
         let owners = answered || field("kind") == Some("settled-on-intent");
         let closed_at = field("time").and_then(crate::question_guard::parse_timestamp);
         let newer = p.at.zip(closed_at).is_some_and(|(p, c)| p > c);
@@ -6502,8 +6521,9 @@ fn against_close(
         field("id").unwrap_or_default(),
     );
     let had = |now| earlier::Earlier::of(h).map(|e| e.to_json(now));
+    let hidden = close_text(close).is_some_and(content::holds_secret);
     if same {
-        return Ok(Some(json!({
+        let mut out = json!({
             "v": 1,
             "identity": identity,
             "session": session,
@@ -6512,10 +6532,14 @@ fn against_close(
             "text": close["text"],
             "already_recorded": true,
             "earlier_close": had(earlier::Now::Stands),
-        })));
+        });
+        if hidden {
+            out["text"] = Value::Null;
+            out["text_hidden"] = json!(true);
+        }
+        return Ok(Some(out));
     }
-    let hidden = close_text(close).is_some_and(content::holds_secret);
-    let what = if answered && !late {
+    let what = if answered && !dont_ask_again {
         "already has an answer from the owner"
     } else {
         "is already closed"
@@ -6530,7 +6554,7 @@ fn against_close(
         Shown::Late => "and this pick counts only as of when it was made or its prompt was opened, so it doesn't replace it and nothing was recorded",
         Shown::Nobody => "and nothing that counts for this pick shows that a person was there when its prompt was opened, or that they typed here shortly before the pick, so this pick doesn't replace it and nothing was recorded",
     };
-    let next = if late {
+    let next = if dont_ask_again {
         "The question stays closed. Tell the person what closed it. In this same turn, bring their pick, word for word, to whoever dispatched this session; if nobody did, repeat the pick in your reply. Don't put the question to them again".to_string()
     } else if settled {
         "The question has options of its own, so what is recorded stands, and koto takes no other pick on it. If the owner wants something else now, raise a new question that says in plain words what was asked and what was answered (`shirabe question raise`), and put that one to them".to_string()
@@ -6547,7 +6571,7 @@ fn against_close(
         "earlier_close",
         json!(had(if settled {
             earlier::Now::Final
-        } else if late {
+        } else if dont_ask_again {
             earlier::Now::NotReplaced
         } else {
             earlier::Now::Unclear
@@ -6669,6 +6693,26 @@ fn card_refusal(identity: &str, why: answer::NoAnswer, h: &History) -> Failure {
         f = f.with("closed_by", printed_close(close));
     }
     naming_kept_before(f, identity)
+}
+
+/// The refusal of a reply with the shape of a secret. It prints what closed
+/// the question when koto names that, and never the reply.
+fn secret_refusal(identity: &str, h: &History) -> Failure {
+    let stands = if h.open() {
+        "the question stays open"
+    } else {
+        "the question was closed already"
+    };
+    let f = Failure::refused(
+        "reply",
+        format!("the reply to {identity} has the shape of a secret, so it is not recorded and {stands}; a credential is supplied outside the prompt, and the prompt records only whether it was provided. Don't repeat the reply or pass it on"),
+    )
+    .with("identity", json!(identity))
+    .cause_kind(CauseKind::Refused);
+    match h.closing().filter(|_| !h.open()) {
+        Some(close) => f.with("closed_by", printed_close(close)),
+        None => f,
+    }
 }
 
 /// Add to a refusal that kept nothing the reply kept for `identity` before,
