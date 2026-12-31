@@ -1326,8 +1326,8 @@ states:
     # kept on the record; refuse, settled the same way, abandons the request
     # and goes to leg_spent, whose --releg sends the unit out on a new leg
     # (the leg key's origin_answer refuse lets it replace a promoted leg).
-    # The wording never goes past "not confirmed as the delegate's" or
-    # "origin unchecked".
+    # What it records and prints never goes past "not confirmed as the
+    # delegate's" or "origin unchecked"; the question says it in plain words.
     # The run waits on the answer to the question it raised, whose identity is
     # in origin_question (references/template-waits.tsv).
     wait:
@@ -5047,11 +5047,12 @@ result stays on koto's record. At `leg_spent`, `dispatch-worker.sh --releg`
 replaces the refused leg like a spent one. An answer that can never be read
 (exit 2 that keeps coming back) goes to the human with `owner: unreadable`.
 
-Say what the record says and no more: the result is "not confirmed as the
-delegate's" or "origin unchecked". Don't name a harness id or a dispatch id
-in the question, the record, or a message, and don't call the result's
-writer anything else. The check is of the result's origin on the leg; it is
-not a judgment of who sent any message.
+In the record and in messages, say what the record says and no more: the
+result is "not confirmed as the delegate's" or "origin unchecked", and don't
+call its writer anything else. The question puts it in plain words: raise it
+as `content` writes it. Name no harness id or dispatch id in any of them. The
+check is of the result's origin on the leg; it is not a judgment of who sent
+any message.
 
 ## leg_spent
 
@@ -6601,9 +6602,9 @@ for word (the note that `settle --owner-note` adds may follow), the session that
 opened the run takes the move as its own step; for a worker's run, message the
 worker to take it. On `stop the run` the run stays where it is. On any other
 answer, and when the question closed without one, as by a withdrawal or on the
-owner's intent, nobody moves the run: the question is asked again in it, while
-it is still at the state it is stuck at, and says that it was closed before and
-why that didn't count.
+owner's intent, nobody moves the run: while it is still at the state it is stuck
+at, the session that opened it asks the question again in it, saying that it was
+closed before and why that didn't count. For a worker's run, message the worker.
 
 When the question waits on the owner, only their own answer to it counts: a pick
 in its prompt that koto records as their answer, one given through an app that

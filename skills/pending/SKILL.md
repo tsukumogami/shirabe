@@ -307,8 +307,19 @@ quoting their reply and the prompt it came from. Only the root of the
 question's tree can do this, run from the root's own session; from any
 other session the command is refused naming the root, even with `--in`
 naming it, so tell the person which session closes it and leave it there.
-On a stuck run's question this close doesn't move the run either: the question
-is asked again in the run, so tell the person that they will be asked once more.
+On a stuck run's question this close doesn't move the run either: the session
+that opened the run asks the question again in it. For a worker's run, message
+the worker. Tell the person that they will be asked once more.
+
+When no session can close a stuck run's question that way, because the `root`
+is on another machine or its session has ended, the session that raised it
+withdraws it, with a reason that says so, and raises it again in the run. When
+the raiser isn't this session, message it. Tell the person that they are asked
+again because koto couldn't record their answer as theirs, and only an answer it
+records that way moves the run. A session has ended when it's gone: its harness
+no longer lists it, or the workspace manager shows it removed. One that is only
+stopped or busy hasn't ended: wake it, or look again later. Look again later too
+when the `root` just couldn't be read.
 
 Either close can fail and leave the question open: with `not_counted`, koto
 doesn't take words relayed from this session, and with `field` `same_text`,
@@ -547,8 +558,13 @@ the owner's answer is kept on this machine: tell the person it is held, it
 won't be asked of them again (a stuck run's question will, as step 2 says), and
 the session named in `root` closes it with
 the printed `relay_command`. Run that command now when this session is the
-root. A refusal with `kept` and no `relay_command` says in its message why the
-question isn't closed now: pass that on, and run no relay for it in this pass. A question whose answer is kept refuses a new answer (`field` is
+root. The refusal may print it although the root is on another machine. When the
+question's entry under `kept` in a new listing has a `why` and no
+`relay_command`, no session here can close it: for a stuck run's question, go on
+as step 2 says. A refusal with `kept` and no `relay_command` says in its message why the
+question isn't closed now: pass that on, and run no relay for it in this pass (a
+stuck run's question is raised again when no session can close it, as step 2
+says). A question whose answer is kept refuses a new answer (`field` is
 `kept`); never put it to the person again unless its relay failed as step 2
 says. One named in `kept_not_read` that is still open is presented like any
 other. With `field` `older_pick` (exit 1), an answer kept earlier may be newer

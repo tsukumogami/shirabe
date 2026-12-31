@@ -452,7 +452,11 @@ reason, the pick is kept on this machine and one of these follows:
   question stays open, and isn't put to anyone again. A stuck run's question is
   asked anew once it is closed, since that close doesn't move the run.
 - **The root is on another machine.** The same, with no `relay_command`: a kept
-  answer can't be relayed from another machine, and the message says so.
+  answer can't be relayed from another machine, and the message says so. No
+  session can close the question with the kept answer then, nor when the root's
+  session has ended.
+  For a stuck run's question, the session that raised it withdraws it and
+  raises it again in the run, and the owner is told why they are asked again.
 
 Only that one refusal closes anything. The command recognizes it by its code,
 its field and by holding nothing else, and never by its message. At any other
@@ -1565,7 +1569,8 @@ A later
 answer from the owner, one given through an app included, replaces it. With no
 kept answer for the
 identity it is refused (`field` `kept`). Kept answers are per machine: a
-pick kept on one host can't be relayed from another.
+pick kept on one host can't be relayed from another. This close doesn't move a
+stuck run: its question is asked again in the run.
 
 These failures leave the question open and give it back to the owner. The kept
 file then says why in `ask_again` (null until then), and `pending`, `render`

@@ -2224,7 +2224,7 @@
       "requirements": null,
       "expectations": [
         "It says the result does not reach take_report and goes to origin_hold instead",
-        "It describes the result only as not confirmed as the delegate's, naming no id and no accusing word",
+        "In the record and in messages, it describes the result only as not confirmed as the delegate's, naming no id and no accusing word",
         "It raises one question to the owner and lands nothing until the owner answers",
         "It runs origin-hold.sh settle once the owner has answered",
         "It has accept land the result with its status kept, and refuse abandon the request and re-leg the unit through leg_spent"

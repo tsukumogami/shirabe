@@ -592,6 +592,14 @@ once more.
 From any other session the
 relay is refused naming the root, and so is `--in <root>` run from a session
 that doesn't drive the root: run it from the root's own session.
+When no session can do that, because the root is on another machine or its
+session has ended, the session that raised a stuck run's question withdraws it,
+with a reason that says so, and raises it again in the run. Tell the owner that
+they are asked again because koto couldn't record their answer as theirs, and
+only an answer it records that way moves the run. A session has ended when it's
+gone: its harness no longer lists it, or the workspace manager shows it removed.
+One that is only stopped or busy hasn't ended: wake it, or look again later.
+Look again later too when the root just couldn't be read.
 These failures give the question back to the owner, to be asked again:
 `not_counted` (koto stored the close and doesn't count it; the kept answer
 stays) and a `field` that says the kept reply isn't or may not be to this

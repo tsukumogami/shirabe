@@ -10,10 +10,11 @@
 #     and a second run reuses it, whether its content can be read by then or not;
 #   - no need's words are refused, a name in them that `raise` takes for a
 #     code included: the name stays in what is needed;
-#   - need-raise.sh as plugins 0.71.0, 0.83.0, 0.84.0 and 0.85.0 shipped it, whose
+#   - need-raise.sh as plugins 0.83.0, 0.84.0 and 0.85.0 shipped it, whose
 #     texts name a run or a path and, up to 0.84.0, say nothing of what happens
-#     next, still gets every kind of need into the owner's list, and so does
-#     origin-hold.sh as plugins 0.84.0 and 0.85.0 shipped it;
+#     next, still gets every kind of need into the owner's list. The one of
+#     0.71.0 is tried on a held run and a host change, and origin-hold.sh as
+#     plugins 0.84.0 and 0.85.0 shipped it on its own question;
 #   - the teardown row of #2667 and the forced `--to` and refused host
 #     change of #2633 are each raised, listed under `needs`, and the table's
 #     row names the question pending lists;
@@ -297,6 +298,9 @@ while read -r plugin status reason; do
         || bad "raise takes for the owner what $plugin's origin-hold.sh writes: $status $reason" "exit $RC: $(cat "$T/hold.err" "$T/hold.content.json" "$T/hold.render.json")"
 done << 'EOF'
 current not_confirmed id_differs
+current not_confirmed stamp_missing
+current not_confirmed stamp_unknown
+current not_confirmed different_driver
 current not_confirmed request_not_on_host
 current unchecked
 current unreadable
@@ -309,7 +313,7 @@ current unreadable
 0.85.0 unchecked
 0.85.0 unreadable
 EOF
-eq "  ... and every case was tried" 12 "$HOLDS"
+eq "  ... and every case was tried" 15 "$HOLDS"
 
 # --- a stable key -------------------------------------------------------------
 R2=$(raise --need "reserved-step   teardown  https://github.com/acme/widgets/pull/12"); RC=$?

@@ -259,9 +259,30 @@ eq  "content: each option has a reason" true "$(jq '[.options[] | (.reason | len
 eq  "content: each option says what happens next" true "$(jq '[.options[] | (.next | length) > 0] | all' "$T/content.json")"
 eq  "content: waits on the topic" '["alpha"]' "$(jq -c .waiting "$T/content.json")"
 has "content: the question names the topic" "$(jq -r .question "$T/content.json")" "Should the coordinator use this result for alpha?"
-has "content: the problem says why it can't tell" "$(jq -r .problem "$T/content.json")" "doesn't match the worker the coordinator started"
+has "content: the problem says why it can't tell" "$(jq -r .problem "$T/content.json")" "the record names another session than the one the coordinator started"
+eq  "content: what happens after refuse" "The result isn't used, and the work has to be done again. The record shows that you refused it." "$(jq -r '.options[0].next' "$T/content.json")"
+eq  "content: what happens after accept" "The result is used as if it were confirmed, and the record shows that you accepted it." "$(jq -r '.options[1].next' "$T/content.json")"
 lacks "content: no reason code" "$(cat "$T/content.json")" "id_differs"
 clean "content"
+# Only id_differs says that the record names another session. A move to another
+# computer has a sentence of its own. Every other reason, an empty one included,
+# says no more than that the record doesn't show who wrote it.
+while IFS='|' read -r why want; do
+    raised
+    jq -c --arg r "$why" '.reason = $r' "$ST/ctx/origin_hold" >"$T/hold.json"
+    cp "$T/hold.json" "$ST/ctx/origin_hold"
+    rm -f "$T/content.json"
+    bash "$S" content --session coord --out "$T/content.json" 2>/dev/null
+    eq  "content, not confirmed, reason [$why]: the problem says only what is known" \
+        "For this one it can't tell: $want. Until you answer, the work is held and nothing is merged." "$(jq -r .problem "$T/content.json")"
+done <<'EOF'
+id_differs|the record names another session than the one the coordinator started
+stamp_missing|the record doesn't show whether the worker the coordinator started wrote it
+stamp_unknown|the record doesn't show whether the worker the coordinator started wrote it
+different_driver|the record doesn't show whether the worker the coordinator started wrote it
+|the record doesn't show whether the worker the coordinator started wrote it
+request_not_on_host|the coordinator moved to another computer, and the record the worker's result belongs in isn't there
+EOF
 reset; key; promoted_by "$W"; bash "$S" enter --session coord >/dev/null 2>&1
 bash "$S" content --session coord --out "$T/content.json" 2>/dev/null
 has "content, unchecked: the problem says no note was kept" "$(jq -r .problem "$T/content.json")" "the coordinator kept no note of which worker it started"
@@ -435,7 +456,7 @@ has "message held: the entry gives the reason" "$(cat "$ST/entries.log")" "not c
 clean "message held"
 OUT=$(bash "$S" content --session coord --out "$T/content.json" 2>"$T/err"); RC=$?; ERR=$(cat "$T/err")
 eq  "message held: content exit 0" 0 "$RC"
-has "message held: the content says why" "$(jq -r .problem "$T/content.json")" "the record the worker wrote its result to isn't there"
+has "message held: the content says why" "$(jq -r .problem "$T/content.json")" "the record the worker's result belongs in isn't there"
 clean "message held content"
 printf '%s' "$Q" >"$ST/ctx/origin_question"; : >"$ST/entries.log"
 rm -f "$ST/ctx/legs/req_a/work-on"

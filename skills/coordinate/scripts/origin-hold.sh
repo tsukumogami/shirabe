@@ -74,8 +74,9 @@
 # Exit 0 settled; 1 no usable answer yet; 2 a read or write failed.
 #
 # No output, entry, content or key this script writes carries a harness id
-# or a dispatch id, and none of its wording goes past "not confirmed as the
-# delegate's" or "origin unchecked".
+# or a dispatch id. What it writes to the record and prints goes no further
+# than "not confirmed as the delegate's" or "origin unchecked"; the question
+# to the owner says the same in plain words, and no more than the reason shows.
 #
 # bash 3.2; needs jq.
 set -uo pipefail
@@ -310,8 +311,9 @@ content)
     # The person reads this knowing nothing of legs, hosts or reason codes, so
     # each case says what happened. `raise` refuses the codes themselves.
     case "$(jq -r '"\(.status) \(.reason)"' <<<"$HOLD")" in
-        "not_confirmed request_not_on_host") WHY="the coordinator moved to another computer, and the record the worker wrote its result to isn't there" ;;
-        not_confirmed*) WHY="the session that wrote the result doesn't match the worker the coordinator started" ;;
+        "not_confirmed request_not_on_host") WHY="the coordinator moved to another computer, and the record the worker's result belongs in isn't there" ;;
+        "not_confirmed id_differs") WHY="the record names another session than the one the coordinator started" ;;
+        not_confirmed*) WHY="the record doesn't show whether the worker the coordinator started wrote it" ;;
         unchecked*) WHY="the coordinator kept no note of which worker it started" ;;
         *) WHY="what it needs for the comparison couldn't be read" ;;
     esac
@@ -321,7 +323,7 @@ content)
         question: ("Should the coordinator use this result for \($t)?"),
         options: [
             {label: "refuse", reason: "Nothing is merged that the coordinator couldn'"'"'t confirm, at the cost of doing the work again.",
-             next: "The result stays on the record, and the work is given to a new worker."},
+             next: "The result isn'"'"'t used, and the work has to be done again. The record shows that you refused it."},
             {label: "accept", reason: "The work isn'"'"'t done twice, at the cost of trusting a result whose writer isn'"'"'t confirmed.",
              next: "The result is used as if it were confirmed, and the record shows that you accepted it."}
         ],
