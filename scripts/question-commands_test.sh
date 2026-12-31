@@ -62,7 +62,7 @@
 #     step that refusal names works: a new prompt, answered in its own turn
 #   koto takes no second pick on a question raised with options of its own;
 #     answer refuses it first, and the step it names works: a new question
-#     whose text names the old one
+#     that says in plain words what was asked and what was answered
 #   an answer the owner typed in a later turn (answer --typed) is recorded as
 #     theirs, reads verified with the typed text stored, and pending stops
 #     listing the question; from the opening turn it is refused (exit 9);
@@ -980,7 +980,8 @@ OPT_FIRST=$(jq -r '.id // empty' "$T/a.out")
 answer_fresh "$Q_OPT" "Postgres" "$T/opt.render"
 if [ -n "$OPT_FIRST" ] && [ "$RC" -eq 1 ] \
     && jq -e --arg q "$Q_OPT" '.error.field == "answered" and .error.closed_by.text == "SQLite"
-        and (.error.message | contains("raise a new question whose text names " + $q))' "$T/a.out" >/dev/null; then
+        and .error.identity == $q
+        and (.error.message | contains("raise a new question that says in plain words what was asked and what was answered"))' "$T/a.out" >/dev/null; then
     pass "another pick on a question with options of its own is refused, and what is recorded stands"
 else
     fail "another pick on a question with options: first $OPT_FIRST, exit $RC: $(cat "$T/opt.err" "$T/a.out" "$T/a.err")"
@@ -998,14 +999,14 @@ if [ "$RC" -ne 0 ] && grep -q "already closed" "$T/k.out" "$T/k.err" \
 else
     fail "koto on a second pick on a question with options: exit $RC: $(cat "$T/k.out" "$T/k.err")"
 fi
-content "$T/optnew.json" "case own options again" "The store recorded for $Q_OPT is SQLite. Which store now?"
+content "$T/optnew.json" "case own options again" "SQLite was chosen for the build cache store. Which store now?"
 raise solo "$T/optnew.json" --attempt "$(attempt solo)"
 Q_NEW=$(jq -r '.identity // empty' "$T/raise.out")
 answer_fresh "$Q_NEW" "Postgres"
 if [ -n "$Q_NEW" ] && [ "$RC" -eq 0 ] && [ "$(jq -r '.reading' "$T/a.out")" = verified ]; then
-    pass "the step that refusal names, a new question naming the old one, takes the owner's answer"
+    pass "the step that refusal names, a new question saying what was asked and answered, takes the owner's answer"
 else
-    fail "a new question naming the old one: exit $RC: $(cat "$T/raise.err" "$T/a.out" "$T/a.err")"
+    fail "a new question saying what was asked and answered: exit $RC: $(cat "$T/raise.err" "$T/a.out" "$T/a.err")"
 fi
 
 # An identity no question has.
@@ -1065,6 +1066,28 @@ if koto decisions answer --help 2>&1 | grep -q -- '--typed'; then
         pass "an answer the owner typed is recorded as theirs, reads verified, and pending stops listing the question"
     else
         fail "typed answer: exit $RC, listed before $BEFORE_LISTED, after $(listed): $(cat "$T/t.out" "$T/t.err"; koto decisions show "$TYPED_IN" "$TYPED_ID" 2>&1 | head -c 800)"
+    fi
+
+    # The message `render` prints opens with the question and names it on its
+    # last line. A typed reply to that message, with each option's label added
+    # as the question procedure says, is taken.
+    content "$T/typed5.json" "case typed message" "Which store, case typed message?"
+    raise solo "$T/typed5.json" --attempt "$(attempt solo)"
+    Q_SHOWN=$(jq -r '.identity' "$T/raise.out")
+    H_SHOWN=$(jq -r '.prompt_header' "$T/raise.out")
+    M_SHOWN=$("$SHIRABE" question render "$Q_SHOWN" 2>"$T/r.err" | jq -r '.prompts[0].message // empty')
+    sleep 1
+    h=$(harness_id)
+    typed_record "$h" "$TYPED_TEXT" "$(printf '%s\n\n%s\n%s' "$M_SHOWN" SQLite Postgres)"
+    CLAUDE_CODE_SESSION_ATTENDED=1 CLAUDE_CODE_SESSION_ID="$h" "$SHIRABE" question answer "$Q_SHOWN" \
+        --in manager --typed --option Postgres >"$T/t.out" 2>"$T/t.err"
+    RC=$?
+    if [ "$RC" -eq 0 ] && [ "$(jq -r '.reading' "$T/t.out")" = verified ] \
+        && [ "$(printf '%s\n' "$M_SHOWN" | sed -n 1p)" = "Which store, case typed message?" ] \
+        && [ "$(printf '%s\n' "$M_SHOWN" | sed -n '$p')" = "Reference: $H_SHOWN" ]; then
+        pass "a typed reply to the message render prints, with each option's label added, is recorded"
+    else
+        fail "typed answer to render's message: exit $RC, message [$M_SHOWN]: $(cat "$T/t.out" "$T/t.err" "$T/r.err")"
     fi
 
     # The same command in the brief's turn, which carries the typed label too.

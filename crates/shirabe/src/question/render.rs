@@ -80,8 +80,8 @@ pub enum Source {
     /// From another session: each part the raiser wrote is escaped and cut
     /// with [`untrusted::text`], or in a prompt's `message` escaped and left
     /// whole with [`untrusted::whole`], except the command, which is shown as stored
-    /// in a code block, while the frame around it (the heading, the option
-    /// phrases, the paragraph breaks) stays as written.
+    /// in a code block, while the frame around it (the lead of each line, the
+    /// option phrases, the paragraph breaks) stays as written.
     Untrusted,
 }
 
@@ -179,21 +179,29 @@ fn missing_line(c: &Content, source: Source) -> Option<String> {
     ))
 }
 
-/// What the person reads before the prompt: everything recorded with the
-/// question that the question tool has no field for. It says what waits on
-/// the answer and why no session settles it, what a need asks for, the
-/// command, a reason the prompt had to cut, and each part the question lacks. The context, the problem, the
-/// question and the options are in the prompt itself and aren't said twice.
+/// The last line of what is shown: the header that the message before a typed
+/// answer has to name. It says nothing to the person, so it stands after
+/// everything they read. koto finds it anywhere in the text shown before the
+/// answer.
+fn reference_line(item: &Item) -> String {
+    format!("Reference: {}", item.header)
+}
+
+/// What the person reads before the prompt. It opens with the question
+/// itself, then says what the question tool has no field for: what a need
+/// asks for, what waits on the answer and why no session settles it, the
+/// command, a reason the prompt had to cut, and each part the question lacks.
+/// The context, the problem and the options are in the prompt itself and
+/// aren't said twice. The label isn't shown: it's a key, not a sentence.
 fn message(item: &Item, source: Source) -> String {
     let c = &item.content;
-    let mut parts = vec![format!(
-        "Question {}: {}",
-        item.header,
-        shown_whole(&display(&c.label), source)
-    )];
-    if let Body::Need { kind, needed, .. } = &c.body {
+    let mut parts = vec![match source {
+        Source::Stored => paragraph(&c.ask, source),
+        Source::Untrusted => shown_whole(&display(&c.ask), source),
+    }];
+    if let Body::Need { needed, .. } = &c.body {
         parts.push(format!(
-            "Needed ({kind}): {}",
+            "What is needed: {}",
             shown_whole(&display(needed), source)
         ));
     }
@@ -233,6 +241,7 @@ fn message(item: &Item, source: Source) -> String {
     if !c.unknown_keys.is_empty() {
         parts.push(unknown_line(&c.unknown_keys));
     }
+    parts.push(reference_line(item));
     parts.join(PARAGRAPH)
 }
 
@@ -317,14 +326,10 @@ fn is_tag(s: &str) -> bool {
 pub fn text(item: &Item, source: Source) -> String {
     let c = &item.content;
     let mut parts: Vec<String> = Vec::new();
-    let mut head = format!("Question {}", item.header);
-    if c.standing {
-        head = format!("{STANDING_PHRASE}{head}");
-    }
-    parts.push(head);
+    let standing = if c.standing { STANDING_PHRASE } else { "" };
+    parts.push(format!("{standing}{}", paragraph(&c.ask, source)));
     parts.push(paragraph(&c.context, source));
     parts.push(paragraph(&c.problem, source));
-    parts.push(paragraph(&c.ask, source));
     if let Some(cmd) = &c.command {
         // For the person to read, as it is stored whoever raised it: it is
         // printable ASCII on one line, checked where the content is read.
@@ -344,9 +349,9 @@ pub fn text(item: &Item, source: Source) -> String {
                 ));
             }
         }
-        Body::Need { kind, needed, .. } => {
+        Body::Need { needed, .. } => {
             parts.push(format!(
-                "Needed ({kind}): {}",
+                "What is needed: {}",
                 shown(&display(needed), source)
             ));
             if c.need_without_options() {
@@ -378,6 +383,7 @@ pub fn text(item: &Item, source: Source) -> String {
     if !c.unknown_keys.is_empty() {
         parts.push(unknown_line(&c.unknown_keys));
     }
+    parts.push(reference_line(item));
     parts.join(PARAGRAPH)
 }
 
@@ -567,6 +573,75 @@ mod tests {
         }
     }
 
+    /// Every sentence shirabe puts around an ask's own words is held to the
+    /// check `raise` makes of those words.
+    #[test]
+    fn shirabes_own_sentences_hold_no_word_a_person_cannot_look_up() {
+        let mut ruled = item(Some("I set it up."), "");
+        ruled.content.standing = true;
+        if let Body::Options(opts) = &mut ruled.content.body {
+            opts[0].rule = Some("The cache is one file".into());
+        }
+        let mut alone = item(Some("I set it up."), "");
+        alone.content.waiting.clear();
+        alone.content.command = Some("make migrate".into());
+        alone.content.unknown_keys = vec!["urgency".into()];
+        let mut long = item(None, "");
+        if let Body::Options(opts) = &mut long.content.body {
+            opts[0].reason = "One file. ".repeat(MAX_DESCRIPTION / 5);
+        }
+        let need = Item {
+            content: Content::from_stored(
+                LEGACY_NEED
+                    .replace(
+                        r#","ground""#,
+                        r#","options":[{"label":"Done","reason":"I ran it."},{"label":"No","reason":"Skip it."}],"ground""#,
+                    )
+                    .as_bytes(),
+            )
+            .unwrap(),
+            ..legacy()
+        };
+        let mut marked = item(None, "");
+        marked.content.standing = true;
+        let mut seen = String::new();
+        for i in [&ruled, &marked, &alone, &long, &need, &legacy()] {
+            let mut shown = vec![message(i, Source::Stored), text(i, Source::Stored)];
+            let options = i.content.prompt_options();
+            for (n, o) in options.iter().enumerate() {
+                let marked = i.content.standing || o.standing;
+                shown.push(description(o, n == 0, marked, i.content.ruled()));
+            }
+            for s in shown {
+                let found = super::super::words::check([(String::new(), s.as_str())]);
+                assert_eq!(found, [], "{s}");
+                seen.push_str(&s);
+            }
+        }
+        // Each sentence was there to be checked.
+        for sentence in [
+            STANDING_PHRASE,
+            super::super::content::NO_RULE_PHRASE,
+            super::super::content::RECOMMENDED_PHRASE,
+            super::super::content::NEED_WITHOUT_OPTIONS,
+            "This answer sets the standing rule \"",
+            NEXT_LEAD,
+            NEED_FREE_TEXT,
+            NEED_IN_PROMPT,
+            SHORTENED,
+            ", in full: ",
+            "What is needed: ",
+            "Waiting on it: nothing is named.",
+            "Not settled by the session because: ",
+            "Not settled here because: ",
+            "Not recorded: what happens next, for ",
+            "Not shown: this ask also holds ",
+            "Reference: ",
+        ] {
+            assert!(seen.contains(sentence), "{sentence}");
+        }
+    }
+
     fn message_of(item: Item, source: Source) -> String {
         let out = render(&[item], &[], source);
         out["prompts"][0]["message"].as_str().unwrap().to_string()
@@ -607,7 +682,7 @@ mod tests {
         let with = item(Some("I set it up."), r#","command":"gh pr merge 12""#);
         assert_eq!(
             message_of(with, Source::Stored),
-            "Question cache store: cache store\n\nWaiting on it: issue-12\n\nNot settled by the session because: It adds a service.\n\nCommand:\n\n```\ngh pr merge 12\n```"
+            "Which one?\n\nWaiting on it: issue-12\n\nNot settled by the session because: It adds a service.\n\nCommand:\n\n```\ngh pr merge 12\n```\n\nReference: cache store"
         );
     }
 
@@ -681,7 +756,7 @@ mod tests {
         };
         let out = need_prompt(&item, Source::Stored).unwrap();
         let m = out["prompts"][0]["message"].as_str().unwrap();
-        assert!(m.contains("Needed (reserved-step): A sudo install on the host."));
+        assert!(m.contains("What is needed: A sudo install on the host."));
         assert!(m.contains("for \"Done\", \"No\"."), "{m}");
         assert!(m.contains(NEED_IN_PROMPT), "{m}");
         assert!(!m.contains(NEED_FREE_TEXT), "{m}");

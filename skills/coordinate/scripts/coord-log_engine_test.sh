@@ -105,15 +105,20 @@ states:
     accepts:
       go:
         type: enum
-        values: [again, finish]
+        values: [again, note, finish]
         required: true
     transitions:
       - target: record_find
         when:
           go: again
+      - target: record
+        when:
+          go: note
       - target: done
         when:
           go: finish
+  record:
+    terminal: true
   done:
     terminal: true
 ---
@@ -125,6 +130,10 @@ Find.
 ## hold
 
 Hold.
+
+## record
+
+Record.
 
 ## done
 
@@ -239,15 +248,15 @@ judge() { # judge <session> <target> <harness> [question id]: the transition dec
         --by session --reason "the escalation target answered: go on to $2" ${4:+--basis "$1:$4"} >/dev/null 2>&1
 }
 cited() { bash "$CL" directed-since --session "$1" --from 0 --cited >/dev/null 2>&1; }
-# wedged <session> <answer text> <answering harness> <judging harness>: the whole
-# way forward, then the --to.
+# wedged <session> <answer text> <answering harness> <judging harness> [<target>]:
+# the whole way forward, then the --to, to done by default.
 wedged() {
-    local q
+    local q to=${5:-done}
     opened "$1" || return 1
     q=$(ask "$1" "$H_OPEN") && [ -n "$q" ] || return 1
     [ -z "$2" ] || answer "$1" "$q" "$2" "$3" || return 1
-    judge "$1" done "$4" "$q"
-    koto next "$1" --to done --no-cleanup >/dev/null 2>&1
+    judge "$1" "$to" "$4" "$q"
+    koto next "$1" --to "$to" --no-cleanup >/dev/null 2>&1
 }
 SC=coordinate-cited-20260101T000010Z
 wedged "$SC" "go on to done" "$H_BOSS" "$H_OPEN" || fail "the cited run is set up"
@@ -300,6 +309,38 @@ cited "$SG"; eq "a sibling anchor's answer doesn't cite the --to" 1 $?
 SY=coordinate-hyphenanswer-20260101T000027Z
 wedged "$SY" "go on to done-now" "$H_BOSS" "$H_OPEN" || fail "the hyphen-answer run is set up"
 cited "$SY"; eq "an answer naming a longer, hyphenated state doesn't cite the --to" 1 $?
+# A state's name can be given with spaces for its underscores, the form a
+# question's option has to take. Words after a name never count, since they can
+# be the rest of a longer one: `record find` is record_find and never record.
+n=0
+said() { # said <state> <answer> <want: 0 cited, 1 not>
+    n=$((n + 1))
+    local s=coordinate-said$n-20260101T000030Z
+    wedged "$s" "$2" "$H_BOSS" "$H_OPEN" "$1" || fail "the run answered \"$2\" is set up"
+    eq "  ... which moved to $1" "hold->$1" "$(bash "$CL" directed-since --session "$s" --from 0 | cut -d' ' -f2)"
+    cited "$s"; eq "the answer \"$2\" for a move to $1" "$3" $?
+}
+said record_find "go on to record find" 0
+said record_find "Go on to record_find" 0
+said record "go on to record" 0
+said record "go on to record find" 1
+said record "go on to record find now" 1
+said record_find "go on to record find now" 1
+said record_find "go on to record find please" 1
+said record_find "go on to record_find now" 1
+said record_find "go on to record find, now" 0
+said done "go on to done, now" 0
+said done "go on to done (skips hold)" 0
+said done "go on to done now" 1
+said done "go on to done - skips hold" 1
+said record "go on to record _find" 1
+said record "go on to record -find" 1
+said record "go on to record .find" 1
+said record "go on to record ~find" 1
+said record $'go on to record\tfind' 1
+said record $'go on to record\nfind' 1
+said record "go on to record, please" 0
+said record "go on to record (skips hold)" 0
 # A person as the escalation target: the run raises its question to the owner
 # with shirabe question raise, and the owner's answer, picked from the rendered
 # prompt of a recorded harness session, is a verified person's answer.
@@ -312,14 +353,108 @@ elif ! q_records; then
 else
     ktg_on_exit 'case "$T" in */coord-log-engine.*) rm -rf "$T" ;; esac; [ -z "$Q_RECORDS" ] || rm -rf "$Q_RECORDS"'
     if opened "$SP" && q_session "$T/work" owner-desk \
-        && CLAUDE_CODE_SESSION_ID=$H_OPEN q_raise "$T/work" "$SP" person:owner "Run $SP is wedged at hold. Go on to done, or stop the run?" \
-            wedged "go on to done -- skips hold" "stop the run -- leaves it at hold" \
-        && q_answer "$T/work" "$QI" "go on to done" owner-desk; then
-        judge "$SP" done "$H_OPEN" "${QI##*/}"
-        koto next "$SP" --to done --no-cleanup >/dev/null 2>&1
+        && CLAUDE_CODE_SESSION_ID=$H_OPEN q_raise "$T/work" "$SP" person:owner "The run is stuck. Should it go on without that step, or stop?" \
+            wedged "go on to record find -- skips the step it is stuck at" "stop the run -- leaves it where it is" \
+        && q_answer "$T/work" "$QI" "go on to record find" owner-desk; then
+        judge "$SP" record_find "$H_OPEN" "${QI##*/}"
+        koto next "$SP" --to record_find --no-cleanup >/dev/null 2>&1
         cited "$SP"; eq "a --to the opener decided on a person's verified answer is accepted" 0 $?
     else
         fail "the person's answer is set up" "$(cat "$T/q.err")"
+    fi
+fi
+# Both ends of the label a session is told to offer: shirabe question raise
+# takes it, and the plugin of the stuck run counts the answer that picks it.
+# That plugin can be an older one. testdata/coord-log-0.72.0 is the first
+# script that counts such an answer, a fixed copy nobody updates; every one up
+# to 0.85.0 compares the answer in the same way. It counts the exact name and
+# not the name with spaces, which is why coordinate.md has the exact name
+# offered for a run that may be on one of them. It has no `.sh` ending because
+# koto-minimum-consistency_test.sh and check-tool-diagnostic-discards.sh read
+# every script with one: this copy names the koto minimum of its own release,
+# and its discarded errors are that release's too.
+OLDCL="$HERE/testdata/coord-log-0.72.0"
+# A relayed answer is given with `question settle --owner-note`, which writes
+# who said it behind the label; the readers count that as the label alone.
+both_ends() { # both_ends <n> <label> <0: the older script counts the answer, 1: it doesn't> [relay note]
+    local s=coordinate-ends$1-20260101T000031Z
+    opened "$s" && q_attempt "$T/work" "$s" \
+        && q_content "$T/ends.json" "The run is stuck. Should it go on without that step, or stop?" wedged "$2 -- The run can finish without the step." "stop the run -- The step matters more than the run." \
+        && jq '.options |= [(.[0] | .next = "The session that opened the run moves it on, and the step is never done."),
+                (.[1] | .next = "The run stays where it is, and its coordinator ends it.")]' "$T/ends.json" > "$T/ends-raise.json" \
+        || { fail "the run offered \"$2\" is set up" "$(cat "$T/q.err")"; return; }
+    (cd "$T/work" && CLAUDE_CODE_SESSION_ID=$H_OPEN "$SHIRABE_BIN" question raise --in "$s" --content "$T/ends-raise.json" \
+        --attempt "$QA" --to "anchor:$A_BOSS" > "$T/ends-out.json" 2> "$T/q.err")
+    eq "a stuck run's question that offers \"$2\" is raised" 0 $?
+    QI=$(jq -r '.identity // empty' "$T/ends-out.json")
+    [ -n "$QI" ] || { fail "  ... and has an identity" "$(cat "$T/ends-out.json" "$T/q.err")"; return; }
+    if [ -n "${4:-}" ]; then
+        (cd "$T/work" && CLAUDE_CODE_SESSION_ID=$H_BOSS "$SHIRABE_BIN" question settle "$QI" --in "$A_BOSS" --chosen "$2" \
+            --reason "The person said which way the run goes." --owner-note "$4" > "$T/ends-settle.json" 2> "$T/q.err") \
+            || { fail "  ... and is settled on a relayed word" "$(cat "$T/ends-settle.json" "$T/q.err")"; return; }
+        eq "  ... and its answer is the label with the note behind it" "$2 (relayed, not the owner's answer: $4)" \
+            "$(koto decisions history "$QI" 2>/dev/null | jq -r '.answer.text // empty')"
+    else
+        answer "$s" "${QI##*/}" "$2" "$H_BOSS" || { fail "  ... and is answered"; return; }
+    fi
+    judge "$s" record_find "$H_OPEN" "${QI##*/}"
+    koto next "$s" --to record_find --no-cleanup >/dev/null 2>&1
+    eq "  ... and the run moves" "hold->record_find" "$(bash "$CL" directed-since --session "$s" --from 0 | cut -d' ' -f2)"
+    cited "$s"; eq "  ... and today's script counts the answer" 0 $?
+    bash "$OLDCL" directed-since --session "$s" --from 0 --cited >/dev/null 2>&1
+    eq "  ... and the older script gives $3 for it" "$3" $?
+}
+if ! q_have; then
+    echo "left out: both ends of a stuck run's label (no shirabe with the question commands: SHIRABE_BIN or target/release/shirabe)"
+else
+    both_ends 1 "go on to record_find" 0
+    both_ends 2 "go on to record find" 1
+    both_ends 3 "go on to record_find" 0 "they said so in the chat"
+    both_ends 4 "go on to record find" 1 "they said so in the chat"
+fi
+# The owner's own words count when they are typed in answer to the question and
+# recorded as an option: koto then stores the option's label, whatever the
+# reply said, and reads it verified. The owner's words given anywhere else
+# close the question on the owner's intent, which is no answer, so a move made
+# on them is refused.
+owners() { # owners <session>: a stuck run's question that waits on the owner
+    opened "$1" && CLAUDE_CODE_SESSION_ID=$H_OPEN q_raise "$T/work" "$1" person:owner "The run is stuck. Should it go on without that step, or stop?" \
+        wedged "go on to record find -- skips the step it is stuck at" "stop the run -- leaves it where it is"
+}
+moved() { # moved <session>: the opener decides on the answer and moves the run
+    judge "$1" record_find "$H_OPEN" "${QI##*/}"
+    koto next "$1" --to record_find --no-cleanup >/dev/null 2>&1
+    eq "  ... and the run moves" "hold->record_find" "$(bash "$CL" directed-since --session "$1" --from 0 | cut -d' ' -f2)"
+}
+if ! q_have; then
+    echo "left out: the owner's words on a stuck run (no shirabe with the question commands: SHIRABE_BIN or target/release/shirabe)"
+else
+    ST=coordinate-typed-20260101T000032Z
+    if ! q_types; then
+        echo "left out: the owner's typed answer (this koto's decisions answer has no --typed)"
+    elif ! q_records; then
+        fail "the harness records folder is made for a typed answer" "$(cat "$T/q.err")"
+    else
+        ktg_on_exit 'case "$T" in */coord-log-engine.*) rm -rf "$T" ;; esac; [ -z "$Q_RECORDS" ] || rm -rf "$Q_RECORDS"'
+        if owners "$ST" && q_session "$T/work" typed-desk \
+            && q_type "$T/work" "$QI" "go on to record find" "yes, skip that step" typed-desk; then
+            eq "an answer the owner typed is stored as the option's label, and reads verified" "answered|go on to record find|verified" \
+                "$(koto decisions history "$QI" 2>/dev/null | jq -r '"\(.answer.outcome)|\(.answer.text)|\(.answer.reading)"')"
+            moved "$ST"
+            cited "$ST"; eq "  ... and a --to decided on it is accepted" 0 $?
+        else
+            fail "the owner's typed answer is set up" "$(cat "$T/q-answer.json" "$T/q.err" 2>/dev/null)"
+        fi
+    fi
+    SI=coordinate-intent-20260101T000033Z
+    if owners "$SI" && (cd "$T/work" && CLAUDE_CODE_SESSION_ID=$H_BOSS "$SHIRABE_BIN" question settle "$QI" --in "$A_BOSS" --on-intent \
+        --words "go on to record find" --source-link msg-1 > "$T/intent.json" 2> "$T/q.err"); then
+        eq "a close on the owner's intent leaves the question closed with no answer" "false|null|settled-on-intent" \
+            "$(koto decisions history "$QI" 2>/dev/null | jq -r '"\(.open)|\(.answer)|\(.closed_by.kind)"')"
+        moved "$SI"
+        cited "$SI"; eq "  ... and a --to decided on it is refused, though the words are the label" 1 $?
+    else
+        fail "the close on the owner's intent is set up" "$(cat "$T/intent.json" "$T/q.err" 2>/dev/null)"
     fi
 fi
 # The same, answered through an app, in the form this koto prints and in the

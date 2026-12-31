@@ -234,8 +234,9 @@
 # lists it as a unit from then on (shirabe#607).
 # --covers ID, on an event row and repeatable, names a question this run
 # raised that the person's word decides, by its identity as shirabe question
-# prints it (shirabe#2356). An owner who decides outside the prompt leaves the
-# question open in koto, and `shirabe question pending --person owner` keeps
+# prints it (shirabe#2356). Not for a stuck run's question, one that offers
+# `go on to` a state: only the owner's own answer to it moves the run. An owner
+# who decides outside the prompt leaves the question open in koto, and `shirabe question pending --person owner` keeps
 # listing it, so the row and the question's withdrawal go in one call. Before
 # anything is written, one `koto decisions open --at` read must list each ID
 # as raised by this run (or a session it continues) and still open: a closed

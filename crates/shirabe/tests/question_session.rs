@@ -891,7 +891,7 @@ fn the_need_prompt_offers_the_raisers_options_with_what_happens_next() {
         .contains("Recommended: I run the install -- The walkthrough goes on once it is there."));
     assert!(text.contains("Alternative: Run it in a VM -- "));
     assert!(text.contains("Alternative: Skip it -- "));
-    assert!(text.contains("Needed (credential): "));
+    assert!(text.contains("What is needed: "));
     assert!(text.contains("Or answer in your own words."));
 }
 

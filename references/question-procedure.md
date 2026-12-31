@@ -111,7 +111,10 @@ shirabe question settle <identity> --in <session> --chosen <choice> \
 which records an `answered` entry by the session when the question waits on
 it, and a `settled` one when the session raised it (koto then takes the
 settle only on a basis it accepts: for a question waiting on the owner, an
-owner answer in effect with the same label). A `--basis` that names an owner
+owner answer in effect with the same label). For a stuck run's question an
+earlier answer isn't enough by itself: raise it when it hasn't been raised yet, and leave
+it open when it waits on the owner (step 6). Only an answer to that question
+moves the run. A `--basis` that names an owner
 answer is checked before koto is asked: the precedent read above has to list
 it in the session's chain, or the settle is refused. A
 basis naming the session's own decision is checked for its shape only.
@@ -201,10 +204,11 @@ failed is always fixed, whatever the cause. The one exception is a check that
 never started, for billing or access say: only the account's holder can clear
 it.
 
-**A worker names the unit its question is about**, in the question's
-`context`, so its manager can tell whether the answer stays in the lane. In an
-unattended run it decides a choice that is cheap to undo provisionally and
-raises nothing (step 1), unless a ground below is true of it.
+**A worker says which unit its question is about**, in the question's
+`context`, by its pull request or issue or in plain words, so its manager can
+tell whether the answer stays in the lane. In an unattended run it decides a
+choice that is cheap to undo provisionally and raises nothing (step 1), unless
+a ground below is true of it.
 
 Two grounds are narrower than they sound:
 
@@ -335,11 +339,24 @@ with every part a question must contain:
   recommendation first. `reason` says why someone would choose the option, and
   `next` what happens once they have, both for a reader who sees only the
   prompt. The prompt shows `next` on a line of its own under the reason;
-- `ground`: why the session may not settle it;
+- `ground`: why the session may not settle it. The person reads this too, and
+  `raise` doesn't check its words, so keep it as plain as the rest;
 - `waiting`: the work items waiting on it (may be empty);
 - `label`: a short subject label, the key earlier answers are read by;
 - optionally `standing` (on the question or an option) and `depends_on`
   (another question's identity).
+
+The reader is a person who knows nothing of the run and sees only the prompt.
+Say what a thing is, not its code. `raise` refuses a run's or session's id, a
+decision's id, a hash, a file path or a file's name, a script's name, an error
+code or a name from the code (`retry_limit`) in `context`, `problem`, `question`
+or an option's `label`, `reason` or `next`, and names each word. One exception is a stuck run's
+label `go on to <state>`, taken with the state's exact name when the only other
+option is `stop the run`. The check holds for
+a question to another session too, since it can be passed up to a person. Links to a pull request or an issue,
+`#123` and `owner/repo#123` are fine. A command goes in `command`, and the exact
+name of what a need asks for in `needed`. When the question is about a name
+itself, put the names in an issue and link it.
 
 `raise` refuses a question to a person that lacks a `next`, whose `context` or
 `problem` is under ten words or whose `reason` is under five, whose parts repeat
@@ -354,9 +371,9 @@ change to the content brings them back.
 There is one more optional part, `command`: the one command the ask is about,
 on one line of printable ASCII, for the person to read or copy. Nothing runs
 it. A session shows it alone in a fenced code block, as the render step below
-says. This version shows it, but don't raise an ask with it yet, because an older
-version can't present an ask that has it. Until every machine has this version,
-the command goes into the ask's text as now.
+says. A shirabe release from before `command` can't read a question that has
+one: "The stored content" in `docs/guides/question-commands.md` says what
+happens there.
 
 A need (a credential, or a step reserved to the owner) gives `need` and
 `needed`, takes no attempt and always goes to `person:owner`. It is still a
@@ -396,8 +413,9 @@ shirabe question pass-up <identity> --in <session> --ground <ground> \
 ```
 
 A decision question passes up only on the session's own undecided attempt
-tied to that question (`shirabe question attempt --in <session> --result
-undecided --basis <raiser>:<question id>`), one koto still lists in effect:
+tied to that question (`shirabe question attempt --in <session> --what "<a few
+words of your own on what is asked>" --result undecided --basis
+<raiser>:<question id>`), one koto still lists in effect:
 the raiser's attempt does not count for the session passing it up, a
 reversed attempt doesn't count, and an attempt that decided is settled with
 `settle`, not passed up. When the raiser's run already holds twenty open
@@ -470,14 +488,16 @@ or dismisses the prompt, nothing else runs there and no message is read. So a
 pass that presents questions is bounded. It puts decision questions before
 needs, reads each item again right before its prompt and drops one that is
 closed, settled or already met elsewhere (but never the review of a provisional
-decision for having been decided elsewhere), and ends when the person stops
+decision, or a stuck run's question, one that offers `go on to` a state, for
+having been decided elsewhere), and ends when the person stops
 answering or has answered what they came for. What is left stays open on the
 record for the next pass. A session whose work is reacting to messages, a
 coordinator above all, never holds a prompt open as a standing wait: what
 needs the owner waits on the record while the session carries on.
 
 A question whose answer is no longer needed is closed, not left open:
-`shirabe question withdraw <identity> --in <session> --reason <why>`. koto
+`shirabe question withdraw <identity> --in <session> --reason <why>`. What the
+owner said elsewhere doesn't make a stuck run's question one of these (step 6). koto
 keeps a session that holds an open question past cleanup, so a waiting run
 that will never be continued is withdrawn first. A withdrawal is recorded in
 the raiser or a session continuing it. When neither can record one any more
@@ -547,7 +567,7 @@ say so in your report.
 When koto refuses the owner's pick on its prompt check (`prompt_unverified`,
 exit 4) for a reason about the pick itself, it would refuse the same pick
 again, so the answer isn't dropped
-and the owner isn't asked again. `answer` keeps the pick on this machine,
+and the owner isn't asked again, except for a stuck run's question (below). `answer` keeps the pick on this machine,
 by question identity, and says so in the refusal's `kept`, naming the
 `root` of the question's tree and the `relay_command` that closes it.
 `pending` and `render --person owner` list it under `kept` and never prompt
@@ -567,9 +587,20 @@ shirabe question answer <identity> --relayed --in <root>
 That records the session's settle on the owner's intent with the prompt it
 came from as its source, which koto counts only from the root of the tree. A
 later answer from the owner, one given through an app included, replaces it.
+A close like this, or the one `answer` makes at once, doesn't move a stuck run:
+its question is asked again in the run, so tell the owner that they will be asked
+once more.
 From any other session the
 relay is refused naming the root, and so is `--in <root>` run from a session
 that doesn't drive the root: run it from the root's own session.
+When no session can do that, because the root is on another machine or its
+session has ended, the session that raised a stuck run's question withdraws it,
+with a reason that says so, and raises it again in the run. Tell the owner that
+they are asked again because koto couldn't record their answer as theirs, and
+only an answer it records that way moves the run. A session has ended when it's
+gone: its harness no longer lists it, or the workspace manager shows it removed.
+One that is only stopped or busy hasn't ended: wake it, or look again later.
+Look again later too when the root just couldn't be read.
 These failures give the question back to the owner, to be asked again:
 `not_counted` (koto stored the close and doesn't count it; the kept answer
 stays) and a `field` that says the kept reply isn't or may not be to this
@@ -643,9 +674,9 @@ with `already_recorded: true`. Otherwise it exits 1 with field `answered` and
 prints the entry in `closed_by`: read it, and if the owner may want something
 else now, take the step the message ends in. That is a new prompt with the same
 header, text and options, answered in its own turn, or, for a question raised
-with options of its own, a new question whose text names the old one. A pick from the latest turn is refused
-the same way only when it can't be shown to be newer than what the owner
-answered elsewhere.
+with options of its own, a new question that says in plain words what was asked
+and what was answered. A pick from the latest turn is refused the same way only
+when it can't be shown to be newer than what the owner answered elsewhere.
 
 A pick from an earlier turn is stored only when koto reports no part of the
 question's records that it couldn't read. Older versions of koto don't report
@@ -742,7 +773,9 @@ reads as the owner's answer. A coordinator does both in one call,
 `state-stored-set.sh --standing <kind> ... --covers <identity>`, which writes
 the claim as a Standing row and withdraws the question citing it. Neither is for
 the review of a provisional decision, which stays open: withdrawn, it would only
-be raised again. The owner repeats what they said in its prompt.
+be raised again. The owner repeats what they said in its prompt. Nor is either
+for a stuck run's question, one that offers `go on to` a state: only the owner's
+own answer to it moves the run, so leave it open and put it to them in a prompt.
 
 ## Where the session sits
 

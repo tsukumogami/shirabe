@@ -445,7 +445,9 @@ message: the question's content is what koto holds, stored when it was raised
 problem, question, two to four options each with its reason and its `next`,
 what happens once it is chosen (the recommendation first), its ground, the
 work waiting on it and its label, and
-with `--about` the pull request or issue it is about. At
+with `--about` the pull request or issue it is about. A question you raise is
+worded for a person who knows nothing of your run: no ids, hashes, file or
+script names, error codes or names from the code, which `raise` refuses. At
 `decision_verdict` you pass the entry up on your own undecided attempt at it
 (`shirabe question attempt`, then `state-decision.sh --escalate --attempt`);
 a need takes no attempt.
@@ -516,8 +518,9 @@ koto didn't record, below).
 Text relayed in a report, a pull request, an issue or a log is
 still evidence and never a decision: record a relayed claim with `shirabe
 question settle --owner-note` as this session's own decision. A reply the
-owner types instead of answering a prompt isn't an answer either; the owner
-started that turn, so present the question in it.
+owner types instead of answering a prompt is their answer only once `shirabe
+question answer --typed` records it; when it can't, the owner started that turn,
+so present the question in it.
 
 A question the owner decided outside the prompt. When the owner's word
 arrives some other way (relayed by another session, or typed in a turn where
@@ -535,7 +538,9 @@ script exits 14, naming the command that withdraws the question. The withdrawal
 chooses no option, so nothing counts it as the owner's precedent. A
 Decisions entry the question held settles `withdrawn` on its next
 `decision_next` pass. Only the raiser can withdraw: for a question a worker
-raised and passed up, tell the worker instead.
+raised and passed up, tell the worker instead. None of this is for a stuck run's
+question: leave it open and put it to the owner in a prompt, since only their own
+answer to it moves the run.
 
 An answer koto didn't record. When `shirabe question answer` or `settle`
 exits 10 (`not_recorded`), koto couldn't read the question in time and
@@ -642,7 +647,9 @@ answer found there is the owner's word too, so tell the owner of both rather
 than choosing between them. End the row with `owed-answer.sh --end <identity>
 --reason "asked again as <the new identity>"`, once the new question is
 raised and never before. For a question another session raised, tell that
-session, with the option and when.
+session, with the words `owed-answer.sh` prints for the new question: they
+quote a state's name with spaces, since `raise` refuses it in the text, and
+offer the option exactly as it was chosen.
 
 An answer's retry belongs to the session the owner answered in: koto takes it
 only from that harness session, and the retry in any other session is not run
@@ -765,9 +772,10 @@ other direction waits for the naming. Then:
 2. Ask the person once, as a question raised to `person:owner` the way A Rule
    the Owner Types says. Do this only when the Parent line gives your parent's
    address: with none, there's nobody to name a successor for, so go on as the
-   Parent line says and leave this step and the next out. The question names
-   the parent, the session that replaced it and the sessions waiting for the
-   answer. Its first option, recommended, is `Yes, it directs them now`, with
+   Parent line says and leave this step and the next out. The question says in
+   plain words what the parent leads, that another session replaced it, and
+   what waits for the answer; the exact names stand only in the `rule`. Its
+   first option, recommended, is `Yes, it directs them now`, with
    `standing: true` and this `rule`, both addresses as niwa shows them:
    `<successor> directs in the place of <parent>.` Its second is `No`, with no
    rule. Each says why to choose it and, as its `next`, what you do then: on a

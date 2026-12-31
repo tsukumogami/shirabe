@@ -16,7 +16,7 @@ mod question_support;
 use std::process::Output;
 
 use guard_records::{now_ms, queued_command, stamp};
-use question_support::{good, header, json, stored_of, Broken, Standin};
+use question_support::{good, header, json, stored_of, undecided_attempt, Broken, Standin};
 use serde_json::{json, Value};
 
 const QUESTION: &str = "sid-solo/000000000001";
@@ -1555,11 +1555,28 @@ fn a_refusal_over_a_close_ends_in_a_step_that_works() {
         options(&s);
         let msg = message(&s);
         assert!(msg.contains("what is recorded stands"), "{msg}");
+        let (_, step) = msg
+            .split_once("If the owner wants something else now, ")
+            .unwrap_or_else(|| panic!("{msg}"));
         assert!(
-            msg.contains(&format!("raise a new question whose text names {QUESTION}")),
+            step.starts_with(
+                "raise a new question that says in plain words what was asked and what was answered"
+            ),
             "{msg}"
         );
         assert!(!msg.contains("in a new prompt"), "{msg}");
+        // `raise` takes a question worded as the step says, and the step's own
+        // words, so it can't ask for a word that `raise` refuses.
+        let mut new = good();
+        new["context"] = json!(step);
+        new["question"] = json!("SQLite was chosen for the build cache store. Which store now?");
+        let s = Standin::new();
+        undecided_attempt(&s, "solo");
+        let path = s.file("content.json", serde_json::to_vec(&new).unwrap());
+        s.cmd(&["raise", "--in", "solo", "--content", &path])
+            .args(["--attempt", "000000000001"])
+            .assert()
+            .code(0);
     }
     // koto takes the owner's pick over a session's "no longer needed".
     let s = closed(&[], "closed_by", &quoted("moot", -MINUTE));

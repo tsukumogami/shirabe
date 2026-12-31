@@ -261,8 +261,24 @@ eq "the row has the owner's day, the option and the command's own message" \
     "answer it again: your earlier choice (yes, 2026-09-20) could not be recorded: A new prompt changes nothing. Tell the person running this session" "$(next_of "$QA")"
 out=$(CLAUDE_CODE_SESSION_ID=h-owner bash "$OA" --session "$SR" --retry 2>&1)
 eq "the agent is told to say it wasn't recorded, and to offer that option first" 1 \
-    "$(grep -cF "The new question names $QA and says: \"You chose yes on 2026-09-20 before, and that could not be recorded.\" Offer yes first, and never say or suggest that the first choice counts already." <<<"$out")"
+    "$(grep -cF "The question asked in place of $QA says: \"You chose yes on 2026-09-20 before, and that could not be recorded.\" Offer yes first, and never say or suggest that the first choice counts already." <<<"$out")"
 eq "  ... and nothing it prints says that the choice counts" 0 "$(grep -v 'never say or suggest' <<<"$out" | grep -ciE 'counts|stands|is recorded|already')"
+# A label that names a state exactly is quoted with spaces, since `shirabe
+# question raise` refuses the name in the question's text, and offered as it was
+# chosen, since an older plugin counts no other answer. question_content.rs
+# raises the words and the label together.
+chose() { # chose <label>: what the agent is told to say when <label> was picked
+    owe "$(jq -nr --arg l "$1" '".chosen = \($l | tojson)"')"
+    refusal records '{cause_kind: "refused", message: "A new prompt changes nothing."}'
+    owner > /dev/null
+    CLAUDE_CODE_SESSION_ID=h-owner bash "$OA" --session "$SR" --retry 2>&1
+}
+eq "a chosen state's name is quoted with spaces and offered as it was chosen" 1 \
+    "$(chose "go on to record_find" | grep -cF 'says: "You chose go on to record find on 2026-09-20 before, and that could not be recorded." Offer go on to record_find first,')"
+eq "  ... and one chosen with spaces is quoted and offered with them" 1 \
+    "$(chose "go on to record find" | grep -cF 'says: "You chose go on to record find on 2026-09-20 before, and that could not be recorded." Offer go on to record find first,')"
+eq "  ... and another label stays as it is" 1 \
+    "$(chose "Go on to record_find now" | grep -cF 'says: "You chose Go on to record_find now on 2026-09-20 before, and that could not be recorded." Offer Go on to record_find now first,')"
 owe 'del(.picked_at)'
 bash "$OA" --session "$SR" --ask-again "$QA" > /dev/null 2>&1
 eq "a day the error doesn't give is left out, never the row's own" "answer it again: your earlier choice (yes) could not be recorded: koto did not answer in time" "$(next_of "$QA")"

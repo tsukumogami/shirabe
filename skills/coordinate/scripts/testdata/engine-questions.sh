@@ -166,6 +166,41 @@ q_answer() {
     (cd "$d" && CLAUDE_CODE_SESSION_ID=$h "$SHIRABE_BIN" question answer "$id" --in "$s" > "$T/q-answer.json" 2> "$T/q.err")
 }
 
+# q_types: this koto records an answer a person typed.
+q_types() { koto decisions answer --help 2>&1 | grep -q -- '--typed'; }
+
+# q_type <dir> <identity> <label> <reply> <session>: the owner's answer to the
+# question given in words: <reply>, typed in answer to a message of the
+# session's, and recorded as <label> with shirabe question answer --typed
+# --option --in <session>. That message is the one render prints followed by
+# each option's label word for word, which is how the question procedure tells
+# a session to ask in chat: koto refuses a pick the message didn't name. The
+# harness record has an opening turn first, since a session's opening turn is
+# never the owner's reply.
+q_type() {
+    local d=$1 id=$2 pick=$3 reply=$4 s=$5 h now
+    q_records || return 1
+    (cd "$d" && "$SHIRABE_BIN" question render "$id" > "$T/q-render.json" 2> "$T/q.err") || return 1
+    # The reply must come no earlier than the question was raised.
+    sleep 1
+    h=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n' \
+        | sed 's/^\(........\)\(....\)\(....\)\(....\)\(............\)$/\1-\2-\3-\4-\5/')
+    now=$(date -u +%Y-%m-%dT%H:%M:%S.000Z)
+    jq -c --arg h "$h" --arg now "$now" --arg reply "$reply" '
+        def turn($id; $i; $t): {type: "user", isSidechain: false, promptId: $id,
+            turnPromptId: $id, sessionId: $h, timestamp: $now,
+            origin: {kind: "human"}, promptSource: "typed", turnOrigin: "human",
+            turnPosition: {promptIndex: $i, turnIndex: $i},
+            message: {role: "user", content: $t}};
+        (.prompts[0] | [.message, .questions[0].options[].label] | join("\n\n")) as $asked
+        | turn("brief-turn"; 1; "the brief"),
+          {type: "assistant", isSidechain: false, sessionId: $h, timestamp: $now,
+              message: {role: "assistant", content: [{type: "text", text: $asked}]}},
+          turn("typed-turn"; 2; $reply)' "$T/q-render.json" > "$Q_RECORDS/$h.jsonl" 2> "$T/q.err" || return 1
+    (cd "$d" && CLAUDE_CODE_SESSION_ATTENDED=1 CLAUDE_CODE_SESSION_ID=$h "$SHIRABE_BIN" question answer "$id" --in "$s" \
+        --typed --option "$pick" > "$T/q-answer.json" 2> "$T/q.err")
+}
+
 # q_open <dir> <identity>: koto shows the question open (true or false).
 q_open() {
     (cd "$1" && koto decisions history "$2" > "$T/q-history.json" 2> "$T/q.err") || return 1

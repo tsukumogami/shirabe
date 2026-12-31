@@ -690,8 +690,9 @@ if ROADMAP_TEXT=$(roadmap_text Active | awk -v l="upstream: $UPS" '{print} NR==2
     eq "9: the entry is taken up" decision_take "$T9"
     write_as_agent state-decision.sh --take
     eq "9: and comes up for a verdict" decision_verdict "$(at --with-data '{"taken":"taken"}')"
-    q_own "$WD" "$S" "$Q9" "upstream-gone" \
-        "restore -- put $UPS back at that path" "repoint -- point the roadmap's upstream at a readable strategy" \
+    # The question a person may read says in plain words what the entry names.
+    q_own "$WD" "$S" "The strategy the roadmap builds on is missing. Restore it, or point the roadmap at another?" "upstream-gone" \
+        "restore -- put the missing strategy back" "repoint -- point the roadmap at a strategy that can be read" \
         || bad "9: the run raises its question in koto" "$(cat "$T/q.err")"
     write_as_agent state-decision.sh --identity "$QI"
     eq "9: the entry is held by the question's identity" 0 $?

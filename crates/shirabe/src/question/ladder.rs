@@ -145,7 +145,7 @@ fn own_attempt(session: &str, identity: &str, attempt: Option<&str>) -> Result<S
     let Some(given) = attempt else {
         return Err(Failure::refused(
             "attempt",
-            format!("{session} gave no attempt of its own for {identity}: a decision question is passed up only after the session passing it up tried to decide it and could not. Record that attempt in {session} (shirabe question attempt --in {session} --result undecided --basis <raiser>:<question id>) and give its id with --attempt; the raiser's own attempt does not count"),
+            format!("{session} gave no attempt of its own for {identity}: a decision question is passed up only after the session passing it up tried to decide it and could not. Record that attempt in {session} (shirabe question attempt --in {session} --what \"<a few words of your own on what is asked>\" --result undecided --basis <raiser>:<question id>) and give its id with --attempt; the raiser's own attempt does not count"),
         ));
     };
     let (want_session, want_id) = match given.split_once(':') {
@@ -420,7 +420,7 @@ fn moot_checks(
     if addressee.starts_with("person:") {
         return Err(Failure::refused(
             "moot",
-            format!("{identity} waits on {addressee}: only that person's own answer closes it, or a withdrawal by its raiser (shirabe question withdraw {identity} --in {raiser} --reason <the ruling>). A session's moot close is for a question that waits on a session"),
+            format!("{identity} waits on {addressee}: only that person's own answer closes it, or a withdrawal by its raiser (shirabe question withdraw {identity} --in {raiser} --reason <the ruling>). Don't withdraw one that offers `go on to` a state on a ruling: leave it open for that person's own answer. A session's moot close is for a question that waits on a session"),
         ));
     }
     if session == raiser {
@@ -1086,7 +1086,7 @@ pub fn settle(i: &Settle) -> Result<Value, Failure> {
     if !i.moot && carried_owner {
         return Err(Failure::refused(
             "identity",
-            format!("{identity} was carried to {addressee} while it waited on {owner}, and a carry moves only where a question is listed: it is still the owner's to answer, so {} does not settle it. Present it to the owner (shirabe question render --person owner), or, at the root of its tree, close it on the owner's stated intent with settle --on-intent", i.session),
+            format!("{identity} was carried to {addressee} while it waited on {owner}, and a carry moves only where a question is listed: it is still the owner's to answer, so {} does not settle it. Present it to the owner (shirabe question render --person owner), or, at the root of its tree, close it on the owner's stated intent with settle --on-intent. Don't close one that offers `go on to` a state that way: only the owner's own answer to it moves the stuck run on", i.session),
         )
         .with("carried_from", json!(owner)));
     }

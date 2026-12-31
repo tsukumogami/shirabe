@@ -879,7 +879,7 @@ fn raise_refuses_a_secret_in_the_command_without_printing_it() {
     assert!(s.writes().is_empty());
 }
 
-/// The need `need-raise.sh` of plugin 0.83.0 and older sends for `kind`.
+/// The need `need-raise.sh` of plugin 0.84.0 and older sends for `kind`.
 fn old_need(kind: &str, first: (&str, &str), second: (&str, &str)) -> Value {
     json!({
         "context": "Coordinated work is held.",
@@ -1066,4 +1066,324 @@ fn an_older_plugins_need_keeps_the_secret_scan_and_the_size_limits() {
     assert_eq!(code, Some(1), "{out}");
     assert_eq!(out["error"]["field"], json!("label"));
     assert!(writes.is_empty(), "koto wrote: {writes:?}");
+}
+
+/// The fixed texts of the released `need-raise.sh` and `origin-hold.sh`, with
+/// the names they carry filled in.
+fn released_texts() -> Vec<Value> {
+    let texts: Value =
+        serde_json::from_str(include_str!("../src/question/words/released.json")).unwrap();
+    texts
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| {
+            let filled = t
+                .to_string()
+                .replace("{0}", "acme_widgets_issue_12")
+                .replace("{1}", "origin_mismatch");
+            let mut v: Value = serde_json::from_str(&filled).unwrap();
+            v.as_object_mut().unwrap().remove("plugin");
+            for o in v["options"].as_array_mut().unwrap() {
+                o.as_object_mut().unwrap().remove("short");
+            }
+            v["waiting"] = json!([]);
+            v["label"] = json!("a released script's text");
+            // The needs' texts offer a third way; the question about a result
+            // has two answers.
+            if v["options"].as_array().unwrap().len() == 3 {
+                v["need"] = json!("reserved-step");
+                v["needed"] = json!("the step for acme_widgets_issue_12");
+            }
+            v
+        })
+        .collect()
+}
+
+fn raised_to_owner(v: &Value) -> (Option<i32>, Value, Vec<String>) {
+    if v.get("need").is_some() {
+        raised(v, &[])
+    } else {
+        raised(
+            v,
+            &["--attempt", "000000000001", "--to", "person:owner"][..],
+        )
+    }
+}
+
+#[test]
+fn a_released_scripts_text_reaches_the_owner_with_the_names_it_carries() {
+    let texts = released_texts();
+    assert_eq!(texts.len(), 25);
+    for v in texts {
+        let (code, out, writes) = raised_to_owner(&v);
+        assert_eq!(code, Some(0), "{v} gave {out}");
+        assert!(!writes.is_empty());
+        let options = v["options"].as_array().unwrap();
+        let lacking: Vec<&Value> = options
+            .iter()
+            .filter(|o| o.get("next").is_none())
+            .map(|o| &o["label"])
+            .collect();
+        if lacking.is_empty() {
+            assert!(out.get("without_next").is_none(), "{out}");
+        } else {
+            assert_eq!(out["without_next"], json!(lacking));
+        }
+    }
+}
+
+/// An agent can copy a released script's options, the third one above all, so
+/// a text that says anything of its own is held to every rule.
+#[test]
+fn an_agents_own_text_with_a_released_scripts_options_is_refused() {
+    for mut v in released_texts() {
+        v["problem"] =
+            json!("The step acme_widgets_issue_12 stopped at is one that only a person may take.");
+        let (code, out, writes) = raised_to_owner(&v);
+        assert_eq!(code, Some(1), "{v} gave {out}");
+        assert!(writes.is_empty(), "koto wrote: {writes:?}");
+        assert!(
+            out["error"]["words"]
+                .as_array()
+                .is_some_and(|w| w.iter().any(|w| w["part"] == json!("problem"))),
+            "{out}"
+        );
+    }
+}
+
+/// The refusal as a caller reads it: the first part in `field`, each word with
+/// its part and kind in `words`, and nothing written.
+#[test]
+fn a_word_the_person_cannot_look_up_is_refused_with_its_part_and_advice() {
+    let mut v = good();
+    v["context"] = json!("The nightly check run-all.sh has failed since Monday's change, and nothing is released until it passes again.");
+    v["options"][1]["next"] = json!("I go back to 9f3c2ab and run the check again.");
+    for extra in [
+        &CITED[..],
+        // Any question can be passed up to a person later.
+        &["--attempt", "000000000001", "--to", "session:lead"][..],
+    ] {
+        let (code, out, writes) = raised(&v, extra);
+        assert_eq!(code, Some(1), "{out}");
+        assert!(writes.is_empty(), "koto wrote: {writes:?}");
+        assert_eq!(out["error"]["field"], json!("context"));
+        assert_eq!(
+            out["error"]["words"],
+            json!([
+                {"part": "context", "word": "run-all.sh", "kind": "script-name"},
+                {"part": "options[1].next", "word": "9f3c2ab", "kind": "hash"},
+            ])
+        );
+        let said = out["error"]["message"].as_str().unwrap();
+        for part in [
+            "`run-all.sh` in `context` (a script's name)",
+            "`9f3c2ab` in `options[1].next` (a hash)",
+            "for a script's name, what the script does",
+            "for a hash, what the change does",
+        ] {
+            assert!(said.contains(part), "{part} not in {said}");
+        }
+    }
+}
+
+/// The message names ten and counts the rest; `words` holds every one.
+#[test]
+fn the_errors_words_hold_every_refused_word_past_the_ones_the_message_names() {
+    let names: Vec<String> = (0..12).map(|n| format!("step{n}.sh")).collect();
+    let mut v = good();
+    v["context"] = json!(format!(
+        "The nightly check has failed since Monday in {} and nothing is released.",
+        names.join(", ")
+    ));
+    let (code, out, _) = raised(&v, &CITED[..]);
+    assert_eq!(code, Some(1), "{out}");
+    let listed: Vec<&str> = out["error"]["words"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["word"].as_str().unwrap())
+        .collect();
+    assert_eq!(listed, names);
+    let said = out["error"]["message"].as_str().unwrap();
+    assert!(said.contains(", and 2 more"), "{said}");
+    assert!(!said.contains("step11.sh"), "{said}");
+}
+
+/// A stuck run's question with these labels, its other texts in plain words.
+fn stuck_run(labels: &[&str]) -> Value {
+    let mut v = good();
+    v["options"] = labels
+        .iter()
+        .zip(["first", "second", "third"])
+        .map(|(l, nth)| {
+            json!({"label": l, "reason": format!("It is the {nth} way out of here."),
+                "next": format!("The session that opened the run takes the {nth} way.")})
+        })
+        .collect();
+    v
+}
+
+/// What the coordinate template advises: the state's name with spaces.
+#[test]
+fn a_stuck_runs_question_with_the_states_name_in_spaces_is_raised() {
+    let v = stuck_run(&["go on to record find", "stop the run"]);
+    let (code, out, _) = raised_to_owner(&v);
+    assert_eq!(code, Some(0), "{out}");
+}
+
+/// What plugin 0.85.0 and older advise, whose scripts count only that answer.
+#[test]
+fn an_older_plugins_stuck_run_question_may_name_the_state_in_its_label_alone() {
+    let (go, stop) = ("go on to record_find", "stop the run");
+    for labels in [[go, stop], [stop, go]] {
+        let (code, out, _) = raised_to_owner(&stuck_run(&labels));
+        assert_eq!(code, Some(0), "{labels:?} gave {out}");
+    }
+    // Refused for that name in that part; true when the refusal gives the
+    // exception for a stuck run's labels.
+    let refused = |v: &Value, part: &str| {
+        let (code, out, writes) = raised_to_owner(v);
+        assert_eq!(code, Some(1), "{v} gave {out}");
+        assert!(writes.is_empty(), "koto wrote: {writes:?}");
+        assert_eq!(
+            out["error"]["words"],
+            json!([{"part": part, "word": "record_find", "kind": "code-name"}])
+        );
+        let said = out["error"]["message"].as_str().unwrap();
+        // It stands directly behind the advice it is the exception to.
+        assert_eq!(
+            said.contains(&format!(
+                ", what it stands for. {STUCK_RUN_EXCEPTION} A link"
+            )),
+            said.contains("One exception"),
+            "{said}"
+        );
+        said.contains("One exception")
+    };
+    for labels in [
+        &[go, stop, "ask me again later"][..],
+        &[go, "leave the run"][..],
+        &[go, "Stop the run"][..],
+        &[go, "stop the run now"][..],
+        &["go on to record_find now", stop][..],
+        &["Go on to record_find", stop][..],
+    ] {
+        assert!(
+            refused(&stuck_run(labels), "options[0].label"),
+            "{labels:?} got no exception"
+        );
+    }
+    // Another label that holds the same name asks something else.
+    assert!(!refused(
+        &stuck_run(&["raise record_find", stop]),
+        "options[0].label"
+    ));
+    let mut need = stuck_run(&[go, stop]);
+    need["need"] = json!("reserved-step");
+    need["needed"] = json!("Your word that the run may skip its step.");
+    assert!(!refused(&need, "options[0].label"));
+    // The label is let off and another part is refused: the refusal names that
+    // part alone, and says that the label keeps the exact name. With a label
+    // that asks something else, or that has the name in spaces, it says nothing
+    // of it.
+    let text = "The run is moved to record_find and does not come back here.";
+    for (label, told) in [
+        (go, true),
+        ("go on to record find", false),
+        ("raise the find", false),
+    ] {
+        for i in [0, 1] {
+            for part in ["reason", "next"] {
+                let mut v = stuck_run(&[label, stop]);
+                v["options"][i][part] = json!(text);
+                assert_eq!(refused(&v, &format!("options[{i}].{part}")), told);
+            }
+        }
+        for part in ["context", "problem", "question"] {
+            let mut v = stuck_run(&[label, stop]);
+            v[part] = json!(format!("{text} Is that what you want for it?"));
+            assert_eq!(refused(&v, part), told);
+        }
+    }
+}
+
+/// What a refusal of a stuck run's question says about its labels.
+const STUCK_RUN_EXCEPTION: &str = "One exception: a question on how a stuck run goes on keeps the state's exact name in the label `go on to <state>`, with `stop the run` as the only other option, each written exactly so. Plugins of 0.85.0 and older count no other form of the name.";
+
+/// A session that follows the refusal gets its question raised: the labels are
+/// taken from the message, with the refused word as the state.
+#[test]
+fn the_labels_the_stuck_run_refusal_names_are_taken() {
+    let (code, out, _) = raised_to_owner(&stuck_run(&["Go on to record_find now", "leave it"]));
+    assert_eq!(code, Some(1), "{out}");
+    let word = out["error"]["words"][0]["word"].as_str().unwrap();
+    let said = out["error"]["message"].as_str().unwrap();
+    let exception = said.split("One exception: ").nth(1).expect("the exception");
+    let named: Vec<String> = exception
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .take(2)
+        .map(|l| l.replace("<state>", word))
+        .collect();
+    assert_eq!(named, ["go on to record_find", "stop the run"]);
+    let labels: Vec<&str> = named.iter().map(String::as_str).collect();
+    let (code, out, _) = raised_to_owner(&stuck_run(&labels));
+    assert_eq!(code, Some(0), "{out}");
+}
+
+/// What owed-answer.sh tells a session to say when an answer has to be given
+/// again, taken from the script's own text.
+#[test]
+fn the_words_for_an_answer_asked_again_are_raised() {
+    let script = include_str!("../../../skills/coordinate/scripts/owed-answer.sh");
+    let mut said = Vec::new();
+    for line in script.lines().filter(|l| l.contains("asked in place of")) {
+        let quoted = line.split('"').nth(1).expect("the words are quoted");
+        let quoted = if quoted.contains("You chose") {
+            quoted.replacen("%s", "Postgres", 1)
+        } else {
+            quoted.to_string()
+        };
+        said.push(quoted.replacen("%s", " on 2026-09-20", 1));
+    }
+    assert_eq!(
+        said,
+        [
+            "You typed a reply on 2026-09-20 before, and that could not be recorded.",
+            "You chose Postgres on 2026-09-20 before, and that could not be recorded.",
+        ]
+    );
+    // For a label that names a state exactly, the script quotes the name with
+    // spaces and offers the label as it was chosen. Its suite holds it to both,
+    // and the two are raised together.
+    let state =
+        "You chose go on to record find on 2026-09-20 before, and that could not be recorded.";
+    let offered = "go on to record_find";
+    let suite = include_str!("../../../skills/coordinate/scripts/owed-answer_test.sh");
+    assert!(suite.contains(&format!("says: \"{state}\" Offer {offered} first,")));
+    let mut again = stuck_run(&[offered, "stop the run"]);
+    again["context"] = json!(state);
+    let (code, out, _) = raised_to_owner(&again);
+    assert_eq!(code, Some(0), "{out}");
+    said.push(state.to_string());
+    for text in said {
+        let mut v = good();
+        v["context"] = json!(text);
+        let (code, out, _) = raised_to_owner(&v);
+        assert_eq!(code, Some(0), "{text} gave {out}");
+    }
+}
+
+#[test]
+fn a_command_and_what_is_needed_may_hold_exact_names() {
+    let mut v = good();
+    v["command"] = json!("scripts/run-all.sh --at 9f3c2ab");
+    let (code, out, _) = raised_to_owner(&v);
+    assert_eq!(code, Some(0), "{out}");
+    v["need"] = json!("credential");
+    v["needed"] = json!("write access for deploy_token in ~/widgets/settings");
+    let (code, out, _) = raised(&v, &[]);
+    assert_eq!(code, Some(0), "{out}");
 }

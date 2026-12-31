@@ -49,7 +49,7 @@ again in the closing one, from what is still open then.
 
 - **Stopped.** An open need whose `waiting` is above 0 has work items its
   raiser recorded as waiting on it. Say each in the listing's order. Take what
-  is stopped from the need itself: its `label` and `question`, and in the
+  is stopped from the need itself: its `question` and `needed`, and in the
   closing message also the names after `Waiting on it:` in a `text` already
   rendered for the prompt, since the listing only counts them. Render nothing
   just for this line. When those words name a lane, name that lane; otherwise
@@ -153,14 +153,21 @@ Then print the open questions under three headings, in this order, from
    further down the tree.
 
 Each group's `items` are identities from `questions`, `needs` and `held`.
-Show each question with its age (`age_seconds`), the `machine` it was raised
-on, what it waits on (`waiting_on_now`), the session that raised it
+Show each question and need by its `question`, never by its `label`, with its
+age (`age_seconds`), the `machine` it was raised on, what it waits on
+(`waiting_on_now`), the session that raised it
 (`raised_by_now`; after a lane was handed over these name the successor that
 stands for the superseded run or its anchor, and `raised_by` and
-`waiting_on` keep what koto recorded),
-its label and its waiting work items. A question raised with a `key`
-(`<unit>/<decision>`) shows it, and one whose `links` name another question
-is shown beside that one as the same decision, not as a separate item. When `raiser_ended` is true, say the
+`waiting_on` keep what koto recorded)
+and its waiting work items. Every need also gets its `needed` on a line of its
+own, "What is needed: ...", as in the prompt; when the listing has no `needed`,
+leave that line out. The reviews of two provisional decisions ask the same
+words. So when an entry of `provisional` names the question in `review.question`,
+print what that entry decided on a line of its own, "What was decided: ...",
+from its `what` and its `chosen`; when no entry names the question, leave that
+line out. A question raised with a `key` (`<unit>/<decision>`) shows
+it, a need never does, and one whose `links` name another question is shown
+beside that one as the same decision, not as a separate item. When `raiser_ended` is true, say the
 raiser has finished: the question is still open and can be answered or
 settled, since the record stays. Flag any question whose `other_person` is
 true: it waits on a person other than `owner`. Flag any question whose
@@ -204,7 +211,8 @@ to the owner as a prompt; list them so the owner can see what was decided in
 their name. Then, under **Answered, waiting to be closed** (`kept`, marked
 empty when there is none): questions the owner already answered in the
 prompt whose answer koto refused. Each answer is kept on this machine, and
-the question isn't put to the owner again unless that close fails (step 2).
+the question isn't put to the owner again unless that close fails or it is a
+stuck run's question (step 2).
 Show each with the owner's `reply`, when they gave it (`kept_at`) and the `root` session that closes it
 with its `relay_command`; when both are null the root couldn't be read just
 now, and a later pass may give it. One with a `root` and no `relay_command` has a
@@ -283,6 +291,10 @@ shirabe question settle <identity> --in <root> --on-intent --words "<the owner's
 It lands under **Settled on the owner's intent**, never under answered; an
 owner's own answer given later replaces it, one given through an app included.
 
+Don't close a stuck run's question this way, one that offers `go on to` a state:
+that close doesn't move the run, and the owner would be asked again. Put it to
+them in a prompt with what they already said.
+
 For each `kept` entry whose `root` is this session, close it with the
 owner's kept answer by running its `relay_command`:
 
@@ -295,6 +307,19 @@ quoting their reply and the prompt it came from. Only the root of the
 question's tree can do this, run from the root's own session; from any
 other session the command is refused naming the root, even with `--in`
 naming it, so tell the person which session closes it and leave it there.
+On a stuck run's question this close doesn't move the run either: the session
+that opened the run asks the question again in it. For a worker's run, message
+the worker. Tell the person that they will be asked once more.
+
+When no session can close a stuck run's question that way, because the `root`
+is on another machine or its session has ended, the session that raised it
+withdraws it, with a reason that says so, and raises it again in the run. When
+the raiser isn't this session, message it. Tell the person that they are asked
+again because koto couldn't record their answer as theirs, and only an answer it
+records that way moves the run. A session has ended when it's gone: its harness
+no longer lists it, or the workspace manager shows it removed. One that is only
+stopped or busy hasn't ended: wake it, or look again later. Look again later too
+when the `root` just couldn't be read.
 
 Either close can fail and leave the question open: with `not_counted`, koto
 doesn't take words relayed from this session, and with `field` `same_text`,
@@ -422,11 +447,13 @@ away. So this step is one bounded pass, never a wait for the queue to empty:
   prompt. When it is met, don't present it: withdraw it as moot (step 2) when this session
   raised it or sits on its raiser's dispatcher chain, and otherwise send its
   raiser (`raised_by`) a message saying it is met, so the raiser withdraws
-  it. Either way it leaves the pass. The review question of a provisional
-  decision is the exception: never withdraw it because the owner already decided
-  it elsewhere, since the next pass would only raise it again. Present it, with
-  what the owner is on record as having said in the message before the prompt, so
-  that repeating it takes one pick.
+  it. Either way it leaves the pass. Two questions are the exception: never
+  withdraw either because the owner already decided it elsewhere. The review
+  question of a provisional decision would only be raised again by the next
+  pass. A stuck run's question, one that offers `go on to` a state, is settled
+  only by the owner's own answer to it. Present it, with what the owner is on
+  record as having said in the message before the prompt, so that repeating it
+  takes one pick.
 - **Stop.** The pass ends when the person stops answering: they dismiss a
   prompt without answering, type something other than an answer, or say they're done. It also
   ends when the items they came for are answered, or when nothing is left. Don't render again to carry the pass past that. Say
@@ -491,7 +518,8 @@ A pick, or a reply typed as "Other", is recorded as the owner's own words,
 verified. An output with `relayed` true is the exception: this session asked the
 question, and koto took no answer in it, so `answer` closed the question on the
 owner's intent, as step 2's `--relayed` does. Tell the person that it's closed
-with what they chose, and never call it a verified answer. A reply the owner types in chat instead is their answer too, but
+with what they chose, and never call it a verified answer. On a stuck run's
+question, say too that they will be asked once more. A reply the owner types in chat instead is their answer too, but
 only to a question you put to them in the message they replied to, and that
 message must name the question's `header` (`#` and eleven hex digits) and,
 for an `--option` answer, that option's label; koto refuses it otherwise, so
@@ -527,10 +555,16 @@ message.
 Nothing is kept for either code, and nothing sends the answer on from here.
 When the refusal carries `kept`,
 the owner's answer is kept on this machine: tell the person it is held, it
-won't be asked of them again, and the session named in `root` closes it with
+won't be asked of them again (a stuck run's question will, as step 2 says), and
+the session named in `root` closes it with
 the printed `relay_command`. Run that command now when this session is the
-root. A refusal with `kept` and no `relay_command` says in its message why the
-question isn't closed now: pass that on, and run no relay for it in this pass. A question whose answer is kept refuses a new answer (`field` is
+root. The refusal may print it although the root is on another machine. When the
+question's entry under `kept` in a new listing has a `why` and no
+`relay_command`, no session here can close it: for a stuck run's question, go on
+as step 2 says. A refusal with `kept` and no `relay_command` says in its message why the
+question isn't closed now: pass that on, and run no relay for it in this pass (a
+stuck run's question is raised again when no session can close it, as step 2
+says). A question whose answer is kept refuses a new answer (`field` is
 `kept`); never put it to the person again unless its relay failed as step 2
 says. One named in `kept_not_read` that is still open is presented like any
 other. With `field` `older_pick` (exit 1), an answer kept earlier may be newer
@@ -573,8 +607,9 @@ any doubt, leave the flag alone and put the question to them again. With no
 field `answered`, the question has an answer or a close already, printed in
 `closed_by`, and it is never replaced: tell the person what is recorded. When
 they may want something else now, take the step the message ends in: a new prompt
-with the same header, text and options, or a new question that names this one. An
-exit 0 with `already_recorded` means the pick was the answer already.
+with the same header, text and options, or a new question that says in plain
+words what was asked and what was answered. An exit 0 with `already_recorded`
+means the pick was the answer already.
 
 With field `records`, koto holds something else for the question, printed in
 `entries`, or can't say it read everything, with what it named in `unread`.

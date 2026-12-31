@@ -59,6 +59,11 @@
 #                       old ones still read after they are withdrawn, which is
 #                       what `--carries` compares with. A snapshot changed by
 #                       one character carries nothing
+#   an old plugin's need execute-n, whose step a's need holds a word `raise`
+#                       refuses. A frozen copy of 0.84.0's retire-batch.sh
+#                       withdraws it and can't raise it again, because of that
+#                       word: the snapshot keeps it. The next open with the
+#                       branch's scripts carries it, stored byte for byte
 #   renamed             execute-v, given its tasks twice so that koto 0.59.0
 #                       and later name step a's child execute-v.a-2: its
 #                       question is carried to step a
@@ -263,7 +268,7 @@ FIXREPO="$T/repo"
 mkdir -p "$FIXREPO/docs/plans"
 (cd "$FIXREPO" && git init -q . && git config user.email t@example.com && git config user.name t \
     && git commit -q --allow-empty -m init) > /dev/null 2>&1
-for s in o t u v w x fresh; do
+for s in n o t u v w x fresh; do
     printf -- '---\nschema: plan/v1\nstatus: Active\nexecution_mode: single-pr\n---\n\n# PLAN: %s\n' "$s" \
         > "$FIXREPO/docs/plans/PLAN-$s.md"
 done
@@ -335,6 +340,29 @@ ask_old() {
     koto decisions content write "--file=$T/old.json" -- "$in" "$id" >> "$T/old.err" 2>&1 \
         && Q=$(jq -r '"\(.decision.session.id)/\(.id)"' "$T/old.rec") || Q=
     [ -n "$Q" ] || { fail "an old question in $in: $(cat "$T/old.err" "$T/old.rec")"; return 1; }
+}
+# need_old <session> <label>: a need to the owner in <session> as the
+# coordinator's scripts of 0.84.0 raised one, its three options without a
+# `next` and a file's path in its context, straight through koto, since
+# `raise` takes no such word any more. Its identity in $Q.
+need_old() {
+    local in="$1" id
+    jq -cnj --arg label "$2" '{
+        context: "The release notes are written as docs/sign-in.md says.", problem: "The last step needs a sign-in.",
+        ask: "Will you sign in?",
+        question: "The release notes are written as docs/sign-in.md says.\n\nThe last step needs a sign-in.\n\nWill you sign in?",
+        need: "credential", needed: "A sign-in to the package index.",
+        options: [{label: "I signed in", reason: "The step goes on."}, {label: "Not now", reason: "The step waits."},
+            {label: "Do it another way", reason: "Say how in your own words; the coordinator follows that instead."}],
+        ground: "Only a person can sign in.", waiting: [], label: $label
+    }' > "$T/old.json"
+    koto decisions record --kind=escalate --outcome=escalated --subject=question=q "--subject=text=Will you sign in?" \
+        --subject=recipient=person:owner "--subject=label=$2" --subject=need=credential \
+        "--subject=packet=sha256:$(sha256_of "$T/old.json")" --by=session -- "$in" > "$T/old.rec" 2> "$T/old.err"
+    id=$(jq -r '.id // empty' "$T/old.rec")
+    koto decisions content write "--file=$T/old.json" -- "$in" "$id" >> "$T/old.err" 2>&1 \
+        && Q=$(jq -r '"\(.decision.session.id)/\(.id)"' "$T/old.rec") || Q=
+    [ -n "$Q" ] || { fail "an old need in $in: $(cat "$T/old.err" "$T/old.rec")"; return 1; }
 }
 sha256_of() { if command -v sha256sum > /dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d ' ' -f 1; }
 # about <session> <identity>: the pointers koto holds for a question.
@@ -632,6 +660,65 @@ eq "old questions: each stored byte for byte as it was" "same same" \
 eq "old questions: the owner sees it, with what it lacks named" 'true ["SQLite","Postgres"]' \
     "$(jq -r '"\(.prompts[0].message | contains("Not recorded: what happens next, for \"SQLite\", \"Postgres\".")) \([.prompts[0].questions[0].options[].label] | tojson)"' "$T/old.render.json")"
 if [ ! -e "$SNAP" ]; then pass "old questions: the snapshot is gone"; else fail "old questions: the snapshot is left behind"; fi
+
+# --- a need another plugin's retire can't raise again --------------------------------------------
+
+# A session keeps the plugin it started with. 0.84.0's retire-batch.sh raises
+# what it carries as a new question, without `--carries`. A need with a word a
+# person can't look up is then refused, after the old one was withdrawn; the
+# snapshot keeps it for a plugin that names the old question.
+OLD_RB="$T/old-scripts/retire-batch.sh"
+mkdir -p "$T/old-scripts"
+cp "$SCRIPT_DIR/testdata/retire-batch-0.84.0.sh" "$OLD_RB"
+cp "$SCRIPT_DIR/park-lib.sh" "$SCRIPT_DIR/step-child.sh" "$T/old-scripts/"
+SNAP="$SHIRABE_STATE_DIR/execute-carry/execute-n.retire.json"
+open '["docs/plans/PLAN-n.md"]'
+submit execute-n '{"tasks":[{"name":"a","waits_on":[]}]}'
+need_old execute-n.a "step a sign-in" || finish
+QN=$Q
+submit execute-n.a '{"r":"bad"}'
+koto next execute-n --no-cleanup > /dev/null 2>&1
+koto decisions content read "$QN" > "$T/need.json"
+mkdir -p "$SHIRABE_STATE_DIR/execute-carry"
+bash "$OLD_RB" retire execute-n "$SNAP" > "$T/old.out" 2> "$T/old.err"
+eq "an old plugin's need: its script retires the batch" "0 retired=execute-n" "$? $(cat "$T/old.out" "$T/old.err")"
+# The open that replaces the batch, stopped before it carries.
+: > "$T/raise-fails"
+open '["docs/plans/PLAN-n.md"]'
+rm -f "$T/raise-fails"
+has_line "an old plugin's need: the batch is replaced" "opened=replaced" "$OUT"
+OPEN_BEFORE=$(owner_open)
+
+bash "$OLD_RB" carry execute-n "$SNAP" > "$T/old.out" 2> "$T/old.err"
+eq "an old plugin's need: its script can't carry it" "2 " "$? $(cat "$T/old.out")"
+has_line "an old plugin's need: its script says which" "retire-batch: could not raise $QN again in execute-n" "$(cat "$T/old.err")"
+# The one word, and nothing else, is what stops it: the same call with an
+# ordinary word in its place is taken.
+jq -c '.questions[0].content' "$SNAP" > "$T/q.json"
+"$SHIRABE" question raise --in execute-t --content "$T/q.json" --to person:owner > "$T/raise.out" 2> /dev/null
+eq "an old plugin's need: raised as a new one, it is refused for its word" \
+    "1 context docs/sign-in.md file-path" "$? $(jq -r '.error.words[] | "\(.part) \(.word) \(.kind)"' "$T/raise.out")"
+has_line "an old plugin's need: its script was given that refusal" "shirabe question raise: $(jq -r '.error.message' "$T/raise.out")" "$(cat "$T/old.err")"
+case "$(cat "$T/old.err")" in
+    *"name it with \`--carries\`"*) pass "an old plugin's need: the refusal names --carries" ;;
+    *) fail "an old plugin's need: the refusal doesn't name --carries: [$(cat "$T/old.err")]" ;;
+esac
+eq "an old plugin's need: withdrawn, and the owner has no new question" "false same" \
+    "$(question_open "$QN") $([ "$(owner_open)" = "$OPEN_BEFORE" ] && echo same)"
+eq "an old plugin's need: the snapshot holds it, not carried" "$QN []" "$(jq -r '.questions[] | "\(.identity) [\(.carried)]"' "$SNAP")"
+sed 's/docs\/sign-in\.md/the sign-in guide/' "$T/q.json" > "$T/q.plain.json"
+"$SHIRABE" question raise --in execute-t --content "$T/q.plain.json" --to person:owner > "$T/raise.out" 2>&1
+eq "an old plugin's need: with an ordinary word it would have been taken" 0 "$?"
+
+open '["docs/plans/PLAN-n.md"]'
+eq "an old plugin's need: this plugin's open carries it" 0 "$RC"
+has_line "an old plugin's need: one question carried" "carried_questions=1" "$OUT"
+bash "$P/skills/execute/scripts/park.sh" list execute-n > "$T/park.out" 2>&1
+eq "an old plugin's need: step a is parked, open" "a open" "$(awk '{ print $1, $3 }' "$T/park.out")"
+NN=$(awk '$1 == "a" { print $2 }' "$T/park.out")
+eq "an old plugin's need: the owner has it, stored byte for byte as it was" "yes same" \
+    "$(grep -qF -- " $NN " <<<" $(owner_open) " && echo yes) $(koto decisions content read "$NN" | cmp -s - "$T/need.json" && echo same)"
+if [ ! -e "$SNAP" ]; then pass "an old plugin's need: the snapshot is gone"; else fail "an old plugin's need: the snapshot is left behind"; fi
 
 # --- a step whose child koto named otherwise ----------------------------------------------------
 

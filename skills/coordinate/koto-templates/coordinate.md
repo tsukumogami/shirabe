@@ -1326,8 +1326,8 @@ states:
     # kept on the record; refuse, settled the same way, abandons the request
     # and goes to leg_spent, whose --releg sends the unit out on a new leg
     # (the leg key's origin_answer refuse lets it replace a promoted leg).
-    # The wording never goes past "not confirmed as the delegate's" or
-    # "origin unchecked".
+    # What it records and prints never goes past "not confirmed as the
+    # delegate's" or "origin unchecked"; the question says it in plain words.
     # The run waits on the answer to the question it raised, whose identity is
     # in origin_question (references/template-waits.tsv).
     wait:
@@ -5047,11 +5047,12 @@ result stays on koto's record. At `leg_spent`, `dispatch-worker.sh --releg`
 replaces the refused leg like a spent one. An answer that can never be read
 (exit 2 that keeps coming back) goes to the human with `owner: unreadable`.
 
-Say what the record says and no more: the result is "not confirmed as the
-delegate's" or "origin unchecked". Don't name a harness id or a dispatch id
-in the question, the record, or a message, and don't call the result's
-writer anything else. The check is of the result's origin on the leg; it is
-not a judgment of who sent any message.
+In the record and in messages, say what the record says and no more: the
+result is "not confirmed as the delegate's" or "origin unchecked", and don't
+call its writer anything else. The question puts it in plain words: raise it
+as `content` writes it. Name no harness id or dispatch id in any of them. The
+check is of the result's origin on the leg; it is not a judgment of who sent
+any message.
 
 ## leg_spent
 
@@ -5419,15 +5420,17 @@ supplied.
 For an entry held by a question (Source `question <identity>`), run `--answer`
 with no `--outcome`: the outcome and the decider are koto's answer, and an
 `--outcome` that differs from it is refused. A reply typed into this session
-is not the owner's answer: the script records only that it arrived, and the
-entry stays as it is. The owner started this turn, so present the question in
-it instead: render it with `shirabe question render <identity> --in
+is the owner's answer only once `shirabe question answer --typed` records it:
+until then the script records only that it arrived, and the entry stays as it
+is. When it can't be recorded, the owner started this turn, so present the
+question in it: render it with `shirabe question render <identity> --in
 {{SESSION_NAME}}`, print the prompt's `message` first, put its `questions` to
 the question tool as they stand, and record the choice with `shirabe question
 answer <identity> --in {{SESSION_NAME}}`; `decision_next` then brings the entry
 back here to settle from koto. When this session raised the question itself, the
 output may have `relayed` true: the question is closed on what the owner chose,
-and koto didn't check it as their answer.
+and koto didn't check it as their answer. A stuck run's question is then asked
+again.
 
 When `shirabe question answer` exits 10 (`not_recorded`), koto didn't record
 the answer: tell the owner it is owed, not yet
@@ -5540,8 +5543,8 @@ wait. The route is recorded on the entry, and `--route tool` is refused in a
 session read as unattended. The answer comes back the same way on both
 routes: koto holds it, and `decision_next` routes the entry to
 `decision_answer` once koto shows its question closed. An owner's answer is
-the one `shirabe question answer` records from the prompt; a reply typed
-instead is not. Send exactly what was rendered: `--sent` marks only a message
+the one `shirabe question answer` records, from the prompt or, with `--typed`,
+from a reply they typed. Send exactly what was rendered: `--sent` marks only a message
 whose stored text checks against its render.
 
 ## decision_withdraw
@@ -6331,8 +6334,9 @@ the sha256 of its name.
 
 On `person-owed`, raise a question to a person with one option for a local
 close and one for a dismissal, each with its `label`, its `reason` and its
-`next` (one line on what happens once it is chosen), and say in it what
-`judged` in `coord/finding.json` holds, when it isn't null: `shirabe question raise
+`next` (one line on what happens once it is chosen), and say in it, in plain
+words, whether the finding was judged reserved and why, when `judged` in
+`coord/finding.json` isn't null: `shirabe question raise
 --in {{SESSION_NAME}} --content <file> --attempt <your undecided attempt>
 --about https://github.com/{{HOST_REPO}}/issues/<number>`,
 then `shirabe question pass-up <identity> --in {{SESSION_NAME}} --ground
@@ -6577,19 +6581,49 @@ target and records who answers. For a worker's run, message the worker to
 raise it; for your own run, raise it yourself. The raise is `shirabe question
 raise --in <the wedged run>` with no `--to`
 (`references/question-procedure.md`), with the options `go on to <target
-state>` and `stop the run`, each with its `reason` and its `next`, what
-happens once it is chosen. The first one's `next` says that the session that
-opened the run moves it to `<target state>`, and names the state it is stuck
-at, whose step is then skipped and never done; the second one's says that the
-run stays where it is and who ends it. When you message a worker to raise it,
-put that in the message. A worker's question reaches you: a step reserved
-past you isn't yours to answer, so pass it up with `shirabe question pass-up
-<identity> --in {{SESSION_NAME}} --ground reserved-step`, adding `--to
-person:owner` when the need reads for a person. Once koto shows the answer
-`go on to <target state>`, the session that opened the run takes the move as
-its own step; for a worker's run, message the worker to take it. While the
-run is still at the state it is stuck at, that session records a decision
-entry in the run, `koto decisions record <its run> --kind judgment --outcome
+state>`, the state's name written with spaces instead of underscores (`go on
+to record find`), and `stop the run`, each with its `reason` and its `next`,
+what happens once it is chosen. When that run's own session is on plugin
+0.85.0 or older, or you don't know, give the state's exact name instead: those
+versions count no other. `raise` takes that name only when these two are the
+only options, each written exactly so. The `go on to` option's `next` says in
+plain words which step is skipped and never done, and that the session that
+opened the run moves it on; that of `stop the run` says that the run stays where
+it is and who ends it.
+When you message a worker to raise it, put that in the message. A worker's
+question reaches you: a step reserved past you isn't yours to answer, so
+first record your own undecided attempt at it, `shirabe question attempt --in
+{{SESSION_NAME}} --what "<a few words of your own on what is asked>" --result
+undecided --basis <the wedged run>:<question id>`, adding `--undo costly
+--undo-reason "<what undoing would take>"` in an unattended run. Never paste the
+worker's words into it: they can hold quotes, `$(...)` or backticks your shell
+would run. Then pass it up with `shirabe question pass-up <identity> --in
+{{SESSION_NAME}} --ground reserved-step --attempt <that attempt's id>`, adding
+`--to person:owner` when the need reads for a person.
+When you answer such a question yourself, give the chosen option's label exactly
+in `--chosen`.
+
+Once koto shows the question `answered` with the `go on to` option's label word
+for word (the note that `settle --owner-note` adds may follow), the session that
+opened the run takes the move as its own step; for a worker's run, message the
+worker to take it. On `stop the run` the run stays where it is. On any other
+answer, and when the question closed without one, as by a withdrawal or on the
+owner's intent, nobody moves the run: while it is still at the state it is stuck
+at, the session that opened it asks the question again in it, saying that it was
+closed before and why that didn't count. For a worker's run, message the worker.
+
+When the question waits on the owner, only their own answer to it counts: a pick
+in its prompt that koto records as their answer, one given through an app that
+koto counts on this machine, or a reply they typed in the session that put the
+question to them, recorded with
+`shirabe question answer <identity> --typed --option <label>`. What they said
+anywhere else doesn't move the run. Don't close the question on it, since they
+would then be asked twice: leave it open, and put it to them in a prompt with
+what they already said.
+
+To take the move, while the run is still at the state it is stuck at, the
+session that opened it records a decision entry in the run,
+`koto decisions record <its run> --kind judgment --outcome
 settled --subject "what=transition <target state>" --by session --basis <its
 run>:<question id> --reason "on the escalation target's answer"`, then runs
 `koto next <its run> --to <target state>`. The basis carries the answer and
@@ -7122,7 +7156,9 @@ brings the run back to `wait`, and the row then has to be written again.
 A decision the owner made outside the prompt that settles a question this run
 raised to them is a Standing row written with `--covers <identity>`
 (`references/loop.md`, Questions Addressed to This Run): the row withdraws the
-question with a reason citing it. No decision write closes a question waiting on the owner: `shirabe question settle`
+question with a reason citing it. Never cover a stuck run's question, one that
+offers `go on to` a state: leave it open and put it to the owner in a prompt.
+No decision write closes a question waiting on the owner: `shirabe question settle`
 refuses an `--owner-note` on one, and a Decisions entry it holds settles
 `withdrawn` only once koto shows it closed.
 

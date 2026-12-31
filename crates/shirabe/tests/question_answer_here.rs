@@ -557,6 +557,36 @@ fn a_typed_reply_closes_nothing_and_points_at_the_prompt_here() {
     assert!(says(&v["error"]).contains("still open"), "{v}");
 }
 
+/// A question stored before `raise` refused words a person can't look up is
+/// put to the owner and answered as any other.
+#[test]
+fn a_stored_question_holding_a_refused_word_is_shown_and_answered() {
+    let s = asked(asked_here(), 2);
+    let long = good()["context"].as_str().unwrap().to_string();
+    let old = String::from_utf8(stored_of(&good()))
+        .unwrap()
+        .replace(&long, "The list in docs/install.md is read on every run.");
+    s.serve(&anchor(), ID, old.as_bytes(), "");
+    let shown = put(&s);
+    assert!(
+        shown["question"]
+            .as_str()
+            .unwrap()
+            .contains("docs/install.md"),
+        "{shown}"
+    );
+    record(&s, &shown, Some("Postgres"));
+    std::fs::remove_file(s.data.join("answer-refusal.json")).unwrap();
+    s.write(
+        "show-answer.json",
+        json!({"status": "in-effect", "reading": "verified", "decision": {"text": "Postgres"}})
+            .to_string(),
+    );
+    let (code, v) = answer(&s);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["reading"], json!("verified"), "{v}");
+}
+
 /// A koto that takes the answer in the asker's own session records it as any
 /// other: checked, and nothing is relayed. No released koto does yet.
 #[test]

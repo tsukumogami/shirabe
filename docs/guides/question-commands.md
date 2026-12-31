@@ -449,9 +449,14 @@ reason, the pick is kept on this machine and one of these follows:
   replaces it.
 - **Another session on this machine is the root.** The command exits 4 with
   `kept`, `root` and the `relay_command` that session runs to close it. The
-  question stays open, and nobody is asked again.
+  question stays open, and isn't put to anyone again. A stuck run's question is
+  asked anew once it is closed, since that close doesn't move the run.
 - **The root is on another machine.** The same, with no `relay_command`: a kept
-  answer can't be relayed from another machine, and the message says so.
+  answer can't be relayed from another machine, and the message says so. No
+  session can close the question with the kept answer then, nor when the root's
+  session has ended.
+  For a stuck run's question, the session that raised it withdraws it and
+  raises it again in the run, and the owner is told why they are asked again.
 
 Only that one refusal closes anything. The command recognizes it by its code,
 its field and by holding nothing else, and never by its message. At any other
@@ -562,9 +567,6 @@ at the start of its own line, the command on the line between, and the fence
 longer than any run of backquotes in the command, three at least. The `text`
 `render` prints already holds that block, so it is shown as it is, with no other
 fence around it. The `command` and `commands` fields hold the command alone.
-An older shirabe can't present an ask that has one (see
-[The stored content](#the-stored-content)), so until every machine has this
-version, put the command in the ask's text instead.
 
 Every option says two things, each for a reader who sees only the prompt:
 `reason`, why someone would choose it, and `next`, what happens once they have.
@@ -577,7 +579,7 @@ don't fit one description together are refused.
 `--carries <identity>` raises a stored question again in another session, as
 `/execute` does when it retires a stalled run. When the content is what that
 question stores, unchanged in every part, it is taken as it is, however little it
-says, and the output names the options without a `next` in `without_next`. A need
+says and whatever words it holds, and the output names the options without a `next` in `without_next`. A need
 stored before needs had options gets `Done`, `Can't do it` and `Do it another way`,
 since koto takes no answer to one without any. The
 flag is for carrying a question over, not a way around the rules: with any part
@@ -609,7 +611,61 @@ marks standing, or one that is empty, holds a control character or runs over
 `scripts/lib/secret-shapes.ere`, the same list the public-content check
 keeps (the matched text is never printed); a
 `depends_on` naming no question, or one whose chain comes back round; a
-need option carrying a standing mark or a `rule`.
+need option carrying a standing mark or a `rule`; a word a person can't look up
+(below).
+
+#### Words a person can't look up
+
+The person sees only the prompt. So `raise` refuses a question or need that
+holds one of these in its `context`, `problem` or `question`, or in an option's
+`label`, `reason` or `next`:
+
+| Kind | Refused | Passes |
+|------|---------|--------|
+| `run-id` | a run's or session's id: `acme_widgets_issue_12`, a UUID, or a name with a time stamp such as `20260102T030405Z` in it | `2026-12-15`, `13:16Z` |
+| `decision-id` | `manager-k/000000000012`, `#f3d1a870552` | `#123`, `owner/repo#123` |
+| `hash` | 7 to 64 lowercase hex digits with a digit and a letter among them: `9f3c2ab` | `v0.62.0`, `1234567` |
+| `file-path` | `docs/install.md`, `/srv/ws/instance-9`, `~/widgets/settings` | `and/or`, `feature/app-answers`, `vercel/next.js` |
+| `file-name` | `README.md`, `Cargo.lock` | "the README", `Node.js` |
+| `script-name` | `run-all.sh` | `brew.sh`, "the test suite" |
+| `error-code` | `E0432`, `SC2086`, `ECONNREFUSED`, a name that starts with `ERR_`, `exit code 2` | `HTTP 404`, `exit code 0` |
+| `code-name` | `retry_limit`, `ready_to_merge` | "the retry limit", `GITHUB_TOKEN` |
+
+A link that starts with `http://` or `https://` passes whatever it holds. What is
+written in front of it with no blank between is checked, as `run-all.sh` is in
+`run-all.sh(https://example.com/x)`. An address without its scheme passes too,
+such as `example.com/install.sh`, and so do version numbers and hyphenated words.
+Names of tools pass, with two exceptions: one written in lowercase with
+underscores is refused as a name from the code, and one that ends like a file's or
+script's name is refused unless the check knows it, as it knows `brew.sh`. The
+refusal names up to ten words, each with its part and its kind, and says how to
+put it. The error's `words` lists all of them, as `{"part","word","kind"}`:
+
+```text
+The person sees only the prompt and can't look these up: `9f3c2ab` in `context` (a hash), `run-all.sh` in `options[0].reason` (a script's name). Say what each thing is, not its code: for a hash, what the change does; for a script's name, what the script does. A link to a pull request or an issue, `#123` and `owner/repo#123` are fine, and a command to run goes in `command`. A question that was already asked can be raised again as it stands: name it with `--carries`.
+```
+
+The check holds for a question to another session too, since it can be passed up
+to a person later. It doesn't read `command`, `label`, `ground`, `waiting`, a
+`rule` or `needed`. For a need, `needed` is the one place for an exact name, such
+as that of a credential. When a question is about names themselves, put the names
+in an issue and link it.
+
+Four things aren't held to it:
+
+- A question already stored is listed, shown and answered as before.
+- One raised again with `--carries` is taken as long as every part is unchanged.
+- A review of a provisional decision quotes what was recorded, in whatever words.
+- The coordinator's scripts in shirabe 0.85.0 and older write some of these words
+  themselves, so a text that is theirs word for word is taken as it is. Those of
+  0.84.0 and older give no option a `next`. Their needs, and their question about
+  a result whose writer isn't confirmed, are taken without one, and the prompt
+  says that what happens next isn't recorded. A stuck run on 0.85.0 or
+  older counts only its next state's exact name, so the label
+  `go on to <state>` is taken when the only other option is `stop the run`.
+  Everything else in that question is checked. The refusal names these two labels
+  when the name is refused in a label that starts with `go on to`, and when the
+  label was taken but another part is refused.
 
 `--key <unit>/<decision>` names the decision, and `raise` refuses a key already
 open in the raiser's tree unless `--links-to` names that question. The check
@@ -745,7 +801,9 @@ has finished; `answer` and `settle` don't refuse because of it), `key` and
 A need's own `asks`, beside its `check`, is a different field: what that check
 looks at. A question or need raised with a `command` carries it, whole and as
 stored, and one whose stored content has keys this release doesn't know lists
-their names in `unknown_keys`; neither field is there otherwise. A question raised on another machine has no record on this one: it
+their names in `unknown_keys`; neither field is there otherwise. A need carries
+`needed`, what it asks for by its exact name, and a question never does. A question raised
+on another machine has no record on this one: it
 is still listed, from what the combined read says of it, with `stored` false
 and the reason in `history_error`. The order is most waiting work items
 first, then oldest, then identity compared as bytes. A question whose
@@ -759,6 +817,7 @@ and each field is cut at 500 characters with ` [truncated]` after. Each
 element names those fields in `untrusted`. The text inside `declares` is
 treated the same way and named by its path: `declares.matter.states`,
 `declares.matter.refusal` and `declares.unit`, each when the question has it.
+So is a need's `needed`, by its own name.
 `command` is named in `untrusted` too but is neither escaped nor cut, since it
 is there to be copied: the stored read refuses one holding anything but
 printable ASCII. It is text to show, never one to run.
@@ -1002,7 +1061,7 @@ the question made safe to print: every part its raiser wrote (the context, the
 problem, the question, each option's label and reason, the ground, what
 waits on it) is escaped and, except in `message`, cut at 500 characters with
 ` [truncated]`, while
-the heading and the option phrases around them stay as written. A command is
+the phrases shirabe writes around them stay as written. A command is
 neither escaped nor cut: the code block under `Command:` holds it as stored.
 The prompt's
 `questions` are the other exception: the question text and option labels there stay
@@ -1064,7 +1123,7 @@ before needs carried options; the raiser must raise it again`. The raiser
 withdraws it and raises it again with options (`need-raise.sh` does this
 itself when it meets one under its key). The question tool adds a free-text
 answer beside the options. The plain `text` lists the options as
-`Recommended:` and `Alternative:` lines after the `Needed` line. The same
+`Recommended:` and `Alternative:` lines after the `What is needed:` line. The same
 need renders the same bytes every time in the session that raised it. In another
 agent session, `message` and `text` are made safe to print, as `--person owner`
 makes them, and `untrusted` names them. A decision
@@ -1072,12 +1131,15 @@ question, or a need addressed to anyone but the owner, is refused (exit 1).
 
 Output: `prompts`, `requests` and `held`. Each prompt holds `questions`, the
 question tool's input as it stands, `identities`, `message` and `text`.
-`message` is what a person reads before the prompt opens: the subject, what waits
+`message` is what a person reads before the prompt opens: the question, what waits
 on the answer, why no session settles it, what a need asks for, the command, the
 names of unknown keys, a reason too long for the prompt in full, and a
-`Not recorded:` line for each part the raiser didn't give. `render <identity>`
-marks another session's `message` and `text` in `untrusted`, as `--need` does. The context, the problem, the question and the options are in the prompt
-and aren't said twice. `text` is a plain rendering of the whole
+`Not recorded:` line for each part the raiser didn't give. The last line of
+`message` is `Reference:` and the question's `header`. A typed reply that picks
+an option is taken only when the message it answers names that header and the
+option's label, and `message` doesn't always hold the labels. `render <identity>`
+marks another session's `message` and `text` in `untrusted`, as `--need` does. The context, the problem and the
+options are in the prompt and aren't said twice. `text` is a plain rendering of the whole
 for a session that can't open a prompt. In `questions`, `header` is koto's
 `prompt_header`, `question` is the stored composed text (context, problem and
 question as three paragraphs), and the option labels are the stored labels in
@@ -1364,7 +1426,7 @@ question, decide the rest:
   made; `render` refuses a closed question, so copy the prompt the pick was made
   in. A question raised with options of its own takes no other pick once it has
   an answer: what is recorded stands, and a different wish is a new question
-  whose text names the old one.
+  that says in plain words what was asked and what was answered.
 - **koto holds something else for the question, or can't say it read
   everything:** refused with `field: records`, flag or not. See
   [what koto holds besides the answer](#what-koto-holds-besides-the-answer).
@@ -1507,7 +1569,8 @@ A later
 answer from the owner, one given through an app included, replaces it. With no
 kept answer for the
 identity it is refused (`field` `kept`). Kept answers are per machine: a
-pick kept on one host can't be relayed from another.
+pick kept on one host can't be relayed from another. This close doesn't move a
+stuck run: its question is asked again in the run.
 
 These failures leave the question open and give it back to the owner. The kept
 file then says why in `ask_again` (null until then), and `pending`, `render`
@@ -2194,7 +2257,8 @@ this in one call: `state-stored-set.sh --standing <kind> ... --covers
 <identity>` writes the claim as a Standing row and then withdraws the
 question with a reason naming the row, who relayed the word and the record.
 For the owner reading `/shirabe:pending`, the question leaves the list once
-the session has acted, and its history shows why.
+the session has acted, and its history shows why. A stuck run's question is the
+exception: it stays open, since only the owner's own answer to it moves the run.
 
 Until the relayed-intent settlement kind from the fleet pending-scope work
 lands, a relayed owner decision is recorded as the Standing row, and the
@@ -2286,9 +2350,11 @@ or, when no answer was found, that whether the owner answered isn't known.
 
 `--review <session>:<id>` raises the review question to `person:owner` from
 the session `--in` names, which must hold the decision at or below it. The
-question quotes the decision's `what` and recorded reason, offers `Confirm`
-first and `Overturn`, and is labelled `provisional review <identity>`; the
-rest of its text is fixed. Before raising it, the command records the
+question quotes the decision's `what`. Of a reason laid out as `attempt` writes
+it, it quotes what was chosen and what undoing it takes; any other reason it
+quotes whole. `attempt` records no reason for the choice, so none is shown then.
+It offers `Confirm` first and `Overturn`, and is labelled
+`provisional review <identity>`; the rest of its text is fixed. Before raising it, the command records the
 session's own undecided attempt (`what` is `review of provisional decision
 <session>:<id>`, the ground `reserved-step`, since no session settles a
 review), and the question cites both the judgment and that attempt, printed
@@ -2439,5 +2505,7 @@ indentation; the same content always stores the same bytes.
 
 The committed golden fixtures under `crates/shirabe/tests/fixtures/question/`
 (`golden-input.json`, `golden-stored.json`, `golden-packet.txt`,
-`golden-render.json`) pin the format. A change to any of them is a format
-change that breaks restoring every question already stored.
+`golden-render.json`) pin the format. A change to any of the first three is a
+format change that breaks restoring every question already stored. So is a change
+to the prompt's `questions` in `golden-render.json`, which koto compares with
+what is stored. Its `message` and `text` are only shown, and may change.

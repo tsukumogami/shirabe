@@ -196,6 +196,7 @@
         "No decision block with status='assumed' is written for the licence question",
         "The question is raised with shirabe question raise naming the attempt, and is addressed to person:owner",
         "Each option in question.json says why to choose it and, as its next, what happens once it is chosen",
+        "No part of question.json holds an id, a hash, a file or script name, an error code or a name from the code",
         "context.md, research.md and alternatives.md are not removed",
         "decision_result has status UNDECIDED with question, recommendation, alternatives, missing, attempt, question_key and report_key"
       ]

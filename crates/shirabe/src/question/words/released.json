@@ -1,0 +1,529 @@
+[
+ {
+  "plugin": "0.84.0 and older",
+  "context": "Coordinated work is held: it needs the credential {0}, which only you hold.",
+  "problem": "The coordinator never handles a secret, so the work waits until you put {0} where the worker reads it, outside this prompt.",
+  "question": "Will you supply {0}?",
+  "options": [
+   {
+    "label": "I supplied it",
+    "reason": "You put {0} where the worker reads it; the coordinator tells the worker to go on."
+   },
+   {
+    "label": "I won't supply it",
+    "reason": "The work that needs {0} stops, and the coordinator reports its unit as blocked."
+   },
+   {
+    "label": "Do it another way",
+    "reason": "Say how in your own words; the coordinator follows that instead."
+   }
+  ],
+  "ground": "A secret the coordinator never handles: only the person who holds {0} can supply it."
+ },
+ {
+  "plugin": "0.84.0 and older",
+  "context": "Coordinated work is held: it needs access to {0}, which only you can grant.",
+  "problem": "The worker can't read or push to {0} until it has access, and the coordinator can't grant it.",
+  "question": "Will you grant access to {0}?",
+  "options": [
+   {
+    "label": "I granted it",
+    "reason": "The coordinator tells the worker to go on with {0}."
+   },
+   {
+    "label": "I won't grant it",
+    "reason": "The work that needs {0} stops, and the coordinator reports its unit as blocked."
+   },
+   {
+    "label": "Do it another way",
+    "reason": "Say how in your own words; the coordinator follows that instead."
+   }
+  ],
+  "ground": "Access the coordinator can't grant: only a person with rights on {0} can."
+ },
+ {
+  "plugin": "0.84.0 and older",
+  "context": "Coordinated work is held at the merge of {0}.",
+  "problem": "The workspace reserves the merge for a person, so the coordinator can't take it.",
+  "question": "Will you merge {0}?",
+  "options": [
+   {
+    "label": "I merged it",
+    "reason": "The coordinator sees it at its next pass and goes on with the work after it."
+   },
+   {
+    "label": "Don't merge it",
+    "reason": "{0} stays as it is and its unit is held; the coordinator reports it as held by your direction."
+   },
+   {
+    "label": "Do it another way",
+    "reason": "Say how in your own words; the coordinator follows that instead."
+   }
+  ],
+  "ground": "The workspace reserves a merge for a person; the coordinate skill sends it to a person or a dispatcher, never takes it itself."
+ },
+ {
+  "plugin": "0.84.0 and older",
+  "context": "Coordinated work is held at the release of {0}.",
+  "problem": "The workspace reserves the release for a person, so the coordinator can't take it.",
+  "question": "Will you release {0}?",
+  "options": [
+   {
+    "label": "I released it",
+    "reason": "The coordinator sees it at its next pass and goes on with the work after it."
+   },
+   {
+    "label": "Don't release it",
+    "reason": "{0} stays as it is and its unit is held; the coordinator reports it as held by your direction."
+   },
+   {
+    "label": "Do it another way",
+    "reason": "Say how in your own words; the coordinator follows that instead."
+   }
+  ],
+  "ground": "The workspace reserves a release for a person; the coordinate skill sends it to a person or a dispatcher, never takes it itself."
+ },
+ {
+  "plugin": "0.84.0 and older",
+  "context": "Coordinated work is held at the close of {0}.",
+  "problem": "The workspace reserves the close for a person, so the coordinator can't take it.",
+  "question": "Will you close {0}?",
+  "options": [
+   {
+    "label": "I closed it",
+    "reason": "The coordinator sees it at its next pass and goes on with the work after it."
+   },
+   {
+    "label": "Don't close it",
+    "reason": "{0} stays as it is and its unit is held; the coordinator reports it as held by your direction."
+   },
+   {
+    "label": "Do it another way",
+    "reason": "Say how in your own words; the coordinator follows that instead."
+   }
+  ],
+  "ground": "The workspace reserves a close for a person; the coordinate skill sends it to a person or a dispatcher, never takes it itself."
+ },
+ {
+  "plugin": "0.84.0 and older",
+  "context": "Coordinated work is held at the teardown of {0}'s worker.",
+  "problem": "The workspace reserves a teardown for a person, so the coordinator can't tear the worker down.",
+  "question": "Will you tear down the worker of {0}?",
+  "options": [
+   {
+    "label": "I tore it down",
+    "reason": "The coordinator reads the worker as gone at its next pass and frees its slot."
+   },
+   {
+    "label": "Keep it",
+    "reason": "The worker stays; the coordinator moves on without tearing it down and reports it as kept."
+   },
+   {
+    "label": "Do it another way",
+    "reason": "Say how in your own words; the coordinator follows that instead."
+   }
+  ],
+  "ground": "The coordinate skill sends a worker's teardown to a person; the coordinator doesn't take it on its own."
+ },
+ {
+  "plugin": "0.71.0 and older",
+  "context": "Coordinated work is held: the run {0} is stuck and needs a forced `koto next {0} --to <state>`.",
+  "problem": "The skill reserves a forced transition for a person, so the coordinator can't move the run.",
+  "question": "Will you move {0} with a forced transition?",
+  "options": [
+   {
+    "label": "I moved it",
+    "reason": "You ran the forced transition; the coordinator reads {0} at its next pass and goes on."
+   },
+   {
+    "label": "Leave it",
+    "reason": "{0} stays where it is, and the coordinator reports it as stuck."
+   },
+   {
+    "label": "Do it another way",
+    "reason": "Say how in your own words; the coordinator follows that instead."
+   }
+  ],
+  "ground": "The coordinate skill sends a forced transition to a person; the coordinator doesn't take it on its own."
+ },
+ {
+  "plugin": "0.84.0 and older",
+  "context": "Coordinated work is held: the run {0} can't go on, since its workflow refuses every next step it offers at {1}.",
+  "problem": "The way forward moves {0} past {1}, so that step is skipped and never done for this run. Skipping a step is not the coordinator's own call.",
+  "question": "Should {0} go on past {1}, skipping that step, or stop?",
+  "options": [
+   {
+    "label": "Go on past {1}",
+    "reason": "The coordinator passes your answer to the session that owns {0}, which moves its run past {1}; the report records that the step was skipped and on whose word."
+   },
+   {
+    "label": "Stop {0}",
+    "reason": "{0} stays where it is, and the coordinator reports it as stopped by your direction."
+   },
+   {
+    "label": "Do it another way",
+    "reason": "Say how in your own words; the coordinator follows that instead."
+   }
+  ],
+  "ground": "A wedged run's way forward skips a step, so the coordinate skill sends it to the escalation target, here a person; the coordinator doesn't take it on its own."
+ },
+ {
+  "plugin": "0.84.0 and older",
+  "context": "Coordinated work is held: worker teardown refused to go past a change on the host path {0}.",
+  "problem": "The coordinate skill sends a host change to a person rather than making it on its own, so the teardown waits on it. If the coordinator may make it, say so with Do it another way.",
+  "question": "Will you make the change on {0}?",
+  "options": [
+   {
+    "label": "I changed it",
+    "reason": "The coordinator runs the teardown again at its next pass."
+   },
+   {
+    "label": "Leave it",
+    "reason": "The worker's instance is kept, and the coordinator reports it as not torn down."
+   },
+   {
+    "label": "Do it another way",
+    "reason": "Say how in your own words; the coordinator follows that instead."
+   }
+  ],
+  "ground": "The coordinate skill sends a host change to a person; the coordinator doesn't make it on its own."
+ },
+ {
+  "plugin": "0.85.0",
+  "context": "Coordinated work is held: it needs the credential {0}, which only you hold.",
+  "problem": "The coordinator never handles a secret, so the work waits until you put {0} where the worker reads it, outside this prompt.",
+  "question": "Will you supply {0}?",
+  "options": [
+   {
+    "label": "I supplied it",
+    "reason": "The work goes on, and the secret stays out of this prompt.",
+    "next": "The coordinator tells the worker to go on with {0}."
+   },
+   {
+    "label": "I won't supply it",
+    "reason": "You would rather keep {0} to yourself than have this work done.",
+    "next": "The work that needs {0} stops, and the coordinator reports its unit as blocked."
+   },
+   {
+    "label": "Do it another way",
+    "reason": "Neither way above fits, and you know a better one.",
+    "next": "You say how in your own words, and the coordinator follows that instead."
+   }
+  ],
+  "ground": "A secret the coordinator never handles: only the person who holds {0} can supply it."
+ },
+ {
+  "plugin": "0.85.0",
+  "context": "Coordinated work is held: it needs access to {0}, which only you can grant.",
+  "problem": "The worker can't read or push to {0} until it has access, and the coordinator can't grant it.",
+  "question": "Will you grant access to {0}?",
+  "options": [
+   {
+    "label": "I granted it",
+    "reason": "The worker can then read and push to {0}, which its unit needs.",
+    "next": "The coordinator tells the worker to go on with {0}."
+   },
+   {
+    "label": "I won't grant it",
+    "reason": "You would rather keep {0} closed than have this work done.",
+    "next": "The work that needs {0} stops, and the coordinator reports its unit as blocked."
+   },
+   {
+    "label": "Do it another way",
+    "reason": "Neither way above fits, and you know a better one.",
+    "next": "You say how in your own words, and the coordinator follows that instead."
+   }
+  ],
+  "ground": "Access the coordinator can't grant: only a person with rights on {0} can."
+ },
+ {
+  "plugin": "0.85.0",
+  "context": "Coordinated work is held at the merge of {0}, and the work after it waits too.",
+  "problem": "The workspace reserves the merge for a person, so the coordinator can't take it.",
+  "question": "Will you merge {0}?",
+  "options": [
+   {
+    "label": "I merged it",
+    "reason": "The held unit is finished, and the work after it can start.",
+    "next": "The coordinator sees it at its next pass and goes on with the work after it."
+   },
+   {
+    "label": "Don't merge it",
+    "reason": "You want {0} left as it is, at the cost of the work after it.",
+    "next": "{0} stays as it is and its unit is held, and the coordinator reports it as held by your direction."
+   },
+   {
+    "label": "Do it another way",
+    "reason": "Neither way above fits, and you know a better one.",
+    "next": "You say how in your own words, and the coordinator follows that instead."
+   }
+  ],
+  "ground": "The workspace reserves a merge for a person; the coordinate skill sends it to a person or a dispatcher, never takes it itself."
+ },
+ {
+  "plugin": "0.85.0",
+  "context": "Coordinated work is held at the release of {0}, and the work after it waits too.",
+  "problem": "The workspace reserves the release for a person, so the coordinator can't take it.",
+  "question": "Will you release {0}?",
+  "options": [
+   {
+    "label": "I released it",
+    "reason": "The held unit is finished, and the work after it can start.",
+    "next": "The coordinator sees it at its next pass and goes on with the work after it."
+   },
+   {
+    "label": "Don't release it",
+    "reason": "You want {0} left as it is, at the cost of the work after it.",
+    "next": "{0} stays as it is and its unit is held, and the coordinator reports it as held by your direction."
+   },
+   {
+    "label": "Do it another way",
+    "reason": "Neither way above fits, and you know a better one.",
+    "next": "You say how in your own words, and the coordinator follows that instead."
+   }
+  ],
+  "ground": "The workspace reserves a release for a person; the coordinate skill sends it to a person or a dispatcher, never takes it itself."
+ },
+ {
+  "plugin": "0.85.0",
+  "context": "Coordinated work is held at the close of {0}, and the work after it waits too.",
+  "problem": "The workspace reserves the close for a person, so the coordinator can't take it.",
+  "question": "Will you close {0}?",
+  "options": [
+   {
+    "label": "I closed it",
+    "reason": "The held unit is finished, and the work after it can start.",
+    "next": "The coordinator sees it at its next pass and goes on with the work after it."
+   },
+   {
+    "label": "Don't close it",
+    "reason": "You want {0} left as it is, at the cost of the work after it.",
+    "next": "{0} stays as it is and its unit is held, and the coordinator reports it as held by your direction."
+   },
+   {
+    "label": "Do it another way",
+    "reason": "Neither way above fits, and you know a better one.",
+    "next": "You say how in your own words, and the coordinator follows that instead."
+   }
+  ],
+  "ground": "The workspace reserves a close for a person; the coordinate skill sends it to a person or a dispatcher, never takes it itself."
+ },
+ {
+  "plugin": "0.85.0",
+  "context": "Coordinated work is held at the teardown of {0}'s worker, which keeps its slot until then.",
+  "problem": "The workspace reserves a teardown for a person, so the coordinator can't tear the worker down.",
+  "question": "Will you tear down the worker of {0}?",
+  "options": [
+   {
+    "label": "I tore it down",
+    "reason": "The worker is no longer needed, and its slot goes to the next unit.",
+    "next": "The coordinator reads the worker as gone at its next pass and frees its slot."
+   },
+   {
+    "label": "Keep it",
+    "reason": "The worker may still be needed, at the cost of the slot it holds.",
+    "next": "The worker stays; the coordinator moves on without tearing it down and reports it as kept."
+   },
+   {
+    "label": "Do it another way",
+    "reason": "Neither way above fits, and you know a better one.",
+    "next": "You say how in your own words, and the coordinator follows that instead."
+   }
+  ],
+  "ground": "The coordinate skill sends a worker's teardown to a person; the coordinator doesn't take it on its own."
+ },
+ {
+  "plugin": "0.85.0",
+  "context": "Coordinated work is held: the run {0} can't go on, since its workflow refuses every next step it offers at {1}.",
+  "problem": "The way forward moves {0} past {1}, so that step is skipped and never done for this run. Skipping a step is not the coordinator's own call.",
+  "question": "Should {0} go on past {1}, skipping that step, or stop?",
+  "options": [
+   {
+    "label": "Go on past {1}",
+    "reason": "The run can finish, at the cost of never doing that step.",
+    "next": "The coordinator passes your answer to the session that owns {0}, which moves its run past {1}; the report records that the step was skipped and on whose word.",
+    "short": "Go on past that step"
+   },
+   {
+    "label": "Stop {0}",
+    "reason": "The step matters more than finishing this run.",
+    "next": "{0} stays where it is, and the coordinator reports it as stopped by your direction.",
+    "short": "Stop the run"
+   },
+   {
+    "label": "Do it another way",
+    "reason": "Neither way above fits, and you know a better one.",
+    "next": "You say how in your own words, and the coordinator follows that instead."
+   }
+  ],
+  "ground": "A wedged run's way forward skips a step, so the coordinate skill sends it to the escalation target, here a person; the coordinator doesn't take it on its own."
+ },
+ {
+  "plugin": "0.85.0",
+  "context": "Coordinated work is held: worker teardown refused to go past a change on the host path {0}.",
+  "problem": "The coordinate skill sends a host change to a person rather than making it on its own, so the teardown waits on it. If the coordinator may make it, say so with Do it another way.",
+  "question": "Will you make the change on {0}?",
+  "options": [
+   {
+    "label": "I changed it",
+    "reason": "The teardown can finish once the path is changed.",
+    "next": "The coordinator runs the teardown again at its next pass."
+   },
+   {
+    "label": "Leave it",
+    "reason": "The path matters more than taking the worker down.",
+    "next": "The worker's instance is kept, and the coordinator reports it as not torn down."
+   },
+   {
+    "label": "Do it another way",
+    "reason": "Neither way above fits, and you know a better one.",
+    "next": "You say how in your own words, and the coordinator follows that instead."
+   }
+  ],
+  "ground": "The coordinate skill sends a host change to a person; the coordinator doesn't make it on its own."
+ },
+ {
+  "plugin": "0.84.0 and older",
+  "context": "The worker dispatched as {0} returned a leg result, and the coordinator checks that a leg result came from the worker it launched before landing it.",
+  "problem": "The leg result for {0} is not confirmed as the delegate's: the worker reported by message, and the koto store on this host doesn't hold its leg's request (the coordinator moved hosts), so the coordinator can't read the leg's result or which session wrote it. Until it is answered the unit is held and nothing lands.",
+  "question": "Should the coordinator land the leg result for {0}, which is not confirmed as the delegate's?",
+  "options": [
+   {
+    "label": "refuse",
+    "reason": "Leave the result on the record, abandon its request and send the unit back to dispatch on a new leg."
+   },
+   {
+    "label": "accept",
+    "reason": "Land the result as if it were confirmed; the record keeps its status and shows that the owner accepted it."
+   }
+  ],
+  "ground": "Landing a leg result the coordinator could not confirm came from its delegate is the owner's call."
+ },
+ {
+  "plugin": "0.84.0 and older",
+  "context": "The worker dispatched as {0} returned a leg result, and the coordinator checks that a leg result came from the worker it launched before landing it.",
+  "problem": "The leg result for {0} is not confirmed as the delegate's: the result reached the coordinator's leg, but the session that wrote it could not be matched with the worker the coordinator launched ({1}). Until it is answered the unit is held and nothing lands.",
+  "question": "Should the coordinator land the leg result for {0}, which is not confirmed as the delegate's?",
+  "options": [
+   {
+    "label": "refuse",
+    "reason": "Leave the result on the record, abandon its request and send the unit back to dispatch on a new leg."
+   },
+   {
+    "label": "accept",
+    "reason": "Land the result as if it were confirmed; the record keeps its status and shows that the owner accepted it."
+   }
+  ],
+  "ground": "Landing a leg result the coordinator could not confirm came from its delegate is the owner's call."
+ },
+ {
+  "plugin": "0.84.0 and older",
+  "context": "The worker dispatched as {0} returned a leg result, and the coordinator checks that a leg result came from the worker it launched before landing it.",
+  "problem": "The leg result for {0} is origin unchecked: the coordinator kept no identity for the worker when it launched it, so there is nothing to compare the result's writer with. Until it is answered the unit is held and nothing lands.",
+  "question": "Should the coordinator land the leg result for {0}, which is origin unchecked?",
+  "options": [
+   {
+    "label": "refuse",
+    "reason": "Leave the result on the record, abandon its request and send the unit back to dispatch on a new leg."
+   },
+   {
+    "label": "accept",
+    "reason": "Land the result as if it were confirmed; the record keeps its status and shows that the owner accepted it."
+   }
+  ],
+  "ground": "Landing a leg result the coordinator could not confirm came from its delegate is the owner's call."
+ },
+ {
+  "plugin": "0.84.0 and older",
+  "context": "The worker dispatched as {0} returned a leg result, and the coordinator checks that a leg result came from the worker it launched before landing it.",
+  "problem": "The leg result for {0} is origin unchecked: the coordinator could not read what it needs to compare the result's writer with the worker it launched. Until it is answered the unit is held and nothing lands.",
+  "question": "Should the coordinator land the leg result for {0}, which is origin unchecked?",
+  "options": [
+   {
+    "label": "refuse",
+    "reason": "Leave the result on the record, abandon its request and send the unit back to dispatch on a new leg."
+   },
+   {
+    "label": "accept",
+    "reason": "Land the result as if it were confirmed; the record keeps its status and shows that the owner accepted it."
+   }
+  ],
+  "ground": "Landing a leg result the coordinator could not confirm came from its delegate is the owner's call."
+ },
+ {
+  "plugin": "0.85.0",
+  "context": "The worker dispatched as {0} returned a leg result, and the coordinator checks that a leg result came from the worker it launched before landing it.",
+  "problem": "The leg result for {0} is not confirmed as the delegate's: the worker reported by message, and the koto store on this host doesn't hold its leg's request (the coordinator moved hosts), so the coordinator can't read the leg's result or which session wrote it. Until it is answered the unit is held and nothing lands.",
+  "question": "Should the coordinator land the leg result for {0}, which is not confirmed as the delegate's?",
+  "options": [
+   {
+    "label": "refuse",
+    "reason": "Nothing lands that the coordinator could not confirm, at the cost of doing the unit again.",
+    "next": "The result stays on the record, its request is abandoned and the unit goes back to dispatch on a new leg."
+   },
+   {
+    "label": "accept",
+    "reason": "The work is not done twice, at the cost of trusting a result whose writer is not confirmed.",
+    "next": "The result lands as if it were confirmed; the record keeps its status and shows that the owner accepted it."
+   }
+  ],
+  "ground": "Landing a leg result the coordinator could not confirm came from its delegate is the owner's call."
+ },
+ {
+  "plugin": "0.85.0",
+  "context": "The worker dispatched as {0} returned a leg result, and the coordinator checks that a leg result came from the worker it launched before landing it.",
+  "problem": "The leg result for {0} is not confirmed as the delegate's: the result reached the coordinator's leg, but the session that wrote it could not be matched with the worker the coordinator launched ({1}). Until it is answered the unit is held and nothing lands.",
+  "question": "Should the coordinator land the leg result for {0}, which is not confirmed as the delegate's?",
+  "options": [
+   {
+    "label": "refuse",
+    "reason": "Nothing lands that the coordinator could not confirm, at the cost of doing the unit again.",
+    "next": "The result stays on the record, its request is abandoned and the unit goes back to dispatch on a new leg."
+   },
+   {
+    "label": "accept",
+    "reason": "The work is not done twice, at the cost of trusting a result whose writer is not confirmed.",
+    "next": "The result lands as if it were confirmed; the record keeps its status and shows that the owner accepted it."
+   }
+  ],
+  "ground": "Landing a leg result the coordinator could not confirm came from its delegate is the owner's call."
+ },
+ {
+  "plugin": "0.85.0",
+  "context": "The worker dispatched as {0} returned a leg result, and the coordinator checks that a leg result came from the worker it launched before landing it.",
+  "problem": "The leg result for {0} is origin unchecked: the coordinator kept no identity for the worker when it launched it, so there is nothing to compare the result's writer with. Until it is answered the unit is held and nothing lands.",
+  "question": "Should the coordinator land the leg result for {0}, which is origin unchecked?",
+  "options": [
+   {
+    "label": "refuse",
+    "reason": "Nothing lands that the coordinator could not confirm, at the cost of doing the unit again.",
+    "next": "The result stays on the record, its request is abandoned and the unit goes back to dispatch on a new leg."
+   },
+   {
+    "label": "accept",
+    "reason": "The work is not done twice, at the cost of trusting a result whose writer is not confirmed.",
+    "next": "The result lands as if it were confirmed; the record keeps its status and shows that the owner accepted it."
+   }
+  ],
+  "ground": "Landing a leg result the coordinator could not confirm came from its delegate is the owner's call."
+ },
+ {
+  "plugin": "0.85.0",
+  "context": "The worker dispatched as {0} returned a leg result, and the coordinator checks that a leg result came from the worker it launched before landing it.",
+  "problem": "The leg result for {0} is origin unchecked: the coordinator could not read what it needs to compare the result's writer with the worker it launched. Until it is answered the unit is held and nothing lands.",
+  "question": "Should the coordinator land the leg result for {0}, which is origin unchecked?",
+  "options": [
+   {
+    "label": "refuse",
+    "reason": "Nothing lands that the coordinator could not confirm, at the cost of doing the unit again.",
+    "next": "The result stays on the record, its request is abandoned and the unit goes back to dispatch on a new leg."
+   },
+   {
+    "label": "accept",
+    "reason": "The work is not done twice, at the cost of trusting a result whose writer is not confirmed.",
+    "next": "The result lands as if it were confirmed; the record keeps its status and shows that the owner accepted it."
+   }
+  ],
+  "ground": "Landing a leg result the coordinator could not confirm came from its delegate is the owner's call."
+ }
+]

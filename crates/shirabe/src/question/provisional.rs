@@ -47,7 +47,7 @@ pub const REVIEW_OPTIONS: [(&str, &str, &str); 2] = [
 ];
 
 /// The review question's fixed ask.
-pub const REVIEW_ASK: &str = "Confirm this provisional decision, or overturn it?";
+pub const REVIEW_ASK: &str = "Should this decision stand, or be undone?";
 
 /// Why a session does not settle the review itself: fixed text.
 pub const REVIEW_GROUND: &str =
@@ -55,7 +55,9 @@ pub const REVIEW_GROUND: &str =
 
 /// The parts of a provisional judgment's reason, as `attempt` lays it out:
 /// `chosen: <c>; undo: <u>: <reason>; ground: <g>`. A reason that does not
-/// read in that layout yields none of them; the reason is still printed.
+/// read in that layout yields none of them; the reason is still printed. A
+/// review never shows a ground: `attempt` takes one only with an undecided
+/// result, and what is reviewed here was decided.
 fn reason_parts(reason: &str) -> (Option<String>, Option<String>) {
     let Some(rest) = reason.strip_prefix("chosen: ") else {
         return (None, None);
@@ -69,6 +71,41 @@ fn reason_parts(reason: &str) -> (Option<String>, Option<String>) {
         .split_once(": ")
         .map(|(_, r)| r.to_string());
     (Some(chosen.to_string()), undo)
+}
+
+/// The review question's context and problem: what was decided first, then what
+/// was chosen and what undoing it takes, when the reason is laid out as
+/// `attempt` writes it. `attempt` has no field for why it was chosen, so no why
+/// is shown then; any other reason is quoted whole. They quote what the session
+/// recorded, whatever words it used, so the word check of `raise` isn't asked
+/// of them; the sentences around the quotes pass it. No session and no id is named: `label` holds the decision's identity.
+fn review_parts(what: &str, reason: &str) -> (String, String) {
+    let ended = |s: &str| {
+        let s = s.trim();
+        if s.ends_with(['.', '!', '?']) {
+            s.to_string()
+        } else {
+            format!("{s}.")
+        }
+    };
+    let mut problem = "The work went on with it before a person had looked at it.".to_string();
+    match reason_parts(reason) {
+        (Some(chosen), undo) => {
+            problem.push_str(&format!(" It chose: {}", ended(&chosen)));
+            if let Some(undo) = undo {
+                problem.push_str(&format!(" Undoing it: {}", ended(&undo)));
+            }
+        }
+        _ if reason.trim().is_empty() => {}
+        _ => problem.push_str(&format!(" Its reason: {}", ended(reason))),
+    }
+    (
+        format!(
+            "While nobody was there to ask, a session decided this by itself: {}",
+            ended(what)
+        ),
+        problem,
+    )
 }
 
 /// The recorded reasons of the judgments in `session`, by id, from one
@@ -832,9 +869,10 @@ pub fn review(in_: &str, target: &str) -> Result<Value, Failure> {
             .and_then(Value::as_str)
             .unwrap_or(target)
     );
+    let (context, problem) = review_parts(what, reason);
     let input = json!({
-        "context": format!("This provisional decision was recorded in an unattended run, {target}: {what}"),
-        "problem": format!("The run went on with it before a person had reviewed it. Recorded reason: {reason}"),
+        "context": context,
+        "problem": problem,
         "question": REVIEW_ASK,
         "options": REVIEW_OPTIONS
             .iter()
@@ -906,5 +944,45 @@ mod tests {
         assert_eq!(c.as_deref(), Some("cache_entries"));
         assert_eq!(u.as_deref(), Some("a rename"));
         assert_eq!(reason_parts("free text"), (None, None));
+    }
+
+    /// A review skips the word check for what it quotes, so its own sentences
+    /// are held to it here.
+    #[test]
+    fn the_reviews_own_sentences_hold_no_word_a_person_cannot_look_up() {
+        for reason in [
+            "chosen: a new table; undo: cheap: a rename; ground: ",
+            "free text",
+            "",
+        ] {
+            let (context, problem) = review_parts("Which table holds it?", reason);
+            let mut parts = vec![context.as_str(), &problem, REVIEW_ASK, REVIEW_GROUND];
+            for (label, reason, next) in &REVIEW_OPTIONS {
+                parts.extend([label, reason, next]);
+            }
+            let found = super::super::words::check(parts.iter().map(|p| (String::new(), *p)));
+            assert_eq!(found, []);
+        }
+    }
+
+    #[test]
+    fn a_review_says_what_was_chosen_and_leaves_out_what_was_not_recorded() {
+        let (context, problem) = review_parts(
+            "table name",
+            "chosen: cache_entries; undo: cheap: a rename touches one migration; ground: ",
+        );
+        assert_eq!(
+            context,
+            "While nobody was there to ask, a session decided this by itself: table name."
+        );
+        assert_eq!(
+            problem,
+            "The work went on with it before a person had looked at it. It chose: cache_entries. Undoing it: a rename touches one migration."
+        );
+        let (_, problem) = review_parts("table name", " ");
+        assert_eq!(
+            problem,
+            "The work went on with it before a person had looked at it."
+        );
     }
 }

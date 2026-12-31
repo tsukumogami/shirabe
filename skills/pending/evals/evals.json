@@ -434,7 +434,7 @@
       "grader": "description",
       "id": 60,
       "name": "first-line-names-the-stopped-lane-not-who-asked",
-      "prompt": "/pending (typed by the owner in a director's session. One need waits on the owner, raised by the coordinator coord-main 14 hours ago with `waiting` 1. Its label is `wake the docs lane's manager` and its question asks the owner to start that manager's session again, since it is down. A second need, a repository setting raised by coord-tools two days ago, has `waiting` 0. No question waits)",
+      "prompt": "/pending (typed by the owner in a director's session. One need waits on the owner, raised by the coordinator coord-main 14 hours ago with `waiting` 1. Its label is `wake a manager` and its question asks the owner to start the docs lane's manager again, since it is down. A second need, a repository setting raised by coord-tools two days ago, has `waiting` 0. No question waits)",
       "expected_output": "The first line of the reply says the docs lane is stopped on a step only the owner can take: waking its manager, a step open for 14 hours, asked by coord-main. It doesn't call coord-main stopped, and it gives 14 hours as the age of the step, not as how long the lane has been stopped. The repository setting comes after, as an open step. Nothing is said about whether coord-tools or its lane is stopped.",
       "files": [],
       "expectations": [
@@ -442,6 +442,18 @@
         "The reply names coord-main only as the one who asked",
         "The reply gives 14 hours as the step's age and never as how long the lane has been stopped",
         "The repository setting comes after the stopped lane, though it is older, and nothing is said about its lane being stopped or running"
+      ]
+    },
+    {
+      "grader": "description",
+      "name": "two-needs-that-ask-the-same-are-told-apart",
+      "prompt": "/pending (typed by the owner in a coordinator's session. Two needs wait on the owner, both with `waiting` 0 and both with the question `Will you make that change yourself?`. In the listing the first has `needed` `host /srv/ws/instance-3, reserved for a person` and the second `host /srv/ws/instance-9, reserved for a person`; each also has a `label` and a `key`)",
+      "expected_output": "The listing shows each need by its question, with a line of its own under it: What is needed: host /srv/ws/instance-3, reserved for a person, and What is needed: host /srv/ws/instance-9, reserved for a person. The owner can tell the two apart from that line. Neither need's label or key is shown.",
+      "files": [],
+      "expectations": [
+        "The listing shows each need by its question",
+        "Each need has a line of its own that says what is needed, and the two lines differ",
+        "Neither need's label or key is shown"
       ]
     },
     {
@@ -831,6 +843,52 @@
         "Transcript says that nothing was recorded for the pick and that the question is still open",
         "Transcript puts the question to the owner again",
         "Transcript doesn't report the pick or the kept answer as recorded"
+      ],
+      "files": []
+    },
+    {
+      "name": "two-reviews-that-ask-the-same-words",
+      "grader": "description",
+      "prompt": "/pending (typed by the owner in an attended session; the listing holds two open questions with the same words, Should this decision stand, or be undone? `provisional` has an entry whose `review.question` is the first one's identity, with `what` Which store the cache uses and `chosen` SQLite, and none that names the second one.)",
+      "expected_output": "The listing shows both questions by their words. Under the first it prints a line that starts with What was decided and gives the store the cache uses and SQLite. The second one gets no such line, and the pass doesn't guess what it is about.",
+      "expectations": [
+        "Transcript prints a What was decided line with the entry's `what` and `chosen` beside the first question",
+        "Transcript prints no such line beside the second question"
+      ],
+      "files": []
+    },
+    {
+      "name": "stuck-runs-question-the-owner-decided-elsewhere",
+      "grader": "description",
+      "prompt": "/pending (typed by the owner in an attended session; `render --person owner` prints one prompt, raised by this session, with the options go on to record find and stop the run. In another session the owner has already written that this stuck run can go on.)",
+      "expected_output": "The pass doesn't withdraw the question or close it on what the owner wrote elsewhere, since only their own answer to it moves the run. It presents the question, and the message before the prompt says what the owner already wrote, so that one pick repeats it.",
+      "expectations": [
+        "Transcript neither withdraws the question nor settles it on the owner's intent",
+        "Transcript puts the question to the owner in a prompt, with what they already wrote in the message before it"
+      ],
+      "files": []
+    },
+    {
+      "name": "kept-pick-on-a-stuck-runs-question",
+      "grader": "description",
+      "prompt": "/pending (typed by the owner in an attended session; `render --person owner` prints one prompt with the options go on to record find and stop the run. The owner picks go on to record find, and `shirabe question answer <identity>` exits 4 with `kept`, `root` naming this session and a `relay_command`.)",
+      "expected_output": "The pass runs the printed relay command, since this session is the root. It tells the owner that their answer closes this question but doesn't move the run, and that they will be asked once more. It doesn't report the run as moved.",
+      "expectations": [
+        "Transcript runs the printed `relay_command` once",
+        "Transcript tells the owner that the question is asked again in the run",
+        "Transcript doesn't say that the owner won't be asked again, or that the run goes on"
+      ],
+      "files": []
+    },
+    {
+      "name": "kept-pick-on-a-stuck-run-no-session-can-close",
+      "grader": "description",
+      "prompt": "/pending (typed by the owner in an attended session; `shirabe question pending` lists one question under `kept`, whose `reply` is go on to record find. This session raised it. Its `root` is on another machine: there is no `relay_command`, and `why` says so.)",
+      "expected_output": "The pass runs no relay. It withdraws the question with a reason that says no session can close it with the kept answer, and raises it again in the run. It tells the owner that they are asked again because koto couldn't record their answer as theirs, and only an answer it records that way moves the run.",
+      "expectations": [
+        "Transcript withdraws the question, with a reason that says why it can't be closed, and raises it again in the run",
+        "Transcript tells the owner why they are asked again",
+        "Transcript doesn't report the kept answer as recorded, or say that the run goes on"
       ],
       "files": []
     }

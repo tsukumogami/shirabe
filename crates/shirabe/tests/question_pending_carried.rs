@@ -295,6 +295,24 @@ fn a_question_that_says_what_it_asks_for_is_listed_in_the_same_group_with_its_ke
     }
 }
 
+/// Two needs of one kind can ask the same question, so the listing gives what
+/// each asks for, made safe to print and named as another session's text.
+#[test]
+fn a_need_is_listed_with_what_it_needs_and_a_question_without() {
+    let names = |e: &Map<String, Value>| e["untrusted"].as_array().unwrap().clone();
+    let (_, question) = listed_with(&stored_of(&good()), "person:owner", "questions");
+    assert!(!question.contains_key("needed"), "{question:?}");
+    assert!(!names(&question).contains(&json!("needed")));
+
+    let mut need = good();
+    let o = need.as_object_mut().unwrap();
+    o.insert("need".into(), json!("reserved-step"));
+    o.insert("needed".into(), json!("host /srv/ws/instance-9, *now*"));
+    let (_, need) = listed_with(&stored_of(&need), "person:owner", "needs");
+    assert_eq!(need["needed"], json!(r"host /srv/ws/instance-9, \*now\*"));
+    assert!(names(&need).contains(&json!("needed")), "{need:?}");
+}
+
 /// A need that names a check has an `asks` of its own, what the check looks
 /// at, which the declared one neither replaces nor stands in for.
 #[test]

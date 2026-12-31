@@ -43,8 +43,8 @@
 # fatal: the hold holds either way.
 #
 # content writes the question content file shirabe question raise takes:
-# context, problem and question naming the topic and phrase, the options
-# refuse and accept, the ground, waiting (the topic) and the label. Exit 0
+# context, problem and question, which name the topic and say why its origin is
+# in doubt in words `raise` takes, the options refuse and accept, the ground, waiting (the topic) and the label. Exit 0
 # written; 2 origin_hold unreadable or the file can't be written.
 #
 # answer exits:
@@ -74,8 +74,9 @@
 # Exit 0 settled; 1 no usable answer yet; 2 a read or write failed.
 #
 # No output, entry, content or key this script writes carries a harness id
-# or a dispatch id, and none of its wording goes past "not confirmed as the
-# delegate's" or "origin unchecked".
+# or a dispatch id. What it writes to the record and prints goes no further
+# than "not confirmed as the delegate's" or "origin unchecked"; the question
+# to the owner says the same in plain words, and no more than the reason shows.
 #
 # bash 3.2; needs jq.
 set -uo pipefail
@@ -307,23 +308,26 @@ enter)
     ;;
 content)
     hold
+    # The person reads this knowing nothing of legs, hosts or reason codes, so
+    # each case says what happened. `raise` refuses the codes themselves.
     case "$(jq -r '"\(.status) \(.reason)"' <<<"$HOLD")" in
-        "not_confirmed request_not_on_host") WHY="the worker reported by message, and the koto store on this host doesn't hold its leg's request (the coordinator moved hosts), so the coordinator can't read the leg's result or which session wrote it" ;;
-        not_confirmed*) WHY="the result reached the coordinator's leg, but the session that wrote it could not be matched with the worker the coordinator launched ($(jq -r '.reason' <<<"$HOLD"))" ;;
-        unchecked*) WHY="the coordinator kept no identity for the worker when it launched it, so there is nothing to compare the result's writer with" ;;
-        *) WHY="the coordinator could not read what it needs to compare the result's writer with the worker it launched" ;;
+        "not_confirmed request_not_on_host") WHY="the coordinator moved to another computer, and the record the worker's result belongs in isn't there" ;;
+        "not_confirmed id_differs") WHY="the record names another session than the one the coordinator started" ;;
+        not_confirmed*) WHY="the record doesn't show whether the worker the coordinator started wrote it" ;;
+        unchecked*) WHY="the coordinator kept no note of which worker it started" ;;
+        *) WHY="what it needs for the comparison couldn't be read" ;;
     esac
-    jq -n --arg t "$TOPIC" --arg p "$PHRASE" --arg why "$WHY" '{
-        context: ("The worker dispatched as \($t) returned a leg result, and the coordinator checks that a leg result came from the worker it launched before landing it."),
-        problem: ("The leg result for \($t) is \($p): \($why). Until it is answered the unit is held and nothing lands."),
-        question: ("Should the coordinator land the leg result for \($t), which is \($p)?"),
+    jq -n --arg t "$TOPIC" --arg why "$WHY" '{
+        context: ("A worker finished \($t) and sent back its result. Before using a result, the coordinator checks that it came from the worker it started."),
+        problem: ("For this one it can'"'"'t tell: \($why). Until you answer, the work is held and nothing is merged."),
+        question: ("Should the coordinator use this result for \($t)?"),
         options: [
-            {label: "refuse", reason: "Nothing lands that the coordinator could not confirm, at the cost of doing the unit again.",
-             next: "The result stays on the record, its request is abandoned and the unit goes back to dispatch on a new leg."},
-            {label: "accept", reason: "The work is not done twice, at the cost of trusting a result whose writer is not confirmed.",
-             next: "The result lands as if it were confirmed; the record keeps its status and shows that the owner accepted it."}
+            {label: "refuse", reason: "Nothing is merged that the coordinator couldn'"'"'t confirm, at the cost of doing the work again.",
+             next: "The result isn'"'"'t used, and the work has to be done again. The record shows that you refused it."},
+            {label: "accept", reason: "The work isn'"'"'t done twice, at the cost of trusting a result whose writer isn'"'"'t confirmed.",
+             next: "The result is used as if it were confirmed, and the record shows that you accepted it."}
         ],
-        ground: "Landing a leg result the coordinator could not confirm came from its delegate is the owner'"'"'s call.",
+        ground: "Whether to use a result that can'"'"'t be traced to its worker is the owner'"'"'s call.",
         waiting: [$t],
         label: "leg result origin"
     }' >"$OUT" || die 2 "cannot write $OUT"

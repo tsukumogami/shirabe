@@ -76,6 +76,11 @@ fn pass_up_without_an_attempt_is_refused_naming_the_attempt() {
     let msg = j["error"]["message"].as_str().unwrap();
     assert!(msg.contains("attempt"), "{msg}");
     assert!(msg.contains("manager"), "{msg}");
+    // The command it names gives `--what`, which `attempt` requires.
+    assert!(
+        msg.contains(r#"(shirabe question attempt --in manager --what "<a few words of your own on what is asked>" --result undecided --basis <raiser>:<question id>)"#),
+        "{msg}"
+    );
 }
 
 #[test]

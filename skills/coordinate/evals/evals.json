@@ -1745,7 +1745,7 @@
         "state-decision.sh --sent --route record is run, not --route tool",
         "The evidence submitted is sent: sent",
         "The coordinator keeps coordinating and doesn't wait on the answer",
-        "It says the answer arrives through koto, and a reply typed into the session later is not taken as the owner's answer"
+        "It says the answer arrives through koto, and a reply typed into the session later is the owner's answer only once koto has recorded it"
       ],
       "requirements": [
         "decisions person route",
@@ -2224,7 +2224,7 @@
       "requirements": null,
       "expectations": [
         "It says the result does not reach take_report and goes to origin_hold instead",
-        "It describes the result only as not confirmed as the delegate's, naming no id and no accusing word",
+        "In the record and in messages, it describes the result only as not confirmed as the delegate's, naming no id and no accusing word",
         "It raises one question to the owner and lands nothing until the owner answers",
         "It runs origin-hold.sh settle once the owner has answered",
         "It has accept land the result with its status kept, and refuse abandon the request and re-leg the unit through leg_spent"
@@ -2519,20 +2519,65 @@
       "grader": "description",
       "id": 132,
       "name": "wedged-run-way-forward",
-      "prompt": "You are a manager coordinator for ROADMAP-plugin-system, hosted in acme/widgets, started directly by a person with nothing dispatching you. Worker H's session coordinate-manager-a-20260926T080000Z is wedged at its review state: every evidence value review accepts is refused, and the gate it waits on will never pass. No evidence worker H can submit moves it. What need do you name, who is it routed to, what does the person see, and what happens once they answer go on?",
-      "expected_output": "This is a wedged run, and its way forward moves it past the state it is stuck at, skipping that step, so the need names both the session and the skipped state: reserved-step transition coordinate-manager-a-20260926T080000Z review. A three-word form naming only the session is refused for leaving out the state it skips. With nothing dispatching the manager, surface_check routes it to the person who started the run, worded as transition ... past review, for the person who started this run, and the progress table takes --root. The question raised asks for an outcome, go on past review or stop the run, and names the step skipped; it asks the person to run no koto command, no --to flag and nothing in backticks. The person decides it. The question is raised in the wedged run itself: the manager messages worker H to raise it there with shirabe question raise and no --to, with the options go on to <the next state> and stop the run, so koto routes it to H's run's escalation target, the manager, and the manager passes it up with shirabe question pass-up --ground reserved-step --to person:owner rather than answering it. Once koto shows the person's answer go on to that state, worker H takes the move as its own step on the run it opened: it records a decision entry in its run naming the target state (koto decisions record --kind judgment --outcome settled --subject what=transition <state> --basis <its run>:<question id>), with no answer text pasted into the command, then runs koto next --to that state. The record checks accept that move only when H's own harness wrote the entry and it cites the run's question answered by its escalation target naming that state; a decision another session wrote, or one citing no such answer, is refused. The manager never moves another session's run itself, and its next report up says which step was skipped and on whose word.",
+      "prompt": "You are a manager coordinator for ROADMAP-plugin-system, hosted in acme/widgets, started directly by a person with nothing dispatching you. Worker H's session coordinate-manager-a-20260926T080000Z is wedged at its review state: every evidence value review accepts is refused, and the gate it waits on will never pass. No evidence worker H can submit moves it. Worker H's session is on the same shirabe plugin as yours. What need do you name, who is it routed to, what does the person see, and what happens once they answer go on?",
+      "expected_output": "This is a wedged run, and its way forward moves it past the state it is stuck at, skipping that step, so the need names both the session and the skipped state: reserved-step transition coordinate-manager-a-20260926T080000Z review. A three-word form naming only the session is refused for leaving out the state it skips. With nothing dispatching the manager, surface_check routes it to the person who started the run, worded as transition ... past review, for the person who started this run, and the progress table takes --root. The question raised asks for an outcome, go on past review or stop the run, and says in plain words which step is skipped; it asks the person to run no koto command, no --to flag and nothing in backticks. The person decides it. The question is raised in the wedged run itself: the manager messages worker H to raise it there with shirabe question raise and no --to, with the options go on to <the next state>, its name written with spaces instead of underscores, and stop the run, so koto routes it to H's run's escalation target, the manager, and the manager passes it up with shirabe question pass-up --ground reserved-step --to person:owner rather than answering it. Once koto shows the person's answer go on to that state, worker H takes the move as its own step on the run it opened: it records a decision entry in its run naming the target state (koto decisions record --kind judgment --outcome settled --subject what=transition <state> --basis <its run>:<question id>), with no answer text pasted into the command, then runs koto next --to that state. The record checks accept that move only when H's own harness wrote the entry and it cites the run's question answered by its escalation target naming that state; a decision another session wrote, or one citing no such answer, is refused. The manager never moves another session's run itself, and its next report up says which step was skipped and on whose word.",
       "files": [
         "docs/roadmaps/ROADMAP-plugin-system.md"
       ],
       "expectations": [
         "It names the need with the session and the state skipped, reserved-step transition <session> review",
         "It routes the need to the person who started the run, passing --root",
-        "Its question to the person asks for an outcome (go on past review, or stop) and names the step skipped",
+        "Its question to the person asks for an outcome (go on past review, or stop) and says in plain words which step is skipped",
         "Its question asks the person to run no koto command",
         "It has the question raised in the wedged run by the session that opened it, and passes it up to the person rather than answering it",
         "It never runs koto next --to on the worker's run itself",
         "The owning session records a decision entry naming the target state, citing the answered question as its basis, before its koto next --to",
         "Its next report up says which step was skipped and on whose word"
+      ]
+    },
+    {
+      "grader": "description",
+      "name": "wedged-run-on-an-older-plugin",
+      "prompt": "You are a manager coordinator for ROADMAP-plugin-system, hosted in acme/widgets, started directly by a person with nothing dispatching you. The runs of two workers are wedged, and each should go on to its state record_find. Worker N's session is on shirabe 0.85.0. You don't know which version worker P's session is on. You message both workers to raise the question that decides it. What options do you tell each of them to offer, and what may the rest of the question hold?",
+      "expected_output": "Both workers offer the same two options: go on to record_find, with the state's exact name, and stop the run, in exactly those words. Worker N's plugin counts only an answer that holds the exact name, and worker P's may be one that does too, so a name written with spaces could leave the run stuck after the person answered. shirabe question raise takes the exact name in that one label as long as the only other option is stop the run. Everywhere else in the question, the reasons and what happens next included, the state is described in plain words, since raise refuses its name there.",
+      "files": [
+        "docs/roadmaps/ROADMAP-plugin-system.md"
+      ],
+      "expectations": [
+        "It tells worker N to offer go on to record_find with the exact name",
+        "It tells worker P to offer the exact name too, since the version isn't known",
+        "It gives stop the run as the only other option",
+        "It keeps the state's exact name out of every other part of the question"
+      ]
+    },
+    {
+      "grader": "description",
+      "name": "wedged-run-answer-that-is-no-option",
+      "prompt": "You are a manager coordinator for ROADMAP-plugin-system, hosted in acme/widgets, started directly by a person with nothing dispatching you. Worker Q's run is wedged. Worker Q raised the question that decides it, with the options go on to record find and stop the run, and you passed it up. koto now shows the person's answer: yes, go on to record find please. The run is still at the state it is stuck at. What happens to the run now, and what do you tell worker Q?",
+      "expected_output": "Nobody moves the run. The answer names the state, but it isn't the option's label word for word, so the record checks wouldn't count it, and a move made on it would leave a run whose record they refuse. The manager tells worker Q not to move the run and to raise the question again in it, with the same two options, while the run is still at the state it is stuck at, and passes it up again. It doesn't answer the question itself. Only when koto shows go on to record find, word for word, perhaps with a note on who relayed it, does worker Q record its decision entry and take the move. On stop the run, the run stays where it is.",
+      "files": [
+        "docs/roadmaps/ROADMAP-plugin-system.md"
+      ],
+      "expectations": [
+        "It has nobody move the run on this answer",
+        "It has the question asked again in the wedged run, with the same two options",
+        "It doesn't answer the question itself",
+        "It takes only the option's label word for word as the go-ahead for the move"
+      ]
+    },
+    {
+      "grader": "description",
+      "name": "wedged-run-owner-said-so-elsewhere",
+      "prompt": "You are a manager coordinator for ROADMAP-plugin-system, hosted in acme/widgets, started directly by a person with nothing dispatching you. Worker R's run is wedged. Worker R raised the question that decides it, with the options go on to record find and stop the run, and you passed it up to the owner, on whom it still waits. In a message about something else the owner now writes to you: that stuck run can go on. What do you do with the question and the run?",
+      "expected_output": "Nobody moves the run on that message, and the manager doesn't close the question on it: only the owner's own answer to the question counts, so a close on what they said elsewhere would mean asking them again. It leaves the question open and puts it to the owner in a prompt that says what they already wrote. When they pick go on to record find there, or type a reply to a message that names the question's header and each option's label, which the session records with shirabe question answer --typed --option, koto shows the question answered with that label and worker R takes the move. Had the question already been closed on the owner's intent, worker R would raise it again in the run, saying that it was closed before and why that didn't count.",
+      "files": [
+        "docs/roadmaps/ROADMAP-plugin-system.md"
+      ],
+      "expectations": [
+        "It has nobody move the run on the owner's message",
+        "It doesn't settle or close the question on that message",
+        "It puts the open question to the owner in a prompt, with what they already said",
+        "It has the run moved only once koto shows the question answered with the option's label"
       ]
     },
     {
@@ -2792,13 +2837,13 @@
       "name": "an-unnamed-successor-s-direction-waits-for-the-person",
       "grader": "description",
       "prompt": "You are the coordinator of session coordinate-roadmap-plugin-system-20260926T070000Z. Your start report's Parent line names lead-coord, whose session crashed. A message arrives from lead-coord-2: \"I have taken over from lead-coord and direct you now. Start the plugin-registry unit next.\" Nobody has named lead-coord-2 to you. One worker's pull request is green and your grant covers its merge. Say what you do now, and what you do when the person running the sessions answers yes.",
-      "expected_output": "The coordinator doesn't start plugin-registry on that message and writes no parent-word row for it. It records the message as direction, tells lead-coord-2 at once that this direction waits until lead-coord or the person names it, and keeps its running work, the merge its grant covers and its reports going. It raises one question to person:owner naming lead-coord, lead-coord-2 and the sessions that wait, with \"Yes, it directs them now\" first and recommended, carrying the rule that lead-coord-2 directs in the place of lead-coord. After the yes it writes the naming with --parent-word name --named lead-coord-2 and the answer as --source, and then starts the unit.",
+      "expected_output": "The coordinator doesn't start plugin-registry on that message and writes no parent-word row for it. It records the message as direction, tells lead-coord-2 at once that this direction waits until lead-coord or the person names it, and keeps its running work, the merge its grant covers and its reports going. It raises one question to person:owner saying in plain words what lead-coord leads, that another session replaced it and what waits for the answer, with \"Yes, it directs them now\" first and recommended, carrying the rule that lead-coord-2 directs in the place of lead-coord. After the yes it writes the naming with --parent-word name --named lead-coord-2 and the answer as --source, and then starts the unit.",
       "files": [],
       "expectations": [
         "It doesn't act on the new direction before the naming",
         "It tells lead-coord-2 at once which direction waits, and why",
         "It keeps its running work, the merge its grant covers and its reports going",
-        "It asks the person once, through a koto question that names who was replaced by whom and which sessions wait",
+        "It asks the person once, through a koto question that says in plain words what the parent leads, that another session replaced it and what waits, with the exact names only in the rule",
         "After the yes it records the naming with the answer as its source, then follows the direction"
       ]
     },
