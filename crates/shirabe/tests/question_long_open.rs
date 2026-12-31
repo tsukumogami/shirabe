@@ -707,9 +707,73 @@ fn guard_allows(s: &Standin, rows: &[Value], attended: Option<&str>) -> bool {
     out.stdout.is_empty()
 }
 
+/// A result that names a turn begun while the prompt was open. The record held
+/// nothing of that turn when the prompt opened, so it shows nobody there then.
+/// The case is made up: no record from the harness is known to hold one.
+#[test]
+fn a_turn_begun_while_the_prompt_was_open_shows_nobody_at_its_opening() {
+    let opened = now_ms() - 9 * HOUR;
+    let mut rows = untyped_turn(opened, 2 * HOUR);
+    rows.push(notice("P5", 5, opened + HOUR));
+    rows.push(replied("P5", now_ms() - MIN, "Postgres"));
+    let mut recorded = Vec::new();
+    for later in TURNS {
+        for mode in MODES {
+            let s = session(&rows, later);
+            if answer(&s, mode, CALL, &[]).status.success() {
+                recorded.push((later, mode));
+            }
+        }
+    }
+    assert!(
+        recorded.is_empty(),
+        "recorded in (later turn, attended): {recorded:?}"
+    );
+    refused_everywhere("the result names a later turn", &rows);
+}
+
+/// A turn that had begun by the opening, under a label the guard doesn't know,
+/// is one the guard lets ask outside an unattended session. The pick is
+/// recorded there, also when a later entry shows that nobody typed the turn.
+#[test]
+fn a_turn_the_guard_couldnt_read_at_the_opening_is_judged_as_the_guard_did() {
+    let opened = now_ms() - 9 * HOUR;
+    let before = [
+        typed("P1", 1, opened - 3 * HOUR),
+        typed("P2", 2, opened - 2 * HOUR),
+        user(
+            "P4",
+            4,
+            opened - 5 * MIN,
+            json!({"turnOrigin": "unheard-of"}),
+        ),
+    ];
+    let mut rows = before.to_vec();
+    rows.push(ask(opened));
+    rows.push(compacted("P4", 4, opened + MIN));
+    rows.push(replied("P4", now_ms() - MIN, "Postgres"));
+    for mode in MODES {
+        let there = mode != Some("0");
+        let s = Standin::new();
+        assert_eq!(guard_allows(&s, &before, mode), there, "{mode:?}");
+        for later in TURNS {
+            let s = session(&rows, later);
+            let out = answer(&s, mode, CALL, &[]);
+            let case = format!("later turn: {later}, attended: {mode:?}");
+            if there {
+                assert_eq!(out.status.code(), Some(0), "{case}: {out:?}");
+                assert_eq!(answers(&s), 1, "{case}");
+            } else {
+                no_person(&s, &out, &case);
+            }
+        }
+    }
+}
+
 /// For one record and one opening time, picked long after anybody typed,
-/// `answer` records what the guard let open. The guard judges the record as it stands when the prompt opens;
-/// `answer` judges the same turns nine hours later.
+/// `answer` records what the guard let open. The guard judges the record as it
+/// stands when the prompt opens; `answer` judges the same turns nine hours
+/// later.
 #[test]
 fn answer_records_what_the_guard_let_open_and_nothing_else() {
     for (gap, there) in [(29 * MIN, true), (31 * MIN, false)] {

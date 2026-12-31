@@ -65,7 +65,7 @@
 //! may hold a message the owner has queued: it doesn't say who sent it, and
 //! the message shows here once it is delivered (tsukumogami/shirabe#3214).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
@@ -429,7 +429,9 @@ pub struct Pick {
     pub asked_at: Option<i64>,
     /// Where the first entry holding the prompt's call starts, so the turn can
     /// be read as it stood when the prompt was opened, and that entry's time.
-    pub opened: (u64, Option<i64>),
+    /// `None` when no entry of the turn stands before it: the turn began while
+    /// the prompt was open, so it says nothing about who was there then.
+    pub opened: Option<(u64, Option<i64>)>,
     /// Whether the record holds anything past the turn the pick was made in,
     /// or a line there it can't read or place. False only when the pick's own
     /// turn is still the latest; what came after it is then not judged.
@@ -445,7 +447,7 @@ impl Pick {
             end,
             at,
             asked_at: None,
-            opened: (0, None),
+            opened: None,
             ended: true,
             since: Err(Doubt::Place),
         }
@@ -1074,6 +1076,8 @@ pub fn look(path: &Path, call: &str, position: usize) -> (Option<Pick>, bool) {
     let mut asked: Option<Asked> = None;
     let mut asked_at = None;
     let mut opened = (0, None);
+    // The turns with an entry before the prompt's call.
+    let mut begun: HashSet<String> = HashSet::new();
     // The pick's turn, the offset past it and its time.
     let mut pick: Option<(String, u64, Option<i64>)> = None;
     let mut since = Since::default();
@@ -1144,10 +1148,13 @@ pub fn look(path: &Path, call: &str, position: usize) -> (Option<Pick>, bool) {
                 if pick.is_some() {
                     since.replies(&e, &calls);
                     since.user_entry(&e);
-                } else if called
-                    && parts(&e)
-                        .iter()
-                        .any(|p| is(p, "type", "tool_result") && is(p, "tool_use_id", call))
+                } else if !called {
+                    if let Some(turn) = turn_of(&e).filter(|t| !begun.contains(*t)) {
+                        begun.insert(turn.to_string());
+                    }
+                } else if parts(&e)
+                    .iter()
+                    .any(|p| is(p, "type", "tool_result") && is(p, "tool_use_id", call))
                 {
                     let turn = turn_of(&e).unwrap_or_default().to_string();
                     pick = Some((turn, end, time_of(&e)));
@@ -1177,7 +1184,7 @@ pub fn look(path: &Path, call: &str, position: usize) -> (Option<Pick>, bool) {
         end,
         at,
         asked_at,
-        opened,
+        opened: begun.contains(&turn).then_some(opened),
         ended,
         since: match unread {
             Some(kind) => Err(Doubt::Record(kind)),
@@ -1344,8 +1351,22 @@ mod tests {
         let p = read(&r.0, "c", 1).unwrap();
         let first = parse_timestamp("2026-12-03T09:00:00.000Z");
         assert!(first.is_some());
-        assert_eq!(p.opened, (before.len() as u64, first));
+        assert_eq!(p.opened, Some((before.len() as u64, first)));
         assert_eq!(p.asked_at, parse_timestamp("2026-12-03T11:59:00.000Z"));
+    }
+
+    #[test]
+    fn a_pick_in_a_turn_with_nothing_before_the_call_has_no_opening() {
+        let before = typed("P1", "t", json!("go"));
+        let called = ask("c", HEADER, "Which store?");
+        let during = typed("P2", "u", json!("and this"));
+        let r = Record::new(&format!(
+            "{before}\n{called}\n{during}\n{}\n",
+            picked("P2", "c")
+        ));
+        let p = read(&r.0, "c", 1).unwrap();
+        assert_eq!(p.turn, "P2");
+        assert_eq!(p.opened, None);
     }
 
     #[test]

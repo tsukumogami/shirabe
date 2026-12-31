@@ -508,7 +508,8 @@ pub struct Verdict {
 ///   record held it up to the prompt's call, at the time the harness gave that
 ///   call. So a prompt that was allowed to open stays good however long it
 ///   waits. That time comes from nowhere else, and a call without one passes
-///   here only in a turn whose rule needs no clock.
+///   here only in a turn whose rule needs no clock. A pick the record places in
+///   a turn that began after the call doesn't pass here.
 ///
 /// Both read the harness's record. It is a file of the user's own, so a
 /// process running as them can change it; this doesn't guard against that,
@@ -559,7 +560,9 @@ pub fn judge_pick(
     let running = placed.filter(|p| !p.ended && p.at.is_some());
     if !there_now
         && !running.is_some_and(|p| passed_at(p.end, p.at))
-        && !placed.is_some_and(|p| passed_at(p.opened.0, p.opened.1))
+        && !placed
+            .and_then(|p| p.opened)
+            .is_some_and(|(end, at)| passed_at(end, at))
     {
         let unknown = turn.origin == question_guard::Origin::Unknown;
         let kind = if !all_read {
