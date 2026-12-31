@@ -167,7 +167,7 @@
     {"id": "pending",
      "run": ["scripts/run-suites.sh","--list","scripts/ci/build-and-test.list","--only","build-and-test@pending"],
      "class": "linux-bound",
-     "reason": "cargo build --release, then the /pending skill's pending_test.sh and pending-first_engine_test.sh against the built binary, and thin-skill_test.sh. None is on a bash floor list, so no macOS run of them exists; hosted CI runs them on Linux only.",
+     "reason": "cargo build --release, then the /pending skill's pending_test.sh against the built binary and thin-skill_test.sh. Neither is on a bash floor list, so no macOS run of them exists; hosted CI runs them on Linux only.",
      "tools": ["jq","rustc"],
      "suites_inputs": ["rust","cargo-cache","koto"],
      "list_setup": [
