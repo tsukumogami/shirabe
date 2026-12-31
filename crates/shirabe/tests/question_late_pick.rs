@@ -844,9 +844,15 @@ const MINUTE: i64 = 60_000;
 /// The command left the close alone, and printed it.
 #[track_caller]
 fn left_alone(s: &Standin, out: &Output) -> Value {
+    left_alone_as("answered", s, out)
+}
+
+/// [`left_alone`], refused with `field`.
+#[track_caller]
+fn left_alone_as(field: &str, s: &Standin, out: &Output) -> Value {
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     let e = json(&out.stdout)["error"].clone();
-    assert_eq!(e["field"], json!("answered"), "{e}");
+    assert_eq!(e["field"], json!(field), "{e}");
     assert_eq!(e["cause_kind"], json!("refused"), "{e}");
     assert_eq!(
         e["closed_by"]["entry"],
@@ -874,19 +880,19 @@ fn a_late_pick_never_replaces_an_answer() {
 }
 
 /// A refusal over a close names what the owner chose, so it names nothing for
-/// a prompt they didn't answer.
+/// a prompt they didn't answer, and says that nobody answered it.
 #[test]
 fn a_pick_a_program_accepted_is_never_named_as_the_owners_choice() {
-    for (source, chosen) in [
-        ("user_temporary", json!("Postgres")),
-        ("hook", Value::Null),
-        ("some_later_source", Value::Null),
+    for (source, field, chosen) in [
+        ("user_temporary", "answered", json!("Postgres")),
+        ("hook", "card", Value::Null),
+        ("some_later_source", "card", Value::Null),
     ] {
         let s = closed(&[], "answer", &owners("SQLite", MINUTE));
         let mut rows = pick_rows("Postgres", &[]);
         rows[2]["permissionDecision"] = json!({"decision": "accept", "source": source});
         write_rows(&s, &rows);
-        let e = left_alone(&s, &answer(&s, "1", &[]));
+        let e = left_alone_as(field, &s, &answer(&s, "1", &[]));
         assert_eq!(e["chosen"], chosen, "{source}: {e}");
         assert_eq!(e["picked_at"].is_null(), chosen.is_null(), "{source}: {e}");
     }

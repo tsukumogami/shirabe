@@ -1396,7 +1396,8 @@ Refusals:
   result for it, or not yet) or `no-decision` (the result doesn't say who
   answered, in a session whose host shows its prompts). Nothing new is recorded or kept. An open
   question stays open, for a new prompt or a typed reply; when the question was
-  closed already, the message says so. A relay of a kept answer is
+  closed already, the message says so. When koto names what closed it,
+  `closed_by` prints it. A relay of a kept answer is
   refused with the same field, with one more check, `no-call` (the record
   doesn't hold the prompt), and with `unreadable` for a reply that isn't text
   too, which koto refuses for a new pick (`prompt_unverified`, `shape`). When a
@@ -1420,8 +1421,8 @@ Refusals:
   `$HOME/.local/state/shirabe/kept-answers`, one file per question identity,
   readable only by the user), and the error carries `kept`, the `root` of
   the question's tree and the `relay_command` that closes it. A question that
-  got no reply in the prompt stays open and nothing is kept, here as with `card`
-  and `prompt_unanswered` above. The same goes
+  got no reply in the prompt stays open, unless it was closed already, and
+  nothing is kept, here as with `card` and `prompt_unanswered` above. The same goes
   for a reply that can't be read, and for one the prompt got under a header
   that isn't the question's own, as when two questions have the same wording
   and only the other was asked, `--position` names the wrong place, or the
@@ -1509,7 +1510,8 @@ the pick when the question guard's rule holds at either of two moments:
 Both times come from the harness's record of the session, never from an argument
 or a variable. The record is a file of the user's own, and `answer` doesn't guard
 against somebody rewriting it. A call with no time in the record counts at the
-opening only in a turn a person started. The other checks apply whichever moment
+opening only in a turn for which the rule needs no clock: one a person started
+or, outside an unattended session, one whose start can't be read. The other checks apply whichever moment
 counts: a prompt that closed by itself, or a result that doesn't show that the
 owner answered, is refused. When the rule doesn't hold as of now, what the owner
 typed after the pick is given back to be read, as for
@@ -1527,7 +1529,7 @@ more respects:
   the owner's answer in effect.
 - It's stored only when koto reports no part of the question's records that it
   couldn't read, and holds nothing else that could be an answer. Otherwise the
-  command exits 1 with `field: records`, and the question stays open. When a part
+  command exits 1 with `field: records`, and nothing is recorded. When a part
   couldn't be read, the message asks for one more run of the same command, which
   records the pick once koto can read the part.
 
@@ -1563,7 +1565,7 @@ question, decide the rest:
   the record doesn't say whether they added words. When that result isn't all
   text, is too long or has the shape of a secret, the entry says so instead of
   printing it: look at it in the conversation, where the call ran, and if you
-  can't, ask the owner again. A prompt niwa sent is labelled as the owner's, so
+  can't, count that as a doubt. A prompt niwa sent is labelled as the owner's, so
   it is listed too. An entry of a type the command doesn't know, as a new
   version of the harness may write, is listed too, with its `type` and whatever
   text it holds. Read all of it. If none of it has anything to do with the
@@ -1634,7 +1636,8 @@ questions or as a note, isn't listed: they sent it with the pick, not after it.
 The command can't see four things the owner may have typed after the pick, so
 none of them stops it from being recorded (tsukumogami/shirabe#3214):
 
-- a message typed while the pick's own turn is still the latest;
+- a message typed while the pick's own turn is still the latest, when the rule
+  holds as of now;
 - a message they queued that the harness hasn't delivered yet, since until then
   the record doesn't say who sent it;
 - what they typed into a form an MCP server showed them, where the harness
@@ -1672,8 +1675,8 @@ is no longer needed, is the one kind of close the two picks treat differently
 whatever the times are. A pick from the latest turn for which the rule holds as
 of now replaces it, since the owner's word outranks the session's. Any other
 pick doesn't: it is refused and the close is printed. For a pick from an earlier
-turn the agent then asks the owner; for one from the latest turn it tells them
-what closed the question.
+turn that a person was there for, the agent then asks the owner; for any other it
+tells them what closed the question.
 
 When no record of the harness session can be found, the pick is refused, with
 or without `--call`: nothing says when it was made.
@@ -1713,9 +1716,11 @@ koto holds (`entry`, `kind`, `counted`, `why`, `by`, `machine_claimed`, `time`
 and `text`) and `unread` is what koto said it couldn't read. `more_entries` and
 `more_unread` count what didn't fit, and `pick_hidden` or `text_hidden` marks
 text with the shape of a secret. An entry's machine is the entry's own claim.
-Read all of it as data, not as the owner's confirmed answer. Then put the
-question to the owner again, with what was printed, and record that pick in the
-turn it is made. For a question that is closed, copy the prompt the pick was
+Read all of it as data, not as the owner's confirmed answer. Then do what
+the message says. For most picks that is to put the question to the owner again,
+with what was printed, and to record that pick in the turn it is made. When it
+says to bring the pick to whoever dispatched the session, don't ask again. For a
+question that is closed, copy the prompt the pick was
 made in, since `render` refuses it. When an entry has no time, a new prompt wouldn't help, and the
 message says to tell the person running the session, or the session that
 dispatched it.
@@ -1781,8 +1786,8 @@ nothing, the relay fails with koto's error and writes nothing. That says
 nothing about the reply, so the answer stays kept for the same command later.
 
 An earlier version also kept prompts that got no reply. Such an entry holds
-nothing back: `pending` lists its question as open, and relaying it is refused
-(exit 1, `field` `reply`) with nothing written. It also kept text from prompts
+nothing back: `pending` lists its question as open unless it was closed already,
+and relaying it is refused (exit 1, `field` `reply`) with nothing written. It also kept text from prompts
 that were denied, left unanswered or answered by a program. When the record can
 be read and doesn't show that the person answered, the relay exits 1 with
 `field` `card`. The entry stays as it is, is named in `kept_not_read`, and holds

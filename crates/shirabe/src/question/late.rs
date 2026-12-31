@@ -1,5 +1,6 @@
 //! What a harness record holds after a pick, for `shirabe question answer`
-//! run in a later turn than the one the pick was made in.
+//! run in a later turn than the one the pick was made in, or in the same turn
+//! for a pick that doesn't pass as of now (`session::judge_pick`).
 //!
 //! The pick is still the owner's unless they may have changed their mind, so
 //! it stands on its own only when this can place it and show that every later
@@ -47,9 +48,10 @@
 //! `--unrelated-through`. A shown entry that isn't all text or has no id is
 //! doubt `Unshowable`, one longer than [`MAX_SHOWN`] is doubt `TooLong`, and one
 //! with the shape of a secret is doubt `Secret`.
-//! No flag gets past a doubt: the owner is asked again. A later turn also
-//! needs an entry that says who started it: one that opens on a tool result
-//! and never says is doubt `Origin`.
+//! No flag gets past a doubt: the owner is asked again, or, for a `late` pick
+//! (`session::Verdict`), the pick goes to whoever dispatched the session. A
+//! later turn also needs an entry that says who started it: one that opens on
+//! a tool result and never says is doubt `Origin`.
 //!
 //! What the owner typed when they turned down a subagent's tool call isn't
 //! here: the harness keeps a subagent's conversation in a file of its own, and
@@ -267,19 +269,23 @@ pub enum Doubt {
 
 impl Doubt {
     /// The refusal for a pick this doubt keeps from being recorded. It never
-    /// says what a later message held.
+    /// says what a later message held. It says that the question stays open
+    /// also where koto reads it as closed and names nothing that closed it
+    /// (tsukumogami/shirabe#3750).
     pub fn refusal(self, identity: &str) -> Failure {
-        self.refused(identity, false)
+        self.refused(identity, None)
     }
 
     /// [`Doubt::refusal`] for a `late` pick (`session::Verdict`): nothing
     /// shows that the person is still there, so it says whom to bring the
-    /// pick to and doesn't put the question to them again.
-    pub fn late_refusal(self, identity: &str) -> Failure {
-        self.refused(identity, true)
+    /// pick to and doesn't put the question to them again. `open` is whether
+    /// koto reads the question as open.
+    pub fn late_refusal(self, identity: &str, open: bool) -> Failure {
+        self.refused(identity, Some(open))
     }
 
-    fn refused(self, identity: &str, late: bool) -> Failure {
+    /// `late_open` is `open` for a `late` pick, and `None` for any other.
+    fn refused(self, identity: &str, late_open: Option<bool>) -> Failure {
         let kind = match self {
             Doubt::Record(kind) => kind,
             // It covers both a record that doesn't say and one that can't be
@@ -291,10 +297,16 @@ impl Doubt {
             | Doubt::Unshowable
             | Doubt::TooLong => CauseKind::Refused,
         };
-        self.message(identity, late).cause_kind(kind)
+        self.message(identity, late_open).cause_kind(kind)
     }
 
-    fn message(self, identity: &str, late: bool) -> Failure {
+    fn message(self, identity: &str, late_open: Option<bool>) -> Failure {
+        let late = late_open.is_some();
+        let stands = if late_open == Some(false) {
+            "the question was closed already"
+        } else {
+            "the question stays open"
+        };
         let why = match self {
             Doubt::AskedAgain if late => return Failure::refused(
                 "turn",
@@ -316,7 +328,7 @@ impl Doubt {
             Doubt::Record(_) => return Failure::refused(
                 "turn",
                 format!(
-                    "the prompt for {identity} was answered earlier, and this session's record couldn't be read after the pick just now, so whether the owner has typed something since can't be told. The pick is not recorded and the question stays open{}",
+                    "the prompt for {identity} was answered earlier, and this session's record couldn't be read after the pick just now, so whether the owner has typed something since can't be told. The pick is not recorded and {stands}{}",
                     if late {
                         format!(". Run the same command once more. If it's refused again, tell {BRING_PICK}")
                     } else {
@@ -333,7 +345,7 @@ impl Doubt {
         };
         Failure::refused(
             "turn",
-            format!("the prompt for {identity} was answered earlier, and {why}. The pick is not recorded, no flag changes that, and the question stays open{next}"),
+            format!("the prompt for {identity} was answered earlier, and {why}. The pick is not recorded, no flag changes that, and {stands}{next}"),
         )
     }
 }
@@ -494,7 +506,8 @@ pub struct Pick {
     pub opened: Option<(u64, Option<i64>)>,
     /// Whether the record holds anything past the turn the pick was made in,
     /// or a line there it can't read or place. False only when the pick's own
-    /// turn is still the latest; what came after it is then not judged.
+    /// turn is still the latest. What came after the pick is then judged only
+    /// for a pick that doesn't pass as of now.
     pub ended: bool,
     /// What came since that the agent has to read, in record order.
     pub since: Result<Vec<Typed>, Doubt>,
@@ -583,7 +596,7 @@ impl Message {
 }
 
 /// Stands for a tool's result this can't print.
-const NOT_SHOWN: &str = "(some or all of the result isn't shown here: it isn't text, is too long or has the shape of a secret. Look at it in this conversation, where the call ran. If you can't, put the question to the owner again)";
+const NOT_SHOWN: &str = "(some or all of the result isn't shown here: it isn't text, is too long or has the shape of a secret. Look at it in this conversation, where the call ran. If you can't, count that as a doubt)";
 
 /// The fields that only place an entry in the record.
 const ENVELOPE: [&str; 14] = [

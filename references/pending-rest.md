@@ -562,8 +562,9 @@ says. One named in `kept_not_read` that is still open is presented like any
 other. With `field` `older_pick` (exit 1), an answer kept earlier may be newer
 than this pick: nothing was recorded, so put the question to them again. When koto refused the
 answer with `prompt_unanswered`, or with `prompt_unverified` and no `kept`, or
-`answer` exits 1 with `field` `card`, the question got no reply of its own: it
-stays open and nothing is kept. At `card` with `check` `no-result`, run the
+`answer` exits 1 with `field` `card`, the question got no reply of its own:
+nothing is kept, and it stays open unless the message says that it was closed
+already. At `card` with `check` `no-result`, run the
 command once more before you say so. At exit 9 (`no_person_turn`) on a pick, do
 what the message says. Don't put that question to them again in this pass. With
 `field` `same_text` (exit 1), the prompt held another question with

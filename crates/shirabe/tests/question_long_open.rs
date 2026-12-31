@@ -533,10 +533,16 @@ fn closed_by(s: &Standin, (key, close): &(&str, Value), options: bool) {
     });
 }
 
-/// The refusal of a pick on a closed question: it prints the close, and sends
-/// the pick to whoever dispatched the session. Nothing was written or kept.
+/// Why a pick that passes late replaces no close.
+const NOBODY_NOW: &str = "and nothing shows that a person is here now, so this pick doesn't replace it and nothing was recorded.";
+/// Why a refused pick replaces none.
+const NOBODY_THEN: &str = "and nothing shows that a person was there when its prompt was opened, or that they typed here shortly before the pick, so this pick doesn't replace it and nothing was recorded.";
+
+/// The refusal of a pick on a closed question: it prints the close, says `why`
+/// the pick doesn't replace it, and sends the pick to whoever dispatched the
+/// session. Nothing was written or kept.
 #[track_caller]
-fn stays_closed(s: &Standin, out: &Output, closed_at: &str, case: &str) {
+fn stays_closed(s: &Standin, out: &Output, closed_at: &str, why: &str, case: &str) {
     let e = held_back(s, out, "answered", case);
     assert_eq!(e["closed_by"]["time"], json!(closed_at), "{case}: {e}");
     assert_eq!(
@@ -546,6 +552,7 @@ fn stays_closed(s: &Standin, out: &Output, closed_at: &str, case: &str) {
     );
     let message = e["message"].as_str().unwrap();
     assert!(message.contains("is already closed"), "{case}: {message}");
+    assert!(message.contains(why), "{case}: {message}");
     assert!(
         message.ends_with("The question stays closed. Tell the person what closed it. In this same turn, bring their pick, word for word, to whoever dispatched this session; if nobody did, repeat the pick in your reply. Don't put the question to them again"),
         "{case}: {message}"
@@ -578,7 +585,7 @@ fn a_pick_that_passes_late_replaces_no_close() {
                         close.1["kind"]
                     );
                     let out = answer(&s, mode, CALL, &[]);
-                    stays_closed(&s, &out, &closed_at, &case);
+                    stays_closed(&s, &out, &closed_at, NOBODY_NOW, &case);
                 }
             }
         }
@@ -606,9 +613,29 @@ fn a_refused_pick_on_a_closed_question_prints_what_closed_it() {
                         close.1["kind"]
                     );
                     let out = answer(&s, mode, CALL, &[]);
-                    stays_closed(&s, &out, &closed_at, &case);
+                    stays_closed(&s, &out, &closed_at, NOBODY_THEN, &case);
                 }
             }
+        }
+    }
+}
+
+/// The person may be back by the time the command runs, in a turn they typed.
+/// The refusal speaks of the pick's own time then, not of now.
+#[test]
+fn a_refused_pick_on_a_closed_question_doesnt_say_that_nobody_is_here_now() {
+    let closed_at = stamp(now_ms() - 8 * HOUR);
+    let mut rows = nobody_there();
+    rows.push(typed("P8", 8, now_ms() - MIN / 2));
+    for close in &closes(&closed_at, "SQLite") {
+        for mode in MODES {
+            let s = session(&rows, false);
+            closed_by(&s, close, false);
+            let case = format!("{}, attended: {mode:?}", close.1["kind"]);
+            let out = answer(&s, mode, CALL, &[]);
+            stays_closed(&s, &out, &closed_at, NOBODY_THEN, &case);
+            let said = String::from_utf8_lossy(&out.stdout);
+            assert!(!said.contains("is here now"), "{case}: {said}");
         }
     }
 }
@@ -639,52 +666,113 @@ fn a_refused_pick_that_is_the_answer_already_is_no_failure() {
     }
 }
 
-/// A prompt dismissed without an answer holds no pick to pass on, whoever was
-/// there as it opened. On a closed question it's refused in its own words, or,
-/// where the question's own options were settled, with what closed it.
+/// Prompts the person dismissed a minute ago without an answer: one that was
+/// allowed to open, and one nobody was there for.
+fn dismissed() -> [(&'static str, Vec<Value>); 2] {
+    let opened = long_open(now_ms() - 9 * HOUR, 12 * MIN, &[], "");
+    [
+        ("passes at the opening", opened),
+        ("nobody there", nobody_there()),
+    ]
+    .map(|(way, mut rows)| {
+        rows.last_mut().unwrap()["toolUseResult"]["answers"] = json!({});
+        (way, rows)
+    })
+}
+
+/// The refusal of a dismissed prompt on a question koto reads as closed. It
+/// speaks of no pick, and doesn't send the question back to the person.
+#[track_caller]
+fn dismissed_and_closed(s: &Standin, out: &Output, case: &str) -> Value {
+    let e = held_back(s, out, "card", case);
+    let message = e["message"].as_str().unwrap();
+    assert!(message.starts_with("No reply to"), "{case}: {message}");
+    assert!(
+        message
+            .ends_with(". The question was closed already, so don't put it to the person again."),
+        "{case}: {message}"
+    );
+    assert!(!message.contains("pick"), "{case}: {message}");
+    assert!(!message.contains("still open"), "{case}: {message}");
+    assert!(e.get("earlier_close").is_none(), "{case}: {e}");
+    e
+}
+
+/// A prompt dismissed without an answer holds no pick to hold against what
+/// closed the question, or to pass on. It's refused in its own words whoever
+/// was there, whatever closed the question and whichever came first, and prints
+/// the close.
 #[test]
 fn a_dismissed_prompt_on_a_closed_question_has_no_pick_to_bring() {
-    let opened = now_ms() - 9 * HOUR;
-    let prompts = [
-        (
-            "passes at the opening",
-            long_open(opened, 12 * MIN, &[], ""),
-        ),
-        ("nobody there", nobody_there()),
-    ];
-    for (way, mut rows) in prompts {
-        rows.last_mut().unwrap()["toolUseResult"]["answers"] = json!({});
-        for close in &closes(&stamp(now_ms() - 8 * HOUR), "SQLite") {
-            let settled = close.1["kind"] != json!("moot");
-            for options in [false, true] {
-                for mode in MODES {
-                    let s = session(&rows, false);
-                    closed_by(&s, close, options);
-                    let case = format!(
-                        "{way}, {}, options: {options}, attended: {mode:?}",
-                        close.1["kind"]
-                    );
-                    let out = answer(&s, mode, CALL, &[]);
-                    // koto takes no other pick once such a question is settled.
-                    let field = if options && settled {
-                        "answered"
-                    } else {
-                        "card"
-                    };
-                    let e = held_back(&s, &out, field, &case);
-                    let message = e["message"].as_str().unwrap();
-                    assert!(!message.contains("bring their pick"), "{case}: {message}");
-                    assert!(!message.contains("still open"), "{case}: {message}");
-                    if field == "card" {
-                        assert!(message.starts_with("No reply to"), "{case}: {message}");
-                        assert!(
-                            message.ends_with(". The question was closed already, so don't put it to the person again."),
-                            "{case}: {message}"
-                        );
+    for (way, rows) in dismissed() {
+        for (when, closed_at) in [
+            ("before the dismissal", stamp(now_ms() - 8 * HOUR)),
+            ("after the dismissal", stamp(now_ms() - MIN / 2)),
+        ] {
+            for close in &closes(&closed_at, "SQLite") {
+                for options in [false, true] {
+                    for later in TURNS {
+                        for mode in MODES {
+                            let s = session(&rows, later);
+                            closed_by(&s, close, options);
+                            let case = format!(
+                                "{way}, {} {when}, options: {options}, later turn: {later}, attended: {mode:?}",
+                                close.1["kind"]
+                            );
+                            let out = answer(&s, mode, CALL, &[]);
+                            let e = dismissed_and_closed(&s, &out, &case);
+                            let by = &e["closed_by"];
+                            assert_eq!(by["entry"], json!("elsewhere:000000000007"), "{case}: {e}");
+                            assert_eq!(by["time"], json!(closed_at), "{case}: {e}");
+                            assert!(
+                                by["text"].as_str().unwrap().contains("SQLite"),
+                                "{case}: {e}"
+                            );
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+/// With nothing named that closed the question, the same refusal has nothing to
+/// print.
+#[test]
+fn a_dismissed_prompt_on_a_question_closed_by_nothing_named_prints_no_close() {
+    for (way, rows) in dismissed() {
+        for later in TURNS {
+            for mode in MODES {
+                let s = session(&rows, later);
+                holds(&s, |h| h["open"] = json!(false));
+                let case = format!("{way}, later turn: {later}, attended: {mode:?}");
+                let e = dismissed_and_closed(&s, &answer(&s, mode, CALL, &[]), &case);
+                assert!(e.get("closed_by").is_none(), "{case}: {e}");
+            }
+        }
+    }
+}
+
+/// A close whose text has the shape of a secret is printed without the text, for
+/// a pick and for a dismissed prompt.
+#[test]
+fn a_secret_in_what_closed_the_question_is_never_printed() {
+    let secret = format!("AKIA{}", "ABCDEFGHIJKLMNOP");
+    let [answered, ..] = closes(&stamp(now_ms() - 8 * HOUR), &secret);
+    let [(_, unanswered), _] = dismissed();
+    for (field, rows) in [("answered", nobody_there()), ("card", unanswered)] {
+        let s = session(&rows, false);
+        closed_by(&s, &answered, false);
+        let out = answer(&s, Some("0"), CALL, &[]);
+        let e = held_back(&s, &out, field, field);
+        assert_eq!(
+            e["closed_by"]["entry"],
+            json!("elsewhere:000000000007"),
+            "{field}: {e}"
+        );
+        assert!(e["closed_by"]["text"].is_null(), "{field}: {e}");
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(!said.contains(&secret), "{field}");
     }
 }
 
@@ -734,6 +822,67 @@ fn a_refused_pick_on_a_question_closed_by_nothing_named_says_it_was_closed() {
             let e = no_person(&s, &answer(&s, mode, CALL, &[]), &case);
             assert_eq!(e["cause_kind"], json!("refused"), "{case}: {e}");
             says_closed(&e, &case);
+        }
+    }
+}
+
+/// A pick that passes late on such a question is held back too, and its refusal
+/// doesn't say that the question is still open: neither the one over koto's
+/// records nor the one over a doubt in the session's own.
+#[test]
+fn a_late_pick_on_a_question_closed_by_nothing_named_isnt_told_its_open() {
+    // Typed long before now: soon after it, the pick would pass as of now.
+    let opened = now_ms() - 9 * HOUR;
+    let mut secret = queued(opened + 3 * HOUR);
+    secret["attachment"]["prompt"] = json!(format!("AKIA{}", "ABCDEFGHIJKLMNOP"));
+    let mut opening = untyped_turn(opened, 12 * MIN);
+    opening.push(replied("P4", opened + 2 * HOUR, "Postgres"));
+    let picks = [
+        ("at the pick", typed_while_open(10 * MIN, &[])),
+        ("at the opening", opening),
+    ];
+    let doubts = [
+        (
+            format!("{secret}\n"),
+            format!("The pick is not recorded, no flag changes that, and the question was closed already. T{HAND_OVER}"),
+        ),
+        (
+            "{\"type\": \"us".to_string(),
+            format!("The pick is not recorded and the question was closed already. Run the same command once more. If it's refused again, t{HAND_OVER}"),
+        ),
+    ];
+    for (way, rows) in picks {
+        for mode in MODES {
+            let s = session(&rows, false);
+            holds(&s, |h| h["open"] = json!(false));
+            let case = format!("{way}, attended: {mode:?}");
+            let e = held_back(&s, &answer(&s, mode, CALL, &[]), "records", &case);
+            let message = e["message"].as_str().unwrap();
+            assert!(
+                message.contains("Nothing was recorded, and no flag changes that. "),
+                "{case}: {message}"
+            );
+            assert!(!message.contains("stays open"), "{case}: {message}");
+        }
+        for (after, end) in &doubts {
+            // A line that can't be read may have started a turn, so a pick made
+            // soon after typing is judged as one whose turn has ended, not late.
+            if way == "at the pick" && !after.ends_with('\n') {
+                continue;
+            }
+            for mode in MODES {
+                let s = session(&rows, false);
+                holds(&s, |h| h["open"] = json!(false));
+                let record = s
+                    .root
+                    .join(format!("account/.claude/projects/long-open/{HID}.jsonl"));
+                let held = std::fs::read_to_string(&record).unwrap();
+                std::fs::write(&record, format!("{held}{after}")).unwrap();
+                let case = format!("{way}, {after:?}, attended: {mode:?}");
+                let e = held_back(&s, &answer(&s, mode, CALL, &[]), "turn", &case);
+                let message = e["message"].as_str().unwrap();
+                assert!(message.ends_with(end.as_str()), "{case}: {message}");
+            }
         }
     }
 }
@@ -792,8 +941,9 @@ fn no_pick_time_can_be_handed_in() {
     refused_everywhere("a time in the call and in the answer", &told);
 }
 
-/// No clock applies in a turn a person typed, so a call without a time is
-/// recorded there too.
+/// No clock applies in a turn a person typed, so the pick passes as of now, also
+/// when its call has no time. Where a call without one passes only at the
+/// opening is `a_turn_the_guard_couldnt_read_at_the_opening_is_judged_as_the_guard_did`.
 #[test]
 fn a_prompt_in_a_typed_turn_is_recorded_however_long_it_stays_open() {
     let opened = now_ms() - 9 * HOUR;
@@ -1043,7 +1193,7 @@ fn a_record_that_cant_be_read_on_a_closed_question_says_it_was_closed() {
             "{case}: {message}"
         );
         let out = answer(&s, Some("0"), CALL, &[]);
-        stays_closed(&s, &out, &closed_at, &case);
+        stays_closed(&s, &out, &closed_at, NOBODY_NOW, &case);
     }
 }
 
@@ -1108,23 +1258,28 @@ fn a_turn_the_guard_couldnt_read_at_the_opening_is_judged_as_the_guard_did() {
             json!({"turnOrigin": "unheard-of"}),
         ),
     ];
-    let mut rows = before.to_vec();
-    rows.push(ask(opened));
-    rows.push(compacted("P4", 4, opened + MIN));
-    rows.push(replied("P4", now_ms() - MIN, "Postgres"));
-    for mode in MODES {
-        let there = mode != Some("0");
-        let s = Standin::new();
-        assert_eq!(guard_allows(&s, &before, mode), there, "{mode:?}");
-        for later in TURNS {
-            let s = session(&rows, later);
-            let out = answer(&s, mode, CALL, &[]);
-            let case = format!("later turn: {later}, attended: {mode:?}");
-            if there {
-                assert_eq!(out.status.code(), Some(0), "{case}: {out:?}");
-                assert_eq!(answers(&s), 1, "{case}");
-            } else {
-                no_person(&s, &out, &case);
+    // The guard needs no clock there, so neither does a call without a time.
+    let mut timeless = ask(opened);
+    timeless.as_object_mut().unwrap().remove("timestamp");
+    for (what, call) in [("a time", ask(opened)), ("no time", timeless)] {
+        let mut rows = before.to_vec();
+        rows.push(call);
+        rows.push(compacted("P4", 4, opened + MIN));
+        rows.push(replied("P4", now_ms() - MIN, "Postgres"));
+        for mode in MODES {
+            let there = mode != Some("0");
+            let s = Standin::new();
+            assert_eq!(guard_allows(&s, &before, mode), there, "{mode:?}");
+            for later in TURNS {
+                let s = session(&rows, later);
+                let out = answer(&s, mode, CALL, &[]);
+                let case = format!("{what}, later turn: {later}, attended: {mode:?}");
+                if there {
+                    assert_eq!(out.status.code(), Some(0), "{case}: {out:?}");
+                    assert_eq!(answers(&s), 1, "{case}");
+                } else {
+                    no_person(&s, &out, &case);
+                }
             }
         }
     }

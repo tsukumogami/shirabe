@@ -80,7 +80,9 @@ clock anyway).
 - **Which moment counts for an answer.** The guard and `render` judge the
   moment a prompt opens. `shirabe question answer` runs after the pick, which
   can come hours later, so it records the pick when the rule holds as of the
-  pick or as of the prompt's opening. The opening is read from the harness's
+  pick or as of the prompt's opening. The pick's own time counts because
+  somebody who typed shortly before the pick was there to make it, whatever
+  started the turn. The opening is read from the harness's
   record of the question tool's call: what the record held before the call, at
   the time of the call. An answer to a prompt the guard let open is therefore
   recorded however long the prompt stayed open. A pick that no longer passes

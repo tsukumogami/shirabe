@@ -292,7 +292,7 @@ fn refusal(identity: &str, open: bool, found: &InTheWay, reply: Option<&str>) ->
     // A new prompt passes over an entry written before it, so it is no way
     // out where koto shows no time.
     let timeless = |e: &Value| time_of(e).is_none() && !is_unread(e);
-    let stands = if found.late {
+    let stands = if found.late && open {
         "Nothing was recorded, no flag changes that, and the question stays open."
     } else {
         "Nothing was recorded, and no flag changes that."

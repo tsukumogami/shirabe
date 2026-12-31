@@ -609,7 +609,8 @@ question as it was asked: `same_text`, `other_question`, `other_wording` or
 `unsure_reply` (below).
 
 A question that got no reply in the prompt stays open: nothing is kept, and it
-is asked again. `answer` says so with exit 1 and `field` `card`, whose `check`
+is asked again. When the message says that it was closed already, don't ask it
+again. `answer` says so with exit 1 and `field` `card`, whose `check`
 names the case: `denied`, `unanswered`, `source` (the result doesn't
 show that the person accepted the prompt), `unreadable` (the question, the
 result or its answers can't be read), `no-decision` (nothing says who did) or `no-result`. At `no-result` the
@@ -666,10 +667,10 @@ none has anything to do with the question, run the printed `retry_command`,
 whose `--unrelated-through` names the last message you read, allowing the call
 the seconds the refusal names. When the messages don't all fit, that run
 refuses again and prints the next ones: read those the same way. If one
-touches the question or leaves any doubt, don't use the flag: put the question
-to them again. A refusal with field `turn` and no `typed_since` takes no flag:
-do what its message says, which is to record a later prompt's answer or to ask
-again. A pick from an earlier turn never replaces an answer or a close already
+touches the question or leaves any doubt, don't use the flag: do what the
+message says, which is to put the question to them again or to bring the pick to
+whoever dispatched this session. A refusal with field `turn` and no
+`typed_since` takes no flag: do what its message says. A pick from an earlier turn never replaces an answer or a close already
 there. When it is the same as the owner's answer in effect, `answer` exits 0
 with `already_recorded: true`. Otherwise it exits 1 with field `answered` and
 prints the entry in `closed_by`: read it, and if the owner may want something
@@ -679,7 +680,8 @@ with options of its own, a new question that says in plain words what was asked
 and what was answered. A pick from the latest turn is refused the same way only
 when it can't be shown to be newer than what the owner answered elsewhere, or
 when nothing shows that a person is still there: then the message says not to
-ask again.
+ask again. It says the same of a pick from an earlier turn when nothing shows
+that a person was there for it.
 Whenever the output or the error carries `earlier_close`, tell the owner the
 sentence in its `say`, as it stands: it says what had closed the question and
 what became of their answer.

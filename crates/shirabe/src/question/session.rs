@@ -487,7 +487,16 @@ pub struct Verdict {
     /// its end, and the pick passes only as of an earlier moment than now. What
     /// koto holds for the question then counts against it as it does against a
     /// pick from an earlier turn, and a refusal doesn't send the question back
-    /// to the person.
+    /// to the person. The refusals `same_text` and `older_pick` don't look
+    /// at this: they come first and ask again for every pick, as before
+    /// (tsukumogami/shirabe#3750).
+    ///
+    /// A pick from an ended turn isn't late. The turn that runs now is another
+    /// one, which this verdict doesn't look at, so it can't say that nobody is
+    /// there now, and the pick's refusals are the ones it always had. Nor is a
+    /// pick late that passes at its own time when the record can't be read
+    /// after it: its turn counts as ended, and the pick's time is the one it is
+    /// judged by.
     pub late: bool,
     /// What the owner typed since they made it, or why it isn't recorded.
     pub since: Result<Vec<late::Typed>, NotAnswered>,
@@ -1600,11 +1609,16 @@ mod tests {
     }
 
     #[test]
-    fn a_call_without_a_time_passes_at_the_opening_only_in_a_typed_turn() {
+    fn a_call_without_a_time_has_no_opening_to_pass_at_in_an_untyped_turn() {
         let mut first = vec![typed("P1", 1), typed("P2", 2)];
+        // A typed turn passes as of now, whatever the call says of its time.
         assert_eq!(waited(first.clone(), "P2", None, &[]), Ok(vec![]));
+        // The guard's patience needs a clock, and nothing says when this
+        // prompt was opened. With a time the same pick passes.
         first.push(notification("P3", 3));
-        assert_eq!(waited(first, "P3", None, &[]), NOBODY);
+        assert_eq!(waited(first.clone(), "P3", None, &[]), NOBODY);
+        let opened = Some("2026-12-03T12:05:00.000Z");
+        assert_eq!(waited(first, "P3", opened, &[]), Ok(vec![]));
     }
 
     #[test]

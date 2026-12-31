@@ -6281,28 +6281,28 @@ fn answer_reads(
         hosted,
     );
     let late = verdict.late;
-    let no_reply = record
+    // A prompt nobody answered is refused in its own words, before koto and
+    // before anything could keep it. It holds no pick, so there is none to hold
+    // against what closed the question either. One with an answer goes on.
+    if let Some(why) = record
         .as_deref()
-        .and_then(|p| unanswered(p, &call, position, hosted));
-    // A pick refused for want of a person is held against the close as a late
-    // one is, so nobody is asked again. When the record couldn't be read just
-    // now, another run may judge the pick, and it's refused as such below.
-    let nobody = match verdict.since {
-        Err(session::NotAnswered::NoPerson(kind)) if no_reply.is_none() => Some(kind),
-        _ => None,
+        .and_then(|p| unanswered(p, &call, position, hosted))
+    {
+        return Err(card_refusal(&a.identity, why, &h));
+    }
+    let person = match verdict.since {
+        // Another run may judge the pick once the record can be read, so it's
+        // refused as such below, whatever closed the question.
+        Err(session::NotAnswered::NoPerson(CauseKind::Unread)) => None,
+        Err(session::NotAnswered::NoPerson(_)) => Some(Shown::Nobody),
+        _ if late => Some(Shown::Late),
+        _ => Some(Shown::Person),
     };
-    if nobody != Some(CauseKind::Unread) {
-        // A prompt nobody answered holds no pick to pass on, so it isn't late.
-        let late = no_reply.is_none() && (late || nobody.is_some());
-        let closed = against_close(&a.identity, &h, record.as_deref(), &call, position, late)?;
+    if let Some(person) = person {
+        let closed = against_close(&a.identity, &h, record.as_deref(), &call, position, person)?;
         if let Some(out) = closed {
             return Ok(Ready::Stands(out));
         }
-    }
-    // A prompt nobody answered is refused in its own words, before koto and
-    // before anything could keep it. One with an answer goes on.
-    if let Some(why) = no_reply {
-        return Err(card_refusal(&a.identity, why, h.open()));
     }
     // An answer kept before that its record doesn't show holds nothing back,
     // but it may be the owner's newer word: only a later pick replaces it.
@@ -6366,7 +6366,7 @@ fn answer_reads(
                 "record",
                 "No record of this harness session was found, so nothing says when the pick was made or what the owner typed since.",
             ),
-            session::NotAnswered::Doubt(d) if late => d.late_refusal(&a.identity),
+            session::NotAnswered::Doubt(d) if late => d.late_refusal(&a.identity, h.open()),
             session::NotAnswered::Doubt(d) => d.refusal(&a.identity),
         }
         .with("identity", json!(a.identity))
@@ -6438,15 +6438,28 @@ fn answer_reads(
     })))
 }
 
+/// What the session's record shows of a person at a pick, as
+/// [`against_close`] needs it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shown {
+    /// The pick passes as of now, or its turn has ended.
+    Person,
+    /// It is `late` ([`session::Verdict`]): nothing shows a person there now.
+    Late,
+    /// It is refused: nothing shows that a person was there for it.
+    Nobody,
+}
+
 /// What becomes of a pick when the question is closed already: `None` when
 /// it is recorded as any other, the output when the pick is the answer
 /// already in effect, and a refusal that prints the close otherwise. koto
 /// would let the pick replace an answer whatever the two times are.
 ///
 /// A pick from an earlier turn replaces no close at all, and neither does a
-/// `late` one ([`session::Verdict`]): the longer a prompt was open, the likelier
-/// the question was answered elsewhere meanwhile. The caller passes a pick
-/// refused for want of a person as `late` too. Any other pick from the latest
+/// late one: the longer a prompt was open, the likelier the question was
+/// answered elsewhere meanwhile. A pick refused for want of a person is held
+/// against the close the same way, so that nobody is asked again; only the
+/// reason in its refusal differs. Any other pick from the latest
 /// turn is the owner's newest word only when it was made after their other
 /// one, which may have come from another session: it is held back when that
 /// can't be shown. On a question raised with options, koto takes no later
@@ -6461,11 +6474,13 @@ fn against_close(
     record: Option<&std::path::Path>,
     call: &str,
     position: usize,
-    late: bool,
+    shown: Shown,
 ) -> Result<Option<Value>, Failure> {
     let Some(close) = h.closing() else {
         return Ok(None);
     };
+    // Nobody can be asked again.
+    let late = shown != Shown::Person;
     let field = |k: &str| close.get(k).and_then(Value::as_str);
     let answered = close.pointer("/decider/kind").and_then(Value::as_str) == Some("person");
     let reply = record.and_then(|p| answer::reply_text(p, call, position));
@@ -6498,8 +6513,7 @@ fn against_close(
             "earlier_close": had(earlier::Now::Stands),
         })));
     }
-    let text = ["text", "words", "reason"].iter().find_map(|k| field(k));
-    let hidden = text.is_some_and(content::holds_secret);
+    let hidden = close_text(close).is_some_and(content::holds_secret);
     let what = if answered && !late {
         "already has an answer from the owner"
     } else {
@@ -6510,10 +6524,10 @@ fn against_close(
     } else {
         ""
     };
-    let why = if late {
-        "and nothing shows that a person is here now, so this pick doesn't replace it and nothing was recorded"
-    } else {
-        "and this pick can't be shown to be the same or the owner's newer word, so nothing was recorded"
+    let why = match shown {
+        Shown::Person => "and this pick can't be shown to be the same or the owner's newer word, so nothing was recorded",
+        Shown::Late => "and nothing shows that a person is here now, so this pick doesn't replace it and nothing was recorded",
+        Shown::Nobody => "and nothing shows that a person was there when its prompt was opened, or that they typed here shortly before the pick, so this pick doesn't replace it and nothing was recorded",
     };
     let next = if late {
         "The question stays closed. Tell the person what closed it. In this same turn, bring their pick, word for word, to whoever dispatched this session; if nobody did, repeat the pick in your reply. Don't put the question to them again".to_string()
@@ -6527,16 +6541,7 @@ fn against_close(
         format!("{identity} {what}, printed in closed_by, {why}. No flag changes that: a pick kept back this way never replaces what is there.{unprinted} Read the entry with `koto decisions show {session} {id}`. {next}"),
     )
     .with("identity", json!(identity))
-    .with(
-        "closed_by",
-        json!({
-            "entry": format!("{session}:{id}"),
-            "kind": field("kind").unwrap_or("answer"),
-            "by": close.pointer("/decider/kind").or_else(|| close.get("written_by")),
-            "time": close["time"],
-            "text": text.filter(|_| !hidden).map(untrusted::text),
-        }),
-    )
+    .with("closed_by", printed_close(close))
     .with(
         "earlier_close",
         json!(had(if settled || late {
@@ -6546,6 +6551,32 @@ fn against_close(
         })),
     )
     .cause_kind(CauseKind::Refused))
+}
+
+/// A close's text, in whichever field koto prints it.
+fn close_text(close: &Value) -> Option<&str> {
+    ["text", "words", "reason"]
+        .iter()
+        .find_map(|k| close.get(k).and_then(Value::as_str))
+}
+
+/// What closed a question, as a refusal prints it in `closed_by`. A text with
+/// the shape of a secret is left out.
+fn printed_close(close: &Value) -> Value {
+    let field = |k: &str| close.get(k).and_then(Value::as_str);
+    let entry = format!(
+        "{}:{}",
+        field("session").unwrap_or_default(),
+        field("id").unwrap_or_default()
+    );
+    let text = close_text(close).filter(|t| !content::holds_secret(t));
+    json!({
+        "entry": entry,
+        "kind": field("kind").unwrap_or("answer"),
+        "by": close.pointer("/decider/kind").or_else(|| close.get("written_by")),
+        "time": close["time"],
+        "text": text.map(untrusted::text),
+    })
 }
 
 /// Each kept answer's listing entry, with the root that closes it and the
@@ -6609,10 +6640,10 @@ fn kept_refusal(identity: &str, raiser: &str, k: &kept::Kept) -> Result<Failure,
 }
 
 /// The refusal of a pick from a prompt the person didn't answer, with the way
-/// on when the question is `open`. A reply kept from an earlier prompt stays:
-/// nothing replaces it.
-fn card_refusal(identity: &str, why: answer::NoAnswer, open: bool) -> Failure {
-    let next = if open {
+/// on when the question is open, and else with what closed it when koto names
+/// that. A reply kept from an earlier prompt stays: nothing replaces it.
+fn card_refusal(identity: &str, why: answer::NoAnswer, h: &History) -> Failure {
+    let next = if h.open() {
         format!("The question is still open. If the owner types their reply now, record it with `shirabe question answer {identity} --typed` and --option <label> or --words, in the turn they type it.")
     } else {
         "The question was closed already, so don't put it to the person again.".to_string()
@@ -6631,6 +6662,9 @@ fn card_refusal(identity: &str, why: answer::NoAnswer, open: bool) -> Failure {
         _ => CauseKind::Refused,
     });
     f.check = Some(why.check().to_string());
+    if let Some(close) = h.closing().filter(|_| !h.open()) {
+        f = f.with("closed_by", printed_close(close));
+    }
     naming_kept_before(f, identity)
 }
 
