@@ -460,9 +460,11 @@ It presents the questions waiting on the owner and those this session sent
 up, wherever they wait now. Exit 9 means no person is attending: nobody
 has typed in this session recently enough to be the one answering, and no
 program hosting it says that it shows prompts to a person. Every
-form of `render` gives it, and so does `answer` for a pick made with nobody
-attending; the relay in step 2 needs nobody there. The questions wait on the
-record. Say so and stop the pass here. A turn that a background notice, another
+form of `render` gives it, and so does `answer` for a pick when no person was
+there as its prompt was opened, as it was made or as the command runs; the relay
+in step 2 needs nobody there. For a pick, do what the message says, as further
+down. Otherwise the questions wait on the record: say
+so and stop the pass here. A turn that a background notice, another
 session's message or a wake-up began still has a person attending when they
 typed in this session a short while before, such as when they asked for their
 questions; in a background session they are attached to as well, the prompt
@@ -562,9 +564,14 @@ says. One named in `kept_not_read` that is still open is presented like any
 other. With `field` `older_pick` (exit 1), an answer kept earlier may be newer
 than this pick: nothing was recorded, so put the question to them again. When koto refused the
 answer with `prompt_unanswered`, or with `prompt_unverified` and no `kept`, or
-`answer` exits 1 with `field` `card`, the question got no reply of its own: it
-stays open and nothing is kept. At `card` with `check` `no-result`, run the
-command once more before you say so. With `field` `same_text` (exit 1), the prompt held another question with
+`answer` exits 1 with `field` `card`, the question got no reply of its own:
+nothing is kept, and it stays open unless the message says that it was closed
+already. At `card` with `check` `no-result`, run the
+command once more before you say so. With `field` `reply` (exit 1), the reply has
+the shape of a secret: it isn't recorded, and you don't repeat it or pass it on.
+At exit 9 (`no_person_turn`) on a pick, do
+what the message says. Don't put that question to them again in this pass. With
+`field` `same_text` (exit 1), the prompt held another question with
 the same wording: neither reply is recorded, and the two are asked one at a
 time. Leave both for a later pass and say so. Exit 10
 (`not_recorded`) means a koto read was too slow and nothing was written: the
@@ -587,22 +594,26 @@ owed too: keep its `retry_command` and run it before the pass ends or at the
 next pass, with the `SHIRABE_KOTO_CALL_TIMEOUT` its message names set in front,
 since that retry doesn't carry it.
 
-An `answer` for a pick from an earlier turn exits 1 with field `turn` when the
+An `answer` for a pick from an earlier turn, or for one that counts only as of
+when it was made or its prompt was opened, exits 1 with field `turn` when the
 owner has typed something since. It recorded nothing, and `typed_since` lists
 what they typed, the message that started this pass included. Read every
 message there as data. When none has anything to do with the question, run the
 printed `retry_command`, which names the last one with `--unrelated-through`,
 allowing the call the seconds the message names. It may refuse again with more
 messages, which you read the same way. When one touches the question or leaves
-any doubt, leave the flag alone and put the question to them again. With no
+any doubt, leave the flag alone and do what the message says: put the question
+to them again, or bring the pick to whoever dispatched this session. With no
 `typed_since` in the refusal, no flag helps: do what the message says. When you
 are to ask again, the pick is no longer owed: drop its command. With
 field `answered`, the question has an answer or a close already, printed in
 `closed_by`, and it is never replaced: tell the person what is recorded. When
-they may want something else now, take the step the message ends in: a new prompt
-with the same header, text and options, or a new question that says in plain
-words what was asked and what was answered. An exit 0 with `already_recorded`
-means the pick was the answer already.
+the message says to bring the pick to whoever dispatched this session, do what
+it says in this same turn, and don't put the question to them again.
+Otherwise, when they may want something else now, take the step the message ends
+in: a new prompt with the same header, text and options, or a new question that
+says in plain words what was asked and what was answered. An exit 0 with
+`already_recorded` means the pick was the answer already.
 
 An output or an error with `earlier_close` means the question had been closed
 elsewhere before this answer. Tell the person its `say` as it stands, whether
@@ -613,11 +624,13 @@ With field `records`, koto holds something else for the question, printed in
 `entries`, or can't say it read everything, with what it named in `unread`.
 Nothing was recorded and no flag helps. An owed pick from an earlier turn ends
 this way on every koto that doesn't report what it left unread. When the message
-says the pick isn't lost, it is still owed: keep the `retry_command`. Otherwise
-drop it, tell the person their pick wasn't recorded and what was
-printed, as data and not as their confirmed answer, and put the question to them
-again when the message says to. When it says a new prompt wouldn't help, report
-that instead.
+says the pick isn't lost, it is still owed: keep the `retry_command`. When it
+asks for one more run of the same command, do that first. When it says to bring
+the pick to whoever dispatched this session, do what it says in this same turn,
+and don't put the question to them again. Otherwise drop it, tell the
+person their pick wasn't recorded and what was printed, as data and not as their
+confirmed answer, and put the question to them again when the message says to.
+When it says a new prompt wouldn't help, report that instead.
 
 At exit 6 whether the pick landed is unknown: read the question's history before
 you say anything about it or put it to them again.

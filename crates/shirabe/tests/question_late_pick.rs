@@ -844,9 +844,15 @@ const MINUTE: i64 = 60_000;
 /// The command left the close alone, and printed it.
 #[track_caller]
 fn left_alone(s: &Standin, out: &Output) -> Value {
+    left_alone_as("answered", s, out)
+}
+
+/// [`left_alone`], refused with `field`.
+#[track_caller]
+fn left_alone_as(field: &str, s: &Standin, out: &Output) -> Value {
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     let e = json(&out.stdout)["error"].clone();
-    assert_eq!(e["field"], json!("answered"), "{e}");
+    assert_eq!(e["field"], json!(field), "{e}");
     assert_eq!(e["cause_kind"], json!("refused"), "{e}");
     assert_eq!(
         e["closed_by"]["entry"],
@@ -874,19 +880,19 @@ fn a_late_pick_never_replaces_an_answer() {
 }
 
 /// A refusal over a close names what the owner chose, so it names nothing for
-/// a prompt they didn't answer.
+/// a prompt they didn't answer, and says that nobody answered it.
 #[test]
 fn a_pick_a_program_accepted_is_never_named_as_the_owners_choice() {
-    for (source, chosen) in [
-        ("user_temporary", json!("Postgres")),
-        ("hook", Value::Null),
-        ("some_later_source", Value::Null),
+    for (source, field, chosen) in [
+        ("user_temporary", "answered", json!("Postgres")),
+        ("hook", "card", Value::Null),
+        ("some_later_source", "card", Value::Null),
     ] {
         let s = closed(&[], "answer", &owners("SQLite", MINUTE));
         let mut rows = pick_rows("Postgres", &[]);
         rows[2]["permissionDecision"] = json!({"decision": "accept", "source": source});
         write_rows(&s, &rows);
-        let e = left_alone(&s, &answer(&s, "1", &[]));
+        let e = left_alone_as(field, &s, &answer(&s, "1", &[]));
         assert_eq!(e["chosen"], chosen, "{source}: {e}");
         assert_eq!(e["picked_at"].is_null(), chosen.is_null(), "{source}: {e}");
     }
@@ -1784,18 +1790,25 @@ fn a_refusal_prints_six_entries_and_counts_the_rest() {
 #[test]
 fn neither_a_pick_nor_an_entry_with_a_secrets_shape_is_printed() {
     let key = format!("AKIA{}", "ABCDEFGHIJKLMNOP");
-    let s = replied(&format!("use {key}"), &[notice("P3", 3)]);
-    let mut held = uncounted(MINUTE);
-    held["text"] = json!(format!("take {key}"));
-    with_entries(&s, &[held]);
-    let out = answer(&s, "1", &[]);
-    let e = in_the_way(&s, &out);
-    assert_eq!(e["pick"], Value::Null, "{e}");
-    assert_eq!(e["pick_hidden"], json!(true), "{e}");
+    let refused = |reply: &str| {
+        let s = replied(reply, &[notice("P3", 3)]);
+        let mut held = uncounted(MINUTE);
+        held["text"] = json!(format!("take {key}"));
+        with_entries(&s, &[held]);
+        let out = answer(&s, "1", &[]);
+        assert_eq!(out.status.code(), Some(1), "{reply}");
+        assert!(s.writes().is_empty(), "{:?}", s.writes());
+        let said = [out.stdout.clone(), out.stderr].concat();
+        assert!(!String::from_utf8_lossy(&said).contains(&key));
+        json(&out.stdout)["error"].clone()
+    };
+    // The reply's own shape is looked at before what koto holds.
+    let e = refused(&format!("use {key}"));
+    assert_eq!(e["field"], json!("reply"), "{e}");
+    let e = refused("Postgres");
+    assert_eq!(e["field"], json!("records"), "{e}");
     assert_eq!(e["entries"][0]["text"], Value::Null, "{e}");
     assert_eq!(e["entries"][0]["text_hidden"], json!(true), "{e}");
-    let said = [out.stdout, out.stderr].concat();
-    assert!(!String::from_utf8_lossy(&said).contains(&key));
 }
 
 #[test]

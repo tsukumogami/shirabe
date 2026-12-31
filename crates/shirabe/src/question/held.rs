@@ -18,7 +18,9 @@
 //!   The parts koto names in `unread` are treated the same way.
 //!
 //! A pick from an earlier turn also needs koto's word that the list is whole
-//! ([`Unread`]).
+//! ([`Unread`]). A pick from the latest turn that passes only as of an earlier
+//! moment than now (`late` in `session::Verdict`) is judged as one from an
+//! earlier turn.
 //!
 //! The kinds that are never in the way are listed by name ([`harmless`]), so
 //! one a later koto adds is in the way until this file knows it.
@@ -95,6 +97,9 @@ struct InTheWay<'a> {
     /// koto reads the question as closed and names nothing that closed it.
     unnamed: bool,
     unread: Option<&'a Unread>,
+    /// The pick is `late` (`session::Verdict`): it is judged as one from an
+    /// earlier turn, and the question isn't put to the person again.
+    late: bool,
 }
 
 impl InTheWay<'_> {
@@ -116,6 +121,7 @@ pub fn check(
     record: Option<&Path>,
     call: &str,
     position: usize,
+    late: bool,
 ) -> Result<Vec<Value>, Failure> {
     let effect = h.closing().and_then(names);
     let mut found = InTheWay {
@@ -124,6 +130,7 @@ pub fn check(
         // which says nothing about this one. koto does list every answer to
         // it in its `entries`, which are read below.
         unnamed: !h.open() && h.closing().is_none(),
+        late,
         ..InTheWay::default()
     };
     let mut unread = Unread::default();
@@ -177,7 +184,7 @@ pub fn check(
     let pick = record.and_then(|p| late::read(p, call, position));
     let mut not_read = Vec::new();
     match &pick {
-        Some(p) if !p.ended => {
+        Some(p) if !p.ended && !late => {
             not_read.extend(
                 found
                     .entries
@@ -260,26 +267,20 @@ fn refusal(identity: &str, open: bool, found: &InTheWay, reply: Option<&str>) ->
         ));
     }
     if let Some(u) = found.unread {
-        why.push("A pick from an earlier turn is stored only when koto reports no part of the question's records that it couldn't read. Older versions of koto don't report this, so there the pick is refused and you're asked again.".into());
+        // Every koto from `KOTO_MINIMUM` on reports it. The words for one that
+        // doesn't are a guard, for a list that is missing or has another form.
+        why.push(if found.late {
+            "This pick counts only as of when it was made or its prompt was opened, and a pick like that is stored only when koto reports no part of the question's records that it couldn't read.".into()
+        } else {
+            "A pick from an earlier turn is stored only when koto reports no part of the question's records that it couldn't read. Older versions of koto don't report this, so there the pick is refused and you're asked again.".into()
+        });
         why.push(if u.parts.is_empty() {
             "The koto here doesn't report it.".into()
         } else {
             "koto named the parts printed in unread.".into()
         });
     }
-    // A new prompt passes over an entry written before it, so it is no way
-    // out where koto shows no time.
-    let timeless = |e: &Value| time_of(e).is_none() && !is_unread(e);
-    let next = if found.unnamed || found.entries.iter().any(timeless) {
-        "A new prompt wouldn't change that. Tell the person running this session, or the session that dispatched it, what is printed here"
-    } else if open {
-        "Put the question to the owner again in a new prompt, with what is printed here, and record that pick in the turn it is made"
-    } else {
-        "Put the question to the owner again, with what is printed here, in a new prompt with the header, text and options of the one this pick was made in (`render` refuses a closed question), and record that pick in the turn it is made, without --call and --position"
-    };
     let parts = found.unread.map_or(&[][..], |u| &u.parts);
-    let more = |all: &[Value]| json!(all.len().saturating_sub(MAX_PRINTED));
-    let hidden = reply.is_some_and(content::holds_secret);
     // An entry that was read stays in the way. A koto that doesn't report what
     // it left unread, names nothing that closed the question, or can't read the
     // one it was handed on from (this machine may never hold it) shows neither.
@@ -290,32 +291,53 @@ fn refusal(identity: &str, open: bool, found: &InTheWay, reply: Option<&str>) ->
     } else {
         CauseKind::Unclear
     };
-    Failure::refused(
-        "records",
-        format!(
-            "{} Nothing was recorded, and no flag changes that. {next}",
-            why.join(" ")
-        ),
-    )
-    .with("identity", json!(identity))
-    .with(
-        "pick",
-        json!(reply.filter(|_| !hidden).map(untrusted::text)),
-    )
-    .with("pick_hidden", json!(hidden))
-    .with(
-        "entries",
-        found
-            .entries
-            .iter()
-            .take(MAX_PRINTED)
-            .map(printed)
-            .collect(),
-    )
-    .with("more_entries", more(&found.entries))
-    .with("unread", parts.iter().take(MAX_PRINTED).map(part).collect())
-    .with("more_unread", more(parts))
-    .cause_kind(kind)
+    // A new prompt passes over an entry written before it, so it is no way
+    // out where koto shows no time.
+    let timeless = |e: &Value| time_of(e).is_none() && !is_unread(e);
+    let stands = if found.late && open {
+        "Nothing was recorded, no flag changes that, and the question stays open."
+    } else {
+        "Nothing was recorded, and no flag changes that."
+    };
+    let next = if found.unnamed || found.entries.iter().any(timeless) {
+        "A new prompt wouldn't change that. Tell the person running this session, or the session that dispatched it, what is printed here"
+    } else if found.late {
+        // A second run judges the pick by the same recorded times, so it
+        // stores the pick once koto can read the part.
+        if kind == CauseKind::Unread {
+            &format!("Run the same command once more, since a part may be readable then. If it's refused again, tell {}", late::BRING_PICK)
+        } else {
+            &format!("Tell {}", late::BRING_PICK)
+        }
+    } else if open {
+        "Put the question to the owner again in a new prompt, with what is printed here, and record that pick in the turn it is made"
+    } else {
+        "Put the question to the owner again, with what is printed here, in a new prompt with the header, text and options of the one this pick was made in (`render` refuses a closed question), and record that pick in the turn it is made, without --call and --position"
+    };
+    let more = |all: &[Value]| json!(all.len().saturating_sub(MAX_PRINTED));
+    // `answer` refuses such a reply before this check. This is for a record that
+    // changed between the two reads.
+    let hidden = reply.is_some_and(content::holds_secret);
+    Failure::refused("records", format!("{} {stands} {next}", why.join(" ")))
+        .with("identity", json!(identity))
+        .with(
+            "pick",
+            json!(reply.filter(|_| !hidden).map(untrusted::text)),
+        )
+        .with("pick_hidden", json!(hidden))
+        .with(
+            "entries",
+            found
+                .entries
+                .iter()
+                .take(MAX_PRINTED)
+                .map(printed)
+                .collect(),
+        )
+        .with("more_entries", more(&found.entries))
+        .with("unread", parts.iter().take(MAX_PRINTED).map(part).collect())
+        .with("more_unread", more(parts))
+        .cause_kind(kind)
 }
 
 /// A part koto couldn't read, as the output prints it: its three strings, or

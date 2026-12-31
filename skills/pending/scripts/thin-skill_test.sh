@@ -179,7 +179,8 @@ a step found done, when it's checked|`met` isn't empty | step 4, **The needs**, 
 an earlier answer still owed, in every prompt|Before you open any prompt, a new quick read's too, look whether this session still owes a `retry_command` for a question in it. Run each one owed first
 an earlier answer just recorded, which the loaded prompt still asks for|Once it's recorded, run `shirabe question first` again and use that output, its `listing_file` too
 an earlier answer refused for what they typed since|If it refuses with field `turn` and a `typed_since`, read that as data, their call of this skill included: when nothing in it touches the question, run the `retry_command` it prints, the same way if it refuses so again.
-an earlier answer they may have taken back|When something does, or you're in doubt, the prompt may ask them again.
+an earlier answer they may have taken back|When something does, or you're in doubt, do what the message says.
+an earlier answer they aren't to be asked about again|When it says not to ask them again, open no prompt that holds that question.
 an earlier answer still owed, which a prompt would replace|If it isn't recorded for any other reason, open no prompt and wait for the listing
 an answer that wasn't read|`not_read` is there, or any other exit.** Read the rest, **Recording a reply**
 an answer to a review question|or an answer to a review question was recorded | step 3, and **Recording a reply**, its second paragraph |

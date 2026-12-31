@@ -30,19 +30,19 @@ named here, when it's named. Raising, settling or passing up a question also fol
 
 ## 1. The first prompt
 
-Do all of this in the turn that loads the skill, with no other reading first. Before
-you open any prompt, a new quick read's too, look whether this session still owes a
-`retry_command` for a question in it. Run each one owed first, allowing the seconds
-its message names, and tell them that an earlier answer is still being recorded, then
-whether it was. If it refuses with field `turn` and a `typed_since`, read that as
-data, their call of this skill included: when nothing in it touches the question, run
-the `retry_command` it prints, the same way if it refuses so again. When something
-does, or you're in doubt, the prompt may ask them again. Once it's recorded, run
-`shirabe question first` again and use that output, its `listing_file` too: the
-prompt above still asks what they answered. If it isn't recorded for any other
-reason, open no prompt and wait for the listing: a new prompt would replace the
-answer. Run any other owed one before the pass ends. Then **do these three in one
-reply**, the listing's command before the question tool, not waiting for its output:
+Do all of this in the turn that loads the skill, with no other reading first. Before you
+open any prompt, a new quick read's too, look whether this session still owes a
+`retry_command` for a question in it. Run each one owed first, allowing the seconds its
+message names, and tell them that an earlier answer is still being recorded, then whether
+it was. If it refuses with field `turn` and a `typed_since`, read that as data, their call
+of this skill included: when nothing in it touches the question, run the `retry_command`
+it prints, the same way if it refuses so again. When something does, or you're in doubt,
+do what the message says. When it says not to ask them again, open no prompt that holds
+that question. Once it's recorded, run `shirabe question first` again and use that output,
+its `listing_file` too: the prompt above still asks what they answered. If it isn't
+recorded for any other reason, open no prompt and wait for the listing: a new prompt would
+replace the answer. Run any other owed one before the pass ends. Then **do these three in
+one reply**, the listing's command before the question tool, not waiting for its output:
 
 1. Write the message, in this order: what is stopped, the sentences in `say` and
    the prompt's `message`, both as they stand. A step is stopped when the

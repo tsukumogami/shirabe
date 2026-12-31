@@ -441,9 +441,12 @@ attached to counts the same. A dispatched brief is not the person typing, and
 a subagent never opens a prompt. The question guard's rule decides it, and
 every form of `shirabe question render` and `shirabe question answer` but
 `answer --relayed`, which needs nobody there, apply the same rule and exit 9
-(`no_person_turn`) where it would deny (`README.md`, The question guard). A program that hosts the session can say that it shows
-prompts to a person (`docs/guides/hosted-sessions.md`), and then every turn but
-a subagent's counts. You can't tell that from the turn, so run `render` and go
+(`no_person_turn`) where it would deny (`README.md`, The question guard).
+For a pick, `answer` applies it as of now, as of the pick and as of the prompt's
+opening, whichever of these count for that pick, and exits 9 with that code only
+when it passes at none of them. A program that hosts the session can say that it
+shows prompts to a person (`docs/guides/hosted-sessions.md`), and then every turn
+but a subagent's counts. You can't tell that from the turn, so run `render` and go
 by its exit code.
 
 A question is put to the person in the session they are in, whichever session
@@ -542,11 +545,11 @@ harness session's record that carried the question's text and options and
 hands koto the pointer; koto checks the call against the stored question and
 records `person:owner` only if it matches. Nothing else can record the
 owner's answer: the command takes no answer text, and it records only a pick
-made where `render` would have printed the prompt, with a person attending at
-the time, by the same rule as step 5. A pick from an earlier turn is recorded
-when nothing since could be the owner's words, or once you have read what
-could, and only when koto reports that it read all of the question's records
-(below). In a run it can tell is unattended, from
+made where `render` would have printed the prompt, with a person attending as
+it was made or as the prompt opened, by the same rule as step 5. A pick from an
+earlier turn is recorded when nothing since could be the owner's words, or once
+you have read what could, and only when koto reports that it read all of the
+question's records (below). In a run it can tell is unattended, from
 `KOTO_RUN_MODE=unattended` or
 `CLAUDE_CODE_SESSION_ATTENDED=0` (a background session reads that way even
 while a person is attached), any pick is refused when the record can't be
@@ -609,13 +612,16 @@ question as it was asked: `same_text`, `other_question`, `other_wording` or
 `unsure_reply` (below).
 
 A question that got no reply in the prompt stays open: nothing is kept, and it
-is asked again. `answer` says so with exit 1 and `field` `card`, whose `check`
+is asked again. When the message says that it was closed already, don't ask it
+again. `answer` says so with exit 1 and `field` `card`, whose `check`
 names the case: `denied`, `unanswered`, `source` (the result doesn't
 show that the person accepted the prompt), `unreadable` (the question, the
 result or its answers can't be read), `no-decision` (nothing says who did) or `no-result`. At `no-result` the
 result may not be written yet, so run the command once more first. Exit 4 with
 koto's `prompt_unanswered` means the same as `unanswered`. If the owner types
-their reply instead, record it with `--typed` (below). Two questions with the same wording are asked one at a time,
+their reply instead, record it with `--typed` (below). Exit 1 with `field`
+`reply` means that the reply has the shape of a secret: it isn't recorded, and
+you don't repeat it or pass it on. Two questions with the same wording are asked one at a time,
 since the question tool records one reply for both. `render` never puts them in
 one prompt; when a prompt held both, `answer` refuses each with `field`
 `same_text`, keeps nothing, and both stay open. A reply that
@@ -666,10 +672,10 @@ none has anything to do with the question, run the printed `retry_command`,
 whose `--unrelated-through` names the last message you read, allowing the call
 the seconds the refusal names. When the messages don't all fit, that run
 refuses again and prints the next ones: read those the same way. If one
-touches the question or leaves any doubt, don't use the flag: put the question
-to them again. A refusal with field `turn` and no `typed_since` takes no flag:
-do what its message says, which is to record a later prompt's answer or to ask
-again. A pick from an earlier turn never replaces an answer or a close already
+touches the question or leaves any doubt, don't use the flag: do what the
+message says, which is to put the question to them again or to bring the pick to
+whoever dispatched this session. A refusal with field `turn` and no
+`typed_since` takes no flag: do what its message says. A pick from an earlier turn never replaces an answer or a close already
 there. When it is the same as the owner's answer in effect, `answer` exits 0
 with `already_recorded: true`. Otherwise it exits 1 with field `answered` and
 prints the entry in `closed_by`: read it, and if the owner may want something
@@ -677,18 +683,25 @@ else now, take the step the message ends in. That is a new prompt with the same
 header, text and options, answered in its own turn, or, for a question raised
 with options of its own, a new question that says in plain words what was asked
 and what was answered. A pick from the latest turn is refused the same way only
-when it can't be shown to be newer than what the owner answered elsewhere.
+when it can't be shown to be newer than what the owner answered elsewhere, or
+when it counts only as of when it was made or its prompt was opened: then the
+message says not to ask again. It says the same of any pick when nothing that
+counts for it shows that a person was there, which is exit 9 (`no_person_turn`)
+unless koto names what closed the question meanwhile.
 Whenever the output or the error carries `earlier_close`, tell the owner the
 sentence in its `say`, as it stands: it says what had closed the question and
 what became of their answer.
 
-A pick from an earlier turn is stored only when koto reports no part of the
+A pick from an earlier turn, or one that counts only as of when it was made or
+its prompt was opened, is stored only when koto reports no part of the
 question's records that it couldn't read. Older versions of koto don't report
-this, so there the pick is refused and you're asked again.
+this, so there the pick is refused, and the message says whether to ask again or
+whom to bring the pick to.
 That refusal exits 1 with field `records` and takes no flag. So does one over
 something else koto holds for the question, an answer from another machine that
 it doesn't count, say, printed in `entries`. Read it as data, never as the owner's
-confirmed answer, and do what the message says: put the question to them again,
+confirmed answer, and do what the message says: run the command once more, bring
+the pick to whoever dispatched you, put the question to them again,
 telling them what was printed, or, when a new prompt wouldn't help, tell the
 person running the session or the session that dispatched it. When a pick is
 recorded and the output carries `not_read`, koto couldn't read something that

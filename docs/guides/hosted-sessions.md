@@ -105,10 +105,10 @@ results. The full list is in [question-commands.md](question-commands.md).
 
 | Refusal | What it means | What to do |
 |---|---|---|
-| `field` `card`, `check` `denied` | The prompt was closed or refused. | Nothing. The question stays open. |
+| `field` `card`, `check` `denied` | The prompt was closed or refused. | Nothing. The question stays open, unless it was closed already. |
 | `card`, `unanswered` | The prompt came back without an answer to this question. | Nothing, if the person left it out. Otherwise check that the answer is under the question's exact text. |
 | `card`, `source` | The prompt was accepted by something other than the person, or the result doesn't show that they accepted it. | If the person did answer, send `user_temporary`. |
-| `card`, `no-result` | The record has no result for the prompt, after a crash for example. | Answer or deny every prompt you get. The agent can try again or ask again. |
+| `card`, `no-result` | The record has no result for the prompt, after a crash for example. | Answer or deny every prompt you get. The agent can try again, or ask again unless the question was closed already. |
 | `card`, `unreadable` | The question or its answers can't be read in the record of the prompt. | Send the result as an object, with `answers` as an object keyed by the question's text. |
 | `card`, `no-call` | The record doesn't hold the prompt that a kept answer came from. | Nothing. The question can be asked again. |
 | `card`, `no-decision` | The result doesn't say who answered, and the variable names this session. | Send `decisionClassification`. |
@@ -120,7 +120,8 @@ results. The full list is in [question-commands.md](question-commands.md).
 | `code` `koto_minimum` | koto is missing or too old. The message names the version needed, and the installed one if there is one. | Upgrade koto, then run the command again. |
 
 After a `card` or `prompt_unanswered` refusal nothing new is recorded or kept,
-and the person can still be asked again or type their reply. An answer kept
+and the person can still be asked again or type their reply, unless the question
+was closed already. An answer kept
 earlier isn't used while the session's record doesn't show that the person gave
 it: the commands name it in `kept_not_read`, and its file stays.
 

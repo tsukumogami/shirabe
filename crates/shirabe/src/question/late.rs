@@ -1,5 +1,6 @@
 //! What a harness record holds after a pick, for `shirabe question answer`
-//! run in a later turn than the one the pick was made in.
+//! run in a later turn than the one the pick was made in, or in the same turn
+//! for a pick that doesn't pass as of now (`session::judge_pick`).
 //!
 //! The pick is still the owner's unless they may have changed their mind, so
 //! it stands on its own only when this can place it and show that every later
@@ -47,9 +48,10 @@
 //! `--unrelated-through`. A shown entry that isn't all text or has no id is
 //! doubt `Unshowable`, one longer than [`MAX_SHOWN`] is doubt `TooLong`, and one
 //! with the shape of a secret is doubt `Secret`.
-//! No flag gets past a doubt: the owner is asked again. A later turn also
-//! needs an entry that says who started it: one that opens on a tool result
-//! and never says is doubt `Origin`.
+//! No flag gets past a doubt: the owner is asked again, or, for a `late` pick
+//! (`session::Verdict`), the pick goes to whoever dispatched the session. A
+//! later turn also needs an entry that says who started it: one that opens on
+//! a tool result and never says is doubt `Origin`.
 //!
 //! What the owner typed when they turned down a subagent's tool call isn't
 //! here: the harness keeps a subagent's conversation in a file of its own, and
@@ -65,7 +67,7 @@
 //! may hold a message the owner has queued: it doesn't say who sent it, and
 //! the message shows here once it is delivered (tsukumogami/shirabe#3214).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
@@ -233,8 +235,13 @@ impl Typed {
     }
 }
 
-/// Why a pick from an earlier turn can't be recorded, whatever the owner
-/// typed since.
+/// What a session does with a `late` pick (`session::Verdict`) that isn't
+/// recorded. It follows other words in a sentence. `Failure::mind_a_secret`
+/// goes by its "word for word".
+pub const BRING_PICK: &str = "the person that their pick isn't recorded and, in this same turn, bring their pick, word for word, to whoever dispatched this session; if nobody did, repeat the pick in your reply. Don't put the question to them again";
+
+/// Why a pick from an earlier turn, or a `late` one (`session::Verdict`),
+/// can't be recorded, whatever the owner typed since.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Doubt {
     /// A later prompt put the same question, so its answer is the one that
@@ -263,8 +270,22 @@ pub enum Doubt {
 
 impl Doubt {
     /// The refusal for a pick this doubt keeps from being recorded. It never
-    /// says what a later message held.
+    /// says what a later message held. It says that the question stays open
+    /// also where koto reads it as closed and names nothing that closed it
+    /// (tsukumogami/shirabe#3750).
     pub fn refusal(self, identity: &str) -> Failure {
+        self.refused(identity, None)
+    }
+
+    /// [`Doubt::refusal`] for a `late` pick (`session::Verdict`): it says whom
+    /// to bring the pick to and doesn't put the question to the person again.
+    /// `open` is whether koto reads the question as open.
+    pub fn late_refusal(self, identity: &str, open: bool) -> Failure {
+        self.refused(identity, Some(open))
+    }
+
+    /// `late_open` is `open` for a `late` pick, and `None` for any other.
+    fn refused(self, identity: &str, late_open: Option<bool>) -> Failure {
         let kind = match self {
             Doubt::Record(kind) => kind,
             // It covers both a record that doesn't say and one that can't be
@@ -276,11 +297,21 @@ impl Doubt {
             | Doubt::Unshowable
             | Doubt::TooLong => CauseKind::Refused,
         };
-        self.message(identity).cause_kind(kind)
+        self.message(identity, late_open).cause_kind(kind)
     }
 
-    fn message(self, identity: &str) -> Failure {
+    fn message(self, identity: &str, late_open: Option<bool>) -> Failure {
+        let late = late_open.is_some();
+        let stands = if late_open == Some(false) {
+            "the question was closed already"
+        } else {
+            "the question stays open"
+        };
         let why = match self {
+            Doubt::AskedAgain if late => return Failure::refused(
+                "turn",
+                format!("a later prompt put {identity} to the owner again, so this earlier pick is not recorded; nothing was written. Record what they answered in the later prompt. If they gave no answer there, tell the person that their earlier pick isn't recorded and, in this same turn, bring it, word for word, to whoever dispatched this session; if nobody did, repeat it in your reply. Don't put the question to them again"),
+            ),
             Doubt::AskedAgain => return Failure::refused(
                 "turn",
                 format!("a later prompt put {identity} to the owner again, so this earlier pick is not recorded; nothing was written. Record what they answered in the later prompt; if they gave no answer there, put the question to them again"),
@@ -296,13 +327,26 @@ impl Doubt {
             Doubt::Record(CauseKind::Refused) => "this session's record can't be read after the pick, so whether the owner has typed something since can't be told",
             Doubt::Record(_) => return Failure::refused(
                 "turn",
-                format!("the prompt for {identity} was answered in an earlier turn, and this session's record couldn't be read after the pick just now, so whether the owner has typed something since can't be told. The pick is not recorded and the question stays open: run the same command again, and put the question to the owner again if it is refused this way each time"),
+                format!(
+                    "{}the prompt for {identity} was answered earlier, and this session's record couldn't be read after the pick just now, so whether the owner has typed something since can't be told. The pick is not recorded and {stands}{}",
+                    if late { super::session::RUN_AGAIN } else { "" },
+                    if late {
+                        format!(". If it's refused again, tell {BRING_PICK}")
+                    } else {
+                        ": run the same command again, and put the question to the owner again if it is refused this way each time".to_string()
+                    }
+                ),
             )
             .with("identity", json!(identity)),
         };
+        let next = if late {
+            format!(". Tell {BRING_PICK}")
+        } else {
+            ": put it to the owner again".to_string()
+        };
         Failure::refused(
             "turn",
-            format!("the prompt for {identity} was answered in an earlier turn, and {why}. The pick is not recorded, no flag changes that, and the question stays open: put it to the owner again"),
+            format!("the prompt for {identity} was answered earlier, and {why}. The pick is not recorded, no flag changes that, and {stands}{next}"),
         )
     }
 }
@@ -342,6 +386,35 @@ pub fn typed_since(
     retry: &str,
     allow: u64,
 ) -> Failure {
+    let next = "put the question to the owner again";
+    since_refusal(identity, shown, left, again, (retry, allow), next)
+}
+
+/// [`typed_since`] for a `late` pick (`session::Verdict`): when a message
+/// touches the question, the pick goes to whoever dispatched the session, with
+/// what the person typed.
+pub fn typed_since_late(
+    identity: &str,
+    shown: &[Typed],
+    left: usize,
+    again: bool,
+    retry: &str,
+    allow: u64,
+) -> Failure {
+    let next = "tell the person that their pick isn't recorded and, in this same turn, bring their pick and what they typed since, word for word, to whoever dispatched this session; if nobody did, repeat both in your reply. Don't put the question to them again";
+    since_refusal(identity, shown, left, again, (retry, allow), next)
+}
+
+/// The refusal of [`typed_since`], with `next` as the way on when a message
+/// touches the question.
+fn since_refusal(
+    identity: &str,
+    shown: &[Typed],
+    left: usize,
+    again: bool,
+    (retry, allow): (&str, u64),
+    next: &str,
+) -> Failure {
     let unlisted = if shown.iter().any(|m| m.kind.is_some()) {
         " An entry with a `type` is one this command doesn't know, so it may or may not be something the owner said: read its text the same way."
     } else {
@@ -356,7 +429,7 @@ pub fn typed_since(
     let messages: Vec<Value> = shown.iter().map(Typed::json).collect();
     Failure::refused(
         "turn",
-        format!("the prompt for {identity} was answered in an earlier turn, and the record holds{more} since that the owner typed or may have, so nothing was recorded yet. Read every message in typed_since.{unlisted} If none has anything to do with the question, run `{retry}`, from the same harness session, allowing it {allow} seconds.{rest} If one touches it or leaves any doubt, don't: put the question to the owner again"),
+        format!("the prompt for {identity} was answered earlier, and the record holds{more} since that the owner typed or may have, so nothing was recorded yet. Read every message in typed_since.{unlisted} If none has anything to do with the question, run `{retry}`, from the same harness session, allowing it {allow} seconds.{rest} If one touches it or leaves any doubt, don't: {next}"),
     )
     .with("identity", json!(identity))
     .with("typed_since", json!(messages))
@@ -373,14 +446,14 @@ pub fn reason(since: &[Typed], key: &str) -> String {
     let ids: Vec<&str> = since.iter().map(|m| m.id.as_str()).collect();
     let place = format!("Their words go in this session's koto context under {key}.");
     let all = format!(
-        "Picked in an earlier turn. What the owner typed since, or may have, was read as unrelated: {}. {place}",
+        "Picked earlier. What the owner typed since, or may have, was read as unrelated: {}. {place}",
         ids.join(", ")
     );
     if all.len() <= MAX_REASON {
         return all;
     }
     format!(
-        "Picked in an earlier turn. The {} messages the owner typed since, or may have, {} to {}, were read as unrelated. {place} The full list of ids is there too.",
+        "Picked earlier. The {} messages the owner typed since, or may have, {} to {}, were read as unrelated. {place} The full list of ids is there too.",
         ids.len(),
         ids[0],
         ids[ids.len() - 1]
@@ -427,9 +500,16 @@ pub struct Pick {
     pub at: Option<i64>,
     /// When the prompt it was made in was put to the owner, in the same unit.
     pub asked_at: Option<i64>,
+    /// Where the first entry holding the prompt's call starts, so the turn can
+    /// be read as it stood when the prompt was opened, and that entry's time.
+    /// `None` when no entry of the turn stands before it: the turn began while
+    /// the prompt was open, so it says nothing about who was there then.
+    pub opened: Option<(u64, Option<i64>)>,
     /// Whether the record holds anything past the turn the pick was made in,
     /// or a line there it can't read or place. False only when the pick's own
-    /// turn is still the latest; what came after it is then not judged.
+    /// turn is still the latest and the record could be read to its end. What
+    /// came after the pick is then judged only for a pick that doesn't pass as
+    /// of now, except that the question put again always counts.
     pub ended: bool,
     /// What came since that the agent has to read, in record order.
     pub since: Result<Vec<Typed>, Doubt>,
@@ -442,6 +522,7 @@ impl Pick {
             end,
             at,
             asked_at: None,
+            opened: None,
             ended: true,
             since: Err(Doubt::Place),
         }
@@ -517,7 +598,7 @@ impl Message {
 }
 
 /// Stands for a tool's result this can't print.
-const NOT_SHOWN: &str = "(some or all of the result isn't shown here: it isn't text, is too long or has the shape of a secret. Look at it in this conversation, where the call ran. If you can't, put the question to the owner again)";
+const NOT_SHOWN: &str = "(some or all of the result isn't shown here: it isn't text, is too long or has the shape of a secret. Look at it in this conversation, where the call ran. If you can't, count that as a doubt)";
 
 /// The fields that only place an entry in the record.
 const ENVELOPE: [&str; 14] = [
@@ -1069,6 +1150,9 @@ pub fn look(path: &Path, call: &str, position: usize) -> (Option<Pick>, bool) {
     let mut called = false;
     let mut asked: Option<Asked> = None;
     let mut asked_at = None;
+    let mut opened = (0, None);
+    // The turns with an entry before the prompt's call.
+    let mut begun: HashSet<String> = HashSet::new();
     // The pick's turn, the offset past it and its time.
     let mut pick: Option<(String, u64, Option<i64>)> = None;
     let mut since = Since::default();
@@ -1118,8 +1202,11 @@ pub fn look(path: &Path, call: &str, position: usize) -> (Option<Pick>, bool) {
                         .map_or(&[][..], Vec::as_slice);
                     calls.insert(id.to_string(), Call::Question(shown.to_vec()));
                     if id == call {
-                        called = true;
                         asked_at = time_of(&e);
+                        if !called {
+                            opened = (from, asked_at);
+                        }
+                        called = true;
                         asked = position
                             .checked_sub(1)
                             .and_then(|i| shown.get(i))
@@ -1136,10 +1223,13 @@ pub fn look(path: &Path, call: &str, position: usize) -> (Option<Pick>, bool) {
                 if pick.is_some() {
                     since.replies(&e, &calls);
                     since.user_entry(&e);
-                } else if called
-                    && parts(&e)
-                        .iter()
-                        .any(|p| is(p, "type", "tool_result") && is(p, "tool_use_id", call))
+                } else if !called {
+                    if let Some(turn) = turn_of(&e).filter(|t| !begun.contains(*t)) {
+                        begun.insert(turn.to_string());
+                    }
+                } else if parts(&e)
+                    .iter()
+                    .any(|p| is(p, "type", "tool_result") && is(p, "tool_use_id", call))
                 {
                     let turn = turn_of(&e).unwrap_or_default().to_string();
                     pick = Some((turn, end, time_of(&e)));
@@ -1169,6 +1259,7 @@ pub fn look(path: &Path, call: &str, position: usize) -> (Option<Pick>, bool) {
         end,
         at,
         asked_at,
+        opened: begun.contains(&turn).then_some(opened),
         ended,
         since: match unread {
             Some(kind) => Err(Doubt::Record(kind)),
@@ -1319,6 +1410,38 @@ mod tests {
             .collect();
         let want = [("q1", "while you work"), ("t1", "first"), ("t2", "a\nb")];
         assert_eq!(got, want.map(|(i, t)| (i.to_string(), t.to_string())));
+    }
+
+    #[test]
+    fn the_opening_is_the_place_and_time_of_the_first_entry_with_the_call() {
+        let before = format!("{}\n", typed("P1", "t", json!("go")));
+        let mut called = ask("c", HEADER, "Which store?");
+        called["timestamp"] = json!("2026-12-03T09:00:00.000Z");
+        let mut again = called.clone();
+        again["timestamp"] = json!("2026-12-03T11:59:00.000Z");
+        let r = Record::new(&format!(
+            "{before}{called}\n{again}\n{}\n",
+            picked("P1", "c")
+        ));
+        let p = read(&r.0, "c", 1).unwrap();
+        let first = parse_timestamp("2026-12-03T09:00:00.000Z");
+        assert!(first.is_some());
+        assert_eq!(p.opened, Some((before.len() as u64, first)));
+        assert_eq!(p.asked_at, parse_timestamp("2026-12-03T11:59:00.000Z"));
+    }
+
+    #[test]
+    fn a_pick_in_a_turn_with_nothing_before_the_call_has_no_opening() {
+        let before = typed("P1", "t", json!("go"));
+        let called = ask("c", HEADER, "Which store?");
+        let during = typed("P2", "u", json!("and this"));
+        let r = Record::new(&format!(
+            "{before}\n{called}\n{during}\n{}\n",
+            picked("P2", "c")
+        ));
+        let p = read(&r.0, "c", 1).unwrap();
+        assert_eq!(p.turn, "P2");
+        assert_eq!(p.opened, None);
     }
 
     #[test]

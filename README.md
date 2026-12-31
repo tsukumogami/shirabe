@@ -522,11 +522,11 @@ for a background session whatever the launch settings say.
 `shirabe question render` reads the same variable. In an unattended session
 that no host shows prompts for (below), it prints a prompt only in a turn that
 a person's typing opened, or one that started soon after it, because `shirabe
-question answer` records a pick as the person's only from such a turn. The
-opening turn counts only when the session carries the mark. `render` reads
-that turn from the record `answer` reads, so with `CLAUDE_CONFIG_DIR` set it
-prints none. The guard may still let a prompt open in a turn render doesn't print
-one for.
+question answer` records a pick as the person's only when a person was there as
+its prompt was opened, as it was made or as the command runs. The opening turn
+counts only when the session carries the mark. `render` reads that turn from the
+record `answer` reads, so with `CLAUDE_CONFIG_DIR` set it prints none. The guard
+may still let a prompt open in a turn render doesn't print one for.
 
 A program that hosts a session over stream-json can make two statements the
 guard reads. With `SHIRABE_QUESTION_HOST` set to the session's id, it says that
