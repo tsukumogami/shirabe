@@ -372,6 +372,12 @@ const TRAILER: &str = "feat: add x\n\nCo-Authored-By: Claude <noreply@anthropic.
 /// A scratch `origin.git` and `work`, whose `main` holds one pushed commit
 /// and one unpushed trailer commit.
 fn trailer_repo(h: &Host) -> String {
+    repo(h, "work", "origin.git", TRAILER)
+}
+
+/// A scratch repository `dir` with the bare `remote` as its `origin`: its
+/// `main` holds one pushed commit and one unpushed commit, `unpushed`.
+fn repo(h: &Host, dir: &str, remote: &str, unpushed: &str) -> String {
     let git = |dir: &str, args: &[&str]| {
         let out = std::process::Command::new("git")
             .current_dir(h.dir(dir))
@@ -386,16 +392,13 @@ fn trailer_repo(h: &Host) -> String {
             .unwrap();
         assert!(out.status.success(), "git {args:?}");
     };
-    git("", &["init", "-q", "--bare", "-b", "main", "origin.git"]);
-    git("", &["init", "-q", "-b", "main", "work"]);
-    git("work", &["remote", "add", "origin", &h.dir("origin.git")]);
-    git(
-        "work",
-        &["commit", "-q", "--allow-empty", "-m", "chore: base"],
-    );
-    git("work", &["push", "-q", "origin", "main"]);
-    git("work", &["commit", "-q", "--allow-empty", "-m", TRAILER]);
-    h.dir("work")
+    git("", &["init", "-q", "--bare", "-b", "main", remote]);
+    git("", &["init", "-q", "-b", "main", dir]);
+    git(dir, &["remote", "add", "origin", &h.dir(remote)]);
+    git(dir, &["commit", "-q", "--allow-empty", "-m", "chore: base"]);
+    git(dir, &["push", "-q", "origin", "main"]);
+    git(dir, &["commit", "-q", "--allow-empty", "-m", unpushed]);
+    h.dir(dir)
 }
 
 /// The plugin's entry point on `command` run in `cwd`.
@@ -444,6 +447,126 @@ fn a_look_at_the_remote_branch_may_come_before_the_push() {
     assert!(r.contains(" subject: feat: add x\n"), "{r}");
 }
 
+/// From the folder above the repository, so the push is checked only if the
+/// `cd` is followed and the fetch doesn't hide it.
+#[test]
+fn a_push_after_a_cd_and_a_fetch_is_checked_in_that_repository() {
+    let h = Host::new();
+    trailer_repo(&h);
+    let above = h.dir("");
+    let push = |refspec: &str| {
+        let cmd = format!("cd work && git fetch origin main && git push origin {refspec}");
+        plugin_in(&cmd, &above, &[])
+    };
+    let r = push("main~1:refs/heads/topic");
+    assert!(r.is_empty(), "a push that sends no trailer: {r}");
+    let r = push("main:refs/heads/topic");
+    assert!(r.contains("commit/no-ai-trailer: "), "{r}");
+    assert!(r.contains(" subject: feat: add x\n"), "{r}");
+}
+
+/// A repository `outer` and a repository `outer/inner` inside it, each with a
+/// `body.md`. The one named `broken` has a trailer commit to push and a body
+/// without a separator; the other's commit and body keep every rule. Returns
+/// the path of `outer`.
+fn outer_and_inner(h: &Host, broken: &str) -> String {
+    for (dir, remote) in [("outer", "outer.git"), ("outer/inner", "inner.git")] {
+        let (commit, body) = if dir == broken {
+            (TRAILER, "Adds x.\n")
+        } else {
+            (
+                "feat: add y\n",
+                "Adds x.\n\n---\n\nThe tests hold it.\n\nFixes #1\n",
+            )
+        };
+        repo(h, dir, remote, commit);
+        h.write(&format!("{dir}/body.md"), body);
+    }
+    h.dir("outer")
+}
+
+const PR_FROM_FILE: &str = "gh pr create --title 'feat: x' --body-file";
+
+/// Each command runs in `outer`, once with `outer` broken and once with
+/// `inner`, so the answer tells which of the two was checked.
+#[test]
+fn a_push_and_a_body_file_are_checked_in_the_directory_the_command_is_in() {
+    for broken in ["outer", "outer/inner"] {
+        let h = Host::new();
+        let outer = outer_and_inner(&h, broken);
+        let check = |cmd: &str, dir: &str, fault: &str| {
+            let r = plugin_in(cmd, &outer, &[]);
+            if dir == broken {
+                assert!(r.contains(fault), "{broken} is broken, {cmd:?}: {r}");
+            } else {
+                assert!(r.is_empty(), "{broken} is broken, {cmd:?}: {r}");
+            }
+        };
+        for (cd, dir) in [
+            ("", "outer"),
+            ("cd inner; ", "outer/inner"),
+            ("cd inner && ", "outer/inner"),
+            ("CDPATH=/v cd inner; ", "outer/inner"),
+            ("HOME=/v cd inner; ", "outer/inner"),
+        ] {
+            check(
+                &format!("{cd}git push origin main"),
+                dir,
+                " subject: feat: add x\n",
+            );
+            check(
+                &format!("{cd}{PR_FROM_FILE} body.md"),
+                dir,
+                "pr-body/one-separator: ",
+            );
+        }
+        check(
+            "git -C inner push origin main",
+            "outer/inner",
+            " subject: feat: add x\n",
+        );
+    }
+}
+
+/// The hook reads before the command runs, so a body file an earlier part
+/// names isn't judged, whatever it holds now. A push after it still is.
+#[test]
+fn a_body_file_an_earlier_part_names_with_a_slash_at_its_end_is_refused() {
+    for broken in ["outer", "outer/inner"] {
+        let h = Host::new();
+        let outer = outer_and_inner(&h, broken);
+        for (cmd, dir) in [
+            (
+                format!("cp new inner/body.md/; {PR_FROM_FILE} inner/body.md"),
+                "outer",
+            ),
+            (
+                format!("cd inner; cp new body.md/; {PR_FROM_FILE} body.md"),
+                "outer/inner",
+            ),
+            (
+                format!(
+                    "CDPATH=/v cd inner; cp new body.md/; {PR_FROM_FILE} {outer}/inner/body.md"
+                ),
+                "outer/inner",
+            ),
+        ] {
+            let r = plugin_in(&cmd, &outer, &[]);
+            assert!(r.contains(SAME_COMMAND), "{cmd:?}: {r}");
+            assert!(!r.contains("pr-body/one-separator: "), "{cmd:?}: {r}");
+
+            let cmd = format!("{cmd}; git push origin main");
+            let r = plugin_in(&cmd, &outer, &[]);
+            assert!(r.contains(SAME_COMMAND), "{cmd:?}: {r}");
+            assert_eq!(
+                r.contains(" subject: feat: add x\n"),
+                dir == broken,
+                "{broken} is broken, {cmd:?}: {r}"
+            );
+        }
+    }
+}
+
 /// The rows of `rows` whose deny reason, for a command run in `/`, fails
 /// `want`, each with that reason. A push checked there is denied for its work
 /// tree, so an empty reason means that no push was checked.
@@ -455,11 +578,146 @@ fn rows_failing(rows: &[&str], want: impl Fn(&str) -> bool) -> Vec<String> {
         .collect()
 }
 
+/// The push itself was looked at: `/`, where these tests run, is no work tree.
+fn checked(r: &str) -> bool {
+    r.contains("`git push` (work tree: ") && r.contains("commit/no-ai-trailer")
+}
+
 const SAME_COMMAND: &str = "(same command: ";
+
+/// A push was checked, and nothing before it was refused.
+fn passes(r: &str) -> bool {
+    checked(r) && !r.contains(SAME_COMMAND)
+}
 
 /// The requirements' words for a remote that may come before a push.
 const REMOTE_NAME: &str = "a name of ASCII letters, digits, `.`, `_` and `-` \
     that starts with neither `.` nor `-`";
+const RUN_IT_FIRST: &str = "Fix: run the earlier part as a command of its own first, \
+    then run this one by itself.\n";
+/// The same advice after a form that passes.
+const OR_RUN_IT_FIRST: &str = "Or run the earlier part as a command of its own first, \
+    then run this one by itself.\n";
+
+#[test]
+fn a_plain_fetch_may_come_before_a_push() {
+    let failing = rows_failing(
+        &[
+            "git fetch; git push",
+            "git fetch origin && git push",
+            "git fetch origin main && git push",
+            "git fetch origin main topic/a refs/heads/b; git push",
+            "git fetch -q origin main; git push",
+            "git fetch origin --prune; git push",
+            "git fetch -q --prune --tags; git push",
+            "git fetch --quiet -p origin; git push",
+            "git fetch --all && git push",
+            "git fetch -f origin main; git push",
+            "git fetch --force origin main; git push",
+            "git fetch -v origin; git push",
+            "git fetch --verbose origin; git push",
+            "git fetch --no-tags origin; git push",
+            "git fetch --prune --prune-tags origin; git push",
+            "git fetch \"origin\"; git push",
+            "git fetch 'origin' main; git push",
+            "git fetch \"origin\" \"topic\" && git push",
+            "git -C sub fetch origin; git push",
+            "echo $(git fetch origin); git push",
+            "git --no-pager fetch origin; git push",
+            "git -P fetch origin; git push",
+            "git fetch origin || true; git push",
+            "git fetch origin || exit 1; git push",
+            "git fetch origin || git fetch upstream; git push",
+            "git fetch origin || git push",
+            "make && git fetch origin; git push",
+            "make || git fetch origin; git push",
+            "make &&\ngit fetch origin; git push",
+            "make ||\ngit fetch origin; git push",
+            "echo $(git fetch origin || true); git push",
+        ],
+        passes,
+    );
+    assert!(failing.is_empty(), "{failing:#?}");
+}
+
+#[test]
+fn a_refused_fetch_names_the_form_that_passes() {
+    let failing = rows_failing(
+        &[
+            "git fetch --upload-pack=x origin; git push",
+            "git fetch --depth 1 origin; git push",
+            "git fetch /srv/r.git; git push",
+            "git fetch ../r; git push",
+            "git fetch https://example.com/r.git; git push",
+            "git fetch origin a:refs/heads/b; git push",
+            "git fetch origin +a; git push",
+            "git fetch $REMOTE; git push",
+            "git fetch origin \"$B\"; git push",
+            "git fetch \"\"; git push",
+            "git fetch \"a b\"; git push",
+            "git fetch '\"origin\"'; git push",
+            "git fetch \"origin;x\"; git push",
+            "git -c a.b=x fetch origin; git push",
+            "git --config-env=a.b=X fetch origin; git push",
+            "echo $(git fetch --depth=1); git push",
+            "git fetch --depth=1 || true; git push",
+            "git fetch origin | cat; git push",
+            "make |\ngit fetch origin; git push",
+            "git fetch origin & git push",
+            "(git fetch origin); git push",
+            "if git fetch origin; then git push; fi",
+            "git fetch origin # update\ngit push",
+            "git fetch origin >/dev/null; git push",
+            "git fetch origin feature@2; git push",
+            "git fetch team/fork; git push",
+            "git fetch a+b; git push",
+            "git fetch origin \u{e9}; git push",
+            "(ls; git fetch origin; ls); git push",
+            "echo `ls; git fetch origin; ls`; git push",
+            "ls; \\\ngit fetch origin; git push",
+        ],
+        |r| {
+            r.contains(SAME_COMMAND)
+                && r.contains("write the earlier part as `git fetch [<remote> [<branch>...]]` with no options but `-q`, `--quiet`, `-v`, `--verbose`, `-p`, `--prune`, `--prune-tags`, `--tags`, `--no-tags`, `--all`, `-f` and `--force`")
+                && r.contains("in ASCII letters, digits, spaces and `/._+-` only")
+                && r.contains(REMOTE_NAME)
+                && r.contains("only `;`, `&&`, `||` or a newline directly before or after it")
+                && r.contains("no newline in front that continues a `|` or follows a backslash")
+                && r.contains("no parentheses or backquotes around it")
+                && r.contains(OR_RUN_IT_FIRST)
+        },
+    );
+    assert!(failing.is_empty(), "{failing:#?}");
+    let failing = rows_failing(&["git fetch origin || git checkout other; git push"], |r| {
+        r.contains(SAME_COMMAND) && r.contains("`git checkout`")
+    });
+    assert!(failing.is_empty(), "{failing:#?}");
+}
+
+/// A fetch with a variable, a pipe or an `if` is refused before a push, and
+/// passes as the refusal says: as a command of its own, then the push alone.
+#[test]
+fn a_refused_fetch_and_its_push_pass_as_commands_of_their_own() {
+    for (fetch, together) in [
+        (
+            "git fetch origin \"$B\"",
+            "git fetch origin \"$B\" && git push",
+        ),
+        (
+            "git fetch origin 2>&1 | tail -3",
+            "git fetch origin 2>&1 | tail -3; git push",
+        ),
+        ("git fetch origin", "if git fetch origin; then git push; fi"),
+    ] {
+        let r = plugin(together, &[]);
+        assert!(r.contains(SAME_COMMAND), "{together:?}: {r}");
+        assert!(r.contains(OR_RUN_IT_FIRST), "{together:?}: {r}");
+        let r = plugin(fetch, &[]);
+        assert!(r.is_empty(), "{fetch:?}: {r}");
+    }
+    let r = plugin("git push", &[]);
+    assert!(passes(&r), "{r}");
+}
 
 #[test]
 fn a_refused_ls_remote_names_the_form_that_passes() {
@@ -493,6 +751,108 @@ fn a_refused_ls_remote_names_the_form_that_passes() {
         },
     );
     assert!(failing.is_empty(), "{failing:#?}");
+}
+
+#[test]
+fn a_refusal_with_no_passing_form_keeps_the_general_advice() {
+    let failing = rows_failing(
+        &[
+            "git commit -m x; git push",
+            "git checkout other && git push",
+            "sudo ls; git push",
+            "gh pr checkout 3; git push",
+            "echo $(git commit -m x); git push",
+        ],
+        |r| r.contains(SAME_COMMAND) && r.contains(RUN_IT_FIRST),
+    );
+    assert!(failing.is_empty(), "{failing:#?}");
+}
+
+/// What a refusal advises, written that way, passes.
+#[test]
+fn the_form_a_refusal_names_passes_as_written() {
+    for (refused, named, advised) in [
+        (
+            "git fetch origin 2>&1 | tail -3; git push",
+            "`git fetch [<remote> [<branch>...]]`",
+            &[
+                "git fetch; git push",
+                "git fetch origin && git push",
+                "git fetch origin main topic || git push",
+                "git fetch my_fork-2.x refs/heads/a+b_1.0; git push",
+                "git fetch -q --quiet -v --verbose -p --prune --prune-tags origin main\ngit push",
+                "git fetch --tags --no-tags --all -f --force; git push",
+                "git fetch _A.z-9; git push",
+                "git fetch 9 a/._+-Z9; git push",
+                "ls &&\ngit fetch origin; git push",
+                "ls ||\ngit fetch origin; git push",
+                "ls; git fetch origin; git push",
+                "ls && git fetch origin; git push",
+                "ls || git fetch origin; git push",
+                "ls\ngit fetch origin; git push",
+            ][..],
+        ),
+        (
+            "git ls-remote --heads origin; git push",
+            "`git ls-remote <remote> [<pattern>...]`",
+            &[
+                "git ls-remote origin; git push",
+                "git ls-remote origin topic main && git push",
+                "git ls-remote _A.z-9; git push",
+                "git ls-remote 9 a/._+-Z9 +b /c .d; git push",
+                "git ls-remote my_fork-2.x refs/heads/a+b_1.0; git push",
+                "git ls-remote origin topic\ngit push",
+                "ls; git ls-remote origin; git push",
+                "ls && git ls-remote origin; git push",
+                "ls\ngit ls-remote origin; git push",
+            ][..],
+        ),
+    ] {
+        let r = plugin(refused, &[]);
+        assert!(
+            r.contains(&format!("Fix: write the earlier part as {named}")),
+            "{refused:?}: {r}"
+        );
+        let failing = rows_failing(advised, passes);
+        assert!(failing.is_empty(), "{named}: {failing:#?}");
+    }
+}
+
+/// After a `cd` the hook can't follow, `git -C` passes with an absolute path,
+/// as the refusal says, and not with a relative one; the refusal names the
+/// part that lost the directory.
+#[test]
+fn the_directory_refusal_names_a_path_that_passes() {
+    const ADVICE: &str = "Fix: run the push from the repository's directory, \
+        or with `git -C <path>` and an absolute literal path.\n";
+    let h = Host::new();
+    let work = trailer_repo(&h);
+    let r = plugin_in(
+        &format!("cd \"$X\"; git -C {work} push origin main"),
+        "/",
+        &[],
+    );
+    assert!(r.contains(" subject: feat: add x\n"), "{r}");
+    assert!(!r.contains("(directory: "), "{r}");
+    for (cmd, cause) in [
+        ("cd \"$X\"; git push", "(directory: an earlier `cd $X` "),
+        (
+            "cd \"$X\"; git -C sub push",
+            "(directory: an earlier `cd $X` ",
+        ),
+        (
+            "cd \"$X\"; cd sub; git push",
+            "(directory: an earlier `cd $X` ",
+        ),
+        (
+            "git -C \"$X\" push",
+            "(directory: `git -C $X` isn't a literal path)",
+        ),
+    ] {
+        let r = plugin(cmd, &[]);
+        assert!(r.contains(cause), "{cmd:?}: {r}");
+        assert!(r.contains(ADVICE), "{cmd:?}: {r}");
+    }
 }
 
 /// The first executable `git` on this process's `PATH`.

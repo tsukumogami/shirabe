@@ -85,6 +85,9 @@ pub struct Segment {
     /// `||` or follows a backslash. No parentheses or backquotes enclose the
     /// segment, except outside the `$(...)` it is directly in.
     pub plain: bool,
+    /// [`Segment::plain`], with a `||` accepted wherever a `&&` is, a newline
+    /// in front that continues a `&&` or `||`, and `'` and `"` in the text.
+    pub plain_beside_or: bool,
 }
 
 /// A command substitution: its span in the scanned text (the part between
@@ -345,12 +348,15 @@ impl Level {
     }
 
     /// [`Segment::plain`] for the segment whose words start at byte `start`
-    /// and which ends at byte `at`.
-    fn plain(&self, s: &[u8], start: usize, at: usize) -> bool {
+    /// and which ends at byte `at`; [`Segment::plain_beside_or`] when `or`.
+    fn plain(&self, s: &[u8], start: usize, at: usize, or: bool) -> bool {
         let blank = |b: &u8| matches!(b, b' ' | b'\t');
-        let text = s[start..at]
-            .iter()
-            .all(|b| b.is_ascii_alphanumeric() || b"/._+-".contains(b) || blank(b));
+        let text = s[start..at].iter().all(|b| {
+            b.is_ascii_alphanumeric()
+                || b"/._+-".contains(b)
+                || blank(b)
+                || (or && b"\"'".contains(b))
+        });
         let mut before = &s[self.from..start];
         while let [head @ .., b] = before {
             if !blank(b) {
@@ -363,12 +369,15 @@ impl Level {
             // Refused whatever the backslash belongs to: a continued line, a
             // comment or a word that ends in an escaped backslash.
             [.., b'\\', b'\n'] => false,
+            [.., b'\n'] if or && self.last_sep == Sep::AndOr => true,
             [.., b';' | b'\n'] => self.last_sep == Sep::Seq,
             [.., b'&', b'&'] => self.last_sep == Sep::AndOr,
+            [.., b'|', b'|'] => or && self.last_sep == Sep::AndOr,
             _ => false,
         };
         let closes = match &s[at..] {
             [] | [b';' | b'\n', ..] | [b'&', b'&', ..] => true,
+            [b'|', b'|', ..] => or,
             [b')', ..] => self.end == End::Paren,
             _ => false,
         };
@@ -381,11 +390,14 @@ impl Level {
         let Some(first) = self.words.first() else {
             return false;
         };
-        let plain = self.plain(s, first.span.start, at);
+        let start = first.span.start;
+        let plain = self.plain(s, start, at, false);
+        let plain_beside_or = plain || self.plain(s, start, at, true);
         self.out.segments.push(Segment {
             words: std::mem::take(&mut self.words),
             groups: self.groups.clone(),
             plain,
+            plain_beside_or,
         });
         self.pushed_since_sep = true;
         true
@@ -1012,6 +1024,29 @@ mod tests {
         assert_eq!(tokenize(&heredoc), Err(Refused::TooDeep));
         // Backquotes nest through escaping; a few levels are fine.
         assert!(tokenize("echo `a \\`b\\``").is_ok());
+    }
+
+    /// `plain_beside_or` is `plain` with `||`, a line continued by `&&` or
+    /// `||`, and quotes accepted, and nothing else.
+    #[test]
+    fn a_plain_segment_beside_or_is_told_apart() {
+        for (cmd, plain, beside_or) in [
+            ("a; b", [true, true], [true, true]),
+            ("a && b", [true, true], [true, true]),
+            ("a || b", [false, false], [true, true]),
+            ("a &&\nb", [true, false], [true, true]),
+            ("a ||\nb", [false, false], [true, true]),
+            ("a | b", [false, false], [false, false]),
+            ("a |\nb", [false, false], [false, false]),
+            ("a & b", [false, false], [false, false]),
+            ("a 'b'; \"c\" d", [false, false], [true, true]),
+            ("a \"$B\"; b 'c;d'", [false, false], [false, false]),
+        ] {
+            let t = tokenize(cmd).unwrap();
+            let of = |flag: fn(&Segment) -> bool| t.segments.iter().map(flag).collect::<Vec<_>>();
+            assert_eq!(of(|s| s.plain), plain, "{cmd:?}");
+            assert_eq!(of(|s| s.plain_beside_or), beside_or, "{cmd:?}");
+        }
     }
 
     #[test]

@@ -55,6 +55,24 @@ impl Action {
     }
 }
 
+/// The earlier part of the command that R7 case 11 is about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Earlier {
+    /// What it does to the guarded action, as the reason says it.
+    pub what: String,
+    /// The form that passes in one command, where there is one.
+    pub instead: Option<&'static str>,
+}
+
+impl<T: Into<String>> From<T> for Earlier {
+    fn from(what: T) -> Self {
+        Earlier {
+            what: what.into(),
+            instead: None,
+        }
+    }
+}
+
 /// A case the hook can't decide, which denies the guarded action (PRD R7).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Case {
@@ -125,7 +143,7 @@ pub enum Case {
     /// Case 10.
     Wrapped,
     /// Case 11.
-    SameCommand(String),
+    SameCommand(Earlier),
     /// Case 12.
     Oversize,
 }
@@ -241,7 +259,7 @@ fn describe(case: &Case) -> (String, String, &'static str) {
         Case::Directory(why) => (
             "directory".into(),
             why.clone(),
-            "run the push from the repository's directory, or with `git -C <path>` and a literal path.",
+            "run the push from the repository's directory, or with `git -C <path>` and an absolute literal path.",
         ),
         Case::DetachedHead => (
             "HEAD".into(),
@@ -308,9 +326,9 @@ fn describe(case: &Case) -> (String, String, &'static str) {
             "the guarded command runs behind a wrapper, a variable or a command substitution, which the hook can't see through".into(),
             "run it as a plain command of its own, not through `sudo`, `env`, `bash -c`, `eval`, a variable or `$(...)`.",
         ),
-        Case::SameCommand(what) => (
+        Case::SameCommand(earlier) => (
             "same command".into(),
-            what.clone(),
+            earlier.what.clone(),
             "run the earlier part as a command of its own first, then run this one by itself.",
         ),
         Case::Oversize => (
@@ -340,6 +358,15 @@ fn is_body_case(case: &Case) -> bool {
 /// The paragraph for one fail-closed case.
 pub fn fail_closed(f: &FailClosed) -> String {
     let (word, why, fix) = describe(&f.case);
+    let fix = match &f.case {
+        Case::SameCommand(Earlier {
+            instead: Some(form),
+            ..
+        }) => format!(
+            "write the earlier part as {form}; so written, it may come before a push in one command. Or {fix}"
+        ),
+        _ => fix.to_string(),
+    };
     let mut out = format!(
         "shirabe could not check this `{}` ({word}: {why}), so it is denied.\n\
          It is guarded by: {}.\n\
@@ -431,6 +458,32 @@ mod tests {
             "shirabe denied this `gh pr create` before it ran.\n\n\
              pr-body/one-separator: Needs one separator: first; second\n  \
              full text: references/pr-body-conformance.md lines 51-56"
+        );
+    }
+
+    #[test]
+    fn a_same_command_reason_names_the_form_that_passes_where_there_is_one() {
+        let fix = |instead: Option<&'static str>| {
+            let r = fail_closed(&FailClosed {
+                action: Action::Push,
+                case: Case::SameCommand(Earlier {
+                    what: "w".into(),
+                    instead,
+                }),
+            });
+            r.lines()
+                .find_map(|l| l.strip_prefix("Fix: "))
+                .unwrap()
+                .to_string()
+        };
+        assert_eq!(
+            fix(None),
+            "run the earlier part as a command of its own first, then run this one by itself."
+        );
+        assert_eq!(
+            fix(Some("`x`")),
+            "write the earlier part as `x`; so written, it may come before a push in one command. \
+             Or run the earlier part as a command of its own first, then run this one by itself."
         );
     }
 

@@ -53,7 +53,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use super::reason::{Action, Case, FailClosed, PrAction};
+use super::reason::{Action, Case, Earlier, FailClosed, PrAction};
 use super::tokenize::{HereDoc, Segment, Tokenized, Word};
 
 /// Heads that run another command (PRD Definitions, wrapped guarded command),
@@ -77,9 +77,9 @@ const RESERVED: &[&str] = &[
 ];
 
 /// `git` subcommands an earlier segment may run before a push in the same
-/// command: none changes what the push would send, except `fetch`, which can
-/// only shrink it (PRD R7 case 11). `ls-remote` isn't here: only the form
-/// [`plain_ls_remote`] accepts may come first.
+/// command: none changes what the push would send (PRD R7 case 11).
+/// `ls-remote` and `fetch` aren't here: only the forms [`plain_ls_remote`] and
+/// [`plain_fetch`] accept may come first.
 const READ_ONLY_GIT: &[&str] = &[
     "status",
     "log",
@@ -91,8 +91,41 @@ const READ_ONLY_GIT: &[&str] = &[
     "ls-files",
     "grep",
     "blame",
-    "fetch",
 ];
+
+/// The options a `git fetch` before a push may have. None takes a value or
+/// names a program to run.
+const FETCH_OPTIONS: &[&str] = &[
+    "-q",
+    "--quiet",
+    "-v",
+    "--verbose",
+    "-p",
+    "--prune",
+    "--prune-tags",
+    "--tags",
+    "--no-tags",
+    "--all",
+    "-f",
+    "--force",
+];
+
+/// The form [`plain_ls_remote`] accepts, as the refusal names it.
+const LS_REMOTE_FORM: &str = "`git ls-remote <remote> [<pattern>...]` without options, in \
+    ASCII letters, digits, spaces and `/._+-` only, `<remote>` being a name of ASCII letters, \
+    digits, `.`, `_` and `-` that starts with neither `.` nor `-`, with only `;`, `&&` or a \
+    newline directly before or after it, no newline in front that continues a `|`, `&&` or `||` \
+    or follows a backslash, and with no parentheses or backquotes around it";
+
+/// A form [`plain_fetch`] accepts, as the refusal names it. Quotes pass too,
+/// which the refusal leaves out.
+const FETCH_FORM: &str = "`git fetch [<remote> [<branch>...]]` with no options but `-q`, \
+    `--quiet`, `-v`, `--verbose`, `-p`, `--prune`, `--prune-tags`, `--tags`, `--no-tags`, \
+    `--all`, `-f` and `--force`, in ASCII letters, digits, spaces and `/._+-` only, \
+    `<remote>` being a name of ASCII letters, digits, `.`, `_` and `-` that starts with neither \
+    `.` nor `-`, no `<branch>` starting with `+`, with only `;`, `&&`, `||` or a newline directly \
+    before or after it, no newline in front that continues a `|` or follows a backslash, and with \
+    no parentheses or backquotes around it";
 
 /// A guarded `gh pr create|edit` segment.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -145,12 +178,30 @@ struct Nested {
     /// Where it starts in the command: the substitution's own text, or a
     /// here-document's `<<` operator.
     start: usize,
-    /// The first head in it that rules out a later push.
-    blocker: Option<String>,
+    /// The first part of it that rules out a later push.
+    blocker: Option<Blocker>,
     /// Every word in it, for the body-file check.
     words: Vec<Word>,
     /// The directory of the top-level segment it sits in.
     dir: Option<PathBuf>,
+}
+
+/// An earlier part of the command that rules out a later push.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Blocker {
+    /// Its head, as the refusal names it.
+    head: String,
+    /// The form that passes in the same command, where there is one.
+    instead: Option<&'static str>,
+}
+
+impl From<String> for Blocker {
+    fn from(head: String) -> Self {
+        Blocker {
+            head,
+            instead: None,
+        }
+    }
 }
 
 /// What the coarse "named in the text" test finds (PRD Definitions).
@@ -854,22 +905,60 @@ fn plain_ls_remote(seg: &Segment) -> bool {
     }
 }
 
-/// The head of a segment that rules out a later push in the same command: a
-/// wrapper or computed head, a `git` subcommand that isn't read-only, an
-/// `ls-remote` that isn't a [`plain_ls_remote`], or a command such as `gh pr
-/// checkout` that switches the branch (PRD R7 case 11). `k` is the segment's
-/// [`kind`].
-fn push_blocker_of(seg: &Segment, k: &Kind) -> Option<String> {
+/// Whether a `git fetch` segment, its arguments `args`, is `git fetch
+/// [<remote> [<branch>...]]` with [`FETCH_OPTIONS`] only:
+/// [`Segment::plain_beside_or`], no `-c` before `fetch`, the remote a name as
+/// in [`plain_ls_remote`], and no branch that starts with `+`. An argument may
+/// be quoted, so what is left without the quotes is checked again; no `:` gets
+/// through, so no branch names where it is stored.
+fn plain_fetch(seg: &Segment, args: &[Word]) -> bool {
+    let before = &seg.words[..seg.words.len() - args.len()];
+    let (options, names): (Vec<&str>, Vec<&str>) = args
+        .iter()
+        .map(|w| w.text.as_str())
+        .partition(|t| t.starts_with('-'));
+    seg.plain_beside_or
+        && before.first().is_some_and(|w| w.text == "git")
+        && !before.iter().any(|w| w.text == "-c")
+        && options.iter().all(|o| FETCH_OPTIONS.contains(o))
+        && names.iter().all(|n| {
+            !n.is_empty()
+                && n.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"/._+-".contains(&b))
+        })
+        && names
+            .first()
+            .is_none_or(|r| !r.starts_with('.') && !r.contains(['/', '+']))
+        && !names.iter().any(|n| n.starts_with('+'))
+}
+
+/// The part of the command that rules out a later push, when a segment is
+/// one: a wrapper or computed head, a `git` subcommand that isn't read-only,
+/// an `ls-remote` or `fetch` that isn't a [`plain_ls_remote`] or a
+/// [`plain_fetch`], or a command such as `gh pr checkout` that switches the
+/// branch (PRD R7 case 11). `k` is the segment's [`kind`].
+fn push_blocker_of(seg: &Segment, k: &Kind) -> Option<Blocker> {
     match k {
-        Kind::Wrapper { head, .. } => Some(head.clone()),
-        Kind::ChangesPush(what) => Some(what.clone()),
-        Kind::Git { sub: Some(s), .. } => {
-            let allowed = if s == "ls-remote" {
-                plain_ls_remote(seg)
-            } else {
-                READ_ONLY_GIT.contains(&s.as_str())
+        Kind::Wrapper { head, .. } => Some(head.clone().into()),
+        Kind::ChangesPush(what) => Some(what.clone().into()),
+        Kind::Git {
+            sub: Some(s),
+            rest,
+            bad_option,
+            ..
+        } => {
+            let (allowed, instead) = match s.as_str() {
+                "ls-remote" => (plain_ls_remote(seg), Some(LS_REMOTE_FORM)),
+                "fetch" => (
+                    bad_option.is_none() && plain_fetch(seg, rest),
+                    Some(FETCH_FORM),
+                ),
+                s => (READ_ONLY_GIT.contains(&s), None),
             };
-            (!allowed).then(|| format!("git {s}"))
+            (!allowed).then(|| Blocker {
+                head: format!("git {s}"),
+                instead,
+            })
         }
         _ => None,
     }
@@ -932,8 +1021,8 @@ pub fn classify(tok: &Tokenized, cwd: Option<&Path>) -> Classified {
     let mut stack: Vec<(usize, Option<PathBuf>)> = Vec::new();
     // Why the directory became unknown, for the deny.
     let mut lost = String::from("the hook input gives no absolute `cwd`");
-    // Heads of earlier segments that rule out a later push, first one kept.
-    let mut push_blocker: Option<String> = None;
+    // The earlier segment that rules out a later push, the first one kept.
+    let mut push_blocker: Option<Blocker> = None;
     // Command substitutions run before the segment they sit in, so one that
     // starts before a guarded segment ends is an earlier part of the command.
     c.nested = nested_in(tok);
@@ -966,7 +1055,9 @@ pub fn classify(tok: &Tokenized, cwd: Option<&Path>) -> Classified {
                     [w] => moved(dir.as_deref(), w),
                     _ => None,
                 };
-                if to.is_none() {
+                // A literal path that can't be followed is relative, and the
+                // directory was unknown before it: the reason stays.
+                if to.is_none() && !matches!(args.as_slice(), [w] if literal(w)) {
                     lost = format!(
                         "an earlier `{}` moves to a directory the hook can't follow (no argument, `-`, or not a literal path)",
                         seg.words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ")
@@ -985,10 +1076,10 @@ pub fn classify(tok: &Tokenized, cwd: Option<&Path>) -> Classified {
                         case: Case::Wrapped,
                     }));
                 }
-                push_blocker.get_or_insert(head);
+                push_blocker.get_or_insert(head.into());
             }
             Kind::ChangesPush(what) => {
-                push_blocker.get_or_insert(what);
+                push_blocker.get_or_insert(what.into());
             }
             Kind::Gh {
                 action,
@@ -1018,9 +1109,7 @@ pub fn classify(tok: &Tokenized, cwd: Option<&Path>) -> Classified {
                 git_assignment,
             } => {
                 if sub.as_deref() != Some("push") {
-                    if let Some(head) = blocker {
-                        push_blocker.get_or_insert(head);
-                    }
+                    push_blocker = push_blocker.or(blocker);
                     continue;
                 }
                 let fail = |case| {
@@ -1033,10 +1122,13 @@ pub fn classify(tok: &Tokenized, cwd: Option<&Path>) -> Classified {
                     c.items.push(fail(Case::UnknownOption(opt)));
                     continue;
                 }
-                if let Some(head) = &push_blocker {
-                    c.items.push(fail(Case::SameCommand(format!(
-                        "an earlier `{head}` in the same command could change what the push sends, and the hook checks before it runs"
-                    ))));
+                if let Some(Blocker { head, instead }) = &push_blocker {
+                    c.items.push(fail(Case::SameCommand(Earlier {
+                        what: format!(
+                            "an earlier `{head}` in the same command could change what the push sends, and the hook checks before it runs"
+                        ),
+                        instead: *instead,
+                    })));
                     continue;
                 }
                 // Asked for the first push only: every later one has the
@@ -1046,11 +1138,15 @@ pub fn classify(tok: &Tokenized, cwd: Option<&Path>) -> Classified {
                     .iter()
                     .take_while(|n| n.start < seg_end)
                     .find_map(|n| n.blocker.clone());
-                if let Some(head) = in_substitution {
-                    c.items.push(fail(Case::SameCommand(format!(
-                        "a `{head}` in a command substitution that runs before the push could change what it sends, and the hook checks before either runs"
-                    ))));
-                    push_blocker = Some(head);
+                if let Some(found) = in_substitution {
+                    c.items.push(fail(Case::SameCommand(Earlier {
+                        what: format!(
+                            "a `{}` in a command substitution that runs before the push could change what it sends, and the hook checks before either runs",
+                            found.head
+                        ),
+                        instead: found.instead,
+                    })));
+                    push_blocker = Some(found);
                     continue;
                 }
                 let mut at = dir.clone();
@@ -1058,7 +1154,11 @@ pub fn classify(tok: &Tokenized, cwd: Option<&Path>) -> Classified {
                 for w in &c_dirs {
                     at = moved(at.as_deref(), w);
                     if at.is_none() {
-                        why = format!("`git -C {}` isn't a literal path", w.text);
+                        // A relative literal path leaves the reason the
+                        // directory was unknown before it.
+                        if !literal(w) {
+                            why = format!("`git -C {}` isn't a literal path", w.text);
+                        }
                         break;
                     }
                 }
@@ -1071,7 +1171,7 @@ pub fn classify(tok: &Tokenized, cwd: Option<&Path>) -> Classified {
                     None => c.items.push(fail(Case::Directory(why))),
                 }
                 // A push changes the remote-tracking refs a later push reads.
-                push_blocker.get_or_insert_with(|| "git push".into());
+                push_blocker.get_or_insert_with(|| String::from("git push").into());
             }
         }
     }
@@ -1983,6 +2083,132 @@ mod tests {
             assert_eq!(fails(cmd), vec![], "{cmd}");
             assert_eq!(pushes(cmd).len(), 1, "{cmd}");
         }
+    }
+
+    /// The form the first same-command refusal of a push in `cmd` names.
+    fn named_form(cmd: &str) -> Option<&'static str> {
+        fails(cmd).into_iter().find_map(|(_, c)| match c {
+            Case::SameCommand(earlier) => earlier.instead,
+            _ => None,
+        })
+    }
+
+    /// The forms of `fetch` that may come before a push. Each command in the
+    /// two lists is tried before a push as it is and inside a substitution.
+    #[test]
+    fn only_a_plain_fetch_may_come_before_a_push() {
+        let both = |fetch: &str| {
+            [
+                format!("{fetch}; git push"),
+                format!("echo $({fetch}); git push"),
+            ]
+        };
+        for fetch in [
+            "git fetch",
+            "git fetch origin",
+            "git fetch my_fork-2.x main topic/a refs/heads/b",
+            "git fetch -q",
+            "git fetch --prune --tags -q origin main",
+            "git fetch --quiet -p origin main",
+            "git fetch origin main --prune",
+            "git fetch --all",
+            "git fetch -f origin main",
+            "git fetch --force origin main",
+            "git fetch -v origin",
+            "git fetch --verbose origin",
+            "git fetch --no-tags origin",
+            "git fetch --prune --prune-tags origin",
+            "git fetch \"origin\"",
+            "git fetch 'origin' main",
+            "git fetch \"origin\" \"topic/a\" '--prune'",
+            "git -C sub fetch origin",
+            "git status && git fetch origin && git log",
+            "git --no-pager fetch origin",
+            "git fetch origin || true",
+            "git status || git fetch origin || git log",
+            "ls &&\ngit fetch origin",
+            "ls ||\ngit fetch origin",
+        ] {
+            for cmd in both(fetch) {
+                assert_eq!(fails(&cmd), vec![], "{cmd}");
+                assert_eq!(pushes(&cmd).len(), 1, "{cmd}");
+            }
+        }
+        for (what, fetch) in [
+            ("--upload-pack", "git fetch --upload-pack=x origin"),
+            ("a short --upload-pack", "git fetch --upl x origin"),
+            ("--depth", "git fetch --depth 1 origin"),
+            ("--refmap", "git fetch --refmap x origin"),
+            ("-j", "git fetch -j 2 origin"),
+            ("a short --quiet", "git fetch --qui origin"),
+            ("two short options", "git fetch -qp origin"),
+            ("a value on --prune", "git fetch --prune=x origin"),
+            ("an unknown option", "git fetch origin --nosuch"),
+            ("a quoted one", "git fetch origin \"--nosuch\""),
+            ("an end of options", "git fetch -- origin"),
+            ("an https URL", "git fetch https://example.com/r.git"),
+            ("an scp-like URL", "git fetch example.com:r.git"),
+            ("an absolute path", "git fetch /srv/r.git"),
+            ("a quoted path", "git fetch \"/srv/r.git\""),
+            ("a relative path", "git fetch sub/r.git"),
+            ("the current directory", "git fetch ."),
+            ("a plus in the name", "git fetch a+b"),
+            ("a refspec", "git fetch origin a:refs/heads/b"),
+            ("a forced branch", "git fetch origin +a"),
+            ("a quoted forced one", "git fetch origin \"+a\""),
+            ("a later forced one", "git fetch origin a +b"),
+            ("a variable", "git fetch $REMOTE"),
+            ("a quoted variable", "git fetch origin \"$B\""),
+            ("an empty name", "git fetch \"\""),
+            ("an empty branch", "git fetch origin ''"),
+            ("a blank in a name", "git fetch \"a b\""),
+            ("a quote in quotes", "git fetch '\"origin\"'"),
+            ("a `;` in quotes", "git fetch \"origin;x\""),
+            ("a substitution", "git fetch origin $(git log)"),
+            ("a glob", "git fetch orig*"),
+            ("a -c setting", "git -c a.b=x fetch origin"),
+            ("a -c setting without a value", "git -c a.b fetch origin"),
+            ("a --config-env", "git --config-env=a.b=X fetch origin"),
+            ("an --exec-path", "git --exec-path=/x fetch origin"),
+            ("another option of git", "git --git-dir=/x fetch origin"),
+            ("a variable after -C", "git -C $D fetch origin"),
+            ("a GIT_ assignment", "GIT_SSH_COMMAND=x git fetch origin"),
+            ("another assignment", "PATH=/x git fetch origin"),
+            ("another git", "./git fetch origin"),
+            ("output into a file", "git fetch origin > refs"),
+            ("a pipe after it", "git fetch origin | cat"),
+            ("a pipe before it", "ls | git fetch origin"),
+            ("a pipe on the line before", "ls |\ngit fetch origin"),
+            ("an `&` after it", "git fetch origin & ls"),
+            ("a group", "(git fetch origin)"),
+            ("an `if` in front", "if git fetch origin; then ls; fi"),
+        ] {
+            for cmd in both(fetch) {
+                assert!(same_command(&cmd), "{what}: {cmd}: {:?}", fails(&cmd));
+                assert_eq!(named_form(&cmd), Some(FETCH_FORM), "{what}: {cmd}");
+            }
+        }
+    }
+
+    /// The form a refused fetch names lists the options the check accepts.
+    #[test]
+    fn the_named_fetch_form_lists_every_option() {
+        for option in FETCH_OPTIONS {
+            assert!(FETCH_FORM.contains(&format!("`{option}`")), "{option}");
+        }
+    }
+
+    #[test]
+    fn a_refused_look_at_a_remote_names_its_form() {
+        for (cmd, form) in [
+            ("git ls-remote --heads origin; git push", LS_REMOTE_FORM),
+            ("echo $(git ls-remote); git push", LS_REMOTE_FORM),
+            ("git fetch --depth=1; git push", FETCH_FORM),
+            ("echo $(git fetch --depth=1); git push", FETCH_FORM),
+        ] {
+            assert_eq!(named_form(cmd), Some(form), "{cmd}");
+        }
+        assert_eq!(named_form("git commit -m x; git push"), None);
     }
 
     /// One form of `ls-remote` may come before a push (#3699). Each command
