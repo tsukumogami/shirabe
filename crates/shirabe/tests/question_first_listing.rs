@@ -78,11 +78,17 @@ fn stamp(seconds: u64) -> String {
     )
 }
 
-/// What `pending` prints, as far as `first` reads it.
+/// What `pending` prints, as far as `first` reads it, with every entry the
+/// owner's.
 fn listing(state: &str, questions: &[&str], needs: &[&str]) -> Value {
-    let of = |ids: &[&str]| -> Vec<Value> { ids.iter().map(|i| json!({"identity": i})).collect() };
+    let of = |ids: &[&str]| -> Vec<Value> { ids.iter().map(|i| entry(i, true)).collect() };
     json!({"v": 1, "listing": state, "questions": of(questions), "needs": of(needs),
         "met": [], "held": [], "kept": [], "incomplete": [], "unread_questions": []})
+}
+
+/// One entry of a listing's `questions`, `needs`, `met` or `held`.
+fn entry(identity: &str, for_owner: bool) -> Value {
+    json!({"identity": identity, "for_owner": for_owner})
 }
 
 fn first(s: &Standin, args: &[&str]) -> Value {
@@ -274,15 +280,132 @@ fn a_question_of_this_session_the_listing_left_out_is_named() {
     open_for_owner(&s, &tree);
     let v = after(&s, &listing("complete", &[&gone], &[]).to_string());
     assert_eq!(v["missing_here"], json!([q]), "{v}");
-    assert_eq!(
-        said(&v),
-        ["One question that waits on you in this session isn't in the full list."]
-    );
+    assert_eq!(said(&v), [ONE_HERE]);
     let v = after(&s, &listing("complete", &[], &[]).to_string());
     assert_eq!(
         said(&v),
-        ["Two questions that wait on you in this session aren't in the full list."]
+        [
+            "Two questions in this session wait on you, and the full list doesn't show them as \
+          waiting on you."
+        ]
     );
+    // Nobody knows what a list that couldn't be read shows.
+    assert_eq!(
+        said(&after(&s, "not json")),
+        [UNREAD, "Two questions in this session wait on you."]
+    );
+}
+
+const ONE_HERE: &str =
+    "One question in this session waits on you, and the full list doesn't show it as waiting on \
+     you.";
+
+/// While the first prompt was open, a question that waited on a session was
+/// passed up to the person. The listing began before that, so it still shows
+/// the question under the session: it doesn't tell the person of it.
+#[test]
+fn a_question_passed_up_since_the_listing_began_is_named() {
+    let s = Standin::new();
+    let q = s.serve("worker", "000000000001", &stored_of(&good()), "");
+    let tree = [asked(&q, 1, None)];
+    driving(&s, &tree);
+    open_for_owner(&s, &tree);
+    for list in ["questions", "needs", "held"] {
+        let mut l = listing("complete", &[], &[]);
+        l[list] = json!([entry(&q, false)]);
+        let in_store = json!({"v": 1, "listing": "partial", "questions": null, "store": l});
+        for l in [l, in_store] {
+            let v = after(&s, &l.to_string());
+            assert_eq!(v["missing_here"], json!([q]), "{list}: {v}");
+            assert_eq!(said(&v), [ONE_HERE], "{list}");
+        }
+    }
+    // The same for one outside this session's tree.
+    driving(&s, &[]);
+    let mut l = listing("complete", &[], &[]);
+    l["questions"] = json!([entry(&q, false)]);
+    let v = after(&s, &l.to_string());
+    assert_eq!(v["not_listed"], json!(1), "{v}");
+    assert_eq!(v["elsewhere"], json!(1), "{v}");
+}
+
+/// The lists that hold only what the person is told of anyway, and a question
+/// carried to a session that the listing still shows as the owner's.
+#[test]
+fn what_the_listing_shows_the_person_is_not_named_again() {
+    let s = Standin::new();
+    let owner = json!({"kind": "person", "handle": "owner", "typed": true});
+    let boss = json!({"kind": "session", "name": "boss"});
+    let carried = json!({"entry": "carried", "counted": true, "from": owner, "to": boss});
+    let q = s.serve(
+        "worker",
+        "000000000001",
+        &stored_of(&good()),
+        &format!(",\"entries\":[{carried}]"),
+    );
+    let mut to_boss = asked(&q, 1, None);
+    to_boss["addressee"] = boss.clone();
+    to_boss["addressees"] = json!([owner, boss]);
+    driving(&s, &[to_boss]);
+    open_for_owner(&s, &[]);
+    // It is the person's, so a listing without it leaves it out.
+    let v = after(&s, &listing("complete", &[], &[]).to_string());
+    assert_eq!(v["missing_here"], json!([q]), "{v}");
+
+    let mut lists = vec![listing("complete", &[&q], &[])];
+    for (list, e) in [
+        ("met", entry(&q, true)),
+        ("kept", json!({"identity": q, "reply": "x"})),
+        ("incomplete", json!({"identity": q, "reason": "x"})),
+        ("unread_questions", json!({"identity": q})),
+    ] {
+        let mut l = listing("complete", &[], &[]);
+        l[list] = json!([e]);
+        lists.push(l);
+    }
+    for l in lists {
+        let in_store = json!({"v": 1, "listing": "partial", "questions": null, "store": l});
+        for l in [l, in_store] {
+            let v = after(&s, &l.to_string());
+            assert_eq!(
+                (&v["say"], &v["missing_here"]),
+                (&json!([]), &json!([])),
+                "{l}"
+            );
+        }
+    }
+}
+
+/// The second read couldn't read the session's own tree, so a question that
+/// came to the person since the listing began may be missing from both.
+#[test]
+fn a_tree_the_second_read_couldnt_read_is_said() {
+    let s = Standin::new();
+    driving(&s, &[]);
+    open_for_owner(&s, &[]);
+    let l = listing("complete", &[], &[]).to_string();
+    assert_eq!(said(&after(&s, &l)), Vec::<String>::new());
+    s.write("fail", "decisions open --at boss|koto|broken||\n");
+    let unread = ["Part of this session couldn't be read just now, so more may wait on you here."];
+    assert_eq!(said(&after(&s, &l)), unread);
+
+    // The same when koto couldn't read every run of the session, which the
+    // full listing doesn't report.
+    let s = Standin::new();
+    driving(&s, &[]);
+    open_for_owner(&s, &[]);
+    s.write(
+        &format!("workflows/{ID}"),
+        json!({
+            "v": 1, "harness_session": ID, "store": "local", "complete": false,
+            "stop": null, "refused": 1, "current": "boss",
+            "anchors": [{"name": format!("anchor-{ID}"), "holds": "recorded"}],
+            "workflows": [{"name": "boss", "anchor": format!("anchor-{ID}"),
+                "terminal": false, "read": "ok", "unreadable": []}],
+        })
+        .to_string(),
+    );
+    assert_eq!(said(&after(&s, &l)), unread);
 }
 
 /// A step that work is stopped on, raised on another machine: this machine's

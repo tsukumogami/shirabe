@@ -22,8 +22,12 @@
 #     nothing needs a decision, which file the listing goes to and is read
 #     from, that a listing not back yet keeps the pass open, that what was
 #     answered in this pass is answered whatever the listing shows, which
-#     `unread` is said aloud, and that a prompt isn't opened with no person
-#     there
+#     `unread` is said aloud, that a prompt isn't opened with no person there,
+#     and that each message names what is stopped first
+#   SKILL.md itself leads to the rule for a step found done, an earlier answer
+#     still owed, an answer that wasn't read, an answer to a review question,
+#     and a prompt that failed or was answered in the chat; its table has each
+#     of its rows. The phrases are looked for, not what an agent does with them
 #   each command block that is a plain `shirabe question answer <identity>`
 #     has the rule for an item without a reply just above it
 #   the frontmatter has a name, a description with a "Do NOT use" clause, an
@@ -81,7 +85,8 @@ if grep -qF 'references/pending-rest.md' "$SKILL"; then
 else
     fail "SKILL.md does not point at references/pending-rest.md"
 fi
-for part in '## 1. ' '## 2. ' '## 3. ' '## 4. ' '## 5. ' '### Recording a reply' '- **Scope.**'; do
+for part in '## 1. ' '## 2. ' '## 3. ' '## 4. ' '## 5. ' '### Recording a reply' '- **Scope.**' \
+    '## The first line' '### The needs'; do
     if grep -qF -- "$part" "$REST"; then
         pass "pending-rest.md has the part: $part"
     else
@@ -141,11 +146,50 @@ for phrase in 'only when `listing` is `complete`, that `say` is empty and no que
     "One whose answer wasn't recorded stays open." \
     "each part in the listing's \`unread\`" "What waits there is unknown, not none." \
     "The quick read's \`unread\` is for you. Never read it out" \
-    "The \`unread\` this command prints isn't read out either."; do
+    "The \`unread\` this command prints isn't read out either." \
+    "Do all of this in the turn that loads the skill, with no other reading first" \
+    "Write the message, in this order: what is stopped, the sentences in \`say\`" \
+    "names work, not when it says that nothing is named" \
+    "Give the prompt's \`questions\` to the question tool, every field unchanged" \
+    "in this order, leaving out what has nothing: 1. What is stopped" \
+    "each identity in \`missing_here\` too" \
+    "no second prompt for steps opens"; do
     case "$ALONE" in
         *"$phrase"*) pass "SKILL.md itself says: $phrase" ;;
         *) fail "SKILL.md itself no longer says \"$phrase\"" ;;
     esac
+done
+
+# Five cases come up in the usual pass and have their rules in pending-rest.md.
+# Each needs the words in SKILL.md that act on it or send the agent there: a
+# rule nothing leads to is never read.
+while IFS='|' read -r what phrase; do
+    case "$ALONE" in
+        *"$phrase"*) pass "SKILL.md leads on for $what" ;;
+        *) fail "SKILL.md doesn't lead on for $what: it no longer says \"$phrase\"" ;;
+    esac
+done <<'LEADS'
+a step found done|Each step under `met`: its last check found it done, and you check it again.
+a step found done, before the pass may close|and each step under `met` was checked again
+a step found done, when it's checked|`met` isn't empty | step 4, **The needs**, on `met` |
+an earlier answer still owed|When this session still owes a `retry_command` for a question in the prompt
+an earlier answer still owed, which a prompt would replace|If it still isn't recorded, open no prompt and wait for the listing
+an answer that wasn't read|`not_read` is there, or any other exit.** Read the rest, **Recording a reply**
+an answer to a review question|or an answer to a review question was recorded | step 3, and **Recording a reply**, its second paragraph |
+a prompt that failed or a typed answer|**The prompt failed or timed out, or they answered by typing in the chat.** Read the same part at once
+LEADS
+
+# The other rows of the table that sends the agent to a part of the rest.
+for row in '| `listing` is `partial`, or `pending` failed | step 1 |' \
+    '| `groups.owner`, `groups.below`, `held`, `incomplete`, `answered`, `settled_on_intent` or `kept_not_read` isn'"'"'t empty | step 1, its headings |' \
+    '| `groups.passed_up` or `kept` isn'"'"'t empty | step 2 |' \
+    '| A question or step is open for them, or one this session sent up is open, and they haven'"'"'t ended the pass | step 4 |' \
+    '| `unseen` isn'"'"'t empty | step 5 |'; do
+    if grep -qxF -- "$row" "$SKILL"; then
+        pass "SKILL.md's table has the row: $row"
+    else
+        fail "SKILL.md's table has no row \"$row\""
+    fi
 done
 
 # The pass is bounded: the skill says the question tool blocks the session,
