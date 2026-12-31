@@ -69,11 +69,13 @@ show() {
 }
 
 # clean_shell <script> -- one new shell on the bare host. GITHUB_TOKEN is there
-# for the install scripts, which ask GitHub for the newest release.
+# for the install scripts, which ask GitHub for the newest release. The check
+# gives a program 2 seconds to answer unless told otherwise, and the first start
+# of a fresh download can take longer on a busy runner, so it gets 30 here.
 clean_shell() {
     env -i HOME="$WORK/home" PATH="$CLEANPATH" SHELL=/bin/bash TMPDIR="$WORK/tmp" \
         GITHUB_TOKEN="${GITHUB_TOKEN:-}" CLAUDE_PLUGIN_ROOT="$WORK/plugin" \
-        "$BASH_BIN" "$1"
+        SHIRABE_PREFLIGHT_BUDGET=30 "$BASH_BIN" "$1"
 }
 
 # commands_of <report> -- the lines a report gives to run, without the indent.

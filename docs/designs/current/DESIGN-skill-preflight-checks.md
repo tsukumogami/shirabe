@@ -1042,8 +1042,9 @@ bound on what a surface probe knows, and it keeps the report complete on first
 emission. It reads weaker than a confident instruction. It should be held anyway.
 
 Route availability is probed, never assumed: a route counts as available only
-when its driver resolves *and* it knows the package, or can resolve it from the
-source the command names. Measured on this host, `tsuku`, `brew`, and `cargo`
+when its driver resolves *and* the rest of its probe holds. For `tsuku`, that
+means it knows the package, or can resolve it from the source the command names;
+for an install script, that `tsuku` doesn't resolve. Measured on this host, `tsuku`, `brew`, and `cargo`
 resolve while `apt-get` does not, and `tsuku info` succeeds for `koto`,
 `shirabe`, and `gh`.
 
@@ -1070,7 +1071,7 @@ required and its version is compared literally.
 | Field | Meaning |
 |---|---|
 | 1, tool | Tool name. `[A-Za-z0-9._-]+`. The union of this column is the closed tool set field one of every `requires.tsv` is checked against. |
-| 2, route | Route identifier, printed in the no-route enumeration: `tsuku`, `homebrew`, `apt-get`, `cargo`. `[a-z0-9-]+`. |
+| 2, route | Route identifier, printed in the no-route enumeration: `tsuku`, `install-script`, `homebrew`, `apt-get`, `cargo`. `[a-z0-9-]+`. |
 | 3, os | `any`, `darwin`, or `linux`, matched against `uname -s`. This is how an exclusion binds to an OS. |
 | 4, probe | The availability test, as a `<driver>`, a `<driver> <verb>` pair such as `curl no-tsuku`, or `<driver> tsuku-source <owner>/<repo>`. `-` means the route is unconditional. A record whose route is excluded carries `never`. |
 | 5, command | The command emitted verbatim if this record wins. `-` when the route is excluded. |

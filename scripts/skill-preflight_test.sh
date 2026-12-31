@@ -405,7 +405,8 @@ remedy_finds() {
     local home="$1" tool="$2" line script
     line=$(sed -n 's/^  \([^ ]\)/\1/p' <<<"$OUT")
     script=$(mktmp)/remedy.sh || exit 1
-    printf '%s\ncommand -v %s\n' "$line" "$tool" >"$script"
+    # A miss prints nothing, so the case fails and the file goes on.
+    printf '%s\ncommand -v %s || :\n' "$line" "$tool" >"$script"
     HOME="$home" PATH="/usr/bin:/bin" "$BASH_BIN" "$script" 2>&1
 }
 

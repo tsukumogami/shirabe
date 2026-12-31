@@ -758,6 +758,11 @@ for TOOL in koto shirabe; do
     assert_lacks "without tsuku: $TOOL is not a no-route report" \
         "$(prose "$ROUTE_OUT")" "No install route is available"
 
+    # The same command is the one for a program that is there but too old.
+    route_case linux "$CURLONLY" "$TOOL" update
+    assert_eq "without tsuku: an update of $TOOL gets the script's command, and only that" \
+        "  $WANT" "$(printf '%s\n' "$ROUTE_OUT" | grep '^  [^ ]')"
+
     # With neither driver there is still no command, and the list of what was
     # checked names both routes.
     route_case linux "$NODRIVER" "$TOOL" install
@@ -1287,7 +1292,12 @@ bare_run() {
 BARECHECK=$(mktmp)/check.sh
 printf '"%s" "%s/scripts/skill-preflight.sh" bare\n' "$BASH_BIN" "$ROOT" >"$BARECHECK"
 BARE=$(bare_run "$BARECHECK")
-assert_eq "bare host: one command for each of the two programs" "2" "$(indented_lines "$BARE")"
+# Each indented line that runs a program's own install script is cut down to that
+# program's name. Any other indented line stays whole, and fails the case.
+assert_eq "bare host: one command for each of the two programs, and no other" \
+    "$(printf 'koto\nshirabe')" \
+    "$(printf '%s\n' "$BARE" | sed -n 's/^  \([^ ]\)/\1/p' |
+        sed 's|^curl .*/tsukumogami/\([a-z]*\)/main/install\.sh .*|\1|')"
 BAREINSTALL=$(mktmp)/install.sh
 {
     printf '%s\n' "$BARE" | sed -n 's/^  \([^ ]\)/\1/p'
@@ -1326,13 +1336,15 @@ BARE=$(bare_run "$BARECHECK")
 for TOOL in koto shirabe; do
     rm -f "$FAILONCE/failed"
     printf '%s\n' "$BARE" | sed -n 's/^  \([^ ]\)/\1/p' | grep "/$TOOL/" >"$BAREINSTALL"
+    assert_eq "a failed download: the report gives one command for $TOOL" \
+        "1" "$(grep -c '^curl ' "$BAREINSTALL")"
     FAILED=$(bare_run "$BAREINSTALL")
     FAILED_RC=$?
     assert_eq "a failed download: $TOOL's command as printed ends in a failure" \
         "failure" "$([ "$FAILED_RC" -ne 0 ] && echo failure || echo success)"
     assert_has "a failed download: curl's message for $TOOL is shown" "$FAILED" "curl: (22)"
     assert_has "a failed download: $TOOL's missing env file is named" "$FAILED" "/.$TOOL/env"
-    bare_run "$BAREINSTALL" >/dev/null
+    bare_run "$BAREINSTALL" >/dev/null && [ -x "$STANDHOME/.$TOOL/bin/$TOOL" ]
     assert_eq "a failed download: $TOOL's same command works the next time" "0" "$?"
 done
 
