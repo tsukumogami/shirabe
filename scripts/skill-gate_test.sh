@@ -1135,13 +1135,13 @@ script cases: 3 of 4 passed
 script cases: 3 of 4 listed ran"
 
 cp "$HERE/lib/script-cases.py" "$REAL/scripts/lib/script-cases.py" || exit 1
-plant '    started = time.monotonic()
-    result, lines = judge_case(case, index)
-    return result, lines, time' '    started = time.monotonic()
-    if case["id"] == 3:
-        raise RuntimeError("planted")
-    result, lines = judge_case(case, index)
-    return result, lines, time'
+plant '        started = time.monotonic()
+        result, lines = judge_case(case, index)
+        return result, lines, time' '        started = time.monotonic()
+        if case["id"] == 3:
+            raise RuntimeError("planted")
+        result, lines = judge_case(case, index)
+        return result, lines, time'
 run_real Darwin
 real_is "two at once: a case whose thread dies fails the gate, by name, and the rest still print" 1 \
     "PASS 2 second
