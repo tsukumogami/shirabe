@@ -143,7 +143,9 @@ It applies to every subcommand: `raise`, `pending`, `render`, `answer`,
 `provisional`, `adopt` and `ruling`. A value it can't take (zero, a negative
 number, a fraction, more than 3600, text, an empty value or one that isn't
 valid UTF-8) is refused with exit 2 and code `usage`, naming the variable,
-before any koto call. It is never replaced by the default.
+before any koto call. It is never replaced by the default. `first` takes the
+variable too, but stops at 4 seconds in all whatever it says, and names a value
+it can't take in `unread` with exit 0.
 
 The limits that several reads share keep their proportion to it, so raising
 one call's limit doesn't leave the shared one to stop the command at the same
@@ -384,9 +386,10 @@ named by `CLAUDE_CODE_SESSION_ID`:
    session that runs no workflow needs nothing created by hand: the anchor is
    opened once and reused by every later command in the same harness session.
 
-A command that only reads (`pending`, `precedent`, `provisional` without
-`--review`) opens nothing; with no session and no anchor yet, `pending` has
-no tree to list and fails naming `--in`. koto refuses an answer recorded in
+A command that only reads (`pending`, `first`, `precedent`, `provisional`
+without `--review`) opens nothing; with no session and no anchor yet, `pending`
+has no tree to list and fails naming `--in`, while `first` prints its object
+with `session` and `found` null. koto refuses an answer recorded in
 the question's own raiser: when the one driven session is the raiser, or
 `--in` names the raiser, `answer` records in the harness session's anchor
 instead, and an explicit `--in` redirected that way prints `redirected_from`.
@@ -699,13 +702,15 @@ is false when the withdrawal failed too, and the question may still be open.
 ## `shirabe question pending`
 
 ```text
-shirabe question pending [--in <session>] [--at <session-or-anchor>] [--person owner]
+shirabe question pending [--in <session>] [--at <session-or-anchor>] [--person owner] [--listing-file <file>]
 ```
 
 `pending` lists what is open in one session's tree, across machines, from
 koto's combined read, `koto decisions open --person owner --at <position>
 --format v1`: one call, unless several anchors hold the session (below).
-It reads only, and never runs `koto next`. The position is the session or
+It changes nothing in koto's store, and never runs `koto next`. With
+`--listing-file` it also writes what it prints to a file
+([The listing's own file](#the-listings-own-file)). The position is the session or
 anchor `--at` names; without it, the anchor of the session `--in` names or of
 the one resolved for the harness session, else that session. koto's read
 walks down from the position, so an anchor, which sits above the workflow it
@@ -734,8 +739,11 @@ that run's tree, since a worker the earlier run dispatched sits there: the
 runs it superseded through koto's fence (`koto session chain`), and the runs
 a `/coordinate` carry carried into it, each found through its
 `coord/predecessor` key and counted only when that run's `coord/carried-by`
-names it back. Every listing reads its own `coord/predecessor` for this, one
-`koto context get`. At most the nearest three earlier runs are read, each
+names it back. koto's own chain doesn't know a run found by those two keys
+alone, so what waits on the owner in that run's tree is listed too. For this,
+every listing lists its run's context keys, one `koto context list`, and reads
+`coord/predecessor` only when the key is there. At most the nearest three
+earlier runs are read, each
 with a combined read under the same cap, and `tree_unread` names the
 nearest run left out. A key read that fails leaves out only the run it would have
 found.
@@ -997,6 +1005,105 @@ Raise times order as instants: koto's times are parsed, their fraction
 included, so times written at different precisions compare by the moment they
 name. A time that doesn't parse sorts after every time that does; two equal
 times fall back to the identity compared as bytes.
+
+## `shirabe question first`
+
+```text
+shirabe question first [--in <session>] [--elsewhere] [--listing <file>]
+```
+
+`first` gives the first prompt for the person without waiting for the full
+listing. It reads this machine's store only, and presents only questions of
+the session's own tree: from the session's run and its anchors, and from the
+nearest three runs it was carried from. `pending` stays the full listing, and
+a caller runs it as well, since only `pending` reads the other machines.
+
+It writes nothing, and once its arguments parse it exits 0, whatever it could
+read. Without a session to stand in, or with a koto that's missing or too old,
+it still prints its object. The whole command is stopped at 4 seconds, and what
+that cuts off is named in `unread`.
+
+| Field | Meaning |
+|---|---|
+| `session` | the session the read stood in, or null |
+| `say` | sentences for the person, to print as they stand; they name no session and no identity |
+| `prompt` | one prompt in the shape `render` gives, or null: `questions`, `identities`, `message` and `text`, with `commands` and `unknown_keys` when a question has them |
+| `found` | how many questions and needs of the session's tree wait on the person, those in the prompt and those that couldn't be read included; null when no tree was read |
+| `left_to_listing` | how many more the full listing deals with: one that depends on an open question, one with an answer already kept, a need whose check found it done |
+| `elsewhere` | how many other questions in this machine's store wait on the person; null when the store wasn't read |
+| `unread` | what couldn't be read, each with its `part` and `reason`; it can name sessions and questions, so it's for the caller and not for the person |
+| `complete` | always false |
+| `listing_file` | a path for `pending --listing-file`, new on every call; null when there's no home directory, or its path can't stand between single quotes; left out with `--listing` |
+
+The prompt holds four questions at most, in the order `pending` lists them.
+Needs come first and alone: the questions to decide go in a prompt only when no
+need can. What didn't fit is counted in `say`.
+
+**Nothing here says that nothing waits.** A `found` or an `elsewhere` of 0
+covers what this machine's store could show, and only a complete `pending` can
+say more. A question that was carried from the person to a session, and that this
+read couldn't place in the session's own tree, is in neither count: koto's
+record has it waiting on a session, so the store's list of what waits on the
+person leaves it out.
+
+`--elsewhere` adds `elsewhere_questions`, an entry for each question
+`elsewhere` counts: its `identity`, the `session` that asked, `age_seconds` and
+`asked_on_this_machine`. The question's text isn't there, since it belongs to
+another session's tree. `untrusted` names the `session` field, which another
+session wrote. The list is null when the store wasn't read.
+
+`--listing <file>` is for the moment `pending` is back, with its output in that
+file. The store is read again and no prompt is made (`prompt` and `found` are
+null). `say` then covers only what waits on the person and that listing doesn't
+show them, and what couldn't be read this time: part of the session's own tree,
+this machine's store, or the listing itself. It's empty when nothing was left out
+and all of that was read. Earlier runs past the nearest three aren't in it, since
+the listing reports them itself. Two fields are added:
+
+- `missing_here`: the identities in the session's own tree that the listing
+  doesn't show the person. `render <identity>`, or `render --need <identity>`,
+  gives the prompt for one.
+- `not_listed`: how many of the questions `elsewhere` counts the listing
+  doesn't show the person, or null when the store wasn't read. `say` puts them
+  in one line, with the age of the oldest and the machines they were asked on.
+
+The listing shows the person an entry of `questions`, `needs` or `held` only
+when its `for_owner` is true. One it has under a session may have been passed up
+to the person after the listing began, so it's named here. An entry of `met`,
+`kept`, `incomplete` or `unread_questions` counts whoever it waits on. The lists
+under `store` are read the same way.
+
+`elsewhere` and `elsewhere_questions` stay the same with and without
+`--listing`. The file can hold more than the listing, as the output file of a
+background command does: the first whole JSON object that begins a line and has
+a string `listing` is taken. When the file doesn't hold a listing, or only part
+of one, nothing counts as listed, and `say` starts with the sentence that the
+full list couldn't be read.
+
+### The listing's own file
+
+`first` names a path in `listing_file` and creates nothing there. `pending
+--listing-file <path>` prints the listing as always and writes it to that path
+too, and `first --listing <path>` reads it. A second pass gets another path, so
+it never reads the first one's listing.
+
+- **Where it lies:** `$XDG_STATE_HOME/shirabe/listings/`, else
+  `$HOME/.local/state/shirabe/listings/`.
+- **Who can read it:** only the user, since it holds the texts of questions. The
+  directory has mode 0700 and the file 0600. A directory that others can enter,
+  that belongs to someone else or that is a link is left as it is, and nothing
+  is written there.
+- **What stands there:** a whole listing or nothing. The file is written beside
+  its place first. A file or a link already at the path stays as it is, and a
+  path `first` didn't give isn't written.
+- **Who removes it:** the next `pending --listing-file`. After writing its own
+  listing it removes the files in that directory that are more than a day old
+  and have a name `first` gives, as well as such a file left half written. One
+  it can't remove stays, and it says nothing about it.
+
+When the file can't be written, `pending` still prints the listing and exits as
+it would have, and one line on stderr says why. The caller then gives
+`--listing` the file the output went to.
 
 ## `shirabe question render`
 
@@ -1427,6 +1534,14 @@ question, decide the rest:
   in. A question raised with options of its own takes no other pick once it has
   an answer: what is recorded stands, and a different wish is a new question
   that says in plain words what was asked and what was answered.
+
+  Whenever the question was closed already, the output or the error carries
+  `earlier_close`, for a pick from the latest turn too: the close's `kind`,
+  `text`, `by` and `time`, and `say`, one plain sentence for the owner on what
+  had closed it and what became of their answer. `text` is null when koto
+  prints none or it has a secret's shape. A question a session closed as no
+  longer needed still takes the pick, a step included. One its own asker
+  withdrew without `--moot` doesn't: koto refuses it with `field: id`.
 - **koto holds something else for the question, or can't say it read
   everything:** refused with `field: records`, flag or not. See
   [what koto holds besides the answer](#what-koto-holds-besides-the-answer).

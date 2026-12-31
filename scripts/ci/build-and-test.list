@@ -74,6 +74,9 @@
 #   build-and-test@cargo-test and build-and-test@cargo-test-host-shell
 #                compile the workspace on every core, which would stretch the
 #                timed cases of a suite running beside them
+#   build-and-test@pending-first
+#                holds a time limit, and suites running beside it would
+#                stretch what it times
 #
 # The two cargo entries split `cargo test --workspace` by name: the tests
 # that depend on the host's shell are named host_shell_, and the first entry
@@ -99,6 +102,7 @@ build-and-test@secret-shapes | pr,push | * | - | bash scripts/secret-shapes-cons
 build-and-test@question-commands | pr,push | * | - | cargo build --release --quiet && PATH="$PWD/target/release:$PATH" bash scripts/question-commands_test.sh
 build-and-test@fault-report | pr,push | * | - | cargo build --release --quiet && PATH="$PWD/target/release:$PATH" bash scripts/fault-report_test.sh
 build-and-test@pending | pr,push | * | - | cargo build --release --quiet && SHIRABE_BIN="$PWD/target/release/shirabe" bash skills/pending/scripts/pending_test.sh && bash skills/pending/scripts/thin-skill_test.sh
+build-and-test@pending-first | pr,push | * | alone | cargo build --release --quiet && SHIRABE_BIN="$PWD/target/release/shirabe" bash skills/pending/scripts/pending-first_engine_test.sh
 build-and-test@cargo-test | pr,push | * | alone | cargo test --workspace --no-fail-fast -- --skip host_shell_
 build-and-test@cargo-test-host-shell | pr,push | * | alone | cargo test --workspace -- host_shell_
 

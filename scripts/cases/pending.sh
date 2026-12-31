@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # pending.sh -- the script cases for /pending.
 #
-# Usage: scripts/cases/pending.sh <listing|anchors|no-prompt|attending|bare|provisional|need|needs-together|kept|recheck|thin|lifecycle-tree|lifecycle-machines>
+# Usage: scripts/cases/pending.sh <listing|anchors|no-prompt|attending|bare|provisional|need|needs-together|kept|recheck|thin|first|lifecycle-tree|lifecycle-machines>
 #
 # listing, anchors, no-prompt, attending, bare, provisional, need,
 # needs-together, kept and recheck each run one group of
@@ -20,9 +20,12 @@
 # recheck runs the group that shows a need whose condition has cleared is
 # withdrawn by its raiser's re-check, or declined by `render --need`, and never
 # put to the owner as still open. thin runs
-# skills/pending/scripts/thin-skill_test.sh, which checks that SKILL.md points
-# at the question procedure, restates none of its rules and keeps its own on
-# the bounded pass, how the reply starts and an item without a reply.
+# skills/pending/scripts/thin-skill_test.sh, which checks that SKILL.md stays
+# short, that it and references/pending-rest.md point at the question procedure,
+# restate none of its rules and keep the skill's own on the bounded pass, how
+# the reply starts and an item without a reply, and what the load line prints.
+# first runs skills/pending/scripts/pending-first_engine_test.sh: the first
+# prompt from a store of about 2,300 sessions, in under two seconds.
 # lifecycle-tree and lifecycle-machines each run one part of
 # question-lifecycle_engine_test.sh on two scratch hosts sharing a fake bucket:
 # the key, moot, on-intent and carry rules on one host's tree, and the adoption
@@ -36,11 +39,12 @@
 # Exit codes: the suite's (0 pass, 1 fail), 2 usage.
 
 set -uo pipefail
-[ "$#" -eq 1 ] || { echo "usage: pending.sh <listing|anchors|no-prompt|attending|bare|provisional|need|needs-together|kept|recheck|thin|lifecycle-tree|lifecycle-machines>"; exit 2; }
+[ "$#" -eq 1 ] || { echo "usage: pending.sh <listing|anchors|no-prompt|attending|bare|provisional|need|needs-together|kept|recheck|thin|first|lifecycle-tree|lifecycle-machines>"; exit 2; }
 DIR="$(dirname "$0")/../../skills/pending/scripts"
 case "$1" in
     listing|anchors|no-prompt|attending|bare|provisional|need|needs-together|kept|recheck) exec bash "$DIR/pending_test.sh" "$1" ;;
     thin) exec bash "$DIR/thin-skill_test.sh" ;;
+    first) exec bash "$DIR/pending-first_engine_test.sh" ;;
     lifecycle-tree|lifecycle-machines) exec bash "$DIR/question-lifecycle_engine_test.sh" "${1#lifecycle-}" ;;
-    *) echo "usage: pending.sh <listing|anchors|no-prompt|attending|bare|provisional|need|needs-together|kept|recheck|thin|lifecycle-tree|lifecycle-machines>"; exit 2 ;;
+    *) echo "usage: pending.sh <listing|anchors|no-prompt|attending|bare|provisional|need|needs-together|kept|recheck|thin|first|lifecycle-tree|lifecycle-machines>"; exit 2 ;;
 esac

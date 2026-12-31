@@ -22,10 +22,6 @@ const SHOWN: [&str; 8] = [
     "crates/shirabe-validate/src",
 ];
 
-/// Files left out by name. `skills/pending/SKILL.md` is being rewritten in a
-/// change of its own, which corrects its line and removes this entry.
-const LEFT_OUT: [&str; 1] = ["skills/pending/SKILL.md"];
-
 /// One file of each kind that shows the flag, so a scan that misses a kind
 /// fails rather than passes.
 const MUST_READ: [&str; 5] = [
@@ -129,9 +125,6 @@ fn every_shown_what_asks_for_a_few_words_of_your_own() {
             .unwrap()
             .to_string_lossy()
             .into_owned();
-        if LEFT_OUT.contains(&name.as_str()) {
-            continue;
-        }
         let bytes = fs::read(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
         for (line, shown) in older_forms(&String::from_utf8_lossy(&bytes)) {
             older.push(format!("{name}:{line}: --what <{shown}>"));

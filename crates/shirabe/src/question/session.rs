@@ -81,7 +81,7 @@ pub struct Resolved {
 
 /// Whether `name` is the anchor of harness session `id`, or a successor of
 /// it, and which successor (1 for the anchor itself).
-fn anchor_rank(name: &str, id: &str) -> Option<u64> {
+pub(super) fn anchor_rank(name: &str, id: &str) -> Option<u64> {
     let base = format!("anchor-{id}");
     if name == base {
         return Some(1);
