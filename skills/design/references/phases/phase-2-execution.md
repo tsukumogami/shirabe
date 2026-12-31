@@ -165,10 +165,11 @@ ask the question again.
 
 When the answer is recorded (`koto decisions history <identity>` shows it),
 write it as the choice: record `shirabe question attempt --in design-<topic>
---what "<question>" --result decided --chosen "<option>" --basis
-<answer session>:<answer id>`, rewrite the report as a settled report with
-status `confirmed` whose Rationale cites the answer, set the decision to
-`complete`, and go on to Phase 3.
+--what "<a few words of your own on what is asked>" --result decided --chosen
+"<option>" --basis <answer session>:<answer id>`, rewrite the report as a
+settled report with status `confirmed` whose Rationale cites the answer, set
+the decision to `complete`, and go on to Phase 3. For `--what`, write a few
+words yourself; don't copy the question's text.
 
 ## Quality Checklist
 

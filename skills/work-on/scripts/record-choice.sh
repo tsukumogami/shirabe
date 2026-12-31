@@ -12,14 +12,16 @@
 # `shirabe question provisional`.
 #
 # Usage:
-#   record-choice.sh <session> <decision.json> [--what <question>]
+#   record-choice.sh <session> <decision.json>
+#                    [--what "<a few words of your own on what the choice is about>"]
 #                    [--provisional --undo-reason <what undoing would take>]
 #
 # <decision.json> is the object the run already writes:
 # {"choice": ..., "rationale": ..., "alternatives_considered": [...]}.
-# --what is the question the choice answers, one line. --provisional records
-# the attempt `provisional` with `--undo cheap`: the evidence didn't settle the
-# choice and undoing it touches only the run's own unpublished work
+# --what says what the choice is about, one line. Write a few words yourself;
+# don't copy the question's text. --provisional records the attempt
+# `provisional` with `--undo cheap`: the evidence didn't settle the choice and
+# undoing it touches only the run's own unpublished work
 # (references/question-procedure.md). Without it the attempt is `decided`.
 #
 # Order. The state-choice decision is written first; if koto refuses it, the
@@ -65,7 +67,7 @@
 set -uo pipefail
 
 usage() {
-    echo "usage: record-choice.sh <session> <decision.json> [--what <question>] [--provisional --undo-reason <text>]" >&2
+    echo "usage: record-choice.sh <session> <decision.json> [--what \"<a few words of your own on what the choice is about>\"] [--provisional --undo-reason <text>]" >&2
     exit 64
 }
 

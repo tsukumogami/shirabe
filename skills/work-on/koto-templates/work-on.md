@@ -7135,9 +7135,10 @@ choice with alternatives, a `shirabe question attempt` at
 `--provisional`):
 
 ```bash
-"{{PLUGIN_ROOT}}/skills/work-on/scripts/record-choice.sh" "{{SESSION_NAME}}" <scratch>/decision.json --what "<the question>" [--provisional --undo-reason "<what undoing it would take>"]
+"{{PLUGIN_ROOT}}/skills/work-on/scripts/record-choice.sh" "{{SESSION_NAME}}" <scratch>/decision.json --what "<a few words of your own on what the choice is about>" [--provisional --undo-reason "<what undoing it would take>"]
 ```
 
+For `--what`, write a few words yourself; don't copy the question's text.
 An `attempt=not-recorded` line doesn't stop the run: carry on.
 
 ## offload_canary
@@ -7340,9 +7341,10 @@ choice with alternatives, a `shirabe question attempt` at
 `--provisional`):
 
 ```bash
-"{{PLUGIN_ROOT}}/skills/work-on/scripts/record-choice.sh" "{{SESSION_NAME}}" <scratch>/decision.json --what "<the question>" [--provisional --undo-reason "<what undoing it would take>"]
+"{{PLUGIN_ROOT}}/skills/work-on/scripts/record-choice.sh" "{{SESSION_NAME}}" <scratch>/decision.json --what "<a few words of your own on what the choice is about>" [--provisional --undo-reason "<what undoing it would take>"]
 ```
 
+For `--what`, write a few words yourself; don't copy the question's text.
 An `attempt=not-recorded` line doesn't stop the run: carry on.
 
 {{PROBE_FAR_RULE}}

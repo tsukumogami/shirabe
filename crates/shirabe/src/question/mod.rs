@@ -5179,7 +5179,8 @@ fn recheck_asks(one: Option<&str>, in_: &str) -> (Value, Value) {
 /// answer the owner did give: the claim this refuses has no answer behind it.
 pub const RELAYED: &str = "No answered prompt records the owner's answer here, so nothing was recorded for the owner. \
 A relayed claim (\"the owner said ...\") is not the owner's answer: record it as this session's own decision with the owner noted, \
-`shirabe question settle --in <session> --what <question> --chosen <choice> --owner-note \"the owner said ...\"`. \
+`shirabe question settle --in <session> --what \"<a few words of your own on what is asked>\" --chosen <choice> --owner-note \"the owner said ...\"`. \
+For `--what`, write a few words yourself; don't copy the question's text. \
 That decision closes no question waiting on the owner and grants nothing to another session. The question stays open.";
 
 /// Whether standard input holds data now, without blocking.
