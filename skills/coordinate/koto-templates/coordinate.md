@@ -5021,9 +5021,10 @@ can't be read at all (reason `request_not_on_host`). Nothing lands until the
 owner answers. Write the question with
 `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/origin-hold.sh" content --session
 "{{SESSION_NAME}}" --out <file>`, record an undecided attempt (`shirabe
-question attempt --in {{SESSION_NAME}} --what <the hold> --result
-undecided`), raise it with `shirabe question raise --in {{SESSION_NAME}} --to
-person:owner --content <file> --attempt <id>`, and submit `owner: raised` with
+question attempt --in {{SESSION_NAME}} --what "<a few words of your own on what
+is asked>" --result undecided`; for `--what`, write a few words yourself; don't
+copy the question's text), raise it with `shirabe question raise --in
+{{SESSION_NAME}} --to person:owner --content <file> --attempt <id>`, and submit `owner: raised` with
 the `question` identity it printed. When the owner has answered, run
 `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/origin-hold.sh" settle --session
 "{{SESSION_NAME}}"` and tick with no evidence: accept lands the result (a

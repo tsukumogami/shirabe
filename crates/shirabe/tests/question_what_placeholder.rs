@@ -8,8 +8,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// The folders whose files show commands to a reader.
-const SHOWN: [&str; 7] = [
+const SHOWN: [&str; 8] = [
     "skills",
+    "koto-templates",
     "references",
     "docs/guides",
     "scripts",
