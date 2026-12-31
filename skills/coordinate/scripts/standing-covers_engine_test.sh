@@ -17,7 +17,9 @@
 #      owner's precedent lists nothing for it;
 #   4. the refusals write nothing (the Standing rows unchanged, the question
 #      still open): a question already closed, an identity this run didn't
-#      raise, --covers on a rule row and on --end, and a malformed identity;
+#      raise, a stuck run's question (`go on to` a state beside `stop the run`,
+#      the state's name with spaces or exact) by itself and beside another
+#      question, --covers on a rule row and on --end, and a malformed identity;
 #   5. a standing row written without --covers reads no questions: under a
 #      koto that fails every `decisions` call it writes with no such call,
 #      and exits, prints (stdout and stderr) and stores the same as the same
@@ -111,6 +113,22 @@ eq "... and leaving that question open" "true" "$(q_open "$WD" "$QO")"
 ss --standing approval --what "two at once" --owner "the owner" --covers "$Q2" --covers "$QO"
 eq "one identity it may not withdraw refuses them all (65)" "65" "$SS_RC"
 eq "... the others left open" "true" "$(q_open "$WD" "$Q2")"
+# A stuck run's question, as the coordinator raises one: its labels are in the
+# content koto stores, which the list of open questions doesn't carry.
+for label in "go on to take report" "go on to take_report"; do
+    q_raise "$WD" "$S" person:owner "How does the stuck run go on?" "stuck-${label##*take}" "$label -- it is ready" "stop the run -- it isn't needed" \
+        || { echo "FAIL: raise a stuck run's question: $(cat "$T/q.err")"; exit 1; }
+    QS=$QI
+    ss --standing approval --what "let the run go on" --owner "the owner" --relayed-by "the director" --covers "$QS"
+    eq "--covers naming a stuck run's question, '$label', is refused (65)" "65" "$SS_RC"
+    eq "... writing no row" "$BEFORE" "$(standing)"
+    eq "... and leaving it open" "true" "$(q_open "$WD" "$QS")"
+    grep -qF "$QS" "$T/ss.err" && grep -qF "put it to the owner in a prompt" "$T/ss.err" && r=ok || r="stderr: $(cat "$T/ss.err")"
+    eq "... naming it and what to do instead" "ok" "$r"
+    ss --standing approval --what "both at once" --owner "the owner" --covers "$Q2" --covers "$QS"
+    eq "a stuck run's question beside another one refuses both (65)" "65" "$SS_RC"
+    eq "... writing no row, both left open" "$BEFORE true true" "$(standing) $(q_open "$WD" "$Q2") $(q_open "$WD" "$QS")"
+done
 ss --standing rule --what "cut weekly" --source inferred --covers "$Q2"
 eq "--covers on a rule row is a usage error (64)" "64" "$SS_RC"
 ss --end "$SID" --by "the director" --covers "$Q2"

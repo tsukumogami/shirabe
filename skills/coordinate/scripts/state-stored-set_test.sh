@@ -1560,15 +1560,22 @@ TMPDIR="$TD" bash "$RS" "${W[@]}" --standing answer --what-file "" --owner "the 
 eq "--what-file refuses a symlink, a directory, a file outside TMPDIR, --what beside it and an empty path" "64 64 64 64 64" "$rc"
 eq "  ... writing nothing" "$SNAP" "$(session_snapshot "$SR")"
 
-echo "== --covers when the open questions can't be read =="
+echo "== --covers: what a covered question asks, and koto reads that fail =="
 # The row holds a person's words, so it is stored whatever that read gives:
 # only the withdrawal waits. shirabe is a stand-in that logs its arguments.
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s"\necho "{\\"entry\\":\\"e\\"}"\n' "$T/shirabe.calls" > "$T/shirabe-stub"
 chmod +x "$T/shirabe-stub"
 CQ="$SR/000000000001"
-covers() { # covers <what>: a standing approval covering the run's question
+covers() { # covers <what> [<flag>...]: a standing approval covering the run's question
+    local what=$1
+    shift
     : > "$T/shirabe.calls"
-    SHIRABE_BIN="$T/shirabe-stub" bash "$RS" --session "$SR" --standing approval --what "$1" --owner "the human" --covers "$CQ" >"$T/out" 2>"$T/err"
+    SHIRABE_BIN="$T/shirabe-stub" bash "$RS" --session "$SR" --standing approval --what "$what" --owner "the human" --covers "$CQ" "$@" >"$T/out" 2>"$T/err"
+}
+# not_for_stuck: the command stderr gives says it isn't for a stuck run's question.
+not_for_stuck() {
+    grep -qF "unless it is a stuck run's question, one that offers \`go on to\` a state (leave that open for the owner's own answer), withdraw it with: shirabe question withdraw" "$T/err" \
+        && ok "  ... and that the command isn't for a stuck run's question" || bad "  ... and that the command isn't for a stuck run's question" "$(cat "$T/err")"
 }
 last_what() { live | jq -r '.standing[-1].what // ""'; }
 unread_case() { # unread_case <label> <what> <reason>
@@ -1576,6 +1583,7 @@ unread_case() { # unread_case <label> <what> <reason>
     eq "--covers, $1: the row is written, exit 14" "14 $2" "$? $(last_what)"
     grep -qF "open questions couldn't be read ($3" "$T/err" && grep -qF "shirabe question withdraw $CQ --in $SR" "$T/err" \
         && ok "  ... stderr says the read failed and how to finish" || bad "  ... stderr says the read failed and how to finish" "$(cat "$T/err")"
+    not_for_stuck
     eq "  ... and nothing is withdrawn" "|" "$(cat "$T/shirabe.calls")|$(grep '^withdrawn=' "$T/out")"
 }
 seed "$TWO"
@@ -1596,10 +1604,66 @@ SNAP=$(session_snapshot "$SR")
 covers "ship nothing"
 eq "--covers, a list with no questions: still refused (65)" 65 $?
 eq "  ... writing nothing" "$SNAP" "$(session_snapshot "$SR")"
-printf '{"at":"%s","questions":[{"identity":"%s","relation":"raised"}],"v":1}\n' "$SR" "$CQ" > "$OPENF"
+CQ2="$SR/000000000002"
+printf '{"at":"%s","questions":[{"identity":"%s","relation":"raised"},{"identity":"%s","relation":"raised"}],"v":1}\n' "$SR" "$CQ" "$CQ2" > "$OPENF"
+mkdir -p "$KOTO_STORE/decisions/content"
+offers() { # offers <identity> <label>...: the question's stored content, offering these labels
+    local id=$1
+    shift
+    jq -nc '{v: 1, options: [$ARGS.positional[] | {label: ., reason: "Why one would choose it."}]}' --args "$@" \
+        > "$KOTO_STORE/decisions/content/$(printf '%s' "$id" | tr / _).json"
+}
+offers "$CQ" "Ship it" "Hold it back"
 covers "ship it all"
 eq "--covers, a question the run raised: the row is written, exit 0" "0 ship it all" "$? $(last_what)"
 eq "  ... and the question withdrawn" "withdrawn=$CQ" "$(grep -o '^withdrawn=[^ ]*' "$T/out")"
+# A stuck run's question offers both labels; a question with one of them asks
+# something else.
+for label in "go on to take report" "go on to take_report"; do
+    offers "$CQ" "$label" "stop the run"
+    SNAP=$(session_snapshot "$SR")
+    covers "let it go on"
+    eq "--covers, a stuck run's question offering '$label' is refused (65)" 65 $?
+    eq "  ... writing no row and withdrawing nothing" "$SNAP|" "$(session_snapshot "$SR")|$(cat "$T/shirabe.calls")"
+    grep -qF -- "--covers $CQ: " "$T/err" && grep -qF "leave it open and put it to the owner in a prompt, and write the row without --covers $CQ" "$T/err" \
+        && ok "  ... naming the question and what to do instead" || bad "  ... naming the question and what to do instead" "$(cat "$T/err")"
+done
+offers "$CQ" "go on to the next release" "Hold it back"
+covers "the next release"
+eq "--covers, 'go on to' with no 'stop the run' beside it: covered, exit 0" "0 the next release withdrawn=$CQ" "$? $(last_what) $(grep -o '^withdrawn=[^ ]*' "$T/out")"
+offers "$CQ" "keep it going" "stop the run"
+covers "stop that run"
+eq "--covers, 'stop the run' with no 'go on to' beside it: covered, exit 0" "0 stop that run withdrawn=$CQ" "$? $(last_what) $(grep -o '^withdrawn=[^ ]*' "$T/out")"
+# Two questions in one call. The stuck run's one is named last, behind one that
+# could be covered and then behind one whose content can't be read.
+offers "$CQ" "Ship it" "Hold it back"
+offers "$CQ2" "go on to take report" "stop the run"
+SNAP=$(session_snapshot "$SR")
+covers "both at once" --covers "$CQ2"
+eq "--covers, one of two is a stuck run's question: refused (65)" 65 $?
+eq "  ... writing no row and withdrawing neither" "$SNAP|" "$(session_snapshot "$SR")|$(cat "$T/shirabe.calls")"
+rm -f "$KOTO_STORE/decisions/content/"*1.json
+covers "both at once" --covers "$CQ2"
+eq "--covers, a stuck run's question behind one that can't be read: refused (65)" 65 $?
+eq "  ... writing no row and withdrawing neither" "$SNAP|" "$(session_snapshot "$SR")|$(cat "$T/shirabe.calls")"
+# Content that can't be read: the row is kept, and only that question waits.
+offers "$CQ2" "Ship it" "Hold it back"
+unseen_case() { # unseen_case <label> <what> <reason>: CQ can't be read, CQ2 can
+    covers "$2" --covers "$CQ2"
+    eq "--covers, $1: the row is written, exit 14" "14 $2" "$? $(last_what)"
+    grep -qF "what $CQ offers couldn't be read ($3" "$T/err" && grep -qF "shirabe question withdraw $CQ --in $SR" "$T/err" \
+        && ok "  ... stderr names the question it couldn't check and how to finish" || bad "  ... stderr names the question it couldn't check and how to finish" "$(cat "$T/err")"
+    not_for_stuck
+    eq "  ... and only the other question is withdrawn" "withdrawn=$CQ2" "$(grep -o '^withdrawn=[^ ]*' "$T/out")"
+    grep -qF "$CQ " "$T/shirabe.calls" && bad "  ... nor is its withdrawal tried" "$(cat "$T/shirabe.calls")" || ok "  ... nor is its withdrawal tried"
+}
+unseen_case "content koto doesn't give" "ship the first half" ""
+mkdir -p "$KOTO_STORE/decisions/content-refused"
+: > "$KOTO_STORE/decisions/content-refused/$(printf '%s' "$CQ" | tr / _)"
+unseen_case "content koto refuses as incomplete" "ship the second half" "content_mismatch"
+rm -rf "$KOTO_STORE/decisions/content-refused"
+printf 'not json\n' > "$KOTO_STORE/decisions/content/$(printf '%s' "$CQ" | tr / _).json"
+unseen_case "content that isn't JSON" "ship the rest" "koto's answer could not be parsed"
 rm -rf "$KOTO_STORE/decisions"
 
 echo "== a row naming a unit, when pick's facts can't be read =="

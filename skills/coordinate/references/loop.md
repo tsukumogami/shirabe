@@ -529,18 +529,19 @@ run raised to the owner is still open in koto, and `/shirabe:pending` keeps
 listing it as waiting on them. `settle --owner-note` can't close it: a
 question waiting on the owner refuses one. Write the word as a Standing row
 and close the question in the same call with `state-stored-set.sh --standing
-<kind> ... --covers <identity>`. The script checks the question is open and
-this run's, writes the row, then withdraws the question with a reason it
-builds from the row: whose word, who relayed it, the row's id and this
-record's session, and that it is not the owner's answer. If koto can't be
-read for that check, the row is still written, nothing is withdrawn, and the
-script exits 14, naming the command that withdraws the question. The withdrawal
-chooses no option, so nothing counts it as the owner's precedent. A
-Decisions entry the question held settles `withdrawn` on its next
+<kind> ... --covers <identity>`. The script checks the question is open, this
+run's and not a stuck run's, writes the row, then withdraws the question with a
+reason it builds from the row: whose word, who relayed it, the row's id and
+this record's session, and that it is not the owner's answer. If koto can't be
+read for that check, the row is still written, that question isn't withdrawn,
+and the script exits 14, naming the question and the command that withdraws it.
+The withdrawal chooses no option, so nothing counts it as the owner's precedent.
+A Decisions entry the question held settles `withdrawn` on its next
 `decision_next` pass. Only the raiser can withdraw: for a question a worker
 raised and passed up, tell the worker instead. None of this is for a stuck run's
-question: leave it open and put it to the owner in a prompt, since only their own
-answer to it moves the run.
+question, one that offers `go on to` a state: the script refuses it and writes
+nothing. Leave it open and put it to the owner in a prompt, since only their own
+answer to it moves the run, and write the row without `--covers` for it.
 
 An answer koto didn't record. When `shirabe question answer` or `settle`
 exits 10 (`not_recorded`), koto couldn't read the question in time and

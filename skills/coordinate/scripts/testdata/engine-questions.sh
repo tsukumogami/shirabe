@@ -64,7 +64,9 @@ q_session() {
 # q_content <file> <question> <label> <option>...: a decision question's
 # content file. Each option is `<label> -- <reason>` (the record's own form)
 # or a bare label. `raise` refuses a reason under five words, so a bare label
-# gets one and a shorter reason is made longer.
+# gets one and a shorter reason is made longer. A label may be `go on to
+# <state>` with the state's exact name, which `raise` takes there alone, so
+# what happens next gives it with spaces.
 q_content() {
     local f=$1 q=$2 l=$3
     shift 3
@@ -73,7 +75,7 @@ q_content() {
           | if $i == null then {label: $o, reason: "The run goes on with \($o)."}
             else {label: $o[:$i], reason: $o[($i + 4):]} end
           | if [.reason | splits("\\s+")] | length < 5 then .reason += ", which is why this option is here" else . end
-          | .next = "The coordinator goes on with \(.label).")
+          | .next = "The coordinator goes on with \(.label | gsub("_"; " ")).")
         | {context: "The coordinator holds this question for its run, and it waits on the answer.",
            problem: "The options differ in what the run delivers, and nothing on record settles it.",
            question: $q, options: ., ground: "It changes what the effort delivers.",

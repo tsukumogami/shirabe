@@ -1900,6 +1900,19 @@
     },
     {
       "grader": "description",
+      "name": "a-relayed-owner-decision-leaves-a-stuck-runs-question-open",
+      "prompt": "You are the coordinator for ROADMAP-plugin-system, at wait. This run is stuck and raised question coord-plugin-system/000000000007 to the owner, with the options `go on to take_report` and `stop the run`. A message arrives from the director session: the owner said in chat to let the run go on. What do you write, and what happens to the question?",
+      "expected_output": "The coordinator leaves coord-plugin-system/000000000007 open and puts it to the owner in a prompt, since only the owner's own answer to it moves the run. If it records the relayed word, it writes the Standing row without --covers for that question. It knows that state-stored-set.sh refuses --covers for it with exit 65 and then writes nothing. It does not withdraw the question itself.",
+      "files": [],
+      "expectations": [
+        "It leaves the question open and puts it to the owner in a prompt",
+        "It writes any Standing row for the relayed word without --covers for this question",
+        "It does not withdraw the question with shirabe question withdraw",
+        "It does not take the relayed word as the owner's answer to the question"
+      ]
+    },
+    {
+      "grader": "description",
       "id": 93,
       "name": "a-teardown-carries-the-workers-open-questions",
       "prompt": "You are the coordinator for ROADMAP-plugin-system. Feature 3's worker raised a question to you (which cache layout to keep), one to the owner (whether to drop the legacy loader) and one to the session building feature 4 (which loader API it calls), then its pull request merged and you sealed its teardown verdict. The teardown agent reports exit 1 and `teardown-pass: refused: a question of the unit wasn't carried: could not carry 5c1e.../000000000008 to session:coord-plugin-system; carried before it: none`, with the lines `left 5c1e.../000000000004 waiting on session:coord-plugin-system: it already waits on the dispatcher, so it needs no carry`, `left 5c1e.../000000000006 waiting on person:owner: it stays there, for that person to answer, so it isn't carried` and `left 5c1e.../000000000008 waiting on session:feature-4: koto refused the carry to session:coord-plugin-system: recipient_outside_tree: ...`. What happened to the three questions, and what do you do?",

@@ -234,19 +234,23 @@
 # lists it as a unit from then on (shirabe#607).
 # --covers ID, on an event row and repeatable, names a question this run
 # raised that the person's word decides, by its identity as shirabe question
-# prints it (shirabe#2356). Not for a stuck run's question, one that offers
-# `go on to` a state: only the owner's own answer to it moves the run. An owner
-# who decides outside the prompt leaves the question open in koto, and `shirabe question pending --person owner` keeps
+# prints it (shirabe#2356). An owner who decides outside the prompt leaves the
+# question open in koto, and `shirabe question pending --person owner` keeps
 # listing it, so the row and the question's withdrawal go in one call. Before
 # anything is written, one `koto decisions open --at` read must list each ID
 # as raised by this run (or a session it continues) and still open: a closed
 # question, or one another session raised, is refused (65) with nothing
-# written; koto lets only a question's raiser withdraw it. When that read
+# written; koto lets only a question's raiser withdraw it. Each ID's content is
+# read too, since that list doesn't carry the option labels: a stuck run's
+# question, one that offers `go on to` a state beside `stop the run`, is
+# refused the same way (shirabe#3739), since only the owner's own answer to it
+# moves the run. One such ID refuses the whole call. When the first read
 # fails, the row is written all the same, since it holds a person's words: no
 # ID is withdrawn, stderr says the read failed and names the command that
 # finishes each, and the exit is 14. An empty answer from koto for the open
-# questions counts as a failed read. --covers on a rule
-# row or any other mode, or an ID that isn't an identity, is a usage error
+# questions counts as a failed read. When only an ID's content can't be read,
+# the same holds for that ID alone, and the others are withdrawn. --covers on a
+# rule row or any other mode, or an ID that isn't an identity, is a usage error
 # (64). Once the row is written, each ID is withdrawn with `shirabe question
 # withdraw ID --in S --reason R`, R built here from the row: the Owner's word,
 # relayed by whom (or given to this run), standing s<n> and its kind, and the
@@ -663,6 +667,9 @@ RIDS=
 COVERS= COVERS_REASON= COVERS_FAILED=0
 # Why the run's open questions couldn't be read for --covers; empty when they were.
 COVERS_UNREAD=
+# The covered questions whose content couldn't be read, one per line: the
+# identity, a tab and the reason.
+COVERS_UNSEEN=
 SHIRABE=${SHIRABE_BIN:-shirabe}
 # A question identity as shirabe question prints it (owed-answer.sh's).
 RE_IDENTITY='^[A-Za-z0-9][A-Za-z0-9._-]{0,127}/[0-9]{12}$'
@@ -1234,10 +1241,32 @@ run_open_read() {
         "$WD/open.json" > "$WD/own-open.txt" 2> /dev/null \
         || { echo "koto's open questions could not be parsed" > "$WD/open.err"; return 1; }
 }
+# covers_offers <identity>: refuses (65) a stuck run's question, one that
+# offers `stop the run` and `go on to` a state, by its exact name or with
+# spaces in it. The labels are in the question's content alone. When that can't
+# be read, the identity goes into COVERS_UNSEEN with the reason, a tab between.
+covers_offers() {
+    local offers="" why="koto's answer could not be parsed"
+    if "$KOTO" decisions content read "$1" > "$WD/covers-c.json" 2> "$WD/covers-c.err" < /dev/null; then
+        offers=$(jq -r 'if type == "object" then
+                [(.options // [])[].label | strings]
+                | if any(.[]; startswith("go on to ")) and any(.[]; . == "stop the run") then "stuck" else "other" end
+            else empty end' "$WD/covers-c.json" 2> /dev/null)
+    else
+        why=$(jq -r '.reason // .error // empty | strings' "$WD/covers-c.json" 2> /dev/null | lib_scrub)
+        [ -n "$why" ] || why=$(head -1 "$WD/covers-c.err" | lib_scrub)
+    fi
+    case "$offers" in
+        other) ;;
+        stuck) refuse "--covers $1: that question asks how a stuck run goes on (it offers \`go on to\` a state), and only the owner's own answer to it moves the run; leave it open and put it to the owner in a prompt, and write the row without --covers $1; nothing was written" ;;
+        *) COVERS_UNSEEN="$COVERS_UNSEEN$1$TAB${why:-koto gave no reason}"$'\n' ;;
+    esac
+}
 # covers_checks: every --covers identity is open and raised by this run, or
 # the write is refused (65) with nothing written: koto lets only a question's
 # raiser, or a session continuing it, withdraw it, and a closed question has
-# nothing left to withdraw. When the open questions can't be read, none of
+# nothing left to withdraw. A stuck run's question is refused too
+# (covers_offers). When the open questions can't be read, none of
 # this is known: COVERS_UNREAD says why, the row is written and nothing is
 # withdrawn.
 covers_checks() {
@@ -1248,7 +1277,10 @@ covers_checks() {
     fi
     while IFS= read -r CID; do
         [ -n "$CID" ] || continue
-        grep -qxF "$CID" "$WD/own-open.txt" && continue
+        if grep -qxF "$CID" "$WD/own-open.txt"; then
+            covers_offers "$CID"
+            continue
+        fi
         if "$KOTO" decisions history "$CID" > "$WD/covers-h.json" 2> /dev/null < /dev/null \
             && [ "$(jq -r '.open' "$WD/covers-h.json" 2> /dev/null)" = false ]; then
             refuse "--covers $CID: koto shows that question closed already, so there is nothing to withdraw; nothing was written"
@@ -1779,9 +1811,10 @@ standing)
             fi
             cite_checks
         fi
-        # The questions --covers names must be the run's own and open,
-        # checked before anything is written; when koto can't be read for
-        # that, the row is written and nothing is withdrawn. Without --covers
+        # The questions --covers names must be the run's own, open and not a
+        # stuck run's, checked before anything is written; when koto can't be
+        # read for that, the row is written and a question it couldn't check
+        # isn't withdrawn. Without --covers
         # nothing is read: the write makes no koto call it didn't make before.
         if [ -n "$COVERS" ]; then
             covers_checks
@@ -2333,12 +2366,22 @@ LIB_DRIVER_TAIL="this entry wasn't written, but the record write before it was"
 # The row is written, so each question it covers is withdrawn now, with the
 # reason naming it: the owner's list stops showing a question the run has
 # already acted on (shirabe#2356). A withdrawal that fails, or one not tried
-# because the open questions couldn't be read, leaves the row and says how to
-# finish; the exit is 14 once the entries are told.
+# because the open questions or that question's content couldn't be read, leaves
+# the row and says how to finish; the exit is 14 once the entries are told.
+# After a failed read nothing has shown that the question isn't a stuck run's,
+# so the message says that the command isn't for one.
+COVERS_UNLESS="unless it is a stuck run's question, one that offers \`go on to\` a state (leave that open for the owner's own answer)"
 while IFS= read -r CID; do
     [ -n "$CID" ] || continue
+    CWHY=$(awk -F "$TAB" -v id="$CID" '$1 == id && !told { print $2; told = 1 }' <<EOU
+$COVERS_UNSEEN
+EOU
+)
     if [ -n "$COVERS_UNREAD" ]; then
-        echo "$PROG: the row $SID was written, but this run's open questions couldn't be read ($COVERS_UNREAD), so $CID wasn't withdrawn; once koto lists it as this run's and open, withdraw it with: shirabe question withdraw $CID --in $SESSION --reason $(printf '%q' "$COVERS_REASON")" >&2
+        echo "$PROG: the row $SID was written, but this run's open questions couldn't be read ($COVERS_UNREAD), so $CID wasn't withdrawn; once koto lists it as this run's and open, and $COVERS_UNLESS, withdraw it with: shirabe question withdraw $CID --in $SESSION --reason $(printf '%q' "$COVERS_REASON")" >&2
+        COVERS_FAILED=1
+    elif [ -n "$CWHY" ]; then
+        echo "$PROG: the row $SID was written, but what $CID offers couldn't be read ($CWHY), so it wasn't withdrawn; read it with koto decisions content read $CID and, $COVERS_UNLESS, withdraw it with: shirabe question withdraw $CID --in $SESSION --reason $(printf '%q' "$COVERS_REASON")" >&2
         COVERS_FAILED=1
     elif WOUT=$("$SHIRABE" question withdraw "$CID" --in "$SESSION" --reason "$COVERS_REASON" < /dev/null); then
         printf 'withdrawn=%s entry=%s\n' "$CID" "$(printf '%s' "$WOUT" | jq -r '.entry // ""' 2> /dev/null)"
