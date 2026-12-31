@@ -188,7 +188,9 @@
 # five times a second. Once a stop is handled, only a suite that passed or
 # skipped itself still gets its line: any other may just have been cut off. The
 # `ok:` and `FAIL:` lines keep the glob's order. `check-skill: suites took <n>
-# s` closes step 4, and the same line for the script cases closes step 6.
+# s` closes step 4, and the same line for the script cases closes step 6. A
+# suite or script case that passed also has its lines that start with
+# `figure: ` printed, the suite's under its `ok:` line.
 #
 # check-skill.tsv sits at skills/<skill>/check-skill.tsv, tab-separated, with
 # `#` comments, and has seven kinds of row:
@@ -228,7 +230,7 @@
 #                                  For a suite that times something. It keeps
 #                                  its place in the launch order. A row naming
 #                                  no suite of the skill is refused (exit 2)
-#   local-parts 2                 the skill's check is split in two for a
+#   local-parts 2                  the skill's check is split in two for a
 #                                  developer's host (--local-part). The
 #                                  verification map then needs a row for each
 #                                  part; skills/work-on/scripts/

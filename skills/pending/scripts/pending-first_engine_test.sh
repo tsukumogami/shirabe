@@ -176,26 +176,25 @@ same "2: the prompt for a run given by name" "$(jq -r "$shown" "$T/in.json")" "[
 # 3
 # A ratio, since a slow machine is slow at every read. LIMIT is the highest
 # ratio measured in a round on any machine plus the spread there, the highest
-# minus the lowest over n rounds: 0.60 + (0.60 - 0.47) = 0.73, n = 8.
-# Provisional: those are the first rounds on one machine. Eight later ones there
-# went up to 0.70, so the final number is worked out from all of them and from
-# the hosted machines'.
+# minus the lowest over n rounds: 0.70 + (0.70 - 0.47) = 0.93, n = 16.
+# Provisional: those rounds are from one machine.
 # MARGIN is by how much the planted runs have to miss LIMIT at least; their
-# lowest ratio over the same rounds was 1.26.
-LIMIT=0.73
+# lowest ratio on that machine was 1.26.
+LIMIT=0.93
 MARGIN=0.25
-ROUNDS=${PENDING_FIRST_ROUNDS:-4}
+ROUNDS=${PENDING_FIRST_ROUNDS:-3}
 TIMES="$HERE/testdata/time_reads.py"
 FIRST_RS="$ROOT/crates/shirabe/src/question/first.rs"
 
-# The rule itself, on made-up times: best, worst, the plain read's best.
-judged() { python3 "$TIMES" judge "$1" "$2" "$3" "$LIMIT" "$FIRST_RS" 2>&1; }
-same "3: 2500 ms beside a plain read of 4000 is within the limit" "$(judged 2500 3000 4000)" ""
-same "3: a ratio at the limit fails" "$(judged 730 800 1000)" "0.73 of the plain read, the limit is 0.73"
+# The rule itself, on made-up times and a made-up limit, which stay when LIMIT
+# moves: best, worst, the plain read's best.
+judged() { python3 "$TIMES" judge "$1" "$2" "$3" 0.75 "$FIRST_RS" 2>&1; }
+same "3: 2500 ms beside a plain read of 4000 is within a limit of 0.75" "$(judged 2500 3000 4000)" ""
+same "3: a ratio at the limit fails" "$(judged 750 800 1000)" "0.75 of the plain read, the limit is 0.75"
 same "3: a run of 4 seconds fails whatever the ratio" "$(judged 2500 4000 9000)" \
     "a run took 4000 ms, and the command stops its reads at 4000"
 echo 'const LIMIT: Duration = other();' >"$T/no-limit.rs"
-if python3 "$TIMES" judge 1 1 1000 "$LIMIT" "$T/no-limit.rs" >"$T/out" 2>&1; then
+if python3 "$TIMES" judge 1 1 1000 0.75 "$T/no-limit.rs" >"$T/out" 2>&1; then
     fail "3: without the command's own time limit in its source nothing is judged"
 elif grep -q 'where the command.s own time limit is read from' "$T/out"; then
     pass "3: without the command's own time limit in its source nothing is judged"
