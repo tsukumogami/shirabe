@@ -898,15 +898,16 @@ If the newest build still does not, the call site is wrong and needs
 changing -- the binary is not the problem.
 ```
 
-*Unresolvable, installed but off PATH:*
+*Unresolvable, installed but off PATH* (here and in the next example, `<home>`
+stands for the home folder, which the report prints in full):
 
 ```
 shirabe /work-on: prerequisite not met, and nothing needs installing.
 
 koto is installed at /Users/you/.tsuku/tools/current/koto but is not on
 this shell's PATH. Checked PATH first, then
-/Users/you/.tsuku/tools/current, /Users/you/.koto/bin,
-/Users/you/.shirabe/bin, and /Users/you/.local/bin.
+<home>/.tsuku/tools/current, <home>/.koto/bin,
+<home>/.shirabe/bin, and <home>/.local/bin.
 
 /work-on declares koto. Every call to it will fail as written until
 PATH includes the directory above.
@@ -924,8 +925,8 @@ Do not reinstall koto. It is already here.
 shirabe /work-on: prerequisite not met.
 
 gh is not installed on this host. Checked PATH, then
-/Users/you/.tsuku/tools/current, /Users/you/.koto/bin,
-/Users/you/.shirabe/bin, and /Users/you/.local/bin.
+<home>/.tsuku/tools/current, <home>/.koto/bin,
+<home>/.shirabe/bin, and <home>/.local/bin.
 
 /work-on declares gh. Every call to it will fail as written.
 
