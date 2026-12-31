@@ -1121,6 +1121,36 @@ refused "unseen: an answer outside its grammar" "$(variant unseen-ans "$COORD"' 
     'unseen_answers[0].answer: <session>:<answer id>'
 refused "unseen: a UUID in an answer's text is refused" "$(variant unseen-uuid "$COORD"' | .role = "manager" | .unseen_answers = [{"identity": "'"$QID"'", "answer": "coord-a:12", "text": "'"$QID"'"}]')" \
     'input: a value carries a UUID-shaped token'
+UU='[{"identity": "'"$QID"'", "answer": "coord-a:14", "label": "cache-size", "code": "koto_timeout"}]'
+UM=$(bash "$S" --input "$(variant unplaced "$COORD"' | .role = "manager" | .unseen_answers = '"$UA"' | .unseen_unplaced = '"$UU")" --stdout)
+has "unplaced: one line with the identity, label, answer and code" "$UM" "- \`$QID\` (cache-size): answer \`coord-a:14\` (koto_timeout)"
+has "unplaced: what to run, and that the first report names what is still unread" "$UM" \
+    'Run `shirabe question pending --in <your session>` before your first report, and name in that report each one'
+eq  "unplaced: its section follows the answers that were read" \
+    "## Owner answers not yet marked seen|## Owner answers that couldn't be read|## Keep-alive|" \
+    "$(printf '%s\n' "$UM" | grep '^## ' | tail -3 | tr '\n' '|')"
+UL=$(bash "$S" --input "$(variant unread "$COORD"' | .role = "manager" | .unseen_answers = '"$UA"' | .unseen_unread = true')" --stdout)
+has "unread: the brief says the list couldn't be read" "$UL" "couldn't read the list of owner answers when it handed over"
+has "unread: beside the answers that were read" "$UL" "(answer \`coord-a:12\`)"
+eq  "unplaced: an empty list renders nothing" \
+    "$(bash "$S" --input "$(variant unplaced-none "$COORD"' | .role = "manager"')" --stdout)" \
+    "$(bash "$S" --input "$(variant unplaced-empty "$COORD"' | .role = "manager" | .unseen_unplaced = []')" --stdout)"
+refused "unplaced: only on a coordinate brief" "$(variant unplaced-worker '.unseen_unplaced = '"$UU")" \
+    'unseen_unplaced: only on a coordinate brief, not on deliver'
+refused "unread: only on a coordinate brief" "$(variant unread-worker '.unseen_unread = true')" \
+    'unseen_unread: only on a coordinate brief, not on deliver'
+refused "unread: only true" "$(variant unread-false "$COORD"' | .role = "manager" | .unseen_unread = false')" \
+    'unseen_unread: true or absent, never'
+refused "unread: not beside a named one" "$(variant unread-both "$COORD"' | .role = "manager" | .unseen_unread = true | .unseen_unplaced = '"$UU")" \
+    'unseen_unread: not beside unseen_unplaced'
+refused "unplaced: an unknown key" "$(variant unplaced-key "$COORD"' | .role = "manager" | .unseen_unplaced = ('"$UU"' | .[0].session = "worker-f2")')" \
+    'unseen_unplaced[0]: unknown key session'
+refused "unplaced: an answer outside its grammar" "$(variant unplaced-ans "$COORD"' | .role = "manager" | .unseen_unplaced = ('"$UU"' | .[0].answer = "14")')" \
+    'unseen_unplaced[0].answer: <session>:<answer id>'
+refused "unplaced: a code that isn't one" "$(variant unplaced-code "$COORD"' | .role = "manager" | .unseen_unplaced = ('"$UU"' | .[0].code = "it timed out")')" \
+    'unseen_unplaced[0].code: an error code'
+refused "unplaced: a UUID in a label is refused" "$(variant unplaced-uuid "$COORD"' | .role = "manager" | .unseen_unplaced = ('"$UU"' | .[0].label = "'"$QID"'")')" \
+    'input: a value carries a UUID-shaped token'
 
 # --- the unit's issue ---------------------------------------------------------------
 #

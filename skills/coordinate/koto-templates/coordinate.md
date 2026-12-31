@@ -7593,7 +7593,11 @@ you haven't marked seen: the `unseen` field of `state-handover.sh --session
 `successor_input.json` as `unseen_answers` (each one's `identity`, `answer`,
 `text` and `label`, and its `program` when it has one) so the successor's brief lists them, and mark one you
 have acted on with `shirabe question seen <session>:<id> --in
-{{SESSION_NAME}}`.
+{{SESSION_NAME}}`. When some couldn't be read, it prints `unseen_partly_read`
+in place of `unseen`: put those in as `unseen_answers` too. It names the others
+in `unseen_unplaced`, or prints `unseen_unread: true` when it can't name them.
+Copy whichever it prints into `successor_input.json` as it stands, so the
+successor knows that answers are missing.
 
 ## release_roadmap_stopped
 

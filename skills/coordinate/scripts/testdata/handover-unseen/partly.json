@@ -1,0 +1,62 @@
+{
+  "v": 1,
+  "in": "coordinate-roadmap-plugin-system-20260926T070000Z",
+  "listing": "partial",
+  "unread": ["answered", "unseen"],
+  "questions": [],
+  "held": [],
+  "incomplete": [],
+  "answered": null,
+  "answered_error": {
+    "code": "koto_timeout",
+    "message": "2 of the 3 owner answers that may have reached this session could not be placed just now, so the list is not whole and is not printed as one: `unplaced` names what is missing and `partly_read` has the rest. The first: koto decisions history was stopped at its time limit"
+  },
+  "unseen": null,
+  "unseen_error": {
+    "code": "koto_timeout",
+    "message": "1 of the 2 owner answers that may have reached this session could not be placed just now, so the list is not whole and is not printed as one: `unplaced` names what is missing and `partly_read` has the rest. The first: koto decisions history was stopped at its time limit"
+  },
+  "partly_read": {
+    "answered": [
+      {
+        "text": "Pin v2.1.0.",
+        "decider": "person:owner",
+        "session": "coordinate-roadmap-plugin-system-20260926T070000Z",
+        "reading": "verified"
+      }
+    ],
+    "unseen": [
+      {
+        "identity": "dfff1914-r/7",
+        "question": "Should the loader pin v2.1.0 or track main?",
+        "label": "loader-pin",
+        "text": "Pin v2.1.0.",
+        "session": "coordinate-roadmap-plugin-system-20260926T070000Z",
+        "id": "12",
+        "answer": "coordinate-roadmap-plugin-system-20260926T070000Z:12",
+        "reading": "verified",
+        "time": "2026-09-26T09:00:00Z"
+      }
+    ]
+  },
+  "unplaced": [
+    {
+      "identity": "8c41d0aa-w/3",
+      "answer": "worker-f2:9",
+      "label": "cache-size",
+      "session": "worker-f2",
+      "code": "koto_timeout",
+      "message": "koto decisions history was stopped at its time limit",
+      "missing_from": ["answered", "unseen"]
+    },
+    {
+      "identity": "dfff1914-r/9",
+      "answer": null,
+      "label": "retry-count",
+      "session": null,
+      "code": "koto_timeout",
+      "message": "koto decisions history was stopped at its time limit",
+      "missing_from": ["answered"]
+    }
+  ]
+}

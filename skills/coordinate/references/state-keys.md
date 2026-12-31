@@ -933,13 +933,19 @@ Without `--check` it also prints `unseen`: the owner answers given at or below
 the run that no decision in it cites yet, as `shirabe question pending` lists
 them, each with the question's `identity`, its `question`, `label`, the
 answer's `text`, `session`, `id`, `answer` (`<session>:<id>`), `reading` and
-`time`, and `program`, the app's name, for an answer given through an app. The key appears only when there is one; a listing that fails gives
-`unseen_error` instead, never an empty list. An unseen answer never holds the
+`time`, and `program`, the app's name, for an answer given through an app. The key appears only when there is one. A list that isn't whole
+is never printed as `unseen`, nor as an empty list: `unseen_error` gives the
+reason, `unseen_partly_read` the answers that were read, if any, and
+`unseen_unplaced` the ones that weren't, each `{identity, answer, code}` with
+its `label` when it has one. When it can't name them, `unseen_unread: true`
+stands in place of `unseen_unplaced`. An unseen answer never holds the
 handover, since `--check` doesn't read it. A successor's brief input carries
 them as `unseen_answers` (each `identity`, `answer`, `text`, `label` and, for
 an answer given through an app, `program`),
 which `render-brief.sh` lists under "Owner answers not yet marked seen", and
-`shirabe question seen <session>:<id> --in <session>` marks one read.
+`shirabe question seen <session>:<id> --in <session>` marks one read. It takes
+`unseen_unplaced` and `unseen_unread` under the same names, and lists them
+under "Owner answers that couldn't be read".
 A record written before these sections existed
 has every gap at its first start under this version; fill them once. A
 rotation's carry copies the three sections into the next rotation as they

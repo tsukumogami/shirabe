@@ -689,7 +689,8 @@ none of the worker's questions in koto were read: they stay open there and
 A handover doesn't wait on the owner's answers. The ones you haven't marked
 seen (`state-handover.sh`'s `unseen`) go into the successor's input as
 `unseen_answers`, as `rotation_end` says, and `shirabe question seen
-<session>:<id> --in <run>` marks one read.
+<session>:<id> --in <run>` marks one read. When some couldn't be read, the
+script says so, and what it prints about them goes into the input too.
 
 ## A Rule the Owner Types
 

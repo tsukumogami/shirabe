@@ -41,7 +41,9 @@
 # question's identity and the answer to mark seen, and nothing else changes;
 # --check never runs the listing and exits as it does without the answer; a
 # listing that fails, or prints no unseen list, gives unseen_error and no
-# unseen, and holds nothing.
+# unseen, and holds nothing. A partly read listing hands on what was read, what
+# wasn't and the error; one that names nothing as missing says it wasn't read;
+# and plugin 0.75.0's copy of the script reports the error and prints no list.
 # And the questions open at the run (koto decisions open --at, through
 # state-decision.sh --open-questions): none open, the read's fields are as
 # before and the gate passes; one addressed here with no entry is printed
@@ -439,6 +441,62 @@ export UNSEEN_EXIT=0 UNSEEN_FIXTURE="$UNSEEN_DIR/no-list.json"
 H3=$(bash "$RH" "${RM[@]}" 2>"$T/err"); eq "a listing with no unseen list (an older shirabe): the read prints" 0 $?
 eq "  ... unseen_error, never an empty list" "null|shirabe question pending printed no unseen list" \
     "$(printf '%s' "$H3" | jq -r '"\(.unseen)|\(.unseen_error | sub(": .*$"; ""))"')"
+
+# Whole, partly read or not read: exactly one holds, and the fields say which.
+unseen_keys() { jq -r '[keys[] | select(startswith("unseen"))] | join(" ")'; }
+eq "none unseen: no field of the listing" "" "$(printf '%s' "$H0" | unseen_keys)"
+eq "whole: the list alone" "unseen" "$(printf '%s' "$H1" | unseen_keys)"
+eq "a failed listing is said to be unread" "unseen_error unseen_unread true" "$(printf '%s' "$H2" | unseen_keys) $(printf '%s' "$H2" | jq -r .unseen_unread)"
+eq "one with no list too" "unseen_error unseen_unread true" "$(printf '%s' "$H3" | unseen_keys) $(printf '%s' "$H3" | jq -r .unseen_unread)"
+export UNSEEN_FIXTURE="$UNSEEN_DIR/partly.json"
+H4=$(bash "$RH" "${RM[@]}" 2>"$T/err"); eq "a partly read listing: the read prints" 0 $?
+eq "  ... what was read, what wasn't and the error, and no unseen key" \
+    "unseen_error unseen_partly_read unseen_unplaced" "$(printf '%s' "$H4" | unseen_keys)"
+eq "  ... the answer that wasn't read is named, in the brief's form, and one missing only from answered isn't" \
+    '[{"answer":"worker-f2:9","code":"koto_timeout","identity":"8c41d0aa-w/3","label":"cache-size"}]' \
+    "$(printf '%s' "$H4" | jq -cS .unseen_unplaced)"
+eq "  ... the one that was read has the fields it has in a whole list" "$(printf '%s' "$H1" | jq -cS .unseen)" \
+    "$(printf '%s' "$H4" | jq -cS .unseen_partly_read)"
+eq "  ... the error is the listing's own" "yes" \
+    "$(printf '%s' "$H4" | jq -r 'if .unseen_error | contains("1 of the 2 owner answers") then "yes" else .unseen_error end')"
+gate; eq "  ... and it holds nothing" "0 " "$G"
+export UNSEEN_FIXTURE="$T/partly.json"
+jq '.partly_read.unseen = []' "$UNSEEN_DIR/partly.json" > "$UNSEEN_FIXTURE"
+eq "partly read with none read: only the missing one and the error" "unseen_error unseen_unplaced" \
+    "$(bash "$RH" "${RM[@]}" 2>"$T/err" | unseen_keys)"
+jq '.unplaced = [] ' "$UNSEEN_DIR/partly.json" > "$UNSEEN_FIXTURE"
+eq "an error that names nothing as missing: not read, and what was read is still handed on" \
+    "unseen_error unseen_partly_read unseen_unread" "$(bash "$RH" "${RM[@]}" 2>"$T/err" | unseen_keys)"
+jq '.unplaced[0].answer = null' "$UNSEEN_DIR/partly.json" > "$UNSEEN_FIXTURE"
+eq "one that can't name every missing answer: not read" \
+    "unseen_error unseen_partly_read unseen_unread" "$(bash "$RH" "${RM[@]}" 2>"$T/err" | unseen_keys)"
+jq '.partly_read = null | .unplaced = null' "$UNSEEN_DIR/partly.json" > "$UNSEEN_FIXTURE"
+eq "one that read nothing at all: not read" "unseen_error unseen_unread" \
+    "$(bash "$RH" "${RM[@]}" 2>"$T/err" | unseen_keys)"
+
+# A session keeps the plugin it started with while an upgrade replaces the
+# shirabe it calls. testdata/state-handover-0.75.0.sh is that plugin's script,
+# and 0.79.1 shipped the same bytes: a fixed copy nobody updates. It runs here
+# beside the current scripts it calls, since what it does with the listing is
+# all its own.
+OLDP="$T/plugin-0.75.0/skills/coordinate"
+mkdir -p "$OLDP/scripts"
+ln -s "$HERE/../../../scripts" "$T/plugin-0.75.0/scripts"
+ln -s "$HERE/../references" "$OLDP/references"
+for f in "$HERE"/*; do ln -s "$f" "$OLDP/scripts/${f##*/}"; done
+rm "$OLDP/scripts/state-handover.sh"
+cp "$HERE/testdata/state-handover-0.75.0.sh" "$OLDP/scripts/state-handover.sh"
+export UNSEEN_FIXTURE="$UNSEEN_DIR/one.json"
+eq "0.75.0's script hands on a whole list" "unseen" \
+    "$(bash "$OLDP/scripts/state-handover.sh" "${RM[@]}" 2>"$T/err" | unseen_keys)"
+export UNSEEN_FIXTURE="$UNSEEN_DIR/partly.json"
+eq "  ... and of a partly read one it reports the error and prints no list" "unseen_error" \
+    "$(bash "$OLDP/scripts/state-handover.sh" "${RM[@]}" 2>"$T/err" | unseen_keys)"
+export UNSEEN_FIXTURE="$T/no-text.json"
+jq '.unseen[0] |= (.question = null | .question_error = {code: "koto_timeout", message: "stopped"})' \
+    "$UNSEEN_DIR/one.json" > "$UNSEEN_FIXTURE"
+eq "  ... and it hands on an answer whose question couldn't be read" "dfff1914-r/7 null" \
+    "$(bash "$OLDP/scripts/state-handover.sh" "${RM[@]}" 2>"$T/err" | jq -r '.unseen[] | "\(.identity) \(.question)"')"
 export UNSEEN_FIXTURE="$UNSEEN_DIR/none.json"
 
 echo "== questions open at the run =="

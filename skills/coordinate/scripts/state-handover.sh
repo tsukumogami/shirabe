@@ -195,10 +195,18 @@
 # through an app: identity names the question it answers, answer is
 # the <session>:<id> to mark seen with `shirabe question seen`. The key is
 # printed only when there is one, so a run with none reads as it did before
-# the field existed. A listing that fails, or prints no `unseen` array, gives
-# unseen_error, the reason in one line, and no unseen key; it is never a gap
-# and never read as an empty list. shirabe is SHIRABE_BIN, else shirabe on
-# PATH. An unseen answer never holds the handover: --check doesn't read it.
+# the field existed. A listing that isn't whole gives unseen_error, the reason
+# in one line, and no unseen key; it is never a gap and never read as an empty
+# list. Beside the error stands one of two keys, each in the form the
+# successor's brief input takes (render-brief.sh):
+#   unseen_unplaced  the answers that couldn't be read, when the listing names
+#                    them: each {identity, answer, code}, plus label when it
+#                    has one; code is the error of the read that failed
+#   unseen_unread    true, when the listing failed, or doesn't name what is
+#                    missing
+# and the answers that were read, if any, are in unseen_partly_read, each as in
+# unseen. shirabe is SHIRABE_BIN, else shirabe on PATH. An unseen answer never
+# holds the handover: --check doesn't read it.
 #
 # It prints open_questions, every question open and addressed to this run's
 # session, oldest first, each {identity, raiser, raised, age_minutes,
@@ -371,13 +379,27 @@ UERR=""
 US=${RS_SESSION:-$SESSION}
 if [ "$CHECK" = 0 ] && [ -n "$US" ]; then
     if "${SHIRABE_BIN:-shirabe}" question pending --in "$US" < /dev/null > "$WD/pending.json" 2> "$WD/pending.err"; then
-        jq -c 'if (.unseen | type) == "array"
-               then [.unseen[] | {identity, question, label, text, session, id, answer, reading, time}
-                   + (if (.program | type) == "string" then {program} else {} end)]
+        # unseen.json: {whole}, the whole list, or {error, read, unplaced}: the
+        # listing's own reason, the answers it read, and the ones it names as
+        # missing, [] when it can't name every one of them.
+        jq -c 'def entries: [.[] | {identity, question, label, text, session, id, answer, reading, time}
+                   + (if (.program | type) == "string" then {program} else {} end)];
+               if (.unseen | type) == "array" then {whole: (.unseen | entries)}
+               elif (.unseen_error.message | type) == "string" then
+                   {error: .unseen_error.message,
+                    read: ((.partly_read.unseen // []) | entries),
+                    unplaced: ([(.unplaced // [])[] | select((.missing_from // []) | index("unseen"))]
+                        | if all(.[]; all(.identity, .answer, .code; type == "string"))
+                          then map({identity, answer, code}
+                              + (if (.label | type) == "string" then {label} else {} end))
+                          else [] end)}
                else error("no unseen list") end' "$WD/pending.json" > "$WD/unseen.json" 2> "$WD/unseen.err" || {
             echo null > "$WD/unseen.json"
             UERR="shirabe question pending printed no unseen list: $(head -n 1 "$WD/unseen.err" | lib_scrub)"
         }
+        if [ -z "$UERR" ] && jq -e 'has("error")' "$WD/unseen.json" > /dev/null; then
+            UERR="shirabe question pending printed no unseen list: $(jq -r '.error' "$WD/unseen.json" | head -n 1 | lib_scrub)"
+        fi
     else
         UERR="shirabe question pending failed: $(head -n 1 "$WD/pending.err" | lib_scrub)"
     fi
@@ -559,7 +581,11 @@ jq -c -L "$HERE" --slurpfile cited "$WD/cited.json" --slurpfile fin "$WD/finishe
                         fix: "record the brief this run was dispatched with: state-stored-set.sh --host briefs:<label> <its absolute path> (the --brief path on the brief'"'"'s opener line when it has one; when it has none, ask whoever dispatched you for the file'"'"'s path, and a brief with no file stays unrecorded), then state-stored-set.sh --intake <label> --by <you>; this is a report and holds nothing, and the reports-to row stays as it is"}]
       else . end
     | if any($rows[]; .kind == "rule") then .rule_lists = rule_lists($rows) else . end
-    | if ($unseen[0] | type) == "array" and ($unseen[0] | length) > 0 then .unseen = $unseen[0] else . end
+    | if (($unseen[0].whole // []) | length) > 0 then .unseen = $unseen[0].whole else . end
+    | if (($unseen[0].read // []) | length) > 0 then .unseen_partly_read = $unseen[0].read else . end
+    | if $uerr == "" then .
+      elif (($unseen[0].unplaced // []) | length) > 0 then .unseen_unplaced = $unseen[0].unplaced
+      else .unseen_unread = true end
     | if $uerr != "" then .unseen_error = $uerr else . end' "$WD/parsed.json" > "$WD/out.json" || lib_die2 "jq failed"
 
 if [ "$CHECK" = 1 ]; then

@@ -130,6 +130,16 @@ marked seen" section before Keep-alive, which tells the successor to mark
 each with `shirabe question seen <answer> --in <its session>` once it has
 acted on it. Empty or absent, the brief has no such section.
 
+`unseen_unplaced` and `unseen_unread`, on a coordinate brief only, say that
+the list above isn't whole, as `state-handover.sh` prints them.
+`unseen_unplaced` names each answer that couldn't be read, `{identity, answer,
+code, label}`, the label optional and `code` the error of the read that
+failed; `unseen_unread` is `true` when the missing ones can't be named. Both
+at once are refused; `unseen_answers` can stand beside either. They render as
+an "Owner answers that couldn't be read" section, which tells the successor to
+run `shirabe question pending --in <its session>` before its first report and
+to name there what still can't be read.
+
 `grant` is what the worker is dispatched holding: the named authorities for
 the landing steps the brief hands it to take itself (`merge-pr`,
 `close-issue`, `cut-release`), left out or empty when it hands it none.
@@ -555,6 +565,10 @@ back to your work.
 
 <On a successor's coordinate brief with unseen owner answers: an "Owner
 answers not yet marked seen" section, one line per answer.>
+
+<On a successor's coordinate brief when some owner answers couldn't be read:
+an "Owner answers that couldn't be read" section, one line per answer that is
+known to be missing.>
 
 Report tooling or workspace problems unrelated to this work (a tool that
 misbehaved, a check that couldn't run, friction in the workspace) by
