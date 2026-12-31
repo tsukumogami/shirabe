@@ -419,7 +419,8 @@ These terms mean the same thing everywhere below.
       with `+`, and no option but `-q`, `--quiet`, `-v`, `--verbose`,
       `-p`, `--prune`, `--prune-tags`, `--tags`, `--no-tags`, `--all`,
       `-f` and `--force`; `-C <path>`, `--no-pager` and `-P` may stand
-      between `git` and `fetch`. Here too nothing else belongs to the
+      between `git` and `fetch`, the path of the same characters and, in
+      quotes, also with blanks. Here too nothing else belongs to the
       segment, and the same may stand beside it, with two additions: a
       `||` counts like a `&&`, before or after it, and so does a newline
       in front that continues a `&&` or `||`. One that continues a `|` or

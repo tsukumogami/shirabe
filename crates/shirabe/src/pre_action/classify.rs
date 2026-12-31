@@ -909,8 +909,7 @@ fn plain_ls_remote(seg: &Segment) -> bool {
 /// [<remote> [<branch>...]]` with [`FETCH_OPTIONS`] only:
 /// [`Segment::plain_beside_or`], no `-c` before `fetch`, the remote a name as
 /// in [`plain_ls_remote`], and no branch that starts with `+`. An argument may
-/// be quoted, so what is left without the quotes is checked again; no `:` gets
-/// through, so no branch names where it is stored.
+/// be quoted, so what is left without the quotes is checked again.
 fn plain_fetch(seg: &Segment, args: &[Word]) -> bool {
     let before = &seg.words[..seg.words.len() - args.len()];
     let (options, names): (Vec<&str>, Vec<&str>) = args

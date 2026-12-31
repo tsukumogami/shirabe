@@ -535,9 +535,12 @@ ls-remote <remote> [<pattern>...]`, and for `fetch`, `git fetch
 takes a value. Those forms are matched against the segment's own text
 and what stands beside it, a `;`, `&&` or newline, and for `fetch` a
 `||` too. Quotes are accepted for `fetch` only, and each argument is then
-checked again as the shell sees it without them. Any other segment read
-as `git ls-remote` or `git fetch` fails closed, and the reason names a
-form that passes, with its limits. So `git checkout other && git push`
+checked again as the shell sees it without them. Only these forms are
+accepted, so the hook doesn't have to work out what another one does; an
+earlier part in another form can be run as a command of its own first.
+Any other segment read as `git ls-remote` or `git fetch` fails closed,
+and the reason names a form that passes, with its limits. So
+`git checkout other && git push`
 or `git commit ... && git push` fail closed, and so does any earlier
 segment with a wrapper head or a `gh pr checkout`. The segments inside a
 command substitution, at any depth and in an unquoted here-document too, count
