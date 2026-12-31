@@ -1,0 +1,77 @@
+name: Check install script
+
+# install.sh is what README.md tells a person without tsuku to run. This
+# workflow runs it for real, scripts/ci/install-trial.sh: one older release by
+# its version and then the newest one, each into a throwaway HOME, on Linux and
+# on macOS. It downloads from GitHub's releases, so an outage there can fail
+# it; the trial's last lines say which read failed.
+#
+# The macOS leg also runs install.sh's suites on the bash 3.2 floor. On Linux
+# they are the `install-script` entry of scripts/ci/static-checks.list.
+
+on:
+  # The two paths lists below must match; edit both together.
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'install.sh'
+      - 'scripts/install_test.sh'
+      - 'scripts/ci/install-trial.sh'
+      - 'scripts/ci/install-trial_test.sh'
+      - 'scripts/check-bash-floor.sh'
+      # The runner reads the skips CI expects from this table, so declaring
+      # one has to re-run the floor leg it is declared for.
+      - 'scripts/ci/declared-skips.tsv'
+      - 'scripts/bash-floor/install.list'
+      - '.github/workflows/check-install-script.yml'
+  push:
+    branches: [main]
+    # Must match the pull_request paths list above. A merge cancels the pull
+    # request's macOS leg (cancel-closed-pr-macos-runs.yml), so this is the
+    # merge commit's own run on the bash 3.2 floor.
+    paths:
+      - 'install.sh'
+      - 'scripts/install_test.sh'
+      - 'scripts/ci/install-trial.sh'
+      - 'scripts/ci/install-trial_test.sh'
+      - 'scripts/check-bash-floor.sh'
+      # The runner reads the skips CI expects from this table, so declaring
+      # one has to re-run the floor leg it is declared for.
+      - 'scripts/ci/declared-skips.tsv'
+      - 'scripts/bash-floor/install.list'
+      - '.github/workflows/check-install-script.yml'
+
+permissions:
+  contents: read
+
+# A newer push to the same pull request supersedes this run, so it is
+# cancelled rather than left holding a macOS runner. The group is this
+# workflow plus the pull request; any other event groups on its own run
+# and is never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test-install-script:
+    strategy:
+      fail-fast: false
+      matrix:
+        # The macOS leg runs on a ready pull request and on a push to main; a
+        # draft gets the Linux leg alone.
+        # scripts/check-macos-floor-legs.sh holds the one copy of this line.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.draft && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run the install suites on the bash 3.2 floor (macOS, system bash)
+        if: runner.os == 'macOS'
+        run: scripts/check-bash-floor.sh --backend system install
+
+      - name: Install real releases into a throwaway HOME
+        env:
+          # For gh, which reads which release is the newest.
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/install-trial.sh

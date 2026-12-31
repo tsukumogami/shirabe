@@ -719,8 +719,15 @@ Without tsuku, use the install script:
 curl -fsSL https://raw.githubusercontent.com/tsukumogami/shirabe/main/install.sh | bash
 ```
 
-It installs `shirabe` to `$HOME/.shirabe/bin/`. Add that directory to `PATH`,
-then run `shirabe validate docs/designs/DESIGN-foo.md`.
+It installs the newest release to `$HOME/.shirabe/bin/`. To install another one,
+name its version:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/tsukumogami/shirabe/main/install.sh | bash -s -- --version=0.80.0
+```
+
+Add `$HOME/.shirabe/bin/` to `PATH`, then run
+`shirabe validate docs/designs/DESIGN-foo.md`.
 
 The pre-commit hook that `shirabe install-hooks` writes resolves `shirabe` on
 `PATH` only. It doesn't look in `$HOME/.shirabe/bin/` unless that directory is

@@ -1,0 +1,7 @@
+workflow: .github/workflows/check-install-script.yml
+# install.sh and the verdicts of its hosted trial, on macOS with bash 3.2 and
+# the system's dash. Both suites use stand-ins for the programs that would
+# reach the network. On Linux they run as the `install-script` entry of
+# scripts/ci/static-checks.list.
+scripts/install_test.sh
+scripts/ci/install-trial_test.sh

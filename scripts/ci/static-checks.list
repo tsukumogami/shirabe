@@ -258,3 +258,7 @@ verified-once | pr | scripts/verified-once.sh,scripts/verified-once_test.sh,scri
 # The model a workspace or repository names for its review seats: its one
 # reader, against git fixtures.
 review-seat-model | pr,push | scripts/review-seat-model.sh,scripts/review-seat-model_test.sh,scripts/lib/claude-md-header.sh,scripts/lib/default-remote-ref.sh,.github/workflows/ci-static.yml | - | bash scripts/review-seat-model_test.sh
+# install.sh and the verdicts of its hosted trial, with stand-ins for the
+# programs that would reach the network. check-install-script.yml runs the
+# trial itself, and these suites on macOS.
+install-script | pr,push | install.sh,scripts/install_test.sh,scripts/ci/install-trial.sh,scripts/ci/install-trial_test.sh | - | bash scripts/install_test.sh && bash scripts/ci/install-trial_test.sh
