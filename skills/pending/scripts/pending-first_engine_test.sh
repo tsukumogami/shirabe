@@ -56,6 +56,8 @@ mkdir -p "$T/bin" "$T/work" || { echo "FAIL: no scratch directory"; exit 1; }
 cd "$T/work" || exit 1
 STORE="$HOME/.koto/sessions"
 unset KOTO_RUN_MODE CLAUDE_CODE_SESSION_ATTENDED CLAUDE_CONFIG_DIR NIWA_DISPATCH_MODE
+# A shorter time per call would stop reads before the command's own limit.
+unset SHIRABE_KOTO_CALL_TIMEOUT
 
 PASS=0
 FAIL=0
@@ -186,18 +188,26 @@ phase "checks 1 and 2"
 # A ratio, since a slow machine is slow at every read. LIMIT is the middle
 # between the highest ratio of a real round and the lowest of a planted run,
 # over all rounds on all machines, so both have the same room:
-# (0.70 + 1.26) / 2 = 0.98, from 28 rounds, eight of them with planted runs
-# in each round and the others with planted runs once per run of this suite.
+# (0.707 + 1.068) / 2, cut to 0.88, from 91 rounds. Eight of them had planted
+# runs in each round, the others once per run of this suite: 57 rounds from 15
+# runs, and then 26 from six more, four of six rounds and two of one. The last
+# of those gave the 1.068: planted runs of 2031, 3113 and 3134 ms. Why the one
+# was so quick isn't shown. Before it the lowest was 1.262.
 # Provisional: those rounds are from one machine.
 #
 # To work it out again, take the ratios of both ways of calling from the
 # `figure: ` lines of each machine. By hand, run this suite by its path, with
 # PENDING_FIRST_ROUNDS=<n> for more rounds. On a hosted machine they come from
 # its ordinary runs: the case runner's closed environment drops that variable.
-#   - A planted ratio counts only if none of the runs behind it was stopped: none
-#     took the command's own 4 seconds or came back without the whole prompt. A
-#     stopped run would have taken longer, so its ratio is only a lower bound.
-#     Its line says so.
+#   - A run may have been stopped if it took the command's own 4 seconds. A
+#     planted ratio counts unless that holds for the best run, the one it is
+#     taken from: that run might have taken longer, so the ratio may be only a
+#     lower bound. The line says which it is.
+#   - A planted run that came back without the whole prompt before 4 seconds, or
+#     with an exit status other than 0, is broken. It shows nothing about LIMIT
+#     and fails the suite.
+#   - A planted ratio under LIMIT fails the suite too, unless the best run may
+#     have been stopped.
 #   - A machine that gives no other planted ratio adds only its real ones.
 #   - If the highest real ratio on any machine reaches the lowest planted one
 #     that counts, there is no such limit.
@@ -206,12 +216,6 @@ phase "checks 1 and 2"
 #     it reaches 2000 ms on a machine, a passing ratio no longer shows that the
 #     command stays under 2000 ms there: don't fit LIMIT to it, decide anew how
 #     that machine is judged.
-#
-# A run can be cut off before the command's 4 seconds. The command gives koto
-# the time it has left in whole seconds, rounded down (exec_bounded in
-# crates/shirabe/src/question/koto.rs), and koto stops a read there. So from a
-# little over 3 s a real run may come back without the whole prompt, which
-# fails. That follows from the code and wasn't measured.
 #
 # A slow machine slows both reads, but not by exactly the same factor: the
 # command reads with several koto processes at once, the plain read is one, so
@@ -227,7 +231,7 @@ phase "checks 1 and 2"
 # A koto whose plain read became slower does the opposite: every ratio falls,
 # and a slower command can pass. So when koto's version changes, compare the
 # plain read's time too, and work LIMIT out again if it moved.
-LIMIT=0.98
+LIMIT=0.88
 # 6 while LIMIT is provisional, 3 with the final one: the figures for hosted
 # macOS come from a single run started by hand, which has to give enough of
 # them. The suite's `cost` row in check-skill.tsv was measured with 6 and
@@ -239,19 +243,45 @@ FIRST_RS="$ROOT/crates/shirabe/src/question/first.rs"
 # The rule itself, on made-up times and a made-up limit, which stay when LIMIT
 # moves: best, worst, the plain read's best.
 judged() { python3 "$TIMES" judge "$1" "$2" "$3" 0.75 "$FIRST_RS" 2>&1; }
-planted() { python3 "$TIMES" planted "$1" "$2" "$3" 0.75 "$FIRST_RS" 2>&1 | tr '\t' ' '; }
+# planted <the plain read's best> <run>...: a run is its time, with what it gave
+# after a colon when that wasn't the whole prompt.
+planted() {
+    local plain=$1
+    shift
+    python3 "$TIMES" planted "$plain" 0.75 "$FIRST_RS" "$@" 2>&1 | tr '\t' ' '
+}
+LATE="a run took 4100 ms, and the command stops its reads at 4000"
+OUT="The best run may have been stopped, so its ratio may be only a lower bound: leave it out of LIMIT's sum"
+UNCAUGHT="and its best run wasn't stopped. One more read of the whole store has to fail: check that the planted koto makes it, then look at LIMIT, not at the command"
+BROKEN="The command stops no read before 4000 ms and always exits 0, so the run failed for another reason and shows nothing about LIMIT: repair the planted koto in this suite, or the command"
 same "3: 2500 ms beside a plain read of 4000 is within a limit of 0.75" "$(judged 2500 3000 4000)" ""
 same "3: a ratio at the limit fails" "$(judged 750 800 1000)" "0.75 of the plain read, the limit is 0.75"
 same "3: a run of 4 seconds fails whatever the ratio" "$(judged 2500 4000 9000)" \
     "a run took 4000 ms, and the command stops its reads at 4000"
-same "3: a planted run over the limit names the ratio" "$(planted 1500 1600 1000)" \
+same "3: a planted run over the limit names the ratio" "$(planted 1000 1500 1550 1600)" \
     "PASS a planted run is caught by the ratio: 1.50 of the plain read, the limit is 0.75"
-same "3: a planted run stopped at 4 seconds says the ratio wasn't shown" "$(planted 3900 4000 6000)" \
-    "PASS a planted run is caught by the 4000 ms alone: a run took 4000 ms, and the command stops its reads at 4000. Its ratio was 0.65, under the limit of 0.75, so this machine doesn't show that the ratio catches it. A stopped run's ratio is only a lower bound: leave it out of LIMIT's sum"
-same "3: a planted run over the limit that was stopped too stays out of the sum" "$(planted 3900 4000 4000)" \
-    "PASS a planted run is caught by the ratio: 0.97 of the plain read, the limit is 0.75; a run took 4000 ms, and the command stops its reads at 4000. A stopped run's ratio is only a lower bound: leave it out of LIMIT's sum"
-same "3: a planted run within both fails the suite" "$(planted 700 800 1000)" \
-    "FAIL a planted run isn't caught: 0.70 of the plain read, under the limit of 0.75. One more read of the whole store has to fail; look at LIMIT, not at the command"
+same "3: planted runs all stopped at 4 seconds, under the limit" "$(planted 6000 4000 4100 4050)" \
+    "PASS a planted run is caught by the 4000 ms alone: $LATE. Its ratio was 0.67, under the limit of 0.75, so this machine doesn't show that the ratio catches it. $OUT"
+same "3: planted runs all stopped at 4 seconds, over the limit" "$(planted 4000 "4000:exit 0, prompt none" 4100 4050)" \
+    "PASS a planted run is caught by the ratio: 1.00 of the plain read, the limit is 0.75; $LATE. $OUT"
+same "3: a slower planted run stopped, over the limit, leaves an exact ratio" "$(planted 4000 3900 4100 3950)" \
+    "PASS a planted run is caught by the ratio: 0.97 of the plain read, the limit is 0.75; $LATE. Only a slower run took that long, so the ratio is exact and counts in LIMIT's sum"
+# The two quicker runs show that the ratio misses, or that no read was added.
+same "3: a slower planted run stopped, under the limit, doesn't make up for the ratio" "$(planted 1000 600 650 4100)" \
+    "FAIL a planted run isn't caught: 0.600 of the plain read, under the limit of 0.750, $UNCAUGHT"
+# Nothing stops a run before the 4 seconds, and a stopped one exits 0.
+same "3: a planted run broken at once fails the suite, under the limit" "$(planted 1000 "3:exit 3" 1500 1600)" \
+    "FAIL a planted run is broken: a run failed or came back without the whole prompt after 3 ms (exit 3). $BROKEN"
+same "3: a planted run broken at once fails the suite, over the limit" "$(planted 1 "3:exit 3" "3:exit 3" "3:exit 3")" \
+    "FAIL a planted run is broken: a run failed or came back without the whole prompt after 3 ms (exit 3). $BROKEN"
+same "3: a broken planted run fails the suite whatever the other two did" "$(planted 4000 4100 4200 "3:exit 3")" \
+    "FAIL a planted run is broken: a run failed or came back without the whole prompt after 3 ms (exit 3). $BROKEN"
+same "3: a planted run just short of 4 seconds without the whole prompt is broken" "$(planted 4000 "3999:exit 0, prompt none" 4100 4100)" \
+    "FAIL a planted run is broken: a run failed or came back without the whole prompt after 3999 ms (exit 0, prompt none). $BROKEN"
+same "3: a planted run that fails after 4 seconds is broken too" "$(planted 4000 "4100:exit 101" 4100 4100)" \
+    "FAIL a planted run is broken: a run failed or came back without the whole prompt after 4100 ms (exit 101). $BROKEN"
+same "3: a planted run within both fails the suite" "$(planted 1000 700 750 800)" \
+    "FAIL a planted run isn't caught: 0.700 of the plain read, under the limit of 0.750, $UNCAUGHT"
 echo 'const LIMIT: Duration = other();' >"$T/no-limit.rs"
 if python3 "$TIMES" judge 1 1 1000 0.75 "$T/no-limit.rs" >"$T/out" 2>&1; then
     fail "3: without the command's own time limit in its source nothing is judged"
@@ -262,19 +292,20 @@ else
 fi
 
 # The planted slowdown: a koto that reads every session's log once more before
-# the first call the command makes.
+# the first call the command makes. If that read fails before the command's
+# 4 seconds, so does the call, and the run comes back broken instead of quick.
 mkdir -p "$T/planted"
-printf '#!/bin/sh\n[ "$1" != version ] || "%s" session list --state >/dev/null 2>&1\nexec "%s" "$@"\n' \
+printf '#!/bin/sh\n[ "$1" != version ] || "%s" session list --state >/dev/null 2>&1 || exit 9\nexec "%s" "$@"\n' \
     "$KOTO" "$KOTO" >"$T/planted/koto"
 chmod +x "$T/planted/koto"
 
-# A plain read that fails is the only thing reported: there is nothing to judge
-# the other times by. The stand-ins answer at once.
+# When a plain read fails, no time of its round is judged: there is nothing to
+# judge it by. The stand-ins answer at once.
 mkdir -p "$T/failing"
 printf '#!/bin/sh\n[ "$1" = version ] || exit 3\necho koto\n' >"$T/failing/koto"
 printf '#!/bin/sh\necho %s\n' "'{\"prompt\": null, \"found\": 0, \"elsewhere\": 0, \"unread\": []}'" >"$T/failing/shirabe"
 chmod +x "$T/failing/koto" "$T/failing/shirabe"
-if python3 "$TIMES" run "$T/failing/shirabe" "$T/failing/koto" "$T/failing" "$FIRST_RS" 0.75 1 "[[],0,0,[]]" "$T/checks" \
+if python3 "$TIMES" run "$T/failing/shirabe" "$T/failing/koto" "$T/failing" "$FIRST_RS" 0.75 1 "[[],0,0,[]]" 1 "$T/checks" \
     >/dev/null 2>"$T/out"; then
     same "3: a failed plain read reports only itself" "$(grep '^FAIL' "$T/checks" | cut -f 2)" \
         "round 1: koto session list --state: exit 3
@@ -285,8 +316,13 @@ fi
 
 # A pass shows only the `figure: ` lines, so they say too what the limit is in
 # ms and which rule caught each planted run. At a limit of 0 every ratio fails.
-printf '#!/bin/sh\necho koto\n' >"$T/failing/koto"
-python3 "$TIMES" run "$T/failing/shirabe" "$T/failing/koto" "$T/failing" "$FIRST_RS" 0 1 "[[],0,0,[]]" "$T/checks" \
+# The quick read's stand-in is slow in its 9th run, after the six of the real
+# round: the second planted run of `first`.
+printf '#!/bin/sh\necho "[{}]"\n' >"$T/failing/koto"
+printf '#!/bin/sh\nif [ "$1" = question ]; then echo run >>%s; [ "$(grep -c run %s)" != 9 ] || sleep 1; fi\nexec %s "$@"\n' \
+    "$T/failing/runs" "$T/failing/runs" "$T/failing/shirabe" >"$T/failing/uneven"
+chmod +x "$T/failing/uneven"
+python3 "$TIMES" run "$T/failing/uneven" "$T/failing/koto" "$T/failing" "$FIRST_RS" 0 1 "[[],0,0,[]]" 1 "$T/checks" \
     >"$T/figures" 2>"$T/out" || fail "3: the stand-ins could not be timed: $(head -c 600 "$T/out")"
 same "3: the plain read's line gives the limit in ms" \
     "$(grep -c '^figure: .*koto session list --state .*; the limit, 0.00 of its best, is 0 ms, under 2000$' "$T/figures")" 2
@@ -294,33 +330,48 @@ same "3: a figure line says which rule caught each planted run" \
     "$(sed -n 's/^figure: \(planted first.* is caught by the ratio\): .*/\1/p' "$T/figures")" \
     "planted first is caught by the ratio
 planted first --in is caught by the ratio"
+# slowest <a/b/c>: which of the three is the largest
+slowest() { printf '%s\n' "$1" | awk -F/ '{ n = 1; for (i = 2; i <= NF; i++) if ($i + 0 > $n + 0) n = i; print n " of " NF }'; }
+uneven=$(sed -n 's/^figure: planted round: planted first [0-9].* in the order taken \([0-9/]*\) (\([0-9./]*\) of the plain read.s best).*/\1 \2/p' "$T/figures")
+same "3: a planted way's line gives its times and their ratios in the order taken" \
+    "$(slowest "${uneven% *}"), $(slowest "${uneven#* }")" "2 of 3, 2 of 3"
 
-# A planted run can be cut off before the 4 seconds. This stand-in's prompts
-# aren't whole: `first` finds less, and `--in` fails. The first limit is under
-# every ratio, the second over every one.
+# Broken planted runs again, through whole rounds, with a stand-in that answers
+# at once: `first` finds less, and `--in` fails. The first limit is under every
+# ratio, the second over every one.
 mkdir -p "$T/short"
 printf '#!/bin/sh\n[ "$3" != --in ] || exit 3\necho %s\n' \
     "'{\"prompt\": null, \"found\": null, \"elsewhere\": 0, \"unread\": []}'" >"$T/short/shirabe"
 chmod +x "$T/short/shirabe"
-# cut_short <limit>: the planted runs' lines, with R for each measured ratio.
-cut_short() {
-    python3 "$TIMES" run "$T/short/shirabe" "$T/failing/koto" "$T/failing" "$FIRST_RS" "$1" 1 "[[],0,0,[]]" "$T/checks" 2>&1 |
-        sed -n 's/^figure: \(planted first.* caught.*\)/\1/p' |
-        sed -e 's/[0-9.]* of the plain read,/R of the plain read,/' -e 's/ratio was [0-9.]*,/ratio was R,/'
+# at_once <limit>: the planted runs' checks, with N for each measured time.
+at_once() {
+    python3 "$TIMES" run "$T/short/shirabe" "$T/failing/koto" "$T/failing" "$FIRST_RS" "$1" 1 "[[],0,0,[]]" 1 "$T/checks" \
+        >"$T/out" 2>&1
+    tr '\t' ' ' <"$T/checks" | sed -n '/planted first/s/after [0-9]* ms/after N ms/p'
 }
-SUM="A stopped run's ratio is only a lower bound: leave it out of LIMIT's sum"
-same "3: a planted run over the limit without the whole prompt stays out of the sum" "$(cut_short 0)" \
-    "planted first is caught by the ratio: R of the plain read, the limit is 0.00; a run came back without the whole prompt (exit 0, prompt [[], null, 0, []]). $SUM
-planted first --in is caught by the ratio: R of the plain read, the limit is 0.00; a run came back without the whole prompt (exit 3, prompt \"unreadable\"). $SUM"
-same "3: a planted run under the limit without the whole prompt is caught by that alone" "$(cut_short 100000)" \
-    "planted first is caught by its prompt alone: a run came back without the whole prompt (exit 0, prompt [[], null, 0, []]). Its ratio was R, under the limit of 100000.00, so this machine doesn't show that the ratio catches it. $SUM
-planted first --in is caught by its prompt alone: a run came back without the whole prompt (exit 3, prompt \"unreadable\"). Its ratio was R, under the limit of 100000.00, so this machine doesn't show that the ratio catches it. $SUM"
+AT_ONCE="FAIL planted first is broken: a run failed or came back without the whole prompt after N ms (exit 0, prompt [[], null, 0, []]). $BROKEN
+FAIL planted first --in is broken: a run failed or came back without the whole prompt after N ms (exit 3, prompt \"unreadable\"). $BROKEN"
+same "3: planted commands that fail at once fail the suite, over the limit" "$(at_once 0)" "$AT_ONCE"
+same "3: planted commands that fail at once fail the suite, under the limit" "$(at_once 100000)" "$AT_ONCE"
+
+# A plain read that lists too little is quick, and beside it every planted run
+# would look caught.
+python3 "$TIMES" run "$T/failing/shirabe" "$T/failing/koto" "$T/failing" "$FIRST_RS" 0.75 1 "[[],0,0,[]]" 2 "$T/checks" >"$T/out" 2>&1
+same "3: a plain read that lists too few sessions is a failed one" "$(grep '^FAIL' "$T/checks" | cut -f 2)" \
+    "round 1: koto session list --state: exit 0, 1 of 2 sessions listed
+planted round: koto session list --state: exit 0, 1 of 2 sessions listed"
+if python3 "$TIMES" run "$T/failing/shirabe" "$T/failing/koto" "$T/failing" "$FIRST_RS" 0.75 0 "[[],0,0,[]]" 1 "$T/checks" >"$T/out" 2>&1; then
+    fail "3: no round at all is refused"
+else
+    same "3: no round at all is refused" "$(cat "$T/out")" "time_reads.py: 0 rounds would judge nothing"
+fi
 
 # The figures go straight to this suite's output, so a run that is cut off
-# keeps those already taken; the checks made so far are reported too.
+# keeps those already taken. If only the timing program ends early, the checks
+# it made are reported too.
 : >"$T/checks"
 ended=yes
-python3 "$TIMES" run "$SH" "$KOTO" "$T/planted" "$FIRST_RS" "$LIMIT" "$ROUNDS" "[$wanted,3,1,[]]" "$T/checks" \
+python3 "$TIMES" run "$SH" "$KOTO" "$T/planted" "$FIRST_RS" "$LIMIT" "$ROUNDS" "[$wanted,3,1,[]]" "$sessions" "$T/checks" \
     2>"$T/out" || ended=no
 while IFS=$'\t' read -r verdict what; do
     case "$verdict" in
@@ -343,7 +394,7 @@ IN_CALLS=14
 # counted <what> <calls> <wanted>
 counted() {
     if [ "$2" = "$3" ]; then pass "$1"; else
-        fail "$1: $2, wanted $3. If the change is meant to add or drop a koto call, set FIRST_CALLS or IN_CALLS in this suite to the new number and say why in the commit"
+        fail "$1: $2, wanted $3. A run stopped at the command's own 4 seconds makes fewer calls: look at the times above first. If the change is meant to add or drop a koto call, set FIRST_CALLS or IN_CALLS in this suite to the new number and say why in the commit"
     fi
 }
 counted "4: koto calls at the session, on the small store" "$own_small" "$FIRST_CALLS"
