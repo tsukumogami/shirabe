@@ -1497,6 +1497,8 @@ the pick when the question guard's rule holds at either of two moments:
   hold at the pick. The rule is applied to what the session's record held before
   the question-tool call, as of the time of that call. So a prompt that the guard
   let open can be answered hours later, by an option or in the owner's own words.
+  The rule doesn't hold at the opening when the record places the pick in a turn
+  that began after the call.
 
 Both times come from the harness's record of the session, never from an argument
 or a variable. The record is a file of the user's own, and `answer` doesn't guard

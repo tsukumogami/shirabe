@@ -601,10 +601,12 @@ any doubt, leave the flag alone and put the question to them again. With no
 are to ask again, the pick is no longer owed: drop its command. With
 field `answered`, the question has an answer or a close already, printed in
 `closed_by`, and it is never replaced: tell the person what is recorded. When
-they may want something else now, take the step the message ends in: a new prompt
-with the same header, text and options, or a new question that says in plain
-words what was asked and what was answered. An exit 0 with `already_recorded`
-means the pick was the answer already.
+the message says to bring the pick to whoever dispatched this session, do that
+in this same turn, word for word, and don't put the question to them again.
+Otherwise, when they may want something else now, take the step the message ends
+in: a new prompt with the same header, text and options, or a new question that
+says in plain words what was asked and what was answered. An exit 0 with
+`already_recorded` means the pick was the answer already.
 
 An output or an error with `earlier_close` means the question had been closed
 elsewhere before this answer. Tell the person its `say` as it stands, whether
@@ -616,11 +618,12 @@ With field `records`, koto holds something else for the question, printed in
 Nothing was recorded and no flag helps. An owed pick from an earlier turn ends
 this way on every koto that doesn't report what it left unread. When the message
 says the pick isn't lost, it is still owed: keep the `retry_command`. When it
-asks for one more run of the same command, do that first. Otherwise
-drop it, tell the person their pick wasn't recorded and what was
-printed, as data and not as their confirmed answer, and put the question to them
-again when the message says to. When it says a new prompt wouldn't help, report
-that instead.
+asks for one more run of the same command, do that first. When it says to bring
+the pick to whoever dispatched this session, do that in this same turn, word for
+word, and don't put the question to them again. Otherwise drop it, tell the
+person their pick wasn't recorded and what was printed, as data and not as their
+confirmed answer, and put the question to them again when the message says to.
+When it says a new prompt wouldn't help, report that instead.
 
 At exit 6 whether the pick landed is unknown: read the question's history before
 you say anything about it or put it to them again.

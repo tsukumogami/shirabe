@@ -145,10 +145,10 @@ window gets no prompt: 13 of the 47 calls measured came more than an hour
 after the person typed, and they stay denied. In that case the session states in
 text what is waiting on the person, records the question, and carries on; the
 prompt opens on the person's next typed turn. A command-line prompt to an
-existing background session (`claude --bg --resume <id> "<prompt>"`) carries a person's later-turn fields,
-so it starts the clock, as it is already allowed itself. A typed prompt longer
-than the guard's 4 MiB line limit, such as a very large paste, is skipped
-rather than buffered, so it doesn't start the clock.
+existing background session (`claude --bg --resume <id> "<prompt>"`) carries a
+person's later-turn fields, so it starts the clock, as it is already allowed
+itself. A typed prompt longer than the guard's 4 MiB line limit, such as a very
+large paste, is skipped rather than buffered, so it doesn't start the clock.
 
 The coordinator skill's own instructions still tell a coordinator to put the
 owner's questions only in a turn the owner typed. That is stricter than the
