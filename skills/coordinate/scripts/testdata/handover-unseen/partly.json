@@ -9,12 +9,12 @@
   "answered": null,
   "answered_error": {
     "code": "koto_timeout",
-    "message": "2 of the 3 owner answers that may have reached this session could not be placed just now, so the list is not whole and is not printed as one: `unplaced` names what is missing and `partly_read` has the rest. The first: koto decisions history was stopped at its time limit"
+    "message": "1 of the 2 owner answers that may have reached coordinate-roadmap-plugin-system-20260926T070000Z could not be placed just now, so the list is not whole and is not printed as one: `unplaced` names what is missing and `partly_read` has the rest. The first: `koto decisions history -- 8c41d0aa-w/3` did not finish within 4 seconds and was stopped (koto took longer than shirabe waits). It was a read and nothing was written, so running the command again is safe. To give koto longer, set SHIRABE_KOTO_CALL_TIMEOUT=12 (it is 4 seconds now, and the limits several reads share grow with it) Also, 1 of the 1 questions coordinate-roadmap-plugin-system-20260926T070000Z raised could not be read just now, so the list is not whole and is not printed as one: `unplaced` names what is missing and `partly_read` has the rest. The first: `koto decisions history -- dfff1914-r/9` did not finish within 4 seconds and was stopped (koto took longer than shirabe waits). It was a read and nothing was written, so running the command again is safe. To give koto longer, set SHIRABE_KOTO_CALL_TIMEOUT=12 (it is 4 seconds now, and the limits several reads share grow with it)"
   },
   "unseen": null,
   "unseen_error": {
     "code": "koto_timeout",
-    "message": "1 of the 2 owner answers that may have reached this session could not be placed just now, so the list is not whole and is not printed as one: `unplaced` names what is missing and `partly_read` has the rest. The first: koto decisions history was stopped at its time limit"
+    "message": "1 of the 2 owner answers that may have reached coordinate-roadmap-plugin-system-20260926T070000Z could not be placed just now, so the list is not whole and is not printed as one: `unplaced` names what is missing and `partly_read` has the rest. The first: `koto decisions history -- 8c41d0aa-w/3` did not finish within 4 seconds and was stopped (koto took longer than shirabe waits). It was a read and nothing was written, so running the command again is safe. To give koto longer, set SHIRABE_KOTO_CALL_TIMEOUT=12 (it is 4 seconds now, and the limits several reads share grow with it)"
   },
   "partly_read": {
     "answered": [
@@ -54,16 +54,16 @@
       "label": "cache-size",
       "session": "worker-f2",
       "code": "koto_timeout",
-      "message": "koto decisions history was stopped at its time limit",
+      "message": "`koto decisions history -- 8c41d0aa-w/3` did not finish within 4 seconds and was stopped (koto took longer than shirabe waits). It was a read and nothing was written, so running the command again is safe. To give koto longer, set SHIRABE_KOTO_CALL_TIMEOUT=12 (it is 4 seconds now, and the limits several reads share grow with it)",
       "missing_from": ["answered", "unseen"]
     },
     {
       "identity": "dfff1914-r/9",
       "answer": null,
-      "label": "retry-count",
+      "label": null,
       "session": null,
       "code": "koto_timeout",
-      "message": "koto decisions history was stopped at its time limit",
+      "message": "`koto decisions history -- dfff1914-r/9` did not finish within 4 seconds and was stopped (koto took longer than shirabe waits). It was a read and nothing was written, so running the command again is safe. To give koto longer, set SHIRABE_KOTO_CALL_TIMEOUT=12 (it is 4 seconds now, and the limits several reads share grow with it)",
       "missing_from": ["answered"]
     }
   ]

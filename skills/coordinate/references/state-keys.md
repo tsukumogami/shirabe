@@ -933,7 +933,9 @@ Without `--check` it also prints `unseen`: the owner answers given at or below
 the run that no decision in it cites yet, as `shirabe question pending` lists
 them, each with the question's `identity`, its `question`, `label`, the
 answer's `text`, `session`, `id`, `answer` (`<session>:<id>`), `reading` and
-`time`, and `program`, the app's name, for an answer given through an app. The key appears only when there is one. A list that isn't whole
+`time`, and `program`, the app's name, for an answer given through an app. A
+`question` whose text couldn't be read is null, with the reason in
+`question_error`. The key appears only when there is one. A list that isn't whole
 is never printed as `unseen`, nor as an empty list: `unseen_error` gives the
 reason, `unseen_partly_read` the answers that were read, if any, and
 `unseen_unplaced` the ones that weren't, each `{identity, answer, code}` with

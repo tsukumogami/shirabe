@@ -442,7 +442,8 @@ H3=$(bash "$RH" "${RM[@]}" 2>"$T/err"); eq "a listing with no unseen list (an ol
 eq "  ... unseen_error, never an empty list" "null|shirabe question pending printed no unseen list" \
     "$(printf '%s' "$H3" | jq -r '"\(.unseen)|\(.unseen_error | sub(": .*$"; ""))"')"
 
-# Whole, partly read or not read: exactly one holds, and the fields say which.
+# None unseen prints no field. Otherwise the list is whole, partly read or not
+# read, and the fields say which.
 unseen_keys() { jq -r '[keys[] | select(startswith("unseen"))] | join(" ")'; }
 eq "none unseen: no field of the listing" "" "$(printf '%s' "$H0" | unseen_keys)"
 eq "whole: the list alone" "unseen" "$(printf '%s' "$H1" | unseen_keys)"
@@ -497,6 +498,9 @@ jq '.unseen[0] |= (.question = null | .question_error = {code: "koto_timeout", m
     "$UNSEEN_DIR/one.json" > "$UNSEEN_FIXTURE"
 eq "  ... and it hands on an answer whose question couldn't be read" "dfff1914-r/7 null" \
     "$(bash "$OLDP/scripts/state-handover.sh" "${RM[@]}" 2>"$T/err" | jq -r '.unseen[] | "\(.identity) \(.question)"')"
+eq "  ... which the current one hands on with the reason" \
+    '{"identity":"dfff1914-r/7","question":null,"question_error":{"code":"koto_timeout","message":"stopped"}}' \
+    "$(bash "$RH" "${RM[@]}" 2>"$T/err" | jq -cS '.unseen[] | {identity, question, question_error}')"
 export UNSEEN_FIXTURE="$UNSEEN_DIR/none.json"
 
 echo "== questions open at the run =="

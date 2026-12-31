@@ -534,7 +534,8 @@ jq '.partly_read.unseen[0] as $u | .partly_read.answered[0] as $a
     | .answered = [$a, ($a | .identity = "8c41d0aa-w/3" | .answer += {identity: "8c41d0aa-w/3", session: "worker-f2", id: "9"})]
     | .unseen = [$u]' "$PARTLY" > "$U/seen.json"
 jq '.answered |= .[:1] | .unseen += [.unseen[0] | .identity = "8c41d0aa-w/3" | .session = "worker-f2" | .id = "9" | .answer = "worker-f2:9"]' "$U/seen.json" > "$U/unseen.json"
-ALL="All of them can be read now: the listing is complete and shows every answer the brief names. Run $ASK to see them."
+ELSEWHERE="An answer given in another session to a question of the earlier run, or of one of its workers, may be missing from this listing."
+ALL="All of them can be read now: the listing is complete and shows every answer the brief names. Run $ASK to see them. $ELSEWHERE"
 cp "$U/unseen.json" "$U/now.json"; eq "once it is read, under unseen, all can be read" "$ALL" "$(report_part)"
 cp "$U/seen.json" "$U/now.json"; eq "  ... and under answered alone" "$ALL" "$(report_part)"
 jq '.answered |= .[:1]' "$U/seen.json" > "$U/now.json"
@@ -543,7 +544,7 @@ case "$(report_part)" in *"- \`8c41d0aa-w/3\`: answer \`worker-f2:9\` isn't in t
 rm -f "$U/now.json"
 to_brief; eq "a brief from a handover that couldn't name them is rendered and recorded" 0 $?
 cp "$U/seen.json" "$U/now.json"
-eq "  ... and its section is a form the report knows" "The brief couldn't name them. The owner's answers can be read now: the listing is complete." "$(report_part)"
+eq "  ... and its section is a form the report knows" "The brief couldn't name them. The owner's answers can be read now: the listing is complete. $ELSEWHERE" "$(report_part)"
 
 echo "== 7. a discipline rotation on the session: the carry, its gate and the import =="
 # docs/designs/current/DESIGN-coordinator-record-teardown.md, Decision 3: host A

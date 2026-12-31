@@ -192,8 +192,9 @@
 # pending --in <the run's session>` lists them under `unseen` (RS_SESSION
 # under the test flags), each {identity, question, label, text, session, id,
 # answer, reading, time}, plus program, the app's name, for an answer given
-# through an app: identity names the question it answers, answer is
-# the <session>:<id> to mark seen with `shirabe question seen`. The key is
+# through an app, and question_error {code, message} beside a null question
+# whose text couldn't be read: identity names the question it answers, answer
+# is the <session>:<id> to mark seen with `shirabe question seen`. The key is
 # printed only when there is one, so a run with none reads as it did before
 # the field existed. A listing that isn't whole gives unseen_error, the reason
 # in one line, and no unseen key; it is never a gap and never read as an empty
@@ -383,7 +384,8 @@ if [ "$CHECK" = 0 ] && [ -n "$US" ]; then
         # listing's own reason, the answers it read, and the ones it names as
         # missing, [] when it can't name every one of them.
         jq -c 'def entries: [.[] | {identity, question, label, text, session, id, answer, reading, time}
-                   + (if (.program | type) == "string" then {program} else {} end)];
+                   + (if (.program | type) == "string" then {program} else {} end)
+                   + (if (.question_error | type) == "object" then {question_error} else {} end)];
                if (.unseen | type) == "array" then {whole: (.unseen | entries)}
                elif (.unseen_error.message | type) == "string" then
                    {error: .unseen_error.message,

@@ -163,35 +163,49 @@ unread_brief() {
 }
 
 # unread_now: what the listing says now of the answers in $T/named.jsonl. It
-# never fails the report: a read that fails or runs late is what it says.
+# never fails the report: a read that fails or runs late is what it says, and
+# the first line of its error goes to stderr.
 unread_now() {
-    local ask=$1 why="" rc
-    rd_idle "$T"
-    RD_OUT="$T/pending.json" rd_deadline "$UNREAD_SECS" "${SHIRABE_BIN:-shirabe}" question pending --in "$SESSION" < /dev/null 2> /dev/null
-    rc=$?
-    if [ "$rc" = 124 ]; then
-        why="the listing took longer than $UNREAD_SECS seconds"
+    local ask=$1 why="" rc says said
     # An answer counts as read only when the listing shows it: `unseen` names it
     # `<session>:<id>`, `answered` as an object. A listing that neither has the
-    # whole list nor names what is missing from it shows nothing. -e: jq exits 0
-    # on an empty file without it.
-    elif ! jq -er --arg ask "$ask" --slurpfile named "$T/named.jsonl" '
+    # whole list nor names what is missing from it shows nothing. A question
+    # raised by the run this one took over, or by one of its workers, isn't
+    # followed to this run, so an answer given in another session may not be
+    # listed (shirabe#3762).
+    says='
         def id: if type == "object" then "\(.session):\(.id)" else . end;
+        "An answer given in another session to a question of the earlier run, or of one of its workers, may be missing from this listing." as $elsewhere |
         [(.unseen, .answered, .partly_read.unseen, .partly_read.answered) // [] | .[] | .answer | id] as $shown
         | [(.unplaced // [])[] | select(.missing_from | index("unseen"))] as $unplaced
         | if (.unseen | type) != "array" and $unplaced == [] then error("no list") else . end
         | [$unplaced[] | "- `\(.identity)`: \(if .answer then "answer `\(.answer)`" else "its answer" end) still can'"'"'t be read (\(.code))"] as $still
         | [$named | unique[] | . as $n | select(($shown | index($n.answer) | not)
                 and ([$unplaced[] | select(.answer == $n.answer or .identity == $n.identity)] == []))
-             | "- `\(.identity)`: answer `\(.answer)` isn'"'"'t in the listing now. It may have been marked seen since; `koto decisions history \(.identity)` shows it"] as $absent
+             | "- `\(.identity)`: answer `\(.answer)` isn'"'"'t in the listing now. It may have been marked seen since, or it may belong elsewhere; `koto decisions history \(.identity)` shows it"] as $absent
         | (.listing == "complete") as $complete
         | if $still + $absent != [] then "Not all of them show in the listing now. For one that can'"'"'t be read, run \($ask) again later:\n\n"
             + ($still + $absent + (if $absent != [] and ($complete | not) then ["- The listing came back partial, so it may lack others"] else [] end) | join("\n"))
-          elif $named == [] then "The brief couldn'"'"'t name them. The owner'"'"'s answers can be read now: \(if $complete then "the listing is complete" else "their list is whole" end)."
-          else "All of them can be read now: the listing \(if $complete then "is complete and " else "" end)shows every answer the brief names. Run \($ask) to see them." end' "$T/pending.json" 2> /dev/null; then
+          elif $named == [] then "The brief couldn'"'"'t name them. The owner'"'"'s answers can be read now: \(if $complete then "the listing is complete" else "their list is whole" end). \($elsewhere)"
+          else "All of them can be read now: the listing \(if $complete then "is complete and " else "" end)shows every answer the brief names. Run \($ask) to see them. \($elsewhere)" end'
+    rd_idle "$T"
+    RD_OUT="$T/pending.json" rd_deadline "$UNREAD_SECS" "${SHIRABE_BIN:-shirabe}" question pending --in "$SESSION" < /dev/null 2> "$T/pending.err"
+    rc=$?
+    if [ "$rc" = 124 ]; then
+        why="the listing took longer than $UNREAD_SECS seconds"
+    # -e: jq exits 0 on an empty file without it.
+    elif ! jq -er --arg ask "$ask" --slurpfile named "$T/named.jsonl" "$says" "$T/pending.json" 2>/dev/null; then
         why="the listing failed or came back without the owner's answers"
     fi
-    [ -z "$why" ] || echo "They couldn't be read this time either: $why. Run $ask before relying on this report."
+    [ -n "$why" ] || return 0
+    if [ -s "$T/pending.err" ]; then
+        # For lib_scrub, which no other mode needs.
+        # shellcheck source=../../../scripts/lib/claim-state.sh
+        . "$HERE/../../../scripts/lib/claim-state.sh"
+        said=$(head -n 1 "$T/pending.err" | lib_scrub)
+        echo "reconcile-report-get: shirabe question pending: $said" >&2
+    fi
+    echo "They couldn't be read this time either: $why. Run $ask before relying on this report."
 }
 
 # unread_part: what --md prints after the report about those answers. The

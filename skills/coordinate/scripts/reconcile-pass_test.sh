@@ -43,7 +43,8 @@ ktg_on_exit 'rm -rf "$T"'
 mkdir -p "$T/tmp" && export TMPDIR="$T/tmp"
 
 SC="$T/tree/skills/coordinate/scripts"
-mkdir -p "$SC" "$T/tree/skills/execute/scripts" "$T/bin"
+mkdir -p "$SC" "$T/tree/skills/execute/scripts" "$T/tree/scripts/lib" "$T/bin"
+cp "$HERE/../../../scripts/lib/claim-state.sh" "$T/tree/scripts/lib/"
 for f in reconcile-pass.sh reconcile-deps.sh state-read.sh reconcile-report.sh reconcile-report-get.sh dispatch-common.sh worker-join.sh parent-read.sh state-schema.jq; do cp "$HERE/$f" "$SC/"; done
 cp "$HERE/../../execute/scripts/coord-common.sh" "$T/tree/skills/execute/scripts/"
 P="$SC/reconcile-pass.sh"
@@ -1324,11 +1325,12 @@ record "[$(hold with-pr "$PR12")]"
 pass
 printf '%s\n' "$RL" > "$CASE/record-line"
 # The listing: prints <case>/pending.json after <case>/pending.sleep seconds,
-# exiting with <case>/pending.rc.
+# exiting with <case>/pending.rc, <case>/pending.says on stderr.
 cat > "$CASE/shirabe" <<'STUB'
 #!/usr/bin/env bash
 echo "shirabe $*" >> "$STUB_DIR/log"
 [ -f "$STUB_DIR/pending.sleep" ] && sleep "$(cat "$STUB_DIR/pending.sleep")"
+[ ! -f "$STUB_DIR/pending.says" ] || cat "$STUB_DIR/pending.says" >&2
 cat "$STUB_DIR/pending.json"
 exit "$(cat "$STUB_DIR/pending.rc" 2>/dev/null || echo 0)"
 STUB
@@ -1346,6 +1348,7 @@ arelay() { STUB_DIR="$CASE" PATH="$T/bin:$PATH" SHIRABE_BIN="$CASE/shirabe" bash
 HEAD_LINE="## Owner answers that couldn't be read at the handover"
 ASK="\`shirabe question pending --in $SESSION\`"
 SOME="Not all of them show in the listing now. For one that can't be read, run $ASK again later:"
+ELSEWHERE="An answer given in another session to a question of the earlier run, or of one of its workers, may be missing from this listing."
 
 rm -f "$CASE/ctx/record%host"
 listing '{}'
@@ -1365,7 +1368,7 @@ brief "$CASE/named.md"
 listing '{"listing":"complete","unseen":[{"identity":"r-1/7","answer":"w-1:9"}],"answered":[{"identity":"r-1/8","answer":{"session":"w-2","id":"4"}}],"unplaced":[],"partly_read":null}'
 eq "all read: the part's line, then that they can be read" "$HEAD_LINE
 
-All of them can be read now: the listing is complete and shows every answer the brief names. Run $ASK to see them." "$(part)"
+All of them can be read now: the listing is complete and shows every answer the brief names. Run $ASK to see them. $ELSEWHERE" "$(part)"
 eq "  ... exit 0" 0 "$(cat "$CASE/md.rc")"
 eq "  ... after the report as it was" "$(cat "$CASE/plain")" "$(awk -v h="$HEAD_LINE" '$0 == h { exit } { print }' "$CASE/md")"
 eq "  ... from one listing of this run" "shirabe question pending --in $SESSION" "$(grep '^shirabe ' "$CASE/log")"
@@ -1390,7 +1393,7 @@ eq "  ... without the part it's refused" 1 "$(arelay)"
 eq "  ... saying what is missing and how to get it" "reconcile-report-get: the relay leaves out the part about owner answers after the report, which starts with the line: $HEAD_LINE. Run --md again and copy that part, from that line to its end, after the report" "$(cat "$CASE/relay.err")"
 grep -q '^shirabe ' "$CASE/log" && bad "  ... with no second listing" "$(cat "$CASE/log")" || ok "  ... with no second listing"
 
-GONE="- \`r-1/8\`: answer \`w-2:4\` isn't in the listing now. It may have been marked seen since; \`koto decisions history r-1/8\` shows it"
+GONE="- \`r-1/8\`: answer \`w-2:4\` isn't in the listing now. It may have been marked seen since, or it may belong elsewhere; \`koto decisions history r-1/8\` shows it"
 listing '{"listing":"complete","unseen":[{"identity":"r-1/7","answer":"w-1:9"}],"answered":[],"unplaced":[],"partly_read":null}'
 eq "an answer the listing doesn't show isn't called read" "$HEAD_LINE
 
@@ -1407,17 +1410,17 @@ $GONE
 listing '{"listing":"partial","unseen":[{"identity":"r-1/7","answer":"w-1:9"},{"identity":"r-1/8","answer":"w-2:4"}],"answered":[],"unplaced":[],"partly_read":null}'
 eq "a listing partial for another reason that shows them all: all read, and not called complete" "$HEAD_LINE
 
-All of them can be read now: the listing shows every answer the brief names. Run $ASK to see them." "$(part)"
+All of them can be read now: the listing shows every answer the brief names. Run $ASK to see them. $ELSEWHERE" "$(part)"
 
 brief "$CASE/unnamed.md"
 listing '{"listing":"complete","unseen":[],"answered":[],"unplaced":[],"partly_read":null}'
 eq "a brief that names none, its section a known form: a complete listing" "$HEAD_LINE
 
-The brief couldn't name them. The owner's answers can be read now: the listing is complete." "$(part)"
+The brief couldn't name them. The owner's answers can be read now: the listing is complete. $ELSEWHERE" "$(part)"
 listing '{"listing":"partial","unseen":[],"answered":[],"unplaced":[],"partly_read":null}'
 eq "  ... and one partial for another reason" "$HEAD_LINE
 
-The brief couldn't name them. The owner's answers can be read now: their list is whole." "$(part)"
+The brief couldn't name them. The owner's answers can be read now: their list is whole. $ELSEWHERE" "$(part)"
 
 failed() { eq "$1" "$HEAD_LINE
 
@@ -1426,6 +1429,11 @@ listing '{"listing":"partial","unseen":null,"unseen_error":{"code":"koto_timeout
 failed "a listing with no list and nothing named is a failed read" "the listing failed or came back without the owner's answers"
 listing 'not JSON'; echo 2 > "$CASE/pending.rc"
 failed "a listing that fails" "the listing failed or came back without the owner's answers"
+printf 'koto refused: store locked\na second line\n' > "$CASE/pending.says"
+eq "  ... with the first line of its error on stderr" "reconcile-report-get: shirabe question pending: koto refused: store locked" \
+    "$(STUB_DIR="$CASE" PATH="$T/bin:$PATH" SHIRABE_BIN="$CASE/shirabe" bash "$G" --session "$SESSION" --md 2>&1 > /dev/null)"
+failed "  ... and not in the report" "the listing failed or came back without the owner's answers"
+rm -f "$CASE/pending.says"
 : > "$CASE/pending.json"
 failed "a listing that prints nothing" "the listing failed or came back without the owner's answers"
 listing '{"listing":"complete","unseen":[]}'; echo 20 > "$CASE/pending.sleep"

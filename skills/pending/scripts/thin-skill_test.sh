@@ -192,7 +192,7 @@ for row in '| `listing` is `partial`, or `pending` failed | step 1 |' \
     '| `groups.passed_up` or `kept` isn'"'"'t empty | step 2 |' \
     '| Always: run `shirabe question provisional --in <at>`, and once for each name in `also_at`. It prints a decision or fails, or an answer to a review question was recorded | step 3, and **Recording a reply**, its second paragraph |' \
     '| A question or step is open for them, or one this session sent up is open, and they haven'"'"'t ended the pass | step 4 |' \
-    '| `unseen` isn'"'"'t empty | step 5 |'; do
+    '| `unseen`, or `partly_read` in its place, holds an answer | step 5 |'; do
     if grep -qxF -- "$row" "$SKILL"; then
         pass "SKILL.md's table has the row: $row"
     else

@@ -883,6 +883,13 @@ one, it's null with its error, and two more fields say what is known:
   what was listed, and null when koto's list of the owner's answers couldn't be
   read, because then nobody knows which are missing.
 
+Finding out which answers belong here still takes longer the more sessions have
+asked: one question history for each session with an answer that koto's own row
+doesn't place. A session whose questions koto no longer holds costs more. None
+of its histories says who asked, so each of its answers takes a read of its own,
+at most eight at a time. The question of each answer in `unseen` is read as
+well, unless placing it already did.
+
 ### What a question is about
 
 Each question and need in `questions`, `needs`, `met` and `held` carries
@@ -2200,7 +2207,9 @@ anchor as below nothing, so shirabe follows the raiser's dispatch links up
 with `koto session origin`. Any other owner answer given above the session
 is in effect there as
 precedent, but it is refused: it is marked seen in the session it was given
-in, or one above that.
+in, or one above that. `seen` places an answer as the listing does: when the
+answer's own question history can't be read, another answer to a question of the
+same session can place it, within the time the listing gives its reads.
 
 Output: `answer`, `identity` (the question it answered), `session`, `id` (the
 judgment, null when nothing was added) and `recorded`.
@@ -2214,7 +2223,9 @@ Refusals:
   `koto decisions precedent --person owner --chain <session>` doesn't list,
   or lists as given above the session;
 - exit 2 on an answer not in `<session>:<id>` form;
-- exit 4 with `decision_not_found` for an answer koto doesn't hold.
+- exit 4 with `decision_not_found` for an answer koto doesn't hold, and with the
+  failed read's own code when nothing could place the answer. Nothing is
+  recorded then, and a later `seen` can still mark it.
 
 ## `shirabe question precedent`
 

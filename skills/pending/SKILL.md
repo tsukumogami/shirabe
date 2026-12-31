@@ -104,8 +104,8 @@ Then say what the listing adds, in this order, leaving out what has nothing:
 
 1. What is stopped: open needs with `waiting` above 0 (the rest, **The first line**).
 2. What couldn't be read, when `listing` is `partial`: each part in the
-   listing's `unread`, with its `<part>_error`, and each answer in `unplaced`. That is
-   unknown, not none. The `unread` this command prints isn't read out either.
+   listing's `unread`, with its `<part>_error`, and each answer in `unplaced`. What waits
+   there is unknown, not none. The `unread` this command prints isn't read out either.
 3. Each step under `met`: its last check found it done, and you check it again.
    One they were just shown may need nothing more from them.
 4. The questions and steps still open for them, by what each asks: those `say`

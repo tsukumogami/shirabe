@@ -101,6 +101,57 @@ impl Answers {
         json(&out.stdout)
     }
 
+    /// `seen` on the owner's answer to `identity`: its exit and what it
+    /// printed.
+    fn seen(&self, identity: &str) -> (Option<i32>, Value) {
+        let row = self
+            .rows
+            .iter()
+            .find(|r| r["identity"] == json!(identity))
+            .unwrap();
+        let (session, id) = (
+            row["session"].as_str().unwrap(),
+            row["id"].as_str().unwrap(),
+        );
+        self.s.write(
+            &format!("show/{session}_{id}"),
+            json!({
+                "v": 1, "id": id, "session": session, "status": "in-effect", "reading": "verified",
+                "decision": {
+                    "id": id, "kind": "answer", "outcome": "answered",
+                    "decider": {"kind": "person", "handle": {"source": "handed", "value": "owner"}, "surface": "terminal"},
+                    "subject": {"text": row["text"], "label": row["label"]},
+                },
+            })
+            .to_string(),
+        );
+        let out = self
+            .s
+            .cmd(&["seen", &format!("{session}:{id}"), "--in", HERE])
+            .output()
+            .unwrap();
+        (out.status.code(), json(&out.stdout))
+    }
+
+    /// `seen` marks the answer to `identity`.
+    fn assert_seen(&self, identity: &str) {
+        let (code, j) = self.seen(identity);
+        assert_eq!(code, Some(0), "{identity}: {j}");
+        assert_eq!(j["recorded"], json!(true), "{identity}: {j}");
+    }
+
+    /// `seen` refuses the answer to `identity` as one that didn't reach the
+    /// session, and records nothing.
+    fn assert_not_here(&self, identity: &str) {
+        let before = self.s.writes();
+        let (code, j) = self.seen(identity);
+        assert_eq!(code, Some(1), "{identity}: {j}");
+        assert_eq!(j["error"]["field"], json!("answer"), "{identity}: {j}");
+        let msg = j["error"]["message"].as_str().unwrap();
+        assert!(msg.contains("above manager in its chain"), "{msg}");
+        assert_eq!(self.s.writes(), before, "{identity}");
+    }
+
     /// The identities whose history was read, one per read, sorted.
     fn histories(&self) -> Vec<String> {
         let mut v: Vec<String> = self
@@ -256,6 +307,15 @@ fn a_failed_history_read_costs_only_the_answers_of_that_session() {
         json!(format!("{BESIDE}:000000000503")),
         "{p}"
     );
+    // Nothing places them for `seen` either: it says why, and marks nothing.
+    for identity in &lost {
+        let (code, j) = a.seen(identity);
+        assert_eq!(code, Some(4), "{identity}: {j}");
+        assert_eq!(j["error"]["code"], json!("koto_failed"), "{j}");
+        let why = j["error"]["message"].as_str().unwrap();
+        assert!(why.contains("the log could not be read"), "{why}");
+    }
+    assert!(a.s.writes().is_empty(), "{:?}", a.s.writes());
 }
 
 #[test]
@@ -279,6 +339,67 @@ fn a_failed_read_is_made_up_for_by_the_sessions_next_answer() {
         json!("koto_failed"),
         "{first}"
     );
+    // `seen` takes what `unseen` lists, that answer included.
+    for identity in &all {
+        a.assert_seen(identity);
+    }
+}
+
+#[test]
+fn a_failed_read_doesnt_let_seen_take_an_answer_of_a_session_elsewhere() {
+    let mut a = Answers::new();
+    let all = a.add("other", 3, BESIDE, false);
+    a.s.write(
+        "fail",
+        format!("decisions history {}|koto_failed|unreadable\n", all[0]),
+    );
+    let p = a.pending();
+    assert_complete(&p);
+    assert_eq!(p["unseen"], json!([]), "{p}");
+    for identity in &all {
+        a.assert_not_here(identity);
+    }
+}
+
+#[test]
+fn a_session_whose_questions_are_all_gone_has_them_looked_for_at_once() {
+    // koto holds none of gone's nine questions, so each answer takes a look
+    // of its own. After the first, the other eight wait in the stand-in until
+    // all of them run: made one after another, they would never meet.
+    let mut a = Answers::new();
+    a.dispatched("w1", HERE);
+    let read = a.add("w1", 8, BESIDE, false);
+    let gone = a.add("gone", 9, BESIDE, false);
+    a.s.write("not-found", "decisions history sid-gone/\n");
+    a.s.write("meet", "decisions history sid-gone/00000000001|8\n");
+    let p = a.pending_within(Some(30));
+    assert_complete(&p);
+    assert_eq!(identities(&p["unseen"]), read, "{p}");
+    let looked: Vec<String> = a
+        .histories()
+        .into_iter()
+        .filter(|i| i.starts_with("sid-gone/"))
+        .collect();
+    assert_eq!(looked, gone, "each is looked for once");
+}
+
+#[test]
+fn a_second_try_isnt_kept_waiting_by_a_session_whose_reads_hang() {
+    // Eight seconds for the listing, four for one call. Every read of w1's
+    // histories hangs, and it has more answers than the pool has places. w2's
+    // first history fails and its second doesn't.
+    let mut a = Answers::new();
+    a.dispatched("w1", HERE);
+    a.dispatched("w2", HERE);
+    let lost = a.add("w1", 12, BESIDE, false);
+    let read = a.add("w2", 2, BESIDE, false);
+    a.s.write("sleep", "decisions history sid-w1/\n");
+    a.s.write(
+        "fail",
+        format!("decisions history {}|koto_failed|unreadable\n", read[0]),
+    );
+    let p = a.pending_within(Some(4));
+    assert_missing(&p, &lost, &read);
 }
 
 #[test]
@@ -291,6 +412,8 @@ fn a_question_koto_no_longer_holds_settles_only_its_own_answer() {
     assert_complete(&p);
     assert_eq!(identities(&p["unseen"]), all[1..], "{p}");
     assert_eq!(identities(&p["answered"]), all[1..], "{p}");
+    a.assert_not_here(&all[0]);
+    a.assert_seen(&all[1]);
 }
 
 #[test]
@@ -349,38 +472,16 @@ fn answers_of_one_session_get_the_place_a_read_of_each_would_give() {
     // The listing reads one history for both; `seen` reads each answer's own.
     let mut a = Answers::new();
     a.dispatched("w1", HERE);
-    a.add("w1", 2, BESIDE, false);
-    a.add("other", 2, BESIDE, false);
+    let here = a.add("w1", 2, BESIDE, false);
+    let elsewhere = a.add("other", 2, BESIDE, false);
     let p = a.pending();
-    let listed = identities(&p["unseen"]);
-    for row in a.rows.clone() {
-        let (session, id) = (
-            row["session"].as_str().unwrap(),
-            row["id"].as_str().unwrap(),
-        );
-        a.s.write(
-            &format!("show/{session}_{id}"),
-            json!({
-                "v": 1, "id": id, "session": session, "status": "in-effect", "reading": "verified",
-                "decision": {
-                    "id": id, "kind": "answer", "outcome": "answered",
-                    "decider": {"kind": "person", "handle": {"source": "handed", "value": "owner"}, "surface": "terminal"},
-                    "subject": {"text": row["text"], "label": row["label"]},
-                },
-            })
-            .to_string(),
-        );
-        let answer = format!("{session}:{id}");
-        let seen =
-            a.s.cmd(&["seen", &answer, "--in", HERE])
-                .output()
-                .unwrap()
-                .status
-                .success();
-        let identity = row["identity"].as_str().unwrap().to_string();
-        assert_eq!(seen, listed.contains(&identity), "{identity}: {p}");
+    assert_eq!(identities(&p["unseen"]), here, "{p}");
+    for identity in &here {
+        a.assert_seen(identity);
     }
-    assert_eq!(listed.len(), 2, "{p}");
+    for identity in &elsewhere {
+        a.assert_not_here(identity);
+    }
 }
 
 #[test]

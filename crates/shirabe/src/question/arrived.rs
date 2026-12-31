@@ -5,8 +5,11 @@
 //! long-running tree's hundreds included. Which of them reached the session
 //! from below takes the raising session's name, which only a question's
 //! history holds. One history places every answer to that session's
-//! questions, so the reads grow with the sessions that asked and not with the
-//! answers.
+//! questions, so what grows is one read per session that asked, not one per
+//! answer. The exception is a session whose questions koto no longer holds:
+//! each answer to one takes a read of its own, eight at a time. `seen` places
+//! its one answer the same way ([`Reader::place`]), so it takes what `unseen`
+//! lists.
 //!
 //! A read that is slow or fails costs only the answers that depend on it.
 //! `answered` and `unseen` are the whole list or null with an error, since
@@ -15,6 +18,7 @@
 //! ones.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
@@ -86,7 +90,7 @@ enum Place {
     /// It didn't, or koto no longer holds the question it answers.
     Elsewhere,
     /// The read that would tell failed.
-    Unread(Why),
+    Unread(Refused),
 }
 
 impl From<bool> for Place {
@@ -135,14 +139,14 @@ impl Reader {
             }
             Err(r) => {
                 return Look {
-                    own: Place::Unread(r.into()),
+                    own: Place::Unread(r.clone()),
                     all: None,
                 }
             }
         };
         let place = match ladder::raised_below(&raiser, here, |s| self.origin(s)) {
             Ok(v) => Place::from(v),
-            Err(r) => Place::Unread((&r).into()),
+            Err(r) => Place::Unread(r),
         };
         Look {
             own: place.clone(),
@@ -172,12 +176,13 @@ impl Reader {
         let first = koto::pooled(&groups, koto::READ_POOL, |g| {
             self.look(identity(&rows[g[0]]), here)
         });
-        let mut again: Vec<(Vec<usize>, Look)> = Vec::new();
-        for (group, look) in groups.into_iter().zip(first) {
-            if look.all.is_some() || group.len() == 1 {
-                settle(&mut places, &group, &[look]);
+        let mut again: Vec<Group> = Vec::new();
+        for (members, look) in groups.into_iter().zip(first) {
+            let group = Group::new(members, look);
+            if group.done() {
+                group.settle(&mut places);
             } else {
-                again.push((group, look));
+                again.push(group);
             }
         }
         let placed: Vec<&str> = rows
@@ -186,7 +191,7 @@ impl Reader {
             .filter(|(_, p)| matches!(p, Some(Place::Reached)))
             .map(|(r, _)| identity(r))
             .collect();
-        let retried = std::thread::scope(|s| {
+        std::thread::scope(|s| {
             s.spawn(|| {
                 koto::by(deadline, || {
                     koto::pooled(&placed, koto::READ_POOL, |i| {
@@ -194,39 +199,116 @@ impl Reader {
                     })
                 })
             });
-            koto::pooled(&again, koto::READ_POOL, |(group, _)| {
-                let mut looks = Vec::new();
-                for i in &group[1..] {
-                    looks.push(self.look(identity(&rows[*i]), here));
-                    if looks.last().is_some_and(|l: &Look| l.all.is_some()) {
-                        break;
-                    }
-                }
-                looks
-            })
+            self.look_on(&mut again, rows, here);
         });
-        for ((group, look), more) in again.into_iter().zip(retried) {
-            let looks: Vec<Look> = std::iter::once(look).chain(more).collect();
-            settle(&mut places, &group, &looks);
+        for group in again {
+            group.settle(&mut places);
         }
         places
             .into_iter()
             .map(|p| p.expect("every answer is settled by its row or its group"))
             .collect()
     }
+
+    /// The place of the answer in `row`, one of the `rows` koto lists for
+    /// `here`'s chain: the one [`Reader::places`] gives it. Its own history is
+    /// read first, and the others of the same session only when that one
+    /// doesn't tell who asked. The reads after the first are held to
+    /// `deadline`.
+    pub(super) fn place(
+        &self,
+        row: &Value,
+        rows: &[Value],
+        here: &str,
+        deadline: impl FnOnce() -> Instant,
+    ) -> Result<bool, Refused> {
+        if let Some(reached) = ladder::settled_by_row(row, here) {
+            return Ok(reached);
+        }
+        let own = identity(row);
+        let mut of_session: Vec<Value> = vec![row.clone()];
+        of_session.extend(
+            rows.iter()
+                .filter(|r| identity(r) != own)
+                .filter(|r| raising_session(identity(r)) == raising_session(own))
+                .cloned(),
+        );
+        let mut group = Group::new((0..of_session.len()).collect(), self.look(own, here));
+        // koto's word that it no longer holds the question settles it, so
+        // only a read that failed is made up for.
+        if !group.done() && matches!(group.looks[0].1.own, Place::Unread(_)) {
+            koto::by(deadline(), || {
+                self.look_on(std::slice::from_mut(&mut group), &of_session, here)
+            });
+        }
+        let mut places = vec![None; of_session.len()];
+        group.settle(&mut places);
+        match places.swap_remove(0) {
+            Some(Place::Reached) => Ok(true),
+            Some(Place::Unread(r)) => Err(r),
+            Some(Place::Elsewhere) | None => Ok(false),
+        }
+    }
+
+    /// Look at the other answers of `groups` whose first look didn't tell who
+    /// asked, on the bounded pool. The sessions take turns, so one with many
+    /// answers doesn't keep the rest waiting, and a session's looks stop once
+    /// one of them tells. Until then each of its answers takes a read, as when
+    /// koto no longer holds any of its questions.
+    fn look_on(&self, groups: &mut [Group], rows: &[Value], here: &str) {
+        let longest = groups.iter().map(|g| g.rows.len()).max().unwrap_or(0);
+        let turns: Vec<(usize, usize)> = (1..longest)
+            .flat_map(|n| (0..groups.len()).map(move |g| (g, n)))
+            .filter_map(|(g, n)| groups[g].rows.get(n).map(|i| (g, *i)))
+            .collect();
+        let told: Vec<AtomicBool> = groups.iter().map(|_| AtomicBool::new(false)).collect();
+        let looks = koto::pooled(&turns, koto::READ_POOL, |(g, i)| {
+            if told[*g].load(Ordering::Relaxed) {
+                return None;
+            }
+            let look = self.look(identity(&rows[*i]), here);
+            if look.all.is_some() {
+                told[*g].store(true, Ordering::Relaxed);
+            }
+            Some(look)
+        });
+        for ((g, i), look) in turns.into_iter().zip(looks) {
+            groups[g].looks.extend(look.map(|l| (i, l)));
+        }
+    }
 }
 
-/// Give each answer of `group` its place, from the looks at its first ones.
-/// The last look is the one that told the group's place, if any did.
-fn settle(places: &mut [Option<Place>], group: &[usize], looks: &[Look]) {
-    let all = looks.last().and_then(|l| l.all.clone());
-    for (n, i) in group.iter().enumerate() {
-        let own = looks.get(n).map(|l| l.own.clone());
-        places[*i] = match own {
+/// The answers to one session's questions, by their index in the rows, and
+/// what the looks at some of them told.
+struct Group {
+    rows: Vec<usize>,
+    looks: Vec<(usize, Look)>,
+}
+
+impl Group {
+    fn new(rows: Vec<usize>, first: Look) -> Self {
+        let looks = vec![(rows[0], first)];
+        Group { rows, looks }
+    }
+
+    /// Whether there is nothing left to look at: a look told who asked, or
+    /// every answer had one.
+    fn done(&self) -> bool {
+        self.looks.len() == self.rows.len() || self.looks.iter().any(|(_, l)| l.all.is_some())
+    }
+
+    /// Give each answer its place.
+    fn settle(self, places: &mut [Option<Place>]) {
+        let all = self.looks.iter().find_map(|(_, l)| l.all.clone());
+        for i in &self.rows {
+            places[*i] = all.clone();
+        }
+        for (i, look) in self.looks {
             // Its own history settles it, whatever the others show.
-            Some(Place::Elsewhere) => own,
-            _ => all.clone().or(own),
-        };
+            if all.is_none() || matches!(look.own, Place::Elsewhere) {
+                places[i] = Some(look.own);
+            }
+        }
     }
 }
 
@@ -309,10 +391,10 @@ pub(super) fn read_reached(
         match place {
             Place::Reached => reached.push(row),
             Place::Elsewhere => {}
-            Place::Unread(why) => out.missing.push(Missing {
+            Place::Unread(r) => out.missing.push(Missing {
                 identity: identity(&row).to_string(),
                 row,
-                why,
+                why: (&r).into(),
             }),
         }
     }

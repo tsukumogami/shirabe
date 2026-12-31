@@ -33,9 +33,11 @@
 //! any koto write, exit 1.
 
 use std::collections::BTreeMap;
+use std::time::Instant;
 
 use serde_json::{json, Map, Value};
 
+use super::arrived::Reader;
 use super::attempt::GROUNDS;
 use super::content::holds_secret;
 use super::koto::{self, History, Refused};
@@ -432,7 +434,7 @@ fn moot_checks(
     Ok(())
 }
 
-/// The most dispatch links `at_or_below` follows up from a session before it
+/// The most dispatch links `walk_up` follows up from a session before it
 /// gives up; a real chain is a handful deep, and a loop never ends otherwise.
 const MAX_CHAIN: usize = 64;
 
@@ -442,19 +444,6 @@ const MAX_CHAIN: usize = 64;
 struct Walked {
     reads: usize,
     at: String,
-}
-
-/// Whether `s` is `session` or a session dispatched under it, by following
-/// `koto session origin` up from `s`. A session koto does not hold is not
-/// below anything; any other koto failure is an error. Every session the
-/// walk passes is cached with the verdict, so a later walk that meets one
-/// stops there instead of reading the rest of the chain again.
-fn at_or_below(
-    s: &str,
-    session: &str,
-    cache: &mut BTreeMap<String, bool>,
-) -> Result<bool, Failure> {
-    walk_up(s, session, cache, &mut Walked::default(), origin_of).map_err(Failure::from)
 }
 
 /// Whether the raising session `raiser` is `session` or below it, on origins
@@ -478,6 +467,11 @@ pub(crate) fn origin_of(s: &str) -> Result<Value, koto::Refused> {
     koto::run(&["session", "origin", "--", s])
 }
 
+/// Whether `s` is `session` or a session dispatched under it, by following
+/// `origin` up from `s`. A session koto does not hold is not below anything;
+/// any other koto failure is an error. Every session the walk passes is
+/// cached with the verdict, so a later walk that meets one stops there
+/// instead of reading the rest of the chain again.
 fn walk_up(
     s: &str,
     session: &str,
@@ -539,8 +533,12 @@ fn walk_up(
     }
 }
 
-/// Whether an owner answer reached `session`, when koto's precedent row tells
-/// by itself. `None` when it takes the raiser of the question it answers.
+/// Whether an owner answer koto's precedent read lists for `session`'s chain
+/// reached `session` from below, when koto's row tells by itself: koto marks
+/// it `below`, or it was given in `session`. `None` when it takes the raiser
+/// of the question it answers: a question raised at or below `session`
+/// ([`raised_below`]) may have been answered beside the raiser, in a harness
+/// session's anchor, which koto does not count as below anything.
 pub(crate) fn settled_by_row(row: &Value, session: &str) -> Option<bool> {
     if row.get("below").and_then(Value::as_bool) == Some(true)
         || row.get("session").and_then(Value::as_str) == Some(session)
@@ -551,33 +549,6 @@ pub(crate) fn settled_by_row(row: &Value, session: &str) -> Option<bool> {
         Some(_) => None,
         None => Some(false),
     }
-}
-
-/// Whether an owner answer koto's precedent read lists for `session`'s chain
-/// reached `session` from below: koto marks it `below`, it was given in
-/// `session`, or the question it answers was raised at or below `session`.
-/// The last is an answer the person gave beside the raiser, in a harness
-/// session's anchor, which koto does not count as below anything. `pending`'s
-/// `unseen` (`arrived`) applies the same rule through [`settled_by_row`] and
-/// [`raised_below`], so `seen` takes what `unseen` lists.
-fn reached_from_below(
-    row: &Value,
-    session: &str,
-    cache: &mut BTreeMap<String, bool>,
-) -> Result<bool, Failure> {
-    if let Some(reached) = settled_by_row(row, session) {
-        return Ok(reached);
-    }
-    let identity = row.get("identity").and_then(Value::as_str).unwrap_or("");
-    let raiser = match History::read(identity) {
-        Ok(h) => h.raiser(),
-        Err(r) if r.not_found() => return Ok(false),
-        Err(r) => return Err(r.into()),
-    };
-    if raiser.is_empty() {
-        return Ok(false);
-    }
-    at_or_below(&raiser, session, cache)
 }
 
 /// Which sessions on `h`'s question's chains are at or below `session`
@@ -1334,18 +1305,15 @@ pub fn seen(i: &Seen) -> Result<Value, Failure> {
     }
     let chain_arg = format!("--chain={}", i.session);
     let prec = koto::run(&["decisions", "precedent", "--person=owner", &chain_arg])?;
-    let row = prec
+    let rows = prec
         .get("answers")
         .and_then(Value::as_array)
-        .and_then(|rows| {
-            rows.iter()
-                .find(|r| {
-                    r.get("session").and_then(Value::as_str) == Some(s)
-                        && r.get("id").and_then(Value::as_str) == Some(id)
-                })
-                .cloned()
-        });
-    let Some(row) = row else {
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let Some(row) = rows.iter().find(|r| {
+        r.get("session").and_then(Value::as_str) == Some(s)
+            && r.get("id").and_then(Value::as_str) == Some(id)
+    }) else {
         return Err(Failure::refused(
             "answer",
             format!("{} is not an owner answer in effect in {}'s chain: only an answer given at or below the session is marked seen there", i.answer, i.session),
@@ -1353,8 +1321,11 @@ pub fn seen(i: &Seen) -> Result<Value, Failure> {
     };
     // The same answers `pending`'s `unseen` lists: given in the session or
     // below it, or to a question raised there. One given above reached the
-    // session as precedent, not as something it was waiting to read.
-    if !reached_from_below(&row, i.session, &mut BTreeMap::new())? {
+    // session as precedent, not as something it was waiting to read. When its
+    // own history can't be read, the session's other answers place it, as they
+    // do in the listing, within the listing's limit.
+    let limit = || Instant::now() + super::LISTING_BUDGET.now();
+    if !Reader::new().place(row, rows, i.session, limit)? {
         return Err(Failure::refused(
             "answer",
             format!("{} was given in {s}, above {} in its chain: seen marks only an answer given at or below the session, the ones its unseen listing holds. It is listed unseen in {s} and the sessions above it, and is marked seen there", i.answer, i.session),
