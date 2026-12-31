@@ -5419,9 +5419,10 @@ supplied.
 For an entry held by a question (Source `question <identity>`), run `--answer`
 with no `--outcome`: the outcome and the decider are koto's answer, and an
 `--outcome` that differs from it is refused. A reply typed into this session
-is not the owner's answer: the script records only that it arrived, and the
-entry stays as it is. The owner started this turn, so present the question in
-it instead: render it with `shirabe question render <identity> --in
+is the owner's answer only once `shirabe question answer --typed` records it:
+until then the script records only that it arrived, and the entry stays as it
+is. When it can't be recorded, the owner started this turn, so present the
+question in it: render it with `shirabe question render <identity> --in
 {{SESSION_NAME}}`, print the prompt's `message` first, put its `questions` to
 the question tool as they stand, and record the choice with `shirabe question
 answer <identity> --in {{SESSION_NAME}}`; `decision_next` then brings the entry
@@ -5540,8 +5541,8 @@ wait. The route is recorded on the entry, and `--route tool` is refused in a
 session read as unattended. The answer comes back the same way on both
 routes: koto holds it, and `decision_next` routes the entry to
 `decision_answer` once koto shows its question closed. An owner's answer is
-the one `shirabe question answer` records from the prompt; a reply typed
-instead is not. Send exactly what was rendered: `--sent` marks only a message
+the one `shirabe question answer` records, from the prompt or, with `--typed`,
+from a reply they typed. Send exactly what was rendered: `--sent` marks only a message
 whose stored text checks against its render.
 
 ## decision_withdraw
@@ -6591,14 +6592,28 @@ When you message a worker to raise it, put that in the message. A worker's
 question reaches you: a step reserved past you isn't yours to answer, so pass
 it up with `shirabe question pass-up <identity> --in {{SESSION_NAME}} --ground
 reserved-step`, adding `--to person:owner` when the need reads for a person.
-Once koto shows an answer that is the `go on to` option's label word for word (a
-note on who relayed it may follow), the session that opened the run takes the
-move as its own step; for a worker's run, message the worker to take it. On
-`stop the run` the run stays where it is. On any other answer nobody moves the
-run: the question is asked again in it, while it is still at the state it is
-stuck at. When you answer such a question yourself, give the chosen option's
-label exactly in `--chosen`. While the run is still at the state it is stuck at,
-that session records a decision entry in the run,
+When you answer such a question yourself, give the chosen option's label exactly
+in `--chosen`.
+
+Once koto shows the question `answered` with the `go on to` option's label word
+for word (the note that `settle --owner-note` adds may follow), the session that
+opened the run takes the move as its own step; for a worker's run, message the
+worker to take it. On `stop the run` the run stays where it is. On any other
+answer, and when the question closed without one, as by a withdrawal or on the
+owner's intent, nobody moves the run: the question is asked again in it, while
+it is still at the state it is stuck at, and says that it was closed before and
+why that didn't count.
+
+When the question waits on the owner, only their own answer to it counts: a pick
+in its prompt, one given through an app that koto counts on this machine, or a
+reply they typed in the session that put the question to them, recorded with
+`shirabe question answer <identity> --typed --option <label>`. What they said
+anywhere else doesn't move the run. Don't close the question on it, since they
+would then be asked twice: leave it open, and put it to them in a prompt with
+what they already said.
+
+To take the move, while the run is still at the state it is stuck at, the
+session that opened it records a decision entry in the run,
 `koto decisions record <its run> --kind judgment --outcome
 settled --subject "what=transition <target state>" --by session --basis <its
 run>:<question id> --reason "on the escalation target's answer"`, then runs

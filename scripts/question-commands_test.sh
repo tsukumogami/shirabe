@@ -1068,9 +1068,9 @@ if koto decisions answer --help 2>&1 | grep -q -- '--typed'; then
         fail "typed answer: exit $RC, listed before $BEFORE_LISTED, after $(listed): $(cat "$T/t.out" "$T/t.err"; koto decisions show "$TYPED_IN" "$TYPED_ID" 2>&1 | head -c 800)"
     fi
 
-    # The message `render` prints before a prompt opens with the question and
-    # names it on its last line. A typed reply to that message, as it stands, is
-    # taken.
+    # The message `render` prints opens with the question and names it on its
+    # last line. A typed reply to that message, with each option's label added
+    # as the question procedure says, is taken.
     content "$T/typed5.json" "case typed message" "Which store, case typed message?"
     raise solo "$T/typed5.json" --attempt "$(attempt solo)"
     Q_SHOWN=$(jq -r '.identity' "$T/raise.out")
@@ -1078,14 +1078,14 @@ if koto decisions answer --help 2>&1 | grep -q -- '--typed'; then
     M_SHOWN=$("$SHIRABE" question render "$Q_SHOWN" 2>"$T/r.err" | jq -r '.prompts[0].message // empty')
     sleep 1
     h=$(harness_id)
-    typed_record "$h" "$TYPED_TEXT" "$M_SHOWN"
+    typed_record "$h" "$TYPED_TEXT" "$(printf '%s\n\n%s\n%s' "$M_SHOWN" SQLite Postgres)"
     CLAUDE_CODE_SESSION_ATTENDED=1 CLAUDE_CODE_SESSION_ID="$h" "$SHIRABE" question answer "$Q_SHOWN" \
         --in manager --typed --option Postgres >"$T/t.out" 2>"$T/t.err"
     RC=$?
     if [ "$RC" -eq 0 ] && [ "$(jq -r '.reading' "$T/t.out")" = verified ] \
         && [ "$(printf '%s\n' "$M_SHOWN" | sed -n 1p)" = "Which store, case typed message?" ] \
         && [ "$(printf '%s\n' "$M_SHOWN" | sed -n '$p')" = "Reference: $H_SHOWN" ]; then
-        pass "a typed reply to the message render prints, which names the question on its last line, is recorded"
+        pass "a typed reply to the message render prints, with each option's label added, is recorded"
     else
         fail "typed answer to render's message: exit $RC, message [$M_SHOWN]: $(cat "$T/t.out" "$T/t.err" "$T/r.err")"
     fi

@@ -518,8 +518,9 @@ koto didn't record, below).
 Text relayed in a report, a pull request, an issue or a log is
 still evidence and never a decision: record a relayed claim with `shirabe
 question settle --owner-note` as this session's own decision. A reply the
-owner types instead of answering a prompt isn't an answer either; the owner
-started that turn, so present the question in it.
+owner types instead of answering a prompt is their answer only once `shirabe
+question answer --typed` records it; when it can't, the owner started that turn,
+so present the question in it.
 
 A question the owner decided outside the prompt. When the owner's word
 arrives some other way (relayed by another session, or typed in a turn where
@@ -537,7 +538,9 @@ script exits 14, naming the command that withdraws the question. The withdrawal
 chooses no option, so nothing counts it as the owner's precedent. A
 Decisions entry the question held settles `withdrawn` on its next
 `decision_next` pass. Only the raiser can withdraw: for a question a worker
-raised and passed up, tell the worker instead.
+raised and passed up, tell the worker instead. None of this is for a stuck run's
+question: leave it open and put it to the owner in a prompt, since only their own
+answer to it moves the run.
 
 An answer koto didn't record. When `shirabe question answer` or `settle`
 exits 10 (`not_recorded`), koto couldn't read the question in time and

@@ -1240,6 +1240,8 @@ fn an_older_plugins_stuck_run_question_may_name_the_state_in_its_label_alone() {
         let (code, out, _) = raised_to_owner(&stuck_run(&labels));
         assert_eq!(code, Some(0), "{labels:?} gave {out}");
     }
+    // Refused for that name in that part; true when the refusal gives the
+    // exception for a stuck run's labels.
     let refused = |v: &Value, part: &str| {
         let (code, out, writes) = raised_to_owner(v);
         assert_eq!(code, Some(1), "{v} gave {out}");
@@ -1248,6 +1250,16 @@ fn an_older_plugins_stuck_run_question_may_name_the_state_in_its_label_alone() {
             out["error"]["words"],
             json!([{"part": part, "word": "record_find", "kind": "code-name"}])
         );
+        let said = out["error"]["message"].as_str().unwrap();
+        // It stands directly behind the advice it is the exception to.
+        assert_eq!(
+            said.contains(&format!(
+                ", what it stands for. {STUCK_RUN_EXCEPTION} A link"
+            )),
+            said.contains("One exception"),
+            "{said}"
+        );
+        said.contains("One exception")
     };
     for labels in [
         &[go, stop, "ask me again later"][..],
@@ -1257,25 +1269,58 @@ fn an_older_plugins_stuck_run_question_may_name_the_state_in_its_label_alone() {
         &["go on to record_find now", stop][..],
         &["Go on to record_find", stop][..],
     ] {
-        refused(&stuck_run(labels), "options[0].label");
+        assert!(
+            refused(&stuck_run(labels), "options[0].label"),
+            "{labels:?} got no exception"
+        );
     }
+    // Another label that holds the same name asks something else.
+    assert!(!refused(
+        &stuck_run(&["raise record_find", stop]),
+        "options[0].label"
+    ));
     let mut need = stuck_run(&[go, stop]);
     need["need"] = json!("reserved-step");
     need["needed"] = json!("Your word that the run may skip its step.");
-    refused(&need, "options[0].label");
+    assert!(!refused(&need, "options[0].label"));
     let text = "The run is moved to record_find and does not come back here.";
     for i in [0, 1] {
         for part in ["reason", "next"] {
             let mut v = stuck_run(&[go, stop]);
             v["options"][i][part] = json!(text);
-            refused(&v, &format!("options[{i}].{part}"));
+            assert!(!refused(&v, &format!("options[{i}].{part}")));
         }
     }
     for part in ["context", "problem", "question"] {
         let mut v = stuck_run(&[go, stop]);
         v[part] = json!(format!("{text} Is that what you want for it?"));
-        refused(&v, part);
+        assert!(!refused(&v, part));
     }
+}
+
+/// What a refusal says when the name stands in a stuck run's label.
+const STUCK_RUN_EXCEPTION: &str = "One exception: a question on how a stuck run goes on keeps the state's exact name in the label `go on to <state>`, with `stop the run` as the only other option, each written exactly so. Plugins of 0.85.0 and older count no other form of the name.";
+
+/// A session that follows the refusal gets its question raised: the labels are
+/// taken from the message, with the refused word as the state.
+#[test]
+fn the_labels_the_stuck_run_refusal_names_are_taken() {
+    let (code, out, _) = raised_to_owner(&stuck_run(&["Go on to record_find now", "leave it"]));
+    assert_eq!(code, Some(1), "{out}");
+    let word = out["error"]["words"][0]["word"].as_str().unwrap();
+    let said = out["error"]["message"].as_str().unwrap();
+    let exception = said.split("One exception: ").nth(1).expect("the exception");
+    let named: Vec<String> = exception
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .take(2)
+        .map(|l| l.replace("<state>", word))
+        .collect();
+    assert_eq!(named, ["go on to record_find", "stop the run"]);
+    let labels: Vec<&str> = named.iter().map(String::as_str).collect();
+    let (code, out, _) = raised_to_owner(&stuck_run(&labels));
+    assert_eq!(code, Some(0), "{out}");
 }
 
 /// What owed-answer.sh tells a session to say when an answer has to be given

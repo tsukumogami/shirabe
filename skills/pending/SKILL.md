@@ -161,7 +161,11 @@ stands for the superseded run or its anchor, and `raised_by` and
 `waiting_on` keep what koto recorded)
 and its waiting work items. Every need also gets its `needed` on a line of its
 own, "What is needed: ...", as in the prompt; when the listing has no `needed`,
-leave that line out. A question raised with a `key` (`<unit>/<decision>`) shows
+leave that line out. The reviews of two provisional decisions ask the same
+words. So when an entry of `provisional` names the question in `review.question`,
+print what that entry decided on a line of its own, "What was decided: ...",
+from its `what` and its `chosen`; when no entry names the question, leave that
+line out. A question raised with a `key` (`<unit>/<decision>`) shows
 it, a need never does, and one whose `links` name another question is shown
 beside that one as the same decision, not as a separate item. When `raiser_ended` is true, say the
 raiser has finished: the question is still open and can be answered or
@@ -285,6 +289,10 @@ shirabe question settle <identity> --in <root> --on-intent --words "<the owner's
 
 It lands under **Settled on the owner's intent**, never under answered; an
 owner's own answer given later replaces it, one given through an app included.
+
+Don't close a stuck run's question this way, one that offers `go on to` a state:
+that close doesn't move the run, and the owner would be asked again. Put it to
+them in a prompt with what they already said.
 
 For each `kept` entry whose `root` is this session, close it with the
 owner's kept answer by running its `relay_command`:

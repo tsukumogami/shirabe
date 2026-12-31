@@ -366,7 +366,9 @@ change to the content brings them back.
 There is one more optional part, `command`: the one command the ask is about,
 on one line of printable ASCII, for the person to read or copy. Nothing runs
 it. A session shows it alone in a fenced code block, as the render step below
-says.
+says. A shirabe release from before `command` can't read a question that has
+one: "The stored content" in `docs/guides/question-commands.md` says what
+happens there.
 
 A need (a credential, or a step reserved to the owner) gives `need` and
 `needed`, takes no attempt and always goes to `person:owner`. It is still a
@@ -752,7 +754,9 @@ reads as the owner's answer. A coordinator does both in one call,
 `state-stored-set.sh --standing <kind> ... --covers <identity>`, which writes
 the claim as a Standing row and withdraws the question citing it. Neither is for
 the review of a provisional decision, which stays open: withdrawn, it would only
-be raised again. The owner repeats what they said in its prompt.
+be raised again. The owner repeats what they said in its prompt. Nor is either
+for a stuck run's question, one that offers `go on to` a state: only the owner's
+own answer to it moves the run, so leave it open and put it to them in a prompt.
 
 ## Where the session sits
 

@@ -55,7 +55,9 @@ pub const REVIEW_GROUND: &str =
 
 /// The parts of a provisional judgment's reason, as `attempt` lays it out:
 /// `chosen: <c>; undo: <u>: <reason>; ground: <g>`. A reason that does not
-/// read in that layout yields none of them; the reason is still printed.
+/// read in that layout yields none of them; the reason is still printed. A
+/// review never shows a ground: `attempt` takes one only with an undecided
+/// result, and what is reviewed here was decided.
 fn reason_parts(reason: &str) -> (Option<String>, Option<String>) {
     let Some(rest) = reason.strip_prefix("chosen: ") else {
         return (None, None);

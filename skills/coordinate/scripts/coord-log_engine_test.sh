@@ -412,6 +412,51 @@ else
     both_ends 3 "go on to record_find" 0 "they said so in the chat"
     both_ends 4 "go on to record find" 1 "they said so in the chat"
 fi
+# The owner's own words count when they are typed in answer to the question and
+# recorded as an option: koto then stores the option's label, whatever the
+# reply said, and reads it verified. The owner's words given anywhere else
+# close the question on the owner's intent, which is no answer, so a move made
+# on them is refused.
+owners() { # owners <session>: a stuck run's question that waits on the owner
+    opened "$1" && CLAUDE_CODE_SESSION_ID=$H_OPEN q_raise "$T/work" "$1" person:owner "The run is stuck. Should it go on without that step, or stop?" \
+        wedged "go on to record find -- skips the step it is stuck at" "stop the run -- leaves it where it is"
+}
+moved() { # moved <session>: the opener decides on the answer and moves the run
+    judge "$1" record_find "$H_OPEN" "${QI##*/}"
+    koto next "$1" --to record_find --no-cleanup >/dev/null 2>&1
+    eq "  ... and the run moves" "hold->record_find" "$(bash "$CL" directed-since --session "$1" --from 0 | cut -d' ' -f2)"
+}
+if ! q_have; then
+    echo "left out: the owner's words on a stuck run (no shirabe with the question commands: SHIRABE_BIN or target/release/shirabe)"
+else
+    ST=coordinate-typed-20260101T000032Z
+    if ! q_types; then
+        echo "left out: the owner's typed answer (this koto's decisions answer has no --typed)"
+    elif ! q_records; then
+        fail "the harness records folder is made for a typed answer" "$(cat "$T/q.err")"
+    else
+        ktg_on_exit 'case "$T" in */coord-log-engine.*) rm -rf "$T" ;; esac; [ -z "$Q_RECORDS" ] || rm -rf "$Q_RECORDS"'
+        if owners "$ST" && q_session "$T/work" typed-desk \
+            && q_type "$T/work" "$QI" "go on to record find" "yes, skip that step" typed-desk; then
+            eq "an answer the owner typed is stored as the option's label, and reads verified" "answered|go on to record find|verified" \
+                "$(koto decisions history "$QI" 2>/dev/null | jq -r '"\(.answer.outcome)|\(.answer.text)|\(.answer.reading)"')"
+            moved "$ST"
+            cited "$ST"; eq "  ... and a --to decided on it is accepted" 0 $?
+        else
+            fail "the owner's typed answer is set up" "$(cat "$T/q-answer.json" "$T/q.err" 2>/dev/null)"
+        fi
+    fi
+    SI=coordinate-intent-20260101T000033Z
+    if owners "$SI" && (cd "$T/work" && CLAUDE_CODE_SESSION_ID=$H_BOSS "$SHIRABE_BIN" question settle "$QI" --in "$A_BOSS" --on-intent \
+        --words "go on to record find" --source-link msg-1 > "$T/intent.json" 2> "$T/q.err"); then
+        eq "a close on the owner's intent leaves the question closed with no answer" "false|null|settled-on-intent" \
+            "$(koto decisions history "$QI" 2>/dev/null | jq -r '"\(.open)|\(.answer)|\(.closed_by.kind)"')"
+        moved "$SI"
+        cited "$SI"; eq "  ... and a --to decided on it is refused, though the words are the label" 1 $?
+    else
+        fail "the close on the owner's intent is set up" "$(cat "$T/intent.json" "$T/q.err" 2>/dev/null)"
+    fi
+fi
 # The same, answered through an app, in the form this koto prints and in the
 # form of the koto release with koto#1286. An answer koto doesn't count on this
 # machine leaves the question open, and the --to stays uncited.

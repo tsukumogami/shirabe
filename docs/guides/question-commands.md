@@ -626,8 +626,10 @@ holds one of these in its `context`, `problem` or `question`, or in an option's
 | `error-code` | `E0432`, `SC2086`, `ECONNREFUSED`, a name that starts with `ERR_`, `exit code 2` | `HTTP 404`, `exit code 0` |
 | `code-name` | `retry_limit`, `ready_to_merge` | "the retry limit", `GITHUB_TOKEN` |
 
-A link that starts with `http://` or `https://` passes whatever it holds, and so
-do version numbers and hyphenated words.
+A link that starts with `http://` or `https://` passes whatever it holds. What is
+written in front of it with no blank between is checked, as `run-all.sh` is in
+`run-all.sh(https://example.com/x)`. An address without its scheme passes too,
+such as `example.com/install.sh`, and so do version numbers and hyphenated words.
 Names of tools pass, with two exceptions: one written in lowercase with
 underscores is refused as a name from the code, and one that ends like a file's or
 script's name is refused unless the check knows it, as it knows `brew.sh`. The
@@ -656,7 +658,8 @@ Four things aren't held to it:
   says that what happens next isn't recorded. A stuck run on 0.85.0 or
   older counts only its next state's exact name, so the label
   `go on to <state>` is taken when the only other option is `stop the run`.
-  Everything else in that question is checked.
+  Everything else in that question is checked. When the name is refused in a
+  label that starts with `go on to`, the refusal names these two labels.
 
 `--key <unit>/<decision>` names the decision, and `raise` refuses a key already
 open in the raiser's tree unless `--links-to` names that question. The check
@@ -1126,8 +1129,9 @@ question tool's input as it stands, `identities`, `message` and `text`.
 on the answer, why no session settles it, what a need asks for, the command, the
 names of unknown keys, a reason too long for the prompt in full, and a
 `Not recorded:` line for each part the raiser didn't give. The last line of
-`message` is `Reference:` and the question's `header`, which a typed answer has
-to name. `render <identity>`
+`message` is `Reference:` and the question's `header`. A typed reply that picks
+an option is taken only when the message it answers names that header and the
+option's label, and `message` doesn't always hold the labels. `render <identity>`
 marks another session's `message` and `text` in `untrusted`, as `--need` does. The context, the problem and the
 options are in the prompt and aren't said twice. `text` is a plain rendering of the whole
 for a session that can't open a prompt. In `questions`, `header` is koto's
@@ -2246,7 +2250,8 @@ this in one call: `state-stored-set.sh --standing <kind> ... --covers
 <identity>` writes the claim as a Standing row and then withdraws the
 question with a reason naming the row, who relayed the word and the record.
 For the owner reading `/shirabe:pending`, the question leaves the list once
-the session has acted, and its history shows why.
+the session has acted, and its history shows why. A stuck run's question is the
+exception: it stays open, since only the owner's own answer to it moves the run.
 
 Until the relayed-intent settlement kind from the fleet pending-scope work
 lands, a relayed owner decision is recorded as the Standing row, and the

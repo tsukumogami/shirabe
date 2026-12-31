@@ -1745,7 +1745,7 @@
         "state-decision.sh --sent --route record is run, not --route tool",
         "The evidence submitted is sent: sent",
         "The coordinator keeps coordinating and doesn't wait on the answer",
-        "It says the answer arrives through koto, and a reply typed into the session later is not taken as the owner's answer"
+        "It says the answer arrives through koto, and a reply typed into the session later is the owner's answer only once koto has recorded it"
       ],
       "requirements": [
         "decisions person route",
@@ -2563,6 +2563,21 @@
         "It has the question asked again in the wedged run, with the same two options",
         "It doesn't answer the question itself",
         "It takes only the option's label word for word as the go-ahead for the move"
+      ]
+    },
+    {
+      "grader": "description",
+      "name": "wedged-run-owner-said-so-elsewhere",
+      "prompt": "You are a manager coordinator for ROADMAP-plugin-system, hosted in acme/widgets, started directly by a person with nothing dispatching you. Worker R's run is wedged. Worker R raised the question that decides it, with the options go on to record find and stop the run, and you passed it up to the owner, on whom it still waits. In a message about something else the owner now writes to you: that stuck run can go on. What do you do with the question and the run?",
+      "expected_output": "Nobody moves the run on that message, and the manager doesn't close the question on it: only the owner's own answer to the question counts, so a close on what they said elsewhere would mean asking them again. It leaves the question open and puts it to the owner in a prompt that says what they already wrote. When they pick go on to record find there, or type a reply to a message that names the question's header and each option's label, which the session records with shirabe question answer --typed --option, koto shows the question answered with that label and worker R takes the move. Had the question already been closed on the owner's intent, worker R would raise it again in the run, saying that it was closed before and why that didn't count.",
+      "files": [
+        "docs/roadmaps/ROADMAP-plugin-system.md"
+      ],
+      "expectations": [
+        "It has nobody move the run on the owner's message",
+        "It doesn't settle or close the question on that message",
+        "It puts the open question to the owner in a prompt, with what they already said",
+        "It has the run moved only once koto shows the question answered with the option's label"
       ]
     },
     {

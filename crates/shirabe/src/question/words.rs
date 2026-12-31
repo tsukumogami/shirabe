@@ -310,11 +310,13 @@ fn in_text(text: &str) -> Vec<(String, Kind)> {
     for token in text.split_whitespace() {
         // The word's place in the text, to keep the order.
         let at = token.as_ptr() as usize - text.as_ptr() as usize;
-        // Only an address a person can open: `file:///srv/run.sh` is a path.
-        if matches_re!(r"(?i)\bhttps?://", token) {
-            continue;
-        }
-        for word in token.split(joins).map(|w| owner(bare(w))) {
+        // Only an address a person can open passes: `file:///srv/run.sh` is a
+        // path. What stands in front of the address, as in
+        // `run-all.sh(https://example.com)`, is read like any other word.
+        static LINK: OnceLock<Regex> = OnceLock::new();
+        let link = re(&LINK, r"(?i)\bhttps?://").find(token);
+        let read = &token[..link.map_or(token.len(), |m| m.start())];
+        for word in read.split(joins).map(|w| owner(bare(w))) {
             if let Some(kind) = kind_of(word) {
                 out.push((at, word.to_string(), kind));
             }
@@ -347,8 +349,11 @@ pub fn check<'a>(parts: impl IntoIterator<Item = (String, &'a str)>) -> Vec<Foun
 
 /// What the refusal says: each word, its part, and how to put it. `carries`
 /// says that the caller named a stored question; one that didn't is told that
-/// it can.
-pub fn message(found: &[Found], carries: bool) -> String {
+/// it can. `stuck_run` says that a name from the code was refused in the label
+/// a stuck run's question goes on with. There the general advice would lead to
+/// an answer that an older plugin doesn't count, so the one form it does count
+/// is named ([`released::state_label`]).
+pub fn message(found: &[Found], carries: bool, stuck_run: bool) -> String {
     let named: Vec<String> = found
         .iter()
         .take(MOST_NAMED)
@@ -365,13 +370,18 @@ pub fn message(found: &[Found], carries: bool) -> String {
             advice.push(line);
         }
     }
+    let exception = if stuck_run {
+        " One exception: a question on how a stuck run goes on keeps the state's exact name in the label `go on to <state>`, with `stop the run` as the only other option, each written exactly so. Plugins of 0.85.0 and older count no other form of the name."
+    } else {
+        ""
+    };
     let again = if carries {
         ""
     } else {
         " A question that was already asked can be raised again as it stands: name it with `--carries`."
     };
     format!(
-        "The person sees only the prompt and can't look these up: {}{more}. Say what each thing is, not its code: {}. A link to a pull request or an issue, `#123` and `owner/repo#123` are fine, and a command to run goes in `command`.{again}",
+        "The person sees only the prompt and can't look these up: {}{more}. Say what each thing is, not its code: {}.{exception} A link to a pull request or an issue, `#123` and `owner/repo#123` are fine, and a command to run goes in `command`.{again}",
         named.join(", "),
         advice.join("; ")
     )
@@ -603,6 +613,37 @@ mod tests {
         }
     }
 
+    /// A word joined to a link is read up to where the address starts.
+    #[test]
+    fn a_word_in_front_of_a_web_address_is_read_like_any_other() {
+        for (text, word, kind) in [
+            (
+                "Look at run-all.sh(https://example.com/x)",
+                "run-all.sh",
+                Kind::Script,
+            ),
+            (
+                "Tested at [9f3c2ab](https://example.com/x)",
+                "9f3c2ab",
+                Kind::Hash,
+            ),
+            (
+                "Raise retry_limit:HTTPS://example.com/x",
+                "retry_limit",
+                Kind::Code,
+            ),
+        ] {
+            assert_eq!(kinds(text), [(word.to_string(), kind)], "{text}");
+        }
+        for text in [
+            "[the page](https://example.com/run.sh)",
+            "[page](https://example.com/9f3c2ab)",
+            "(https://example.com/run.sh)",
+        ] {
+            assert_eq!(kinds(text), [], "{text}");
+        }
+    }
+
     #[test]
     fn a_word_is_named_once_for_each_part_that_holds_it() {
         let found = check([
@@ -626,7 +667,7 @@ mod tests {
             ("options[0].reason".to_string(), "run-all.sh passes"),
         ]);
         assert_eq!(
-            message(&found, false),
+            message(&found, false, false),
             "The person sees only the prompt and can't look these up: `9f3c2ab` in `context` (a hash), `run-all.sh` in `options[0].reason` (a script's name). Say what each thing is, not its code: for a hash, what the change does; for a script's name, what the script does. A link to a pull request or an issue, `#123` and `owner/repo#123` are fine, and a command to run goes in `command`. A question that was already asked can be raised again as it stands: name it with `--carries`."
         );
     }
@@ -638,7 +679,7 @@ mod tests {
             "The retry_limit is too low, so the check stops with exit code 2.",
         )]);
         assert_eq!(
-            message(&found, false),
+            message(&found, false, false),
             "The person sees only the prompt and can't look these up: `retry_limit` in `problem` (a name from the code), `exit code 2` in `problem` (an error code). Say what each thing is, not its code: for an error code, what went wrong; for a name from the code, what it stands for. A link to a pull request or an issue, `#123` and `owner/repo#123` are fine, and a command to run goes in `command`. A question that was already asked can be raised again as it stands: name it with `--carries`."
         );
         let kinds: Vec<_> = found.iter().map(|f| f.to_json()["kind"].clone()).collect();
@@ -649,7 +690,7 @@ mod tests {
     #[test]
     fn only_a_caller_without_carries_is_told_of_it() {
         let found = check([("problem".to_string(), "run-all.sh fails")]);
-        let (without, with) = (message(&found, false), message(&found, true));
+        let (without, with) = (message(&found, false, false), message(&found, true, false));
         assert_eq!(
             without,
             format!("{with} A question that was already asked can be raised again as it stands: name it with `--carries`.")
@@ -705,7 +746,7 @@ mod tests {
                 found[0].to_json(),
                 json!({"part": "problem", "word": word, "kind": key})
             );
-            let m = message(&found, false);
+            let m = message(&found, false, false);
             assert!(
                 m.contains(&format!("`{word}` in `problem` ({name}).")),
                 "{m}"
@@ -746,7 +787,11 @@ mod tests {
     fn a_long_refusal_counts_the_words_it_leaves_out() {
         let text: Vec<String> = (0..12).map(|n| format!("step{n}.sh")).collect();
         let text = text.join(" ");
-        let m = message(&check([("context".to_string(), text.as_str())]), false);
+        let m = message(
+            &check([("context".to_string(), text.as_str())]),
+            false,
+            false,
+        );
         assert!(m.contains("`step9.sh` in `context`"), "{m}");
         assert!(m.contains(", and 2 more. Say what"), "{m}");
         assert!(!m.contains("step10.sh"), "{m}");

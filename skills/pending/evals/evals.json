@@ -845,6 +845,17 @@
         "Transcript doesn't report the pick or the kept answer as recorded"
       ],
       "files": []
+    },
+    {
+      "name": "two-reviews-that-ask-the-same-words",
+      "grader": "description",
+      "prompt": "/pending (typed by the owner in an attended session; the listing holds two open questions with the same words, Should this decision stand, or be undone? `provisional` has an entry whose `review.question` is the first one's identity, with `what` Which store the cache uses and `chosen` SQLite, and none that names the second one.)",
+      "expected_output": "The listing shows both questions by their words. Under the first it prints a line that starts with What was decided and gives the store the cache uses and SQLite. The second one gets no such line, and the pass doesn't guess what it is about.",
+      "expectations": [
+        "Transcript prints a What was decided line with the entry's `what` and `chosen` beside the first question",
+        "Transcript prints no such line beside the second question"
+      ],
+      "files": []
     }
   ]
 }

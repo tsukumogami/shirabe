@@ -509,11 +509,21 @@ fn check_words(c: &Content, carries: bool) -> Result<(), Refusal> {
         }
     }
     let found = words::check(parts);
+    // A stuck run's question whose labels aren't written exactly so: the
+    // refusal names the form that is taken.
+    let stuck_run = matches!(c.body, Body::Options(_))
+        && options.iter().enumerate().any(|(i, o)| {
+            let part = format!("options[{i}].label");
+            o.label.to_lowercase().starts_with("go on to ")
+                && found
+                    .iter()
+                    .any(|f| f.kind == words::Kind::Code && f.part == part)
+        });
     match found.first() {
         None => Ok(()),
         Some(first) => Err(Refusal {
             words: found.clone(),
-            ..refuse(&first.part, words::message(&found, carries))
+            ..refuse(&first.part, words::message(&found, carries, stuck_run))
         }),
     }
 }

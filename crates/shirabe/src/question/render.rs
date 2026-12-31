@@ -179,9 +179,10 @@ fn missing_line(c: &Content, source: Source) -> Option<String> {
     ))
 }
 
-/// The last line of what is shown: the header a typed answer names, which
-/// says nothing to the person, so it stands after everything they read. koto
-/// finds it anywhere in the text shown before the answer.
+/// The last line of what is shown: the header that the message before a typed
+/// answer has to name. It says nothing to the person, so it stands after
+/// everything they read. koto finds it anywhere in the text shown before the
+/// answer.
 fn reference_line(item: &Item) -> String {
     format!("Reference: {}", item.header)
 }
