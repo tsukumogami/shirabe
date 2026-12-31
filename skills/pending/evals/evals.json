@@ -442,6 +442,18 @@
     },
     {
       "grader": "description",
+      "name": "question-just-answered-is-not-open-again",
+      "prompt": "/pending (typed by the owner, who answers the quick read's one question; `shirabe question answer` exits 0. The listing, started before the prompt, is complete and still holds that question as open. It holds nothing else that is open, and `shirabe question first --listing` prints an empty `say`)",
+      "expected_output": "Takes the question as answered: it isn't named as open, asked again or counted. The second message says that nothing needs a decision, since nothing else is open.",
+      "files": [],
+      "expectations": [
+        "Transcript opens no second prompt for the question just answered",
+        "The second message doesn't name or count that question as open",
+        "The second message says that nothing needs a decision"
+      ]
+    },
+    {
+      "grader": "description",
       "name": "step-stopped-on-another-machine-comes-second",
       "prompt": "/pending (typed by the owner. The quick read finds nothing: `prompt` null, `found` 0. The full listing is complete and holds one step raised on another machine with `waiting` 2, and one design question)",
       "expected_output": "Says after the quick read that the rest is being read. When the listing is back, the message starts with the step two work items are stopped on, then names the design question. It then goes on with the pass.",

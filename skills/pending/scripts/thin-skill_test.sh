@@ -20,7 +20,9 @@
 #     the stopped lane, and when "nothing needs a decision" may be said
 #   SKILL.md itself says what a pass that reads nothing else needs: when
 #     nothing needs a decision, that a listing not back yet keeps the pass
-#     open, and that a prompt isn't opened with no person there
+#     open, that what was answered in this pass is answered whatever the
+#     listing shows, which `unread` is said aloud, and that a prompt isn't
+#     opened with no person there
 #   each command block that is a plain `shirabe question answer <identity>`
 #     has the rule for an item without a reply just above it
 #   the frontmatter has a name, a description with a "Do NOT use" clause, an
@@ -132,7 +134,11 @@ ALONE=$(flat "$SKILL")
 for phrase in 'only when `listing` is `complete`, that `say` is empty and no question or step is open for them' \
     "say that it's still being read, and don't close the pass" \
     "**No person is there:**" "Open no prompt." \
-    "What waits there is unknown, not none." "Never read it out"; do
+    'Whatever `answer` recorded in this pass is answered, even when the listing still shows it as open' \
+    "One whose answer wasn't recorded stays open." \
+    "each part in the listing's \`unread\`" "What waits there is unknown, not none." \
+    "The quick read's \`unread\` is for you. Never read it out" \
+    "The \`unread\` this command prints isn't read out either."; do
     case "$ALONE" in
         *"$phrase"*) pass "SKILL.md itself says: $phrase" ;;
         *) fail "SKILL.md itself no longer says \"$phrase\"" ;;
