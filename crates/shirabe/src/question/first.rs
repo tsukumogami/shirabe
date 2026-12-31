@@ -8,7 +8,8 @@
 //! read is named in `unread`, and a question open for the person that this
 //! session's tree doesn't hold is counted in `elsewhere`.
 //!
-//! It writes nothing, and it always exits 0: a caller goes on with the full
+//! It writes nothing: the file it names for the full listing is `pending`'s to
+//! make. And it always exits 0: a caller goes on with the full
 //! listing whatever happened here, and a read that failed is told apart from
 //! one that found nothing by its null.
 
@@ -21,9 +22,9 @@ use super::content::Body;
 use super::koto::{self, History, Refused};
 use super::render::{self, Source};
 use super::{
-    check_name, epoch_seconds, history_if_any, item_of, kept, listing_order, name_ok, needcheck,
-    now_seconds, read_stored_by, recipient_string, session, untrusted, Failure, FirstArgs, HELD_BY,
-    OWNER,
+    check_name, epoch_seconds, history_if_any, item_of, kept, listing_file, listing_order, name_ok,
+    needcheck, now_seconds, read_stored_by, recipient_string, session, untrusted, Failure,
+    FirstArgs, HELD_BY, OWNER,
 };
 
 /// How long the whole command may take. A safety net for a slow store, not
@@ -121,9 +122,7 @@ const LISTS: [&str; 7] = [
 /// The identities `pending`'s output lists, from the tree and, when the tree
 /// went unread, from the store.
 fn listed_in(file: &std::path::Path) -> Option<BTreeSet<String>> {
-    let v: Value = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
-    // A refusal is an object too: `listing` says that one was made.
-    v.get("listing").and_then(Value::as_str)?;
+    let v = listing_file::read(file)?;
     let mut ids = BTreeSet::new();
     for lists in [Some(&v), v.get("store")].into_iter().flatten() {
         for q in LISTS
@@ -563,6 +562,9 @@ fn printed(r: Read, with_entries: bool) -> Value {
         out.insert("missing_here".into(), json!(after.missing));
         let not_listed = after.outside.as_ref().map(Vec::len);
         out.insert("not_listed".into(), json!(not_listed));
+    } else {
+        // Where the listing that follows this read can go.
+        out.insert("listing_file".into(), json!(listing_file::new_place()));
     }
     if with_entries {
         let entries: Option<Vec<Value>> = r

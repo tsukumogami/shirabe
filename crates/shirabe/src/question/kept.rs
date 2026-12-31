@@ -58,7 +58,8 @@ fn dir() -> Option<PathBuf> {
 
 /// A per-user directory of shirabe's machine-local state,
 /// `$XDG_STATE_HOME/shirabe/<sub>` (else `$HOME/.local/state/shirabe/<sub>`).
-/// Shared with the need checks' stamps ([`super::needcheck`]).
+/// Shared with the need checks' stamps ([`super::needcheck`]) and the full
+/// listings ([`super::listing_file`]).
 pub(super) fn state_dir(sub: &str) -> Option<PathBuf> {
     let base = match std::env::var("XDG_STATE_HOME") {
         Ok(s) if !s.is_empty() && s.starts_with('/') => PathBuf::from(s),
@@ -216,7 +217,7 @@ pub(super) fn write_private(d: &std::path::Path, path: &std::path::Path, v: &Val
 
 /// Whether `d` is a real directory this user owns that no one else can
 /// read or enter.
-fn private_dir(d: &std::path::Path) -> bool {
+pub(super) fn private_dir(d: &std::path::Path) -> bool {
     // SAFETY: getuid has no preconditions and cannot fail.
     let uid = unsafe { libc::getuid() };
     fs::symlink_metadata(d).is_ok_and(|m| m.is_dir() && m.uid() == uid && m.mode() & 0o077 == 0)

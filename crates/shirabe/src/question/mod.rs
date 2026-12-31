@@ -54,6 +54,7 @@ pub mod koto;
 pub mod ladder;
 pub mod late;
 pub mod lifecycle;
+pub mod listing_file;
 pub mod needcheck;
 pub mod provisional;
 pub mod render;
@@ -538,7 +539,8 @@ struct FirstArgs {
     /// doesn't hold, not only how many there are.
     #[arg(long)]
     elsewhere: bool,
-    /// The file holding what `pending` printed. Then no prompt is made, and
+    /// The file holding what `pending` printed: the one `--listing-file` put
+    /// it in, or the one its output went to. Then no prompt is made, and
     /// `say`, `missing_here` and `not_listed` cover only what waits on the
     /// person and isn't in that listing.
     #[arg(long, value_name = "FILE")]
@@ -557,6 +559,11 @@ struct PendingArgs {
     /// List the questions at and below this session or anchor.
     #[arg(long, value_name = "SESSION_OR_ANCHOR")]
     at: Option<String>,
+    /// Write the listing to this file as well, the `listing_file` that
+    /// `first` printed. It appears there whole or not at all, and nothing is
+    /// replaced. A listing that can't be written is printed all the same.
+    #[arg(long, value_name = "FILE")]
+    listing_file: Option<std::path::PathBuf>,
 }
 
 #[derive(Args)]
@@ -4005,7 +4012,16 @@ fn naming_unread_kept(
 }
 
 fn pending_cmd(a: &PendingArgs) -> Result<Value, Failure> {
-    naming_unread_kept(|not_read| pending_read(a, not_read))
+    let listing = naming_unread_kept(|not_read| pending_read(a, not_read))?;
+    if let Some(file) = &a.listing_file {
+        if let Err(why) = listing_file::write(file, &listing) {
+            eprintln!(
+                "shirabe question pending: the listing is only printed, not written to its \
+                 file: {why}"
+            );
+        }
+    }
+    Ok(listing)
 }
 
 fn pending_read(a: &PendingArgs, kept_not_read: &mut Vec<Value>) -> Result<Value, Failure> {
