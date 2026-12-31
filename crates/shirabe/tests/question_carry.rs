@@ -243,6 +243,20 @@ fn the_file_a_question_was_raised_with_is_refused_for_its_words_once_changed() {
     }
 }
 
+/// A file that gives each `next` apart is let off the check on words alone:
+/// one that would store the very bytes that are stored still has to say enough.
+#[test]
+fn the_file_a_question_was_raised_with_is_refused_for_a_short_context() {
+    let old = short_context(stored_of(&good()));
+    let mut file = good();
+    file["context"] = json(&old)["context"].clone();
+    let (s, identity) = holding(&old);
+    let (code, out, _) = carry(&s, &file, &identity, &CITED);
+    assert_eq!(code, Some(1), "{out}");
+    assert_eq!(out["error"]["field"], json!("context"), "{out}");
+    assert!(s.writes().is_empty(), "koto wrote {:?}", s.writes());
+}
+
 /// A need from before needs had options is carried with the three every need
 /// was once given, since koto takes no answer to one without options.
 #[test]
