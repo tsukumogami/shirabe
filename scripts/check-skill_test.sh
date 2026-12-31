@@ -2578,7 +2578,8 @@ rm -rf "$COPY"
 # run one at a time, costliest first: pass_test.sh (which also tries to write
 # the summary itself), fail_test.sh, slow_test.sh (marks that it started,
 # records its pids, then sleeps <sleep> seconds), later_test.sh.
-# unpicked_test.sh is never selected.
+# unpicked_test.sh is never selected. none.sh doesn't exist: its shared row is
+# only there so the fixture's skill opts in to a narrower selection.
 SUM_CHANGED="skills/demo/scripts/pass_test.sh
 skills/demo/scripts/fail_test.sh
 skills/demo/scripts/slow_test.sh
@@ -2590,7 +2591,7 @@ summary_tree() {
     mkdir -p "$d"
     rm -rf "$MARKS"; mkdir -p "$MARKS"
     rm -f "$SUMF"
-    printf 'cost\tpass_test.sh\t40\ncost\tfail_test.sh\t30\ncost\tslow_test.sh\t20\ncost\tlater_test.sh\t10\n' \
+    printf 'shared\tnone.sh\ncost\tpass_test.sh\t40\ncost\tfail_test.sh\t30\ncost\tslow_test.sh\t20\ncost\tlater_test.sh\t10\n' \
         > "$ROOT/skills/demo/check-skill.tsv"
     printf 'if [ -n "${SHIRABE_SUITE_SUMMARY+x}" ]; then\n  echo seen > "$MARKS/summary.seen"\n  echo forged > "$SHIRABE_SUITE_SUMMARY"\nfi\nexit 0\n' \
         > "$d/pass_test.sh"
@@ -3553,6 +3554,8 @@ fi
 # -- The skill gate's parts and slices (SKILL_GATE_PART, SUITE_SLICE) -------------
 # Six suites, each recording its name and the three variables as it saw them.
 # check-skill.tsv makes heavy_test.sh cost as much as the other five together.
+# none.sh doesn't exist: its shared row is only there so the fixture's skill
+# opts in to a narrower selection.
 SLICE_MARKS="$WORK/slice-marks"
 export SLICE_MARKS
 slice_tree() {
@@ -3563,7 +3566,7 @@ slice_tree() {
         printf 'printf "%%s %%s|%%s|%%s\\n" %s "${SUITE_SLICE-unset}" "${SUITE_SLICE_COSTS-unset}" "${SKILL_GATE_PART-unset}" >> "$SLICE_MARKS"\n' \
             "$s" > "$ROOT/skills/demo/scripts/${s}_test.sh"
     done
-    printf 'cost\theavy_test.sh\t500\ncost\ts1_test.sh\t100\ncost\ts2_test.sh\t100\ncost\ts3_test.sh\t100\ncost\ts4_test.sh\t100\ncost\ts5_test.sh\t100\n' \
+    printf 'shared\tnone.sh\ncost\theavy_test.sh\t500\ncost\ts1_test.sh\t100\ncost\ts2_test.sh\t100\ncost\ts3_test.sh\t100\ncost\ts4_test.sh\t100\ncost\ts5_test.sh\t100\n' \
         > "$ROOT/skills/demo/check-skill.tsv"
     : > "$SLICE_MARKS"
 }
