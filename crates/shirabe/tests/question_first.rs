@@ -609,6 +609,111 @@ fn an_earlier_runs_question_is_asked_when_the_other_trees_fail() {
     assert_eq!(v["unread"].as_array().unwrap().len(), 2, "{v}");
 }
 
+/// `q` as the tree's list has it when that list was read before a session
+/// passed the question up to the person.
+fn still_with_boss(q: &str) -> Value {
+    let mut l = listed(q, "worker", "below");
+    l["addressee"] = json!({"kind": "session", "name": "boss"});
+    l["addressees"] = json!([l["addressee"]]);
+    l
+}
+
+const WITH_THE_PERSON: &str = r#","addressee":{"kind":"person","handle":"owner"}"#;
+const WITH_BOSS: &str = r#","addressee":{"kind":"session","name":"boss"}"#;
+const CLOSED: &str = r#","open":false"#;
+
+/// The tree's list was read before a pass-up and the store's after it, so the
+/// two name different addressees. The store's entry counts, and the question's
+/// history, read last, says whether that still holds.
+#[test]
+fn a_question_passed_up_between_the_two_reads_is_in_the_first_prompt() {
+    let s = Standin::new();
+    let stored = stored_of(&good());
+    let serve = |id: usize, h: &str| s.serve("worker", &format!("{id:012}"), &stored, h);
+    let passed_up = serve(1, WITH_THE_PERSON);
+    let up_and_closed = serve(2, CLOSED);
+    let up_and_sent_back = serve(3, WITH_BOSS);
+    // These two were the person's when the tree was read, and no longer when
+    // the store was.
+    let closed_since = serve(4, CLOSED);
+    let sent_back_since = serve(5, WITH_BOSS);
+
+    driving(&s, "boss");
+    let tree = [
+        still_with_boss(&passed_up),
+        still_with_boss(&up_and_closed),
+        still_with_boss(&up_and_sent_back),
+        listed(&closed_since, "worker", "below"),
+        listed(&sent_back_since, "worker", "below"),
+    ];
+    open_at(&s, &anchor(), &tree);
+    open_at(&s, "boss", &tree);
+    let store = [&passed_up, &up_and_closed, &up_and_sent_back];
+    open_for_owner(&s, &store.map(|q| listed(q, "worker", "below")));
+
+    let v = first(&s);
+    assert_eq!(
+        identities(&v),
+        [passed_up],
+        "a question passed up between the two reads is shown in the first prompt, alone: {v}"
+    );
+    assert_eq!(
+        (&v["found"], &v["elsewhere"]),
+        (&json!(1), &json!(0)),
+        "{v}"
+    );
+    assert_eq!(said(&v), [REST], "{v}");
+}
+
+/// The same for a question that only an earlier run's tree holds.
+#[test]
+fn a_question_of_an_earlier_run_passed_up_between_the_reads_is_asked() {
+    let s = Standin::new();
+    let q = raised(&s, "worker", 1, &good());
+    let theirs = raised(&s, "worker", 2, &good());
+    driving(&s, "boss2");
+    open_at(&s, &anchor(), &[]);
+    open_at(&s, "boss2", &[]);
+    open_at(&s, "boss", &[still_with_boss(&q), still_with_boss(&theirs)]);
+    open_for_owner(&s, &[listed(&q, "worker", "below")]);
+    s.write("context/boss2/coord/predecessor", "boss");
+    s.write("context/boss/coord/carried-by", "boss2");
+    let v = first(&s);
+    assert_eq!(identities(&v), [q], "{v}");
+    assert_eq!(
+        (&v["found"], &v["elsewhere"]),
+        (&json!(1), &json!(0)),
+        "{v}"
+    );
+}
+
+/// A question passed up between the reads costs its own two calls, and a pass
+/// in which nothing was passed up costs what it did.
+#[test]
+fn a_passed_up_question_costs_its_own_two_calls_and_no_other_pass_more() {
+    let calls = |passed_up: bool| {
+        let s = Standin::new();
+        let own = raised(&s, "worker", 1, &good());
+        let other = raised(&s, "worker", 2, &good());
+        driving(&s, "boss");
+        let tree = [listed(&own, "worker", "below"), still_with_boss(&other)];
+        open_at(&s, &anchor(), &tree);
+        open_at(&s, "boss", &tree);
+        let mut store = vec![listed(&own, "worker", "below")];
+        if passed_up {
+            store.push(listed(&other, "worker", "below"));
+        }
+        open_for_owner(&s, &store);
+        let v = first(&s);
+        assert_eq!(v["found"], json!(store.len()), "{v}");
+        s.log().len()
+    };
+    let (without, with) = (calls(false), calls(true));
+    println!("koto calls: {without} with nothing passed up, {with} with one question passed up");
+    // Six for the lists and where the session stands, two for `own`.
+    assert_eq!((without, with), (8, 10));
+}
+
 /// A step stored without options can't be a prompt. It is counted and said.
 #[test]
 fn a_step_without_options_is_counted_and_said() {

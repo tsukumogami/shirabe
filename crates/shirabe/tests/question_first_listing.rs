@@ -329,6 +329,91 @@ fn a_question_passed_up_since_the_listing_began_is_named() {
     assert_eq!(v["elsewhere"], json!(1), "{v}");
 }
 
+/// `q` as the tree's list has it when that list was read before a session
+/// passed the question up to the person.
+fn still_with_boss(q: &str) -> Value {
+    let mut l = asked(q, 1, None);
+    l["addressee"] = json!({"kind": "session", "name": "boss"});
+    l["addressees"] = json!([l["addressee"]]);
+    l
+}
+
+/// The listing and this read's list of the tree both came before the pass-up,
+/// and the store's list after it. The question's history, read last, says
+/// whether it is still the person's.
+#[test]
+fn a_question_passed_up_between_the_two_reads_is_named_after_the_listing() {
+    let s = Standin::new();
+    let stored = stored_of(&good());
+    let serve = |id: &str, h: &str| s.serve("worker", id, &stored, h);
+    let closed = r#","open":false"#;
+    let with_boss = r#","addressee":{"kind":"session","name":"boss"}"#;
+    let passed_up = serve(
+        "000000000001",
+        r#","addressee":{"kind":"person","handle":"owner"}"#,
+    );
+    let up_and_closed = serve("000000000002", closed);
+    let up_and_sent_back = serve("000000000003", with_boss);
+    // These two were the person's when the tree was read, and no longer when
+    // the store was.
+    let closed_since = serve("000000000004", closed);
+    let sent_back_since = serve("000000000005", with_boss);
+    driving(
+        &s,
+        &[
+            still_with_boss(&passed_up),
+            still_with_boss(&up_and_closed),
+            still_with_boss(&up_and_sent_back),
+            asked(&closed_since, 1, None),
+            asked(&sent_back_since, 1, None),
+        ],
+    );
+    let store = [&passed_up, &up_and_closed, &up_and_sent_back];
+    open_for_owner(&s, &store.map(|q| asked(q, 1, None)));
+
+    let mut l = listing("complete", &[], &[]);
+    l["questions"] = json!([
+        entry(&passed_up, false),
+        entry(&up_and_closed, false),
+        entry(&up_and_sent_back, false)
+    ]);
+    let v = after(&s, &l.to_string());
+    assert_eq!(v["missing_here"], json!([passed_up]), "{v}");
+    assert_eq!(said(&v), [ONE_HERE], "{v}");
+    assert_eq!(
+        (&v["elsewhere"], &v["not_listed"]),
+        (&json!(0), &json!(0)),
+        "{v}"
+    );
+}
+
+/// The second read, too, costs a passed-up question's own two calls more, and
+/// nothing where no question was passed up.
+#[test]
+fn a_passed_up_question_costs_the_second_read_its_own_two_calls() {
+    let calls = |passed_up: bool| {
+        let s = Standin::new();
+        let own = s.serve("worker", "000000000001", &stored_of(&good()), "");
+        let other = s.serve("worker", "000000000002", &stored_of(&good()), "");
+        driving(&s, &[asked(&own, 1, None), still_with_boss(&other)]);
+        let mut store = vec![asked(&own, 1, None)];
+        if passed_up {
+            store.push(asked(&other, 1, None));
+        }
+        open_for_owner(&s, &store);
+        let mut l = listing("complete", &[], &[]);
+        l["questions"] = json!([entry(&other, false)]);
+        let v = after(&s, &l.to_string());
+        let missing = v["missing_here"].as_array().unwrap().len();
+        assert_eq!(missing, store.len(), "{v}");
+        s.log().len()
+    };
+    let (without, with) = (calls(false), calls(true));
+    println!("koto calls: {without} with nothing passed up, {with} with one question passed up");
+    // Six for the lists and where the session stands, two for `own`.
+    assert_eq!((without, with), (8, 10));
+}
+
 /// The lists that hold only what the person is told of anyway, and a question
 /// carried to a session that the listing still shows as the owner's.
 #[test]
