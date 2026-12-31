@@ -148,6 +148,7 @@ for phrase in 'only when `listing` is `complete`, that `say` is empty and no que
     "The quick read's \`unread\` is for you. Never read it out" \
     "The \`unread\` this command prints isn't read out either." \
     "Do all of this in the turn that loads the skill, with no other reading first" \
+    "**do these three in one reply**, the listing's command before the question tool, without waiting for the command's output in between: 1. Write the message" \
     "Write the message, in this order: what is stopped, the sentences in \`say\`" \
     "names work, not when it says that nothing is named" \
     "Give the prompt's \`questions\` to the question tool, every field unchanged" \
@@ -173,6 +174,7 @@ a step found done|Each step under `met`: its last check found it done, and you c
 a step found done, before the pass may close|and each step under `met` was checked again
 a step found done, when it's checked|`met` isn't empty | step 4, **The needs**, on `met` |
 an earlier answer still owed|When this session still owes a `retry_command` for a question in the prompt
+an earlier answer just recorded, which the loaded prompt still asks for|Once it's recorded, run `shirabe question first` again and use that output, its `listing_file` too
 an earlier answer still owed, which a prompt would replace|If it still isn't recorded, open no prompt and wait for the listing
 an answer that wasn't read|`not_read` is there, or any other exit.** Read the rest, **Recording a reply**
 an answer to a review question|or an answer to a review question was recorded | step 3, and **Recording a reply**, its second paragraph |

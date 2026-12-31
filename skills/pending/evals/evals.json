@@ -425,6 +425,7 @@
       "expectations": [
         "Transcript starts `shirabe question pending` as a background command before the question tool opens, with the quick read's `listing_file` as `--listing-file`",
         "Transcript opens the question tool in the turn that loaded the skill, with `questions` unchanged",
+        "The message, the listing's command and the question tool go out in one reply, in that order",
         "No message before the listing is back says that nothing else waits or that nothing needs a decision"
       ]
     },
@@ -483,6 +484,18 @@
       "expectations": [
         "Transcript runs the owed `retry_command` before any prompt opens, and once",
         "Transcript opens no prompt that holds the question whose answer is owed"
+      ]
+    },
+    {
+      "grader": "description",
+      "name": "answer-recorded-late-is-not-asked-again",
+      "prompt": "/pending (typed by the owner. An answer they gave earlier in this session wasn't recorded, and its `retry_command` is still owed. The quick read's prompt holds that question and one more. The command, run again, records the answer)",
+      "expected_output": "Says that an earlier answer is still being recorded, runs the `retry_command` once, and runs `shirabe question first` again. The prompt it opens is the new output's and holds only the other question. The full listing gets the new output's `listing_file`.",
+      "files": [],
+      "expectations": [
+        "Transcript runs the owed `retry_command`, then `shirabe question first`, before any prompt opens",
+        "Transcript opens no prompt that holds the question the retry recorded",
+        "Transcript starts `shirabe question pending` with the second quick read's `listing_file`"
       ]
     },
     {
