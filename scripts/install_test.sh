@@ -58,7 +58,14 @@ if [ ! -f "$file" ]; then
     exit 22
 fi
 cat "$file" > "$out"
-[ -z "${STANDIN_KILL:-}" ] || kill -TERM "$PPID"
+[ -z "${STANDIN_KILL:-}" ] || kill -s "$STANDIN_KILL" "$PPID"
+STANDIN
+# dash with INT at its default. A suite started in the background can come with
+# INT ignored, and then no shell under it can trap INT.
+cat > "$T/bin/dash-default-int" <<'STANDIN'
+#!/usr/bin/env perl
+$SIG{INT} = 'DEFAULT';
+exec 'dash', @ARGV or die "dash can't be started: $!\n";
 STANDIN
 cat > "$T/bin/uname" <<'STANDIN'
 #!/bin/sh
@@ -67,7 +74,7 @@ case "${1-}" in
     *) echo "${STANDIN_OS:-Linux}" ;;
 esac
 STANDIN
-chmod 0755 "$T/bin/curl" "$T/bin/uname" || exit 1
+chmod 0755 "$T/bin/curl" "$T/bin/uname" "$T/bin/dash-default-int" || exit 1
 RUN_PATH="$T/bin:$PATH"
 
 # No case may reach the real curl.
@@ -305,12 +312,20 @@ fresh; run dash -
 refused "a wrong checksum, no version named: says to run it again" 1 "Run the script again"
 rm -r "$T/site/latest" || exit 1
 
-fresh; run dash STANDIN_KILL=1 --version=0.80.0
-if [ "$RC" = 143 ] && unchanged; then
-    ok "ended by a signal during the download: nothing is changed or left"
-else
-    bad "ended by a signal during the download: nothing is changed or left" "$(files) $(seen)"
-fi
+# stopped <name> <exit code>
+stopped() {
+    if [ "$RC" = "$2" ] && unchanged; then
+        ok "$1"
+    else
+        bad "$1" "want rc=$2 and nothing changed; $(files) $(seen)"
+    fi
+}
+
+fresh; run dash STANDIN_KILL=TERM --version=0.80.0
+stopped "ended by a signal during the download: nothing is changed or left" 143
+
+fresh; run dash-default-int STANDIN_KILL=INT --version=0.80.0
+stopped "Ctrl-C during the download: nothing is changed or left" 130
 
 fresh; run dash -
 refused "the newest release can't be downloaded: an error that says so" 1 "newest release"
@@ -361,6 +376,12 @@ if complete "shirabe v1.4.0" && says "its version couldn't be read"; then
 else
     bad "a version with exit 3: installed, and the version isn't trusted" "$(seen)"
 fi
+
+release v1.6.0 "shirabe v1.6.0"
+printf 'kill -s KILL $$\n' >> "$T/site/v1.6.0/shirabe-linux-amd64"
+checksums "$T/site/v1.6.0"
+fresh; run dash - --version=1.6.0
+refused "the right version, then ended by a signal: refused" 1 "can't run"
 
 # A program that inherited stdin would eat whatever follows the script there.
 release v1.5.0 "unused"

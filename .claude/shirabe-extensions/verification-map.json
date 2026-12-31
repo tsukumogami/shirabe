@@ -520,7 +520,7 @@
                     {"run": "git config --global user.email ci@example.com\ngit config --global user.name ci"},
                     {"run": "set -euo pipefail\nif [ \"$EVENT_NAME\" = pull_request ]; then\n  base=$(git rev-parse HEAD^1)\nelse\n  base=$PUSH_BEFORE\nfi\necho \"SUITE_BASE=$base\" >> \"$GITHUB_ENV\"\necho \"path skipping compares with ${base:-nothing}\"", "env": {"EVENT_NAME": "${{ github.event_name }}", "PUSH_BEFORE": "${{ github.event.before }}"}}],
      "class": "neutral",
-     "reason": "Two bash suites: install.sh's, which runs the script in throwaway home folders against stand-ins for curl and uname, and the hosted trial's, which runs its verdicts against stand-ins for curl and gh. Neither opens a connection or needs a token. The stand-in uname names the platform, so both systems run the same cases, and scripts/bash-floor/install.list runs both suites on macOS.",
+     "reason": "Two bash suites: install.sh's, which runs the script in throwaway home folders against stand-ins for curl and uname, and the hosted trial's, which runs its verdicts against stand-ins for curl and gh. Neither opens a connection or needs a token. In install.sh's suite a stand-in uname names the platform, so both systems run the same cases; the trial's suite takes the host's platform. scripts/bash-floor/install.list runs both suites on macOS.",
      "paths": ["install.sh", "scripts/install_test.sh", "scripts/ci/install-trial.sh",
                "scripts/ci/install-trial_test.sh",
                "scripts/ci/static-checks.list", "scripts/lib/suite-run.sh", "scripts/lib/suite-slice.sh", "scripts/lib/suite-skip.sh", "scripts/ci/declared-skips.tsv",
