@@ -26,9 +26,9 @@
 //!      wherever the question guard would deny a prompt (no person typed in
 //!      the session recently enough, or a turn that can't be placed in an
 //!      unattended session), and `answer` records no pick when the guard's
-//!      rule holds neither now, nor at the pick, nor at the prompt's
-//!      opening; code `no_person_turn`. `ruling` exits 9 with that code
-//!      when the latest turn isn't one the owner typed, and with
+//!      rule holds at none of the moments that count for it (now, the pick,
+//!      the prompt's opening); code `no_person_turn`. `ruling` exits 9 with
+//!      that code when the latest turn isn't one the owner typed, and with
 //!      `unit_not_named`, `not_after_dispatch` or `text_too_long` when the
 //!      turn doesn't name the unit, isn't later than the unit's latest
 //!      dispatch, or is longer than koto takes; its `check` names the case

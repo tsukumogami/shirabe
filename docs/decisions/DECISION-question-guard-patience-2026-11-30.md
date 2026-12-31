@@ -79,14 +79,15 @@ clock anyway).
   prompt there too.
 - **Which moment counts for an answer.** The guard and `render` judge the
   moment a prompt opens. `shirabe question answer` runs after the pick, which
-  can come hours later, so it records the pick when the rule holds as of the
-  pick or as of the prompt's opening. The pick's own time counts because
+  can come hours later, so it records the pick when the rule holds as of now,
+  as of the pick or as of the prompt's opening. The pick's own time counts because
   somebody who typed shortly before the pick was there to make it, whatever
   started the turn. The opening is read from the harness's
   record of the question tool's call: what the record held before the call, at
   the time of the call. An answer to a prompt the guard let open is therefore
-  recorded however long the prompt stayed open. A pick that no longer passes
-  when the command runs replaces no answer or close, and isn't recorded when
+  recorded however long the prompt stayed open, unless the record places the
+  pick in a turn that began after the call, or in no turn. A pick that no longer
+  passes when the command runs replaces no answer or close, and isn't recorded when
   koto couldn't read all of the question's records: the longer a prompt was
   open, the likelier the question was answered elsewhere meanwhile.
 - **The deny reason** says that nobody may be there to answer, that the

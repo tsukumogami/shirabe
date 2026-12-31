@@ -460,9 +460,10 @@ It presents the questions waiting on the owner and those this session sent
 up, wherever they wait now. Exit 9 means no person is attending: nobody
 has typed in this session recently enough to be the one answering, and no
 program hosting it says that it shows prompts to a person. Every
-form of `render` gives it, and so does `answer` for a pick made with nobody
-attending; the relay in step 2 needs nobody there. For a pick, do what the
-message says, as further down. Otherwise the questions wait on the record: say
+form of `render` gives it, and so does `answer` for a pick when no person was
+there as its prompt was opened, as it was made or as the command runs; the relay
+in step 2 needs nobody there. For a pick, do what the message says, as further
+down. Otherwise the questions wait on the record: say
 so and stop the pass here. A turn that a background notice, another
 session's message or a wake-up began still has a person attending when they
 typed in this session a short while before, such as when they asked for their
