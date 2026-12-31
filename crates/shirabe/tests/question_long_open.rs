@@ -384,7 +384,7 @@ fn a_doubt_after_a_late_pick_doesnt_send_the_question_back() {
         (
             "a line still being written",
             "{\"type\": \"us".to_string(),
-            format!("The pick is not recorded and the question stays open. Run the same command once more. If it's refused again, t{HAND_OVER}"),
+            format!("The pick is not recorded and the question stays open. If it's refused again, t{HAND_OVER}"),
             "unread",
         ),
         (
@@ -407,6 +407,8 @@ fn a_doubt_after_a_late_pick_doesnt_send_the_question_back() {
             assert_eq!(e["cause_kind"], json!(kind), "{case}: {e}");
             let message = e["message"].as_str().unwrap();
             assert!(message.ends_with(end.as_str()), "{case}: {message}");
+            let again = message.starts_with(&format!("{RUN_AGAIN}the prompt for "));
+            assert_eq!(again, *kind == "unread", "{case}: {message}");
         }
     }
 }
@@ -457,6 +459,10 @@ fn held_back(s: &Standin, out: &Output, field: &str, case: &str) -> Value {
     assert!(s.writes().is_empty(), "{case}: {:?}", s.writes());
     e
 }
+
+/// How a refusal starts when the session's record couldn't be read: another run
+/// may record the pick, so that comes before the reason.
+const RUN_AGAIN: &str = "Run the same command once more: ";
 
 /// What a refusal over koto's records tells the session to do with the pick.
 const HAND_OVER: &str = "ell the person that their pick isn't recorded and, in this same turn, bring their pick, word for word, to whoever dispatched this session; if nobody did, repeat the pick in your reply. Don't put the question to them again";
@@ -1382,7 +1388,7 @@ fn a_late_pick_on_a_question_closed_by_nothing_named_isnt_told_its_open() {
         ),
         (
             "{\"type\": \"us".to_string(),
-            format!("The pick is not recorded and the question was closed already. Run the same command once more. If it's refused again, t{HAND_OVER}"),
+            format!("The pick is not recorded and the question was closed already. If it's refused again, t{HAND_OVER}"),
         ),
     ];
     for (way, rows) in picks {
@@ -1416,6 +1422,8 @@ fn a_late_pick_on_a_question_closed_by_nothing_named_isnt_told_its_open() {
                 let e = held_back(&s, &answer(&s, mode, CALL, &[]), "turn", &case);
                 let message = e["message"].as_str().unwrap();
                 assert!(message.ends_with(end.as_str()), "{case}: {message}");
+                let again = message.starts_with(&format!("{RUN_AGAIN}the prompt for "));
+                assert_eq!(again, e["cause_kind"] == "unread", "{case}: {message}");
             }
         }
     }
@@ -1647,9 +1655,9 @@ fn can_still_read(record: &Path, case: &str) -> bool {
 }
 
 /// `answer` in an unattended session whose record `hide` keeps from being
-/// read, and again once `show` has brought it back: refused with a next step
-/// that starts with the same command, which then records the pick. `say` is the
-/// sentence for the person.
+/// read, and again once `show` has brought it back: refused with a message that
+/// starts with the same command, which then records the pick. `why` is how the
+/// reason after it starts, and `say` the sentence for the person.
 #[track_caller]
 fn unread_then_recorded(why: &str, say: &str, hide: fn(&Path), show: fn(&Path)) {
     let rows = long_open(now_ms() - 9 * HOUR, 12 * MIN, &[], "Postgres");
@@ -1666,10 +1674,13 @@ fn unread_then_recorded(why: &str, say: &str, hide: fn(&Path), show: fn(&Path)) 
     assert_eq!(e["cause_kind"], json!("unread"), "{e}");
     assert_eq!(e["say"], json!(say), "{e}");
     let message = e["message"].as_str().unwrap();
-    assert!(message.contains(why), "{message}");
+    assert!(
+        message.starts_with(&format!("{RUN_AGAIN}{why}")),
+        "{message}"
+    );
     assert!(
         message.ends_with(
-            ". Run the same command once more. If it's refused again, tell the person what `say` holds and, in this same turn, bring their pick, word for word, to whoever dispatched this session; if nobody did, repeat the pick in your reply. If the pick is a password, a token or a key, say only that and don't repeat it. Don't put the question to them again."
+            ". If it's refused again, tell the person what `say` holds and, in this same turn, bring their pick, word for word, to whoever dispatched this session; if nobody did, repeat the pick in your reply. If the pick is a password, a token or a key, say only that and don't repeat it. Don't put the question to them again."
         ),
         "{message}"
     );
@@ -1681,7 +1692,7 @@ fn unread_then_recorded(why: &str, say: &str, hide: fn(&Path), show: fn(&Path)) 
 #[test]
 fn a_record_that_cant_be_found_is_worth_another_run() {
     unread_then_recorded(
-        "it runs unattended and its record can't be read, so nothing was recorded for sid-solo/000000000001. ",
+        "no person can be shown to be attending this session; it runs unattended and its record can't be read, so nothing was recorded for sid-solo/000000000001. ",
         "This answer isn't recorded.",
         |p| std::fs::rename(p, p.with_extension("away")).unwrap(),
         |p| std::fs::rename(p.with_extension("away"), p).unwrap(),
@@ -1722,7 +1733,13 @@ fn a_record_that_cant_be_read_on_a_closed_question_says_it_was_closed() {
         says_closed(&e, &case);
         let message = e["message"].as_str().unwrap();
         assert!(
-            message.contains("the pick isn't recorded, and the question was closed already. Run the same command once more."),
+            message.starts_with(&format!(
+                "{RUN_AGAIN}this session's record couldn't be read to the end"
+            )),
+            "{case}: {message}"
+        );
+        assert!(
+            message.contains("; the pick isn't recorded, and the question was closed already. If it's refused again, tell the person"),
             "{case}: {message}"
         );
         let out = answer(&s, Some("0"), CALL, &[]);
