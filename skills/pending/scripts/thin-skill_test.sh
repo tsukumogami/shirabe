@@ -20,9 +20,10 @@
 #     the stopped lane, and when "nothing needs a decision" may be said
 #   SKILL.md itself says what a pass that reads nothing else needs: when
 #     nothing needs a decision, which file the listing goes to and is read
-#     from, that a listing not back yet keeps the pass open, that what was answered in this pass is answered whatever the
-#     listing shows, which `unread` is said aloud, and that a prompt isn't
-#     opened with no person there
+#     from, that a listing not back yet keeps the pass open, that what was
+#     answered in this pass is answered whatever the listing shows, which
+#     `unread` is said aloud, and that a prompt isn't opened with no person
+#     there
 #   each command block that is a plain `shirabe question answer <identity>`
 #     has the rule for an item without a reply just above it
 #   the frontmatter has a name, a description with a "Do NOT use" clause, an

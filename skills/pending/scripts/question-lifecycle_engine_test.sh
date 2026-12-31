@@ -74,9 +74,9 @@
 #      that decided shows the pick, and a further --review raises nothing.
 #
 # The cases that need a person's answer or typed turn (11, 12, 13, the answers
-# of 13b, 13c and 13e, 13d, 14b, 15, 16 and 16b) install harness records. They go under a
-# stand-in account home, which only debug builds of koto and shirabe read
-# (KOTO_TEST_ACCOUNT_HOME). With release builds they go under the real one
+# of 13b, 13c and 13e, 13d, 14b, 15, 16 and 16b) install harness records. They
+# go under a stand-in account home, which only debug builds of koto and shirabe
+# read (KOTO_TEST_ACCOUNT_HOME). With release builds they go under the real one
 # only on a GitHub-hosted Actions runner; anywhere else each of those cases
 # prints a SKIP line and the rest of the suite runs to its own result. On
 # GitHub Actions a run that would skip them fails instead, so a pass there
@@ -779,7 +779,7 @@ else
 fi
 fi # 13e's answers
 
-# 14.the read bound on a tree of 50 more anchors.
+# 14. the read bound on a tree of 50 more anchors.
 # The leaves are opened five at a time because each open waits about a second
 # without working: koto's storage client sleeps for one before it repeats a
 # request, and it repeats the lookup of a session that isn't there yet, whose
