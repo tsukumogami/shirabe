@@ -165,7 +165,7 @@ has "work in flight block"       "$B" "=== WORK IN FLIGHT ==="
 # question sits beneath one, and the old word for passing a question up
 # (matched as escal[a]t) appears nowhere.
 questions_contract() { # questions_contract <label> <brief>
-    has "$1: an unsettled question is recorded as an attempt" "$2" 'First record your attempt to decide it with `shirabe question attempt --in <your session> --what "<the question>" --result undecided`'
+    has "$1: an unsettled question is recorded as an attempt" "$2" 'First record your attempt to decide it with `shirabe question attempt --in <your session> --what "<a few words of your own on what is asked>" --result undecided`'
     has "$1: and raised" "$2" 'Then raise it with `shirabe question raise --in <your session> --content <file> --attempt <that id>`'
     has "$1: the report names the identity" "$2" "Your report names that identity and doesn't restate the question."
     has "$1: the report leads with the identities" "$2" "then the identity of each question you raised."

@@ -271,7 +271,7 @@ elif [ "$KIND" = escalation ]; then
             koto_out "$T/attempts.json" decisions attempts "--in=$SESSION" --question "$bid"
             jq -e --arg q "$bid" 'any((.attempts // [])[]; .result == "undecided" and (.status // "in-effect") == "in-effect"
                 and ((((.questions // []) | index($q)) != null) or .question == $q))' "$T/attempts.json" > /dev/null \
-                || refuse "entry $bn (question $bid) is escalated to the owner with no undecided attempt of this session's behind it; record one here with: shirabe question attempt --in $SESSION --what '<the question>' --result undecided --basis ${bid%/*}:${bid##*/}"
+                || refuse "entry $bn (question $bid) is escalated to the owner with no undecided attempt of this session's behind it; record one here with: shirabe question attempt --in $SESSION --what \"<a few words of your own on what is asked>\" --result undecided --basis ${bid%/*}:${bid##*/}"
         done < "$T/batch.tsv"
         "$SHIRABE" question pending --in "$SESSION" > "$T/pending.json" 2> "$T/shirabe.err" \
             || { lib_scrub < "$T/shirabe.err" >&2; echo >&2; lib_die2 "cannot read shirabe question pending"; }

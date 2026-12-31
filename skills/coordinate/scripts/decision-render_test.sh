@@ -260,7 +260,7 @@ refused "old-style escalation: a target other than the run's is refused, as befo
 # predecessor attempted: the refusal names the line that records one here.
 PRE_IDS=$QA NO_ATTEMPT=1
 refused "escalation: with no attempt in this session, refused" "[$(HELD 3 "$QA")]" "escalate 3" escalate escalation
-grep -qF "shirabe question attempt --in $S --what '<the question>' --result undecided --basis ${QA%/*}:${QA##*/}" "$T/err" \
+grep -qF "shirabe question attempt --in $S --what \"<a few words of your own on what is asked>\" --result undecided --basis ${QA%/*}:${QA##*/}" "$T/err" \
     && ok "  ... naming the shirabe question attempt line for this session" || bad "  ... naming the shirabe question attempt line for this session" "$(cat "$T/err")"
 NO_ATTEMPT=
 # shirabe is SHIRABE_BIN when it is set, as state-handover.sh calls it.
