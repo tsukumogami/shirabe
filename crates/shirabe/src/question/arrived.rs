@@ -90,7 +90,7 @@ enum Place {
     /// It didn't, or koto no longer holds the question it answers.
     Elsewhere,
     /// The read that would tell failed.
-    Unread(Refused),
+    Unread(Box<Refused>),
 }
 
 impl From<bool> for Place {
@@ -139,14 +139,14 @@ impl Reader {
             }
             Err(r) => {
                 return Look {
-                    own: Place::Unread(r.clone()),
+                    own: Place::Unread(Box::new(r.clone())),
                     all: None,
                 }
             }
         };
         let place = match ladder::raised_below(&raiser, here, |s| self.origin(s)) {
             Ok(v) => Place::from(v),
-            Err(r) => Place::Unread(r),
+            Err(r) => Place::Unread(Box::new(r)),
         };
         Look {
             own: place.clone(),
@@ -245,7 +245,7 @@ impl Reader {
         group.settle(&mut places);
         match places.swap_remove(0) {
             Some(Place::Reached) => Ok(true),
-            Some(Place::Unread(r)) => Err(r),
+            Some(Place::Unread(r)) => Err(*r),
             Some(Place::Elsewhere) | None => Ok(false),
         }
     }
@@ -394,7 +394,7 @@ pub(super) fn read_reached(
             Place::Unread(r) => out.missing.push(Missing {
                 identity: identity(&row).to_string(),
                 row,
-                why: (&r).into(),
+                why: (&*r).into(),
             }),
         }
     }

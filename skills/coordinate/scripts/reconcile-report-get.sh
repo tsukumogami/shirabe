@@ -185,7 +185,9 @@ unread_now() {
              | "- `\(.identity)`: answer `\(.answer)` isn'"'"'t in the listing now. It may have been marked seen since, or it may belong elsewhere; `koto decisions history \(.identity)` shows it"] as $absent
         | (.listing == "complete") as $complete
         | if $still + $absent != [] then "Not all of them show in the listing now. For one that can'"'"'t be read, run \($ask) again later:\n\n"
-            + ($still + $absent + (if $absent != [] and ($complete | not) then ["- The listing came back partial, so it may lack others"] else [] end) | join("\n"))
+            + ($still + $absent
+                + (if $absent != [] then ["- " + ($elsewhere | rtrimstr("."))] else [] end)
+                + (if $absent != [] and ($complete | not) then ["- The listing came back partial, so it may lack others"] else [] end) | join("\n"))
           elif $named == [] then "The brief couldn'"'"'t name them. The owner'"'"'s answers can be read now: \(if $complete then "the listing is complete" else "their list is whole" end). \($elsewhere)"
           else "All of them can be read now: the listing \(if $complete then "is complete and " else "" end)shows every answer the brief names. Run \($ask) to see them. \($elsewhere)" end'
     rd_idle "$T"

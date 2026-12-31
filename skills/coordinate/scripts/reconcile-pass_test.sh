@@ -1383,6 +1383,7 @@ $SOME
 
 - \`r-1/7\`: answer \`w-1:9\` still can't be read (koto_timeout)
 - \`r-3/1\`: its answer still can't be read (koto_failed)" "$(part)"
+grep -qF "${ELSEWHERE%.}" "$CASE/md" && bad "  ... and nothing of answers given in another session, since each has its reason" "$(cat "$CASE/md")" || ok "  ... and nothing of answers given in another session, since each has its reason"
 cp "$CASE/md" "$CASE/relay.md"
 eq "--relay: the report with the part passes" 0 "$(arelay)"
 sed 's/$/\r/' "$CASE/md" > "$CASE/relay.md"
@@ -1393,7 +1394,8 @@ eq "  ... without the part it's refused" 1 "$(arelay)"
 eq "  ... saying what is missing and how to get it" "reconcile-report-get: the relay leaves out the part about owner answers after the report, which starts with the line: $HEAD_LINE. Run --md again and copy that part, from that line to its end, after the report" "$(cat "$CASE/relay.err")"
 grep -q '^shirabe ' "$CASE/log" && bad "  ... with no second listing" "$(cat "$CASE/log")" || ok "  ... with no second listing"
 
-GONE="- \`r-1/8\`: answer \`w-2:4\` isn't in the listing now. It may have been marked seen since, or it may belong elsewhere; \`koto decisions history r-1/8\` shows it"
+GONE="- \`r-1/8\`: answer \`w-2:4\` isn't in the listing now. It may have been marked seen since, or it may belong elsewhere; \`koto decisions history r-1/8\` shows it
+- ${ELSEWHERE%.}"
 listing '{"listing":"complete","unseen":[{"identity":"r-1/7","answer":"w-1:9"}],"answered":[],"unplaced":[],"partly_read":null}'
 eq "an answer the listing doesn't show isn't called read" "$HEAD_LINE
 

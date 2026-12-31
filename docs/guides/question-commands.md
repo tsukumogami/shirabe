@@ -2209,7 +2209,8 @@ is in effect there as
 precedent, but it is refused: it is marked seen in the session it was given
 in, or one above that. `seen` places an answer as the listing does: when the
 answer's own question history can't be read, another answer to a question of the
-same session can place it, within the time the listing gives its reads.
+same session can place it. The first read has the limit of one koto call, and
+the reads after it share the time the listing gives its own.
 
 Output: `answer`, `identity` (the question it answered), `session`, `id` (the
 judgment, null when nothing was added) and `recorded`.
