@@ -70,8 +70,9 @@ shirabe	roadmap populate	-	always
 # state-handover.sh lists the owner answers not yet seen with `pending`. The
 # agent records its attempt, raises its own question, settles one (on the
 # owner's precedent with --basis, or a relayed claim as its own word with
-# --owner-note), records the owner's answer from the prompt, and marks an
-# answer seen, as coordinate.md's directives say.
+# --owner-note), records the owner's answer from the prompt or, with --typed
+# and --option, from their reply in chat, and marks an answer seen, as
+# coordinate.md's directives say.
 shirabe	question attempt	--in,--what,--result,--basis,--undo,--undo-reason	always
 # `--carries` stands for the option key `next`, which an older shirabe refuses:
 # the key has no flag of its own, and `--carries` came in the same release.
@@ -79,7 +80,7 @@ shirabe	question raise	--in,--content,--attempt,--about,--carries	always
 shirabe	question pass-up	--in,--ground,--attempt,--to	always
 shirabe	question pending	--in	always
 shirabe	question render	--in	always
-shirabe	question answer	--in	always
+shirabe	question answer	--in,--typed,--option	always
 shirabe	question settle	--in,--chosen,--reason,--basis,--owner-note,--moot	always
 shirabe	question seen	--in	always
 # The scripts read a question's state, content and attempts from koto
@@ -224,9 +225,11 @@ koto	request watch	--session,--timeout-secs,--since	always
 # reads `koto session flush --help` first and, on an older koto, makes its adds
 # without the window, each pushing as before.
 koto	session flush	-	mode:carry
-# The engine suites' floor-koto check reads `koto init --help` from a test
-# fixture under scripts/testdata/, which only *_test.sh suites source.
+# The engine suites' floor-koto checks read `koto init --help` and `koto
+# decisions answer --help` from test fixtures under scripts/testdata/, which
+# only *_test.sh suites source.
 #not-a-call-site	skills/coordinate/scripts/testdata/takeover-flags.sh	koto	--help	a test fixture the engine suites source; the skill never runs it
+#not-a-call-site	skills/coordinate/scripts/testdata/engine-questions.sh	koto	--help	a test fixture the engine suites source; the skill never runs it
 # state-handover.sh's `head -n 1` reads shirabe's error text; it passes shirabe no -n.
 #not-a-call-site	skills/coordinate/scripts/state-handover.sh	shirabe	-n	head -n 1 on shirabe question pending's stderr, not a shirabe flag
 #not-a-call-site	skills/coordinate/scripts/teardown-questions.sh	koto	-r	read -r in the loop over koto decisions open output, not a koto flag
