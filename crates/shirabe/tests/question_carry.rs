@@ -158,6 +158,91 @@ fn a_stored_question_holding_a_refused_word_is_carried_only_unchanged() {
     assert!(s.writes().is_empty(), "koto wrote {:?}", s.writes());
 }
 
+/// `v` with a refused word in its context and in its first option's `next`,
+/// as the file it was raised with, and the bytes stored for that file before
+/// `raise` refused such words.
+fn asked_before_the_check(mut v: Value) -> (Value, Vec<u8>) {
+    let mut stored = String::from_utf8(stored_of(&v)).unwrap();
+    for (at, text) in [
+        (
+            "/context",
+            "The list in docs/install.md is read on every one of the runs.",
+        ),
+        (
+            "/options/0/next",
+            "I set it up with run-all.sh and move the cache to it.",
+        ),
+    ] {
+        let part = v.pointer_mut(at).unwrap();
+        let was = part.as_str().unwrap();
+        assert!(stored.contains(was), "{at}");
+        stored = stored.replace(was, text);
+        *part = json!(text);
+    }
+    (v, stored.into_bytes())
+}
+
+/// good.json as a need. A need rests on no attempt.
+fn good_need() -> Value {
+    let mut v = good();
+    v["need"] = json!("credential");
+    v["needed"] = json!("A deploy token for the staging account.");
+    v
+}
+
+/// The file a question was first raised with gives each `next` apart from its
+/// reason, and what is stored doesn't. Unchanged, it is taken all the same.
+#[test]
+fn the_file_a_question_was_raised_with_is_carried_whatever_words_it_holds() {
+    for (what, v, cited) in [
+        ("question", good(), &CITED[..]),
+        ("need", good_need(), &[][..]),
+    ] {
+        let (file, old) = asked_before_the_check(v);
+        let (s, identity) = holding(&old);
+        let (code, out, bytes) = carry(&s, &file, &identity, cited);
+        assert_eq!(code, Some(0), "{what}: {out}");
+        assert_eq!(out["carries"], json!(identity), "{what}");
+        assert_eq!(bytes, old, "{what}");
+    }
+}
+
+#[test]
+fn the_file_a_question_was_raised_with_is_refused_for_its_words_once_changed() {
+    let words = json!([
+        {"part": "context", "word": "docs/install.md", "kind": "file-path"},
+        {"part": "options[0].next", "word": "run-all.sh", "kind": "script-name"},
+    ]);
+    for (what, v, cited) in [
+        ("question", good(), &CITED[..]),
+        ("need", good_need(), &[][..]),
+    ] {
+        let (file, old) = asked_before_the_check(v);
+        for at in [
+            "/problem",
+            "/question",
+            "/options/1/label",
+            "/options/1/reason",
+            "/options/1/next",
+            "/ground",
+            "/label",
+        ] {
+            let (s, identity) = holding(&old);
+            let mut changed = file.clone();
+            let part = changed.pointer_mut(at).unwrap();
+            *part = json!(format!("{}!", part.as_str().unwrap()));
+            let (code, out, _) = carry(&s, &changed, &identity, cited);
+            assert_eq!(code, Some(1), "{what} {at}: {out}");
+            assert_eq!(out["error"]["words"], words, "{what} {at}: {out}");
+            assert!(
+                s.writes().is_empty(),
+                "{what} {at}: koto wrote {:?}",
+                s.writes()
+            );
+        }
+    }
+}
+
 /// A need from before needs had options is carried with the three every need
 /// was once given, since koto takes no answer to one without options.
 #[test]

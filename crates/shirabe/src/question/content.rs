@@ -452,6 +452,10 @@ pub fn parse_raised(bytes: &[u8]) -> Result<Given, Refusal> {
 /// stored without options gets any; with one character
 /// changed it is a new question and they all apply, [`check_words`] among
 /// them. The secret scan and the size limits apply either way.
+///
+/// The file a question was first raised with gives each `next` apart, so it is
+/// read as a new question's. It is held to every rule but [`check_words`] when
+/// it would store what is stored.
 pub fn parse_carried(bytes: &[u8], stored: &Content) -> Result<Given, Refusal> {
     match parse(bytes, Source::Carried) {
         Ok(mut content) if content.stored() == stored.stored() => {
@@ -469,7 +473,9 @@ pub fn parse_carried(bytes: &[u8], stored: &Content) -> Result<Given, Refusal> {
         }
         _ => {
             let content = parse_input(bytes)?;
-            check_words(&content, true)?;
+            if content.stored() != stored.stored() {
+                check_words(&content, true)?;
+            }
             Ok(Given {
                 content,
                 let_off: false,
