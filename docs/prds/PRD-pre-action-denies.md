@@ -393,8 +393,8 @@ These terms mean the same thing everywhere below.
       guarded segment checks: it names the `--body-file` path as a word
       or after `>` or `>>`; or, before a push, it runs `git` with any
       subcommand other than `status`, `log`, `diff`, `show`, `add`,
-      `rev-parse`, `describe`, `ls-files`, `grep`, `blame`, `fetch` and
-      the one form of `ls-remote` given below, runs `gh pr checkout` (or
+      `rev-parse`, `describe`, `ls-files`, `grep`, `blame` and the forms
+      of `ls-remote` and `fetch` given below, runs `gh pr checkout` (or
       `gh pr co`), or its head is one a wrapped guarded command can
       have. A segment inside a command substitution, at any depth, that
       starts before the guarded segment ends counts as earlier, since
@@ -412,7 +412,23 @@ These terms mean the same thing everywhere below.
       and its `)` count as the start and the end, and what encloses the
       `$(...)` doesn't matter; no other parentheses or backquotes
       enclose the segment. Any other segment read as `git ls-remote` is
-      refused before a push and can be run as a command of its own;
+      refused before a push and can be run as a command of its own.
+      `fetch` may come before a push as `git fetch [<remote>
+      [<branch>...]]`, with the remote and the words written as for
+      `ls-remote`, though a word may be in quotes, no branch starting
+      with `+`, and no option but `-q`, `--quiet`, `-v`, `--verbose`,
+      `-p`, `--prune`, `--prune-tags`, `--tags`, `--no-tags`, `--all`,
+      `-f` and `--force`; `-C <path>`, `--no-pager` and `-P` may stand
+      between `git` and `fetch`. Here too nothing else belongs to the
+      segment, and the same may stand beside it, with two additions: a
+      `||` counts like a `&&`, before or after it, and so does a newline
+      in front that continues a `&&` or `||`. One that continues a `|` or
+      follows a backslash still doesn't count. For a segment read as
+      `git ls-remote` or `git fetch` in another form the reason names a
+      form that passes, with the characters it may hold and what may
+      stand beside and around it, and says that the earlier part can also
+      be run as a command of its own first. For every other earlier part
+      it says only the latter;
   12. the hook input is larger than 4 MiB while its raw text names a
       guarded action.
 
@@ -429,7 +445,9 @@ These terms mean the same thing everywhere below.
   option, or the setting (`push.default`, `remote.<name>.push`); 8
   `git` or `25 seconds`; 9 the option; 10 `wrapped`; 11 `same command`;
   12 `4 MiB`. For a body it can't read the reason also names the forms
-  R6 reads.
+  R6 reads. For a push in an unknown directory the fix is to run the push
+  from the repository's directory, or with `git -C <path>` and an
+  absolute literal path.
 - **R8. Never block what it doesn't guard.** With the binary present,
   the hook gives no decision on a command that isn't guarded, whatever
   else fails, the registry included. With the binary missing or unable

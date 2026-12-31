@@ -528,15 +528,19 @@ directory, or that carries a word ending in the file's name, as a word
 or after `>` or `>>`, is a fail-closed case. Before a push it is an
 allowlist, not a denylist: an earlier `git` segment is acceptable only
 with `status`, `log`, `diff`, `show`, `add`, `rev-parse`, `describe`,
-`ls-files`, `grep`, `blame` or `fetch` (none of which changes what the
-push would send, except `fetch`, which can only shrink it), or as the
-one form of `ls-remote` that PRD R7 case 11 gives, `git ls-remote
-<remote> [<pattern>...]`. That form is matched against the segment's own
-text and what stands beside it; any other segment read as `git
-ls-remote` fails closed. So `git checkout other && git push` or `git
-commit ... && git push` fail closed, and so does any earlier segment
-with a wrapper head or a `gh pr checkout`. The segments inside a command
-substitution, at any depth and in an unquoted here-document too, count
+`ls-files`, `grep` or `blame` (none of which changes what the push would
+send), or in the forms that PRD R7 case 11 gives for `ls-remote`, `git
+ls-remote <remote> [<pattern>...]`, and for `fetch`, `git fetch
+[<remote> [<branch>...]]` with options from a fixed list, none of which
+takes a value. Those forms are matched against the segment's own text
+and what stands beside it, a `;`, `&&` or newline, and for `fetch` a
+`||` too. Quotes are accepted for `fetch` only, and each argument is then
+checked again as the shell sees it without them. Any other segment read
+as `git ls-remote` or `git fetch` fails closed, and the reason names a
+form that passes, with its limits. So `git checkout other && git push`
+or `git commit ... && git push` fail closed, and so does any earlier
+segment with a wrapper head or a `gh pr checkout`. The segments inside a
+command substitution, at any depth and in an unquoted here-document too, count
 as earlier when the substitution starts before the guarded segment ends,
 since the shell runs it first: `echo $(git commit ...) && git push`
 fails closed the same way.
@@ -867,9 +871,9 @@ shirabe denied this `gh pr create` before it ran.
 pr-body/one-separator: The pull request body needs exactly one --- separator and a non-empty Part 1: the PR body has no `---` separator. ...
   full text: /…/references/pr-body-conformance.md lines 52-58
 
-shirabe could not check this `git push` (directory: `cd "$DIR"` isn't a literal path), so it is denied.
+shirabe could not check this `git push` (directory: an earlier `cd $DIR` moves to a directory the hook can't follow (no argument, `-`, or not a literal path)), so it is denied.
 It is guarded by: commit/no-ai-trailer.
-Fix: run the push from the repository's directory, or with `git -C <path>`.
+Fix: run the push from the repository's directory, or with `git -C <path>` and an absolute literal path.
 If you believe this deny is wrong, ask the user.
 ```
 
