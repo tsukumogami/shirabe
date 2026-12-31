@@ -6189,10 +6189,11 @@ fn answer_reads(
         .cause_kind(CauseKind::Refused));
     }
     // The pick is recorded as a person's only when `render` would have put
-    // the prompt to them in the turn the call sits in. Both read
-    // `session::person_can_answer`, except where the session's host shows its
-    // prompts: there any turn will do, and an unattended session only needs
-    // the record to place the call. A pick from an earlier turn may be one
+    // the prompt to them in the turn the call sits in, at the moment it was
+    // opened. Both read `session::person_can_answer`, except where the
+    // session's host shows its prompts: there any turn will do, and an
+    // unattended session only needs the record to place the call. A pick from
+    // an earlier turn may be one
     // they have since taken back, so what they typed since is read by the
     // caller first.
     let since = session::answer_verdict(
@@ -6201,7 +6202,6 @@ fn answer_reads(
         position,
         mode,
         crate::question_guard::DispatchMode::from_process(),
-        crate::question_guard::wall_clock_ms(),
         hosted,
     )
     .map_err(|why| {

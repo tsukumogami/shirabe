@@ -420,12 +420,16 @@ pub fn keep(session: &str, key: &str, identity: &str, since: &[Typed]) -> Value 
 pub struct Pick {
     /// The id of the turn it was made in.
     pub turn: String,
-    /// The byte offset just past the entry holding the pick, so the turn it
-    /// was made in can be read as it stood then.
+    /// The byte offset just past the entry holding the pick.
     pub end: u64,
     /// When the pick was made, in milliseconds since the epoch.
     pub at: Option<i64>,
-    /// When the prompt it was made in was put to the owner, in the same unit.
+    /// The byte offset at which the entry holding the prompt's call starts, so
+    /// the turn can be read as it stood when the prompt was opened. 0 for a
+    /// pick the record can't place.
+    pub asked_from: u64,
+    /// When the prompt it was made in was put to the owner: the time of that
+    /// same entry, in milliseconds since the epoch.
     pub asked_at: Option<i64>,
     /// Whether the record holds anything past the turn the pick was made in,
     /// or a line there it can't read or place. False only when the pick's own
@@ -441,6 +445,7 @@ impl Pick {
             turn: String::new(),
             end,
             at,
+            asked_from: 0,
             asked_at: None,
             ended: true,
             since: Err(Doubt::Place),
@@ -1068,6 +1073,7 @@ pub fn look(path: &Path, call: &str, position: usize) -> (Option<Pick>, bool) {
     let mut end = 0u64;
     let mut called = false;
     let mut asked: Option<Asked> = None;
+    let mut asked_from = 0u64;
     let mut asked_at = None;
     // The pick's turn, the offset past it and its time.
     let mut pick: Option<(String, u64, Option<i64>)> = None;
@@ -1118,8 +1124,12 @@ pub fn look(path: &Path, call: &str, position: usize) -> (Option<Pick>, bool) {
                         .map_or(&[][..], Vec::as_slice);
                     calls.insert(id.to_string(), Call::Question(shown.to_vec()));
                     if id == call {
+                        // The place and the time come from one entry, the
+                        // first that holds the call.
+                        if !called {
+                            (asked_from, asked_at) = (from, time_of(&e));
+                        }
                         called = true;
-                        asked_at = time_of(&e);
                         asked = position
                             .checked_sub(1)
                             .and_then(|i| shown.get(i))
@@ -1168,6 +1178,7 @@ pub fn look(path: &Path, call: &str, position: usize) -> (Option<Pick>, bool) {
     let pick = Pick {
         end,
         at,
+        asked_from,
         asked_at,
         ended,
         since: match unread {
@@ -1319,6 +1330,23 @@ mod tests {
             .collect();
         let want = [("q1", "while you work"), ("t1", "first"), ("t2", "a\nb")];
         assert_eq!(got, want.map(|(i, t)| (i.to_string(), t.to_string())));
+    }
+
+    #[test]
+    fn the_opening_is_the_place_and_time_of_the_first_entry_with_the_call() {
+        let before = format!("{}\n", typed("P1", "t", json!("go")));
+        let mut called = ask("c", HEADER, "Which store?");
+        called["timestamp"] = json!("2026-12-03T09:00:00.000Z");
+        let mut again = called.clone();
+        again["timestamp"] = json!("2026-12-03T11:59:00.000Z");
+        let r = Record::new(&format!(
+            "{before}{called}\n{again}\n{}\n",
+            picked("P1", "c")
+        ));
+        let p = read(&r.0, "c", 1).unwrap();
+        assert_eq!(p.asked_from, before.len() as u64);
+        assert_eq!(p.asked_at, parse_timestamp("2026-12-03T09:00:00.000Z"));
+        assert!(p.asked_at.is_some());
     }
 
     #[test]
