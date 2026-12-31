@@ -554,8 +554,8 @@ own non-interactive flag (`--auto`), so a session run that way doesn't call
 `answer` at all.
 
 When the question was the review of a provisional decision, take the look that
-`/shirabe:pending` describes at the start of its step 3 once the answer is on
-record: after a pick, whether koto recorded it or the command closed the
+`references/pending-rest.md` describes at the start of its step 3 once the
+answer is on record: after a pick, whether koto recorded it or the command closed the
 question on the owner's intent, a typed reply, a retry, a relayed close or a
 `settle --on-intent`. koto doesn't tell the session that decided. The look lists
 only decisions made at this session's place or below. When it doesn't list this

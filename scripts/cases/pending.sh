@@ -20,9 +20,10 @@
 # recheck runs the group that shows a need whose condition has cleared is
 # withdrawn by its raiser's re-check, or declined by `render --need`, and never
 # put to the owner as still open. thin runs
-# skills/pending/scripts/thin-skill_test.sh, which checks that SKILL.md points
-# at the question procedure, restates none of its rules and keeps its own on
-# the bounded pass, how the reply starts and an item without a reply.
+# skills/pending/scripts/thin-skill_test.sh, which checks that SKILL.md stays
+# short, that it and references/pending-rest.md point at the question procedure,
+# restate none of its rules and keep the skill's own on the bounded pass, how
+# the reply starts and an item without a reply, and what the load line prints.
 # first runs skills/pending/scripts/pending-first_engine_test.sh: the first
 # prompt from a store of about 2,300 sessions, in under two seconds.
 # lifecycle-tree and lifecycle-machines each run one part of

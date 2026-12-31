@@ -285,6 +285,47 @@ fn a_question_of_this_session_the_listing_left_out_is_named() {
     );
 }
 
+/// A step that work is stopped on, raised on another machine: this machine's
+/// store holds nothing of it, so the quick read can't know. It doesn't say that
+/// nothing waits, and the full listing brings the step with what waits on it.
+#[test]
+fn a_step_stopped_on_another_machine_comes_with_the_listing() {
+    let s = Standin::new();
+    s.fleet_koto();
+    driving(&s, &[]);
+    open_for_owner(&s, &[]);
+    let mut step = good();
+    step["need"] = json!("credential");
+    step["needed"] = json!("A deploy token for the staging account.");
+    step["waiting"] = json!(["issue-12", "issue-13"]);
+    let id = s.serve("far", "000000000001", &stored_of(&step), "");
+    s.fleet(None, &[item(&id, "far", "studio", "person:owner")], &[]);
+
+    let v = first(&s, &[]);
+    assert_eq!((&v["found"], &v["complete"]), (&json!(0), &json!(false)));
+    assert!(v["prompt"].is_null(), "{v}");
+    let say = said(&v).join(" ").to_lowercase();
+    assert!(!say.contains("nothing"), "{say}");
+
+    let out = s
+        .cmd(&["pending", "--in", "boss"])
+        .env("CLAUDE_CODE_SESSION_ID", ID)
+        .output()
+        .unwrap();
+    let full = json(&out.stdout);
+    let need = &full["needs"][0];
+    assert_eq!(need["identity"], json!(id), "{full}");
+    assert_eq!(need["machine"], json!("studio"), "{full}");
+    assert_eq!(need["waiting"], json!(2), "{full}");
+    // The listing has it, so nothing more is said of it.
+    let v = after(&s, &String::from_utf8(out.stdout).unwrap());
+    assert_eq!(
+        (&v["say"], &v["missing_here"]),
+        (&json!([]), &json!([])),
+        "{v}"
+    );
+}
+
 #[test]
 fn a_file_that_holds_no_listing_leaves_nothing_out() {
     let s = Standin::new();
