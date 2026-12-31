@@ -19,7 +19,8 @@
 #   2. the first prompt holds the owner's questions in the tree, a carried one,
 #      one left with the earlier run and one far below among them; the one
 #      outside the tree is only counted, with and without --in;
-#   3. the best of three runs takes under two seconds, with and without --in;
+#   3. the best of three runs takes under two seconds, with and without --in,
+#      and each run holds the whole prompt;
 #   4. the number of koto calls is what it was before the store grew;
 #   5. the command changes no file but koto's own note of a key it read;
 #   6. it and `question pending` agree on which of the owner's questions
@@ -172,19 +173,24 @@ same "2: the prompt for a run given by name" "$(jq -r "$shown" "$T/in.json")" "[
 # the worst are printed too; PENDING_FIRST_RUNS=10 gives figures to compare.
 RUNS=${PENDING_FIRST_RUNS:-3}
 now() { python3 -c 'import time; print(int(time.time() * 1000))'; }
-# took <function> <args>: the milliseconds of each run, the fastest first.
+# took <function> <args>: the milliseconds of each run, the fastest first. A
+# quick run that found less proves nothing, so each run's prompt is kept too.
 took() {
     local i=0 s
+    : >"$T/prompts"
     while [ "$i" -lt "$RUNS" ]; do
         i=$((i + 1))
         s=$(now)
-        "$@" >/dev/null
+        "$@" >"$T/run.json"
         echo $(($(now) - s))
+        jq -r "$shown" "$T/run.json" >>"$T/prompts" || echo unreadable >>"$T/prompts"
     done | sort -n
 }
 for way in "first" "outside --in lane-2"; do
     # shellcheck disable=SC2086 # the words are the function and its arguments
     took $way >"$T/took"
+    same "3: $way holds the whole prompt in each of $RUNS runs" \
+        "$(grep -cxF -- "[$wanted,3,1,[]]" "$T/prompts") of $(wc -l <"$T/prompts" | tr -d ' ')" "$RUNS of $RUNS"
     ms=$(sed -n 1p "$T/took")
     line="3: $way took $ms ms at best of $RUNS, $(sed -n "$(((RUNS + 1) / 2))p" "$T/took") in the middle, $(sed -n '$p' "$T/took") at worst"
     if [ "$ms" -lt 2000 ]; then pass "$line"; else fail "$line, wanted a best under 2000"; fi

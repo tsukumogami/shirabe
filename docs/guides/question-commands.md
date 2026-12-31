@@ -1054,15 +1054,22 @@ session wrote. The list is null when the store wasn't read.
 
 `--listing <file>` is for the moment `pending` is back, with its output in that
 file. The store is read again and no prompt is made (`prompt` and `found` are
-null). `say` then covers only what waits on the person and isn't in that
-listing, and it's empty when nothing was left out. Two fields are added:
+null). `say` then covers only what waits on the person and that listing doesn't
+show them. It's empty when nothing was left out and the session's own tree could
+be read again. Two fields are added:
 
 - `missing_here`: the identities in the session's own tree that the listing
-  doesn't have. `render <identity>`, or `render --need <identity>`, gives the
-  prompt for one.
+  doesn't show the person. `render <identity>`, or `render --need <identity>`,
+  gives the prompt for one.
 - `not_listed`: how many of the questions `elsewhere` counts the listing
-  doesn't have, or null when the store wasn't read. `say` puts them in one
-  line, with the age of the oldest and the machines they were asked on.
+  doesn't show the person, or null when the store wasn't read. `say` puts them
+  in one line, with the age of the oldest and the machines they were asked on.
+
+The listing shows the person an entry of `questions`, `needs` or `held` only
+when its `for_owner` is true. One it has under a session may have been passed up
+to the person after the listing began, so it's named here. An entry of `met`,
+`kept`, `incomplete` or `unread_questions` counts whoever it waits on. The lists
+under `store` are read the same way.
 
 `elsewhere` and `elsewhere_questions` stay the same with and without
 `--listing`. The file can hold more than the listing, as the output file of a

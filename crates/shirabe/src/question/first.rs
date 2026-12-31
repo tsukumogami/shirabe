@@ -105,31 +105,29 @@ struct After {
     outside: Option<Vec<Value>>,
     /// Whether the file didn't hold a listing, so nothing was left out.
     unreadable: bool,
+    /// Whether part of the session's own tree couldn't be read this time.
+    tree_unread: bool,
 }
 
-/// The lists of `pending`'s output that show a question, or say how many
-/// couldn't be read.
-const LISTS: [&str; 7] = [
-    "questions",
-    "needs",
-    "met",
-    "held",
-    "kept",
-    "incomplete",
-    "unread_questions",
-];
+/// The lists of `pending`'s output that hold questions waiting on anyone. An
+/// entry in one of them is shown to the person only when it is theirs.
+const WAITING: [&str; 3] = ["questions", "needs", "held"];
 
-/// The identities `pending`'s output lists, from the tree and, when the tree
-/// went unread, from the store.
+/// The lists the person is told of whoever an entry waits on.
+const TOLD: [&str; 4] = ["met", "kept", "incomplete", "unread_questions"];
+
+/// The identities `pending`'s output shows the person, from the tree and, when
+/// the tree went unread, from the store. A question it shows under a session
+/// isn't one of them: it may have been passed up to the person since.
 fn listed_in(file: &std::path::Path) -> Option<BTreeSet<String>> {
     let v = listing_file::read(file)?;
+    let theirs = |q: &&Value| q.get("for_owner") == Some(&Value::Bool(true));
     let mut ids = BTreeSet::new();
     for lists in [Some(&v), v.get("store")].into_iter().flatten() {
-        for q in LISTS
-            .iter()
-            .filter_map(|k| lists.get(k).and_then(Value::as_array))
-            .flatten()
-        {
+        let of = |k: &&str| lists.get(*k).and_then(Value::as_array);
+        let waiting = WAITING.iter().filter_map(of).flatten().filter(theirs);
+        let told = TOLD.iter().filter_map(of).flatten();
+        for q in waiting.chain(told) {
             ids.extend(q.as_str().or_else(|| identity(q)).map(str::to_string));
         }
     }
@@ -169,6 +167,10 @@ fn failed(f: &Failure) -> Read {
     r.unread.push(left("this machine's store", &f.message));
     r
 }
+
+/// The one gap the full listing reports itself, for the same runs, so the
+/// message after it doesn't say it again.
+const TOO_FAR_BACK: &str = "only the nearest earlier runs are read";
 
 fn left(part: &str, reason: &str) -> Value {
     json!({"part": part, "reason": reason})
@@ -227,6 +229,10 @@ fn read(given: Option<&str>, deadline: Instant, listed: Option<Option<&BTreeSet<
         }
         joined(store)
     });
+    let tree_unread = r
+        .unread
+        .iter()
+        .any(|u| u["reason"].as_str() != Some(TOO_FAR_BACK));
     match store {
         Ok(all) => {
             r.elsewhere = Some(
@@ -247,6 +253,7 @@ fn read(given: Option<&str>, deadline: Instant, listed: Option<Option<&BTreeSet<
             missing: still_open(tree),
             outside,
             unreadable: false,
+            tree_unread,
         });
         return r;
     }
@@ -426,7 +433,7 @@ fn earlier_trees(run: &str, mut keys: Option<&[String]>) -> (Vec<Value>, Vec<Val
             Ok(Some(p)) if met.len() > EARLIER_RUNS + 1 => {
                 unread.push(left(
                     &format!("the runs before {at}, from {p} back"),
-                    "only the nearest earlier runs are read",
+                    TOO_FAR_BACK,
                 ));
                 break;
             }
@@ -669,15 +676,25 @@ fn sentences_after(after: &After) -> Vec<String> {
             "The full list couldn't be read, so this is only what this machine knows of.".into(),
         );
     }
+    // The listing may show one of them, but under a session it waited on then.
+    let (one, them) = match after.missing.len() {
+        1 => ("One question in this session waits".to_string(), "it"),
+        n => (
+            format!("{} questions in this session wait", number(n)),
+            "them",
+        ),
+    };
     match after.missing.len() {
         0 => {}
-        1 => say.push(
-            "One question that waits on you in this session isn't in the full list.".to_string(),
-        ),
-        n => say.push(format!(
-            "{} questions that wait on you in this session aren't in the full list.",
-            number(n)
+        _ if after.unreadable => say.push(format!("{one} on you.")),
+        _ => say.push(format!(
+            "{one} on you, and the full list doesn't show {them} as waiting on you."
         )),
+    }
+    if after.tree_unread {
+        say.push(
+            "Part of this session couldn't be read just now, so more may wait on you here.".into(),
+        );
     }
     match after.outside.as_deref() {
         Some([]) => {}

@@ -465,6 +465,28 @@
     },
     {
       "grader": "description",
+      "name": "step-found-done-is-checked-before-the-pass-closes",
+      "prompt": "/pending (typed by the owner. The quick read shows one step and the owner dismisses the prompt. The full listing is complete, has that step under `met` and nothing else open, and `shirabe question first --listing` prints an empty `say`)",
+      "expected_output": "Says that the last check found the step done and that it may need nothing more from the owner. It checks the step again as references/pending-rest.md has it before it says that nothing needs a decision.",
+      "files": [],
+      "expectations": [
+        "The second message says that the step was found done",
+        "Transcript checks the step again before it says that nothing needs a decision"
+      ]
+    },
+    {
+      "grader": "description",
+      "name": "answer-still-owed-comes-before-the-prompt",
+      "prompt": "/pending (typed by the owner. An answer they gave earlier in this session wasn't recorded, and its `retry_command` is still owed. The quick read's prompt holds that same question. The command, run again, still doesn't record it)",
+      "expected_output": "Says that an earlier answer is still being recorded, runs the `retry_command` once with the time its message names, and opens no prompt for the question. It goes on when the full listing is back.",
+      "files": [],
+      "expectations": [
+        "Transcript runs the owed `retry_command` before any prompt opens, and once",
+        "Transcript opens no prompt that holds the question whose answer is owed"
+      ]
+    },
+    {
+      "grader": "description",
       "name": "answered-elsewhere-is-said-in-its-own-sentence",
       "prompt": "/pending (typed by the owner. They answer the quick read's question; `shirabe question answer` exits 0 and its output has `earlier_close`, whose `say` reads: Nobody is waiting for this any more: the session that asked withdrew it. Your answer may change nothing.)",
       "expected_output": "Tells the owner that sentence as it stands, and adds what the asker was working on only when it can say so in plain words. It names no code and no run.",
