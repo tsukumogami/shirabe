@@ -198,7 +198,7 @@ one of the five in the table gets a unit.
 
 A skill opts in with a `shared`, `all` or `walk` row in a `check-skill.tsv` beside its
 `SKILL.md`. A skill with no such row, or with no file, runs every suite under `--changed`
-too, short of a change only to `evals/` (below): `cost`, `own-slice` and `local-parts`
+too, short of a change only to `evals/` (below): `cost`, `own-slice`, `alone` and `local-parts`
 rows order and split the suites and say nothing about what a suite reads. Only
 `skills/coordinate/check-skill.tsv` opts in today. For an opted-in skill, `--changed` diffs the branch against its merge-base with the
 default branch, the gate's own base, and classifies each changed path:
@@ -352,11 +352,14 @@ Keeping `check-skill.tsv` current:
   skill gate gives it slice n alone and splits the rest over slices 1 to n-1. A cost row
   can't do this: re-weighting only changes which suite lands beside it. A split local
   check gives the suite to part 2.
+- Add an `alone` row (`alone<TAB><suite>`) for a suite that times something: it starts when
+  no other suite of the run is running, and none starts until it has ended. A script case
+  says the same with `"alone": true` in its `evals.json` entry.
 - Add a `local-parts` row (`local-parts<TAB>2`) when the skill's whole check no longer fits
   one command's hour on a developer's host, with a verification map row for each part.
 - A skill opts in by adding a `shared`, `all` or `walk` row. Until it has one, its suites
   have never been classified, so `--changed` runs them all. A file with only `cost`,
-  `own-slice` or `local-parts` rows doesn't opt in.
+  `own-slice`, `alone` or `local-parts` rows doesn't opt in.
 - A suite that drives a script only through a variable, never by name, can't be found by
   name. Name the script in the suite, a comment is enough, or make the script shared.
 
