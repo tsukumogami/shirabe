@@ -1781,7 +1781,8 @@ provisional one.
 
 - `--in`: the session the attempt is recorded in, the one that will raise the
   question if there is one.
-- `--what`: what was being decided.
+- `--what`: what was being decided. Write a few words yourself; don't copy the
+  question's text.
 - `--result`: `decided`, `undecided` or `provisional`. Missing, it's a usage
   error (exit 2).
 - `--state`: the workflow state and its visit, such as `implement:1`. A
@@ -1967,7 +1968,7 @@ every time. So a session that took the anchor over, or the run the anchor
 drives, acts with `--in <anchor>`:
 
 ```bash
-shirabe question attempt --in <anchor> --what <question> --result undecided --basis <raiser>:<question id>
+shirabe question attempt --in <anchor> --what "<a few words of your own on what is asked>" --result undecided --basis <raiser>:<question id>
 shirabe question pass-up <identity> --in <anchor> --ground <ground> --attempt <attempt id>
 ```
 

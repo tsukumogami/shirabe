@@ -51,22 +51,23 @@ session>` below: `<session>` (the caller's) under a parent skill; in a direct
 run that a skill started with a brief naming an attempt session, that
 session (`explore-<topic>` under `/explore`); in a direct run nobody called,
 the decision's own `decision-<topic>`. Only a decision nobody called raises
-its own question.
+its own question. For `--what`, write a few words yourself; don't copy the
+question's text.
 
 - **Cheap, in an unattended session, with no ground against it:** choose the
   recommendation, record the
   attempt `provisional` (`shirabe question attempt --in <attempt session> --what
-  "<question>" --result provisional --undo cheap --undo-reason "<what undoing
-  would take>" --chosen "<name>"`), note its id, and write the settled report
-  in 6.3 with status `assumed`.
+  "<a few words of your own on what is asked>" --result provisional --undo
+  cheap --undo-reason "<what undoing would take>" --chosen "<name>"`), note
+  its id, and write the settled report in 6.3 with status `assumed`.
 - **Otherwise** (costly; cheap but kept from the session by one of the
   grounds that reference lists; or attended with nobody to ask): record the
   attempt `undecided` (`shirabe question attempt --in <attempt session> --what
-  "<question>" --result undecided`, adding `--undo costly --undo-reason
-  "<why>"` in an unattended session, or `--undo cheap --undo-reason "<what
-  undoing would take>" --ground <ground>` for a cheap choice a ground keeps
-  from it), note its id, write the undecided report in 6.3a and the
-  question in 6.3b, and return `UNDECIDED` in 6.6. A re-run the caller
+  "<a few words of your own on what is asked>" --result undecided`, adding
+  `--undo costly --undo-reason "<why>"` in an unattended session, or `--undo
+  cheap --undo-reason "<what undoing would take>" --ground <ground>` for a
+  cheap choice a ground keeps from it), note its id, write the undecided
+  report in 6.3a and the question in 6.3b, and return `UNDECIDED` in 6.6. A re-run the caller
   started to fill a part `check-undecided.sh` found missing, and that hands
   in the earlier attempt's id, records no second attempt: it rewrites the
   report and the question and returns that id.
@@ -265,9 +266,10 @@ undecided report brings the run here. When that question is answered
 (`shirabe question pending --in <attempt session>` lists the answer, or
 `koto decisions history <identity>` shows it), record the answer as the
 choice in the same session: `shirabe question attempt --in <attempt session>
---what "<question>" --result decided --chosen "<the answer's option>" --basis
-<the answer's session>:<id>`. koto takes a decision record in a finished
-session, so this works after `/explore` has closed `explore-<topic>`. Then
+--what "<a few words of your own on what is asked>" --result decided --chosen
+"<the answer's option>" --basis <the answer's session>:<id>`. For `--what`,
+write a few words yourself; don't copy the question's text. koto takes a
+decision record in a finished session, so this works after `/explore` has closed `explore-<topic>`. Then
 rewrite key `work/report.md` in
 `decision-<topic>` as a settled report with status `confirmed` whose
 Rationale cites the answer, run 6.5, and close `decision-<topic>` as a

@@ -5021,9 +5021,10 @@ can't be read at all (reason `request_not_on_host`). Nothing lands until the
 owner answers. Write the question with
 `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/origin-hold.sh" content --session
 "{{SESSION_NAME}}" --out <file>`, record an undecided attempt (`shirabe
-question attempt --in {{SESSION_NAME}} --what <the hold> --result
-undecided`), raise it with `shirabe question raise --in {{SESSION_NAME}} --to
-person:owner --content <file> --attempt <id>`, and submit `owner: raised` with
+question attempt --in {{SESSION_NAME}} --what "<a few words of your own on what
+is asked>" --result undecided`; for `--what`, write a few words yourself; don't
+copy the question's text), raise it with `shirabe question raise --in
+{{SESSION_NAME}} --to person:owner --content <file> --attempt <id>`, and submit `owner: raised` with
 the `question` identity it printed. When the owner has answered, run
 `"{{PLUGIN_ROOT}}/skills/coordinate/scripts/origin-hold.sh" settle --session
 "{{SESSION_NAME}}"` and tick with no evidence: accept lands the result (a
@@ -5316,11 +5317,12 @@ otherwise goes up too.
   --attempt <id> [--reason <why>]`, one ground, and `outside-scope` only to a
   coordinator, never to a person. A decision first needs your own undecided
   attempt at it: run `shirabe question attempt --in {{SESSION_NAME}} --what
-  <the question> --result undecided --basis <raiser>:<question id>` (the
-  raiser's session and the question's id, as `koto decisions history
-  <identity>` shows them; in an unattended run add `--undo costly
-  --undo-reason <what undoing would take>`) and pass the `id` it prints as
-  `--attempt`. The worker's own attempt doesn't count for you. A need takes
+  "<a few words of your own on what is asked>" --result undecided --basis
+  <raiser>:<question id>` (the raiser's session and the question's id, as
+  `koto decisions history <identity>` shows them; in an unattended run add
+  `--undo costly --undo-reason <what undoing would take>`) and pass the `id`
+  it prints as `--attempt`. For `--what`, write a few words yourself; don't
+  copy the question's text. The worker's own attempt doesn't count for you. A need takes
   no attempt. An entry with no identity (a report line that named none, or
   your own raise) can't be passed up until you raise it yourself: write its
   content file, each option with its `label`, its `reason` and its `next`
