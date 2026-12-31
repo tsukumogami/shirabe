@@ -207,9 +207,10 @@
 #                                  whatever else the path selects. A suite
 #                                  whose walk covers several globs has a row
 #                                  for each
-#   cost <suite file name> <secs>  the suite's measured CPU seconds; suites
-#                                  launch costliest first, unlisted ones last
-#                                  in glob order
+#   cost <suite file name> <secs>  the suite's measured seconds, CPU or wall as
+#                                  the file's own header says, the same for
+#                                  every row; suites launch costliest first,
+#                                  unlisted ones last in glob order
 #   own-slice <suite file name>    under SUITE_SLICE i/n with n of 2 or more,
 #                                  the suite takes slice n to itself: when it
 #                                  is among the suites that would launch,
@@ -955,6 +956,13 @@ map_rows() {
     awk -F'\t' -v k="$1" '$1 == k { sub(/^[^\t]*\t/, ""); print }' "$MAP"
 }
 
+# opted_in: 0 when check-skill.tsv has a row of a kind that says what a suite
+# reads, a malformed one included, so walk_problem gets to see it.
+opted_in() {
+    [ -f "$MAP" ] || return 1
+    awk -F'\t' '$1 == "shared" || $1 == "all" || $1 == "walk" { f = 1 } END { exit !f }' "$MAP"
+}
+
 # changed_paths: the paths this branch changes, one per line (see "Selecting
 # suites"). Returns 1 when there is no merge-base to diff against.
 changed_paths() {
@@ -1282,7 +1290,7 @@ READERS=""
 READERS_DONE=""
 select_suites() {
     local paths p name rows every sourced shared names hits units engines s
-    if [ -z "$(map_rows shared; map_rows all; map_rows walk)" ]; then
+    if ! opted_in; then
         # Nobody has classified the suites, so a narrower selection could miss
         # one. A change only to evals/ still selects, since that rule needs no
         # row.

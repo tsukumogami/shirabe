@@ -309,7 +309,8 @@ gates and actions.
 | `state-holding.sh` (a plain script) | 41 | 2,232 | 558 |
 | #1934's example diff (`state-holding.sh`, `teardown-pass.sh`, the template, `teardown-agent.md`, two suites) | 121 | 6,163 | 1,541 |
 
-`check-skill.tsv`'s `cost` rows give each suite's measured CPU seconds. With or without
+`check-skill.tsv`'s `cost` rows give each suite's measured seconds: CPU seconds, or wall
+seconds where the file's header says so, never both in one file. With or without
 `--changed`, suites launch costliest first, so a long suite doesn't start last and set the
 tail. Results still print in the glob's order. `scripts/check-skill.sh --changed --list
 <skill>` prints what a branch would run, and why, without running it.

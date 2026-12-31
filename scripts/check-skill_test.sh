@@ -1280,6 +1280,15 @@ for c in \
 done
 run_list skills/demo/evals/evals.json
 expect_listed "  ... but an evals-only change still selects its readers" "" "selects 0 of 4 suites"
+# A malformed walk row still opts the skill in, so the row is reported and every
+# suite runs, on an evals-only change too.
+for c in 'walk' 'walk\t'; do
+    select_tree
+    printf 'cost\tone_test.sh\t5\n%b\n' "$c" > "$ROOT/skills/demo/check-skill.tsv"
+    run_list skills/demo/evals/evals.json
+    expect_listed "an evals-only change with the malformed row [$c] runs every suite" "$ALL_DEMO" \
+        "is a malformed walk row"
+done
 for c in 'shared\tpinned.sh' 'all\tpinned.sh' 'walk\ttwo_test.sh\tdata/*'; do
     select_tree
     printf 'cost\tone_test.sh\t5\n%b\n' "$c" > "$ROOT/skills/demo/check-skill.tsv"

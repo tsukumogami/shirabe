@@ -6,15 +6,15 @@
 # cost <suite> <seconds>: the suite's wall seconds on a hosted macOS runner,
 # with up to four suites at once: the eight macOS slices of run 52858038808 of
 # check-skill-gate.yml. run-verification_test.sh's comes from main's run
-# 52847091891, since two suites of over 1600 s beside it slowed it down in the
-# other. Each figure is a single measurement, and macOS times vary from run to
-# run. The skill gate balances its slices on these rows, which keeps the longest
-# suites apart. Without a shared, all or walk row, `--changed` still runs every
-# suite.
-cost	run-verification_test.sh	1389
+# 52847091891: in the other it ran beside two suites of over 1600 s, which
+# probably slowed it down. Each figure is a single measurement, and macOS times
+# vary from run to run. The skill gate balances its slices on these rows, which
+# keeps the longest suites apart. Without a shared, all or walk row, `--changed`
+# still runs every suite.
 cost	late-test-rounds_test.sh	1809
 cost	late-test-edit-git-fails_test.sh	1618
 cost	late-test-rounds-routes_test.sh	1535
+cost	run-verification_test.sh	1389
 cost	panel-scope_test.sh	1030
 cost	late-test-edit-undone_test.sh	717
 cost	verification-changed_test.sh	709
@@ -101,8 +101,8 @@ cost	result-fields_test.sh	5
 cost	after-a-stop_test.sh	4
 cost	terminal-retention_test.sh	4
 cost	cancel-reason_test.sh	3
-cost	check-pre-pr-referents_test.sh	3
 cost	check-pr-url_test.sh	3
+cost	check-pre-pr-referents_test.sh	3
 cost	verification-map-schema_test.sh	3
 cost	decision-reasons_test.sh	2
 cost	scratch-copy-settings_test.sh	2
