@@ -184,6 +184,14 @@ outside --in lane-2 >"$T/in.json"
 same "2: the prompt for a run given by name" "$(jq -r "$shown" "$T/in.json")" "[$wanted,3,1,[]]"
 phase "checks 1 and 2"
 
+# Where the command's processor time goes, for the final LIMIT, and taken out
+# again with it. It judges nothing. Early, so that a job that is cut off has it.
+mkdir -p "$T/noting"
+python3 "$HERE/testdata/measure_first.py" "$SH" "$KOTO" "$T/noting" 14 >"$T/measured" 2>"$T/out" ||
+    fail "the measurement for LIMIT: $(tail -c 600 "$T/out")"
+cat "$T/measured"
+phase "the measurement"
+
 # 3
 # A ratio, since a slow machine is slow at every read. LIMIT is the middle
 # between the highest ratio of a real round and the lowest of a planted run,
@@ -232,11 +240,9 @@ phase "checks 1 and 2"
 # and a slower command can pass. So when koto's version changes, compare the
 # plain read's time too, and work LIMIT out again if it moved.
 LIMIT=0.88
-# 6 while LIMIT is provisional, 3 with the final one: the figures for hosted
-# macOS come from a single run started by hand, which has to give enough of
-# them. The suite's `cost` row in check-skill.tsv was measured with 6 and
-# changes with this number.
-ROUNDS=${PENDING_FIRST_ROUNDS:-6}
+# The suite's `cost` row in check-skill.tsv was measured with 6 rounds and
+# without the measurement above. It changes when that goes.
+ROUNDS=${PENDING_FIRST_ROUNDS:-3}
 TIMES="$HERE/testdata/time_reads.py"
 FIRST_RS="$ROOT/crates/shirabe/src/question/first.rs"
 
@@ -437,6 +443,8 @@ same "8: a run whose only anchor was removed" \
     "$(jq -r '[(.prompt.identities // [] | sort), .found, .unread] | tojson' "$T/gone.json")" "[$wanted,3,[]]"
 phase "checks 5 to 8"
 
+# Once more: check-skill.sh shows only the end of a suite that failed.
+cat "$T/measured"
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
