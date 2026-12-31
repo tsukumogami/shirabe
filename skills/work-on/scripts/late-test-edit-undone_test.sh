@@ -6,8 +6,8 @@
 # gone, which holds nothing and is named by panel-scope.sh --late-gone.
 #
 # The lines a merge brings into a judged test are late-test-edit-merge_test.sh's.
-# In every case the panel retry budget is spent, so a due test exits 3 when only the
-# panels can settle it, and 1 with the commands when one reader may.
+# In every case the panel retry budget is spent, so a due test exits 1 with a late
+# round to use, and with the commands too when one reader may settle it.
 #
 # Usage: bash skills/work-on/scripts/late-test-edit-undone_test.sh
 set -uo pipefail

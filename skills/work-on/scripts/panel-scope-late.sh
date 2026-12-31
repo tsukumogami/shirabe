@@ -1,20 +1,33 @@
 # panel-scope-late.sh -- sourced by panel-scope.sh, never run: one judgment of
-# a late test edit at the counting gates, in place of the panels it is due for.
+# a late test edit at the counting gates or just before verification, in place of
+# the panels it is due for, and whether the run may go back to them for it.
 # references/red-first.md (A late edit, judged once in place) is the rule. A test
 # a merge of the default branch changed goes the same way when the branch's own
 # change to it is still the one that was judged, by the panels or since then by a
 # reader in their place (late_merges).
 #
-# Serves four modes of panel-scope.sh:
+# Serves five modes of panel-scope.sh:
 #
-#   --late-open <session>    0 open; 1 closed, 2 can't decide and 3 can't
-#                            decide because a read of the pull request failed,
+#   --late-open <session>    0 open; 1 closed, 2 can't decide, 3 can't
+#                            decide because a read of the pull request failed
+#                            and 4 closed by uncommitted changes alone,
 #                            each with a `closed: <reason>` line. A closed
 #                            one adds a line for each other test a merge sends
-#                            to the panels (late_closed). Writes nothing to
-#                            the session.
+#                            to the panels (late_closed), and 1 to 3 add one
+#                            for uncommitted changes. 4 adds `basis: <kind>`,
+#                            what HEAD rests on. Writes nothing to the session.
+#   --late-way <session> <due-file>
+#                            whether the run may go back to the panels for the
+#                            items in <due-file>, the lines --due-items printed
+#                            (red-first.md, A late edit with no retry left):
+#                            0 nothing in the panels' record closes the way, 1
+#                            something does, 2 can't decide, the last two with a
+#                            `closed: <reason>` line. With 0, a `merge: <commit>`
+#                            line when every item is due only for what a merge of
+#                            the default branch brought in (late_way_merge).
+#                            Writes nothing to the session.
 #   --late-plan <session> <packet-file>
-#                            the same question; when open, mints a run,
+#                            --late-open's question; when open, mints a run,
 #                            stores late_edit_scope.json {run, plans, head,
 #                            state, basis, items} and writes the reader's
 #                            packet. Asked again for the same tests, content
@@ -117,7 +130,9 @@ late_where() {
 # it counts only at that same HEAD until the run reaches pr_precheck, and with
 # hosted CI or the pull request's own checks at any later one. On a shared
 # branch only a judgment on verification run here counts, and only at that
-# same HEAD.
+# same HEAD. A judgment made before verification rests on nothing yet: it counts
+# at that same HEAD, and once verification passed there it counts as long as one
+# made after it (late_passed_at).
 # No corrects counts for a test a reader answered weakens or cant_tell for,
 # before or after it (late_held), and none at all when those tests can't be
 # followed to HEAD because a read's head is no longer in its history.
@@ -125,7 +140,7 @@ late_where() {
 # is the test's now. With <past> a judgment on verification run here counts at
 # any head: it answers what was judged before, not whether that is still enough.
 late_judged() {
-    local settled=0 rc=0
+    local settled=0 passed="" rc=0
     jq -e '((.late_edits // []) | length) > 0' "$2" >/dev/null || return 0
     late_held "$2" || rc=$?
     case "$rc" in
@@ -139,10 +154,13 @@ late_judged() {
             cascade_entry|cascade_run|closing_check|result_report|result_check|done|done_*) settled=1 ;;
         esac
     fi
-    jq -r --arg p "$1" --arg head "$HEAD" --argjson settled "$settled" --argjson shared "$LATE_SHARED" --arg past "${3:-}" '
+    [ "$settled" -eq 0 ] || passed=$(late_passed_at) || passed=""
+    jq -r --arg p "$1" --arg head "$HEAD" --argjson settled "$settled" --argjson shared "$LATE_SHARED" --arg past "${3:-}" --arg passed "$passed" '
         .late_edits[] | select(type == "object") | . as $e
         | select((.head | type) == "string" and (.head | test("^[0-9a-f]{40}$")) and .basis.head == .head)
         | select(if .basis.kind == "verification" then .head == $head or $past != "" or ($settled == 1 and $shared == 0)
+                 elif .basis.kind == "before_verification"
+                 then .head == $head or $past != "" or ($settled == 1 and $shared == 0 and .head == $passed)
                  elif .basis.kind == "hosted_ci" or .basis.kind == "pull_request" then $shared == 0
                  else false end)
         | .items[] | select(.judgment == "corrects" and ((.reason // "") | test("[^[:space:]]")))
@@ -151,22 +169,23 @@ late_judged() {
     LC_ALL=C awk -F '\t' 'FILENAME == ARGV[1] { held[$1]; next } !($1 in held)' "$WORK/late.held" "$WORK/late.corrects"
 }
 
-# late_held <ledger-file>: the tests that take the usual way for the rest of
+# late_held <ledger-file>: the tests that get no second reader for the rest of
 # the run, whatever their content: each one a reader answered weakens or
 # cant_tell for, under every name git has seen it renamed to between the read's
 # head and HEAD, as `<path>\t<judgment>\t<path it was read at>` rows in
 # $WORK/late.held. Returns 1 when a read's head isn't in HEAD's history, and 2
 # when git or jq fails or a renamed path can't be carried in a row. It is
-# worked out once per call of the script.
+# worked out once per call of the script. late_held_read <ledger-file> <rows-file>
+# [<judgment>] does the work, for that one judgment when it is given.
 LATE_HELD=""
 late_held() {
-    [ -n "$LATE_HELD" ] || { LATE_HELD=0; late_held_read "$1" || LATE_HELD=$?; }
+    [ -n "$LATE_HELD" ] || { LATE_HELD=0; late_held_read "$1" "$WORK/late.held" || LATE_HELD=$?; }
     return "$LATE_HELD"
 }
 late_held_read() {
     local at item judgment got rc
-    : > "$WORK/late.held" || return 2
-    jq -r '[(.late_edits // [])[] | . as $e | .items[] | select(.judgment != "corrects")
+    : > "$2" || return 2
+    jq -r --arg only "${3:-}" '[(.late_edits // [])[] | . as $e | .items[] | select(.judgment != "corrects" and ($only == "" or .judgment == $only))
             | "\($e.head)\t\(.item)\t\(.judgment)"] | unique | .[]' "$1" > "$WORK/late.adverse" || return 2
     while IFS=$'\t' read -r at item judgment; do
         case "$at" in *[!0-9a-f]*|"") return 1 ;; esac
@@ -197,7 +216,7 @@ late_held_read() {
                     for (i = 1; i <= n; i++) if ((from[i] in name) && !(to[i] in name)) { name[to[i]]; grew = 1 }
                 } while (grew)
                 for (p in name) print p "\t" ENVIRON["JUDGMENT"] "\t" ENVIRON["ITEM"]
-            }' "$WORK/late.moves" >> "$WORK/late.held" || return 2
+            }' "$WORK/late.moves" >> "$2" || return 2
     done < "$WORK/late.adverse" || return 2
 }
 
@@ -419,6 +438,17 @@ late_verified() {
     esac
 }
 
+# late_passed_at: the commit verification last finished at on this machine, when
+# every command it selected passed there or was carried from a pass. Prints
+# nothing otherwise.
+late_passed_at() {
+    late_get verification_results.json "$WORK/late.passed" || return 1
+    [ -s "$WORK/late.passed" ] || return 0
+    jq -r 'if .status == "done" and ((.commands // []) | length) > 0
+              and all(.commands[]; (.outcome == "passed" or .outcome == "carried") and .timed_out != true)
+           then (.head // empty) else empty end' "$WORK/late.passed"
+}
+
 # late_pull_request: 0 when HEAD is the pull request's head and CI passed
 # there. The checks are read first and then the head, so a push in between
 # shows as another head.
@@ -453,12 +483,18 @@ late_pull_request() {
 
 # late_basis: sets LATE_BASIS to what HEAD rests on in the state the run
 # stands at: `verification` (run on this machine at HEAD), `hosted_ci`
-# (deferred to the pull request's CI) or `pull_request` (HEAD is the pull
-# request's head and its checks passed). Returns through late_no, late_doubt or
+# (deferred to the pull request's CI), `pull_request` (HEAD is the pull
+# request's head and its checks passed) or `before_verification` (nothing yet:
+# the run is about to verify HEAD, and late_judged says how long such a judgment
+# counts). Returns through late_no, late_doubt or
 # late_unread when nothing it can read vouches for HEAD.
 late_basis() {
     local deferred=0 res
     LATE_BASIS=""
+    if [ "$LATE_STATE" = verification_ready ]; then
+        LATE_BASIS=before_verification
+        return 0
+    fi
     if [ "$LATE_STATE" = ci_pass_counting ]; then
         [ "$LATE_SHARED" -eq 0 ] || { late_no "the run works on a shared branch, or its log doesn't say"; return; }
         late_pull_request || return
@@ -1058,20 +1094,51 @@ late_panel() {
     done < "$WORK/late.due.$p" || { late_doubt "the tests due for $p could not be read"; return; }
 }
 
+# late_answered <due-rows> [weakens]: closes when a reader answered weakens or
+# cant_tell for one of the tests, which each row names first, or when that can't be
+# followed to HEAD. With `weakens` only that answer closes. A test with both answers
+# is named with weakens, the one that is a verdict.
+late_answered() {
+    local item rc=0 rows="$WORK/late.held" which="weakens or cant_tell"
+    if [ -n "${2:-}" ]; then
+        rows="$WORK/late.verdicts" which=$2
+        late_held_read "$WORK/ledger.json" "$rows" "$2" || rc=$?
+    else
+        late_held "$WORK/ledger.json" || rc=$?
+    fi
+    case "$rc" in
+        0) ;;
+        1) late_no "a commit a reader answered $which at is no longer in HEAD's history"; return ;;
+        *) late_doubt "the tests a reader answered $which for could not be followed to HEAD"; return ;;
+    esac
+    item=$(LC_ALL=C awk -F '\t' '
+        FILENAME == ARGV[1] { if (said[$1] != "weakens") { said[$1] = $2; as[$1] = $3 }; next }
+        $1 in said {
+            print $1 " was already read in this run as " said[$1] ($1 == as[$1] ? "" : ", under the name " as[$1]) \
+                (said[$1] == "cant_tell" ? ": the reader couldn\047t tell" : "")
+            exit
+        }' "$rows" "$1") || { late_doubt "the tests already read could not be listed"; return; }
+    [ -z "$item" ] || { late_no "$item"; return; }
+}
+
 # late_question: 0 when one judgment can stand in for every panel a late edit
 # is due for, with $WORK/late.items (the items of the scope) written; 1 closed
 # and 2 or 3 (the pull request could not be read) undecided, with LATE_WHY set.
 # The pull request is read last, so a run closed on anything else makes no call
-# to GitHub.
+# to GitHub. Uncommitted changes close it too, but everything here reads commits,
+# so the rest is asked first: 4 then says that they alone are in the way, and
+# LATE_DIRTY that there are some.
+LATE_DIRTY=""
+LATE_DIRTY_WHY="the work tree has uncommitted changes"
 late_question() {
     local panels p n used=0 item at blob bases
     late_where || { late_doubt "koto's log of the session could not be read"; return; }
     case "$LATE_STATE" in
-        pass_counting|ci_pass_counting) ;;
-        *) late_no "the run stands at [${LATE_STATE:-no state}], not at pass_counting or ci_pass_counting"; return ;;
+        verification_ready|pass_counting|ci_pass_counting) ;;
+        *) late_no "the run stands at [${LATE_STATE:-no state}], not at verification_ready, pass_counting or ci_pass_counting"; return ;;
     esac
     p=$(git status --porcelain --untracked-files=normal) || { late_doubt "the work tree could not be read"; return; }
-    [ -z "$p" ] || { late_no "the work tree has uncommitted changes"; return; }
+    [ -z "$p" ] || LATE_DIRTY=1
     [ -n "$IMPL_BASE" ] && git rev-parse -q --verify "$IMPL_BASE^{commit}" >/dev/null \
         || { late_no "no impl_base is recorded"; return; }
     late_get review_level_rules.tsv "$WORK/late.rules" && [ -s "$WORK/late.rules" ] \
@@ -1086,6 +1153,12 @@ late_question() {
     for p in $panels; do
         [ -n "$(seats_of "$p")" ] || { late_doubt "$LEDGER names an unknown panel [$p]"; return; }
         due_items "$p" "$WORK/ledger.json" "$WORK/late.due.$p"
+        # Before verification the observation pair isn't asked about: its after
+        # half is recorded later.
+        if [ "$LATE_STATE" = verification_ready ]; then
+            LC_ALL=C awk -F '\t' '$1 != "observation"' "$WORK/late.due.$p" > "$WORK/late.tests" \
+                && cp "$WORK/late.tests" "$WORK/late.due.$p" || { late_doubt "the tests due for $p could not be listed"; return; }
+        fi
         cat "$WORK/late.due.$p" >> "$WORK/late.all" || { late_doubt "the tests due for $p could not be listed"; return; }
     done
     [ -s "$WORK/late.all" ] || { late_no "no edited test is due for a panel"; return; }
@@ -1126,18 +1199,7 @@ late_question() {
     [ -z "$item" ] || { late_no "$item"; return; }
 
     # A test once answered weakens or cant_tell has no second reader.
-    n=0
-    late_held "$WORK/ledger.json" || n=$?
-    case "$n" in
-        0) ;;
-        1) late_no "a commit a reader answered weakens or cant_tell at is no longer in HEAD's history"; return ;;
-        *) late_doubt "the tests a reader answered weakens or cant_tell for could not be followed to HEAD"; return ;;
-    esac
-    item=$(LC_ALL=C awk -F '\t' '
-        FILENAME == ARGV[1] { said[$1] = $2; as[$1] = $3; next }
-        $1 in said { print $1 " was already read in this run as " said[$1] ($1 == as[$1] ? "" : ", under the name " as[$1]); exit }' \
-        "$WORK/late.held" "$WORK/late.distinct") || { late_doubt "the tests already read could not be listed"; return; }
-    [ -z "$item" ] || { late_no "$item"; return; }
+    late_answered "$WORK/late.distinct" || return
 
     for p in $panels; do
         late_panel "$p" || return
@@ -1153,6 +1215,7 @@ late_question() {
     [ "$used" -le "$TEST_HUNKS_CAP" ] || { late_no "the differences are $used bytes, too large to show a reader whole"; return; }
 
     late_basis || return
+    [ -z "$LATE_DIRTY" ] || { LATE_WHY=$LATE_DIRTY_WHY; return 4; }
     jq -Rn --slurpfile l "$WORK/ledger.json" '
         [inputs | split("\t") | {panel: .[0], item: .[1], content: .[2], judged_at: .[3], from_content: .[4]}
             + (if .[5] == "-" then {} else {merged: (.[5] | split(" ") | {from: .[0], to: .[1]})} end)
@@ -1165,12 +1228,18 @@ late_question() {
 }
 
 # late_closed <exit>: the `closed:` lines for late_question's answer: LATE_WHY,
+# uncommitted changes when something else closed the way first,
 # and when the way is closed, the reason of every other test a merge sends to the
 # panels, once for each test. late_question stops at the first reason it meets,
 # and each of those tests needs its own. A default branch that may be behind gets a
 # line that says what to do about it.
 late_closed() {
     printf 'closed: %s\n' "$LATE_WHY"
+    if [ "$1" -eq 4 ]; then
+        echo "basis: $LATE_BASIS"
+    elif [ -n "$LATE_DIRTY" ]; then
+        echo "closed: $LATE_DIRTY_WHY"
+    fi
     [ "$1" -eq 1 ] && [ -s "$WORK/late.merged" ] || return 0
     WHY=$LATE_WHY LC_ALL=C awk -F '\t' '
         $3 != "no" { next }
@@ -1179,6 +1248,132 @@ late_closed() {
     # On a line of its own, since test-change.sh cuts a long one at its end.
     ! LC_ALL=C grep -q "this clone has only an older copy of" "$WORK/late.merged" \
         || echo "closed: if this clone's default branch is behind what was merged, run git fetch, then this step again"
+}
+
+# ------------------------------------------------- the way back to the panels ---
+#
+# A run with no panel retry left may still go back to the panels for a late edit.
+# How often is for test-change.sh to count. Here is what in the panels' record
+# closes the way whatever the count, and whether a merge of the default branch is
+# all the panels are asked about.
+
+# late_way: 0 when nothing in the panels' record closes the way for the rows of
+# LATE_FILE, `<item>\t<due|weakens|not shown>\t<panel>` each. 1 closed and 2
+# undecided, with LATE_WHY set.
+late_way() {
+    local item level
+    # An open blocking finding needs a repair and a panel retry to be judged again,
+    # late round or not, whatever it is about and whichever panel raised it.
+    item=$(jq -r "$JQ_DEFS"'
+        def place: .location.path? // .path? // ((.records // [])[] | .location.path? // .path? // empty);
+        . as $l
+        | [ (.findings // {}) | to_entries[] | .key as $id | .value
+            | select(.severity == "blocking") | select(closed($l.runs // {}) | not)
+            | ([place | strings | select(. != "")] | first) as $at
+            | if .rule_id == "review/observation-not-shown"
+              then "the observation pair is held under an open not-shown finding of \(.panel)"
+              elif .rule_id == "review/test-edit-weakens"
+              then "\($at // "an edited test") is held under an open weakens finding of \(.panel)"
+              else "finding [\($id)] of \(.panel)\(if $at then " on \($at)" else "" end) is open" end ]
+        | first // ""' "$WORK/ledger.json") || { late_doubt "$LEDGER could not be read"; return; }
+    [ -z "$item" ] || { late_no "$item"; return; }
+    # What --due-items holds for any other reason than being due is none of a late
+    # round's either.
+    item=$(LC_ALL=C awk -F '\t' '
+        $2 != "due" { print $1 " is held as " $2 " for " $3; exit }' "$LATE_FILE") \
+        || { late_doubt "the held items could not be read"; return; }
+    [ -z "$item" ] || { late_no "$item"; return; }
+    # weakens is a verdict on the test, which the panels' round isn't to overturn.
+    # cant_tell is none, so the panels may still judge the test.
+    late_answered "$LATE_FILE" weakens || return
+    # The route goes to the panels of the run's level, so one that was raised
+    # reaches the light panel no more (shirabe#3068).
+    item=$(LC_ALL=C awk -F '\t' '$3 == "light" { print $1; exit }' "$LATE_FILE") \
+        || { late_doubt "the held items could not be read"; return; }
+    [ -n "$item" ] || return 0
+    level=$("$PLUGIN_ROOT_PS/skills/work-on/scripts/review-level.sh" level "$SESSION") \
+        || { late_doubt "the run's review level could not be read"; return; }
+    case "$level" in
+        light|"") ;;
+        *) late_no "$item is due for the light panel, and the run's review level is $level now, which doesn't reach it"; return ;;
+    esac
+}
+
+# late_way_merge: sets LATE_MERGE to the commit of the default branch whose merge
+# is all the panels are asked about, or to nothing. For each item and panel it
+# takes the newest commit the panel, or a reader in its place, judged the item at.
+# Every commit since then that changed the item, on the branch's own line, has to
+# be a merge that brought in a commit of the default branch, and that commit has
+# to change the item from where the two sides parted. With more than one such merge
+# the newest names the commit. Whatever git can't say leaves LATE_MERGE empty, so
+# the round is counted. An edit made in the merge commit itself doesn't show here;
+# the panels judge the text either way.
+LATE_MERGE=""
+late_way_merge() {
+    local item why panel at c tip rc=0 n best="" named=""
+    LATE_MERGE=""
+    tip=$(default_branch_tip) && [ -n "$tip" ] || return 0
+    # On a head the default branch holds, its commits and the branch's own look alike.
+    late_in_history HEAD "$tip" || rc=$?
+    [ "$rc" -eq 1 ] || return 0
+    : > "$WORK/way.pairs" || return 0
+    while IFS=$'\t' read -r item why panel; do
+        [ "$item" != observation ] || return 0
+        if [ ! -f "$WORK/way.judged.$panel" ]; then
+            # In a subshell: due_items ends the script when git fails.
+            ( due_items "$panel" "$WORK/ledger.json" "$WORK/way.none" /dev/null ) >/dev/null 2>&1 \
+                && late_judged "$panel" "$WORK/ledger.json" past >> "$WORK/judged" \
+                && cp "$WORK/judged" "$WORK/way.judged.$panel" || return 0
+        fi
+        ITEM="$item" LC_ALL=C awk -F '\t' '$1 == ENVIRON["ITEM"] { print $3 }' "$WORK/way.judged.$panel" \
+            | LC_ALL=C sort -u > "$WORK/way.at" || return 0
+        while IFS= read -r c; do
+            late_behind_head "$c" || return 0
+        done < "$WORK/way.at" || return 0
+        at=$(pick_commit newest < "$WORK/way.at") && [ -n "$at" ] || return 0
+        printf '%s\t%s\n' "$item" "$at" >> "$WORK/way.pairs" || return 0
+    done < "$LATE_FILE" || return 0
+    LC_ALL=C sort -u "$WORK/way.pairs" > "$WORK/way.distinct" && [ -s "$WORK/way.distinct" ] || return 0
+    while IFS=$'\t' read -r item at; do
+        late_way_walk "$at" "$item" "$tip" || return 0
+        # Every walk starts at HEAD, so the fewer steps the newer the merge.
+        n=${LATE_WALKED%% *}
+        if [ -z "$best" ] || [ "$n" -lt "$best" ]; then best=$n named=${LATE_WALKED#* }; fi
+    done < "$WORK/way.distinct" || return 0
+    LATE_MERGE=$named
+}
+
+# late_way_walk <commit> <item> <tip>: 0 when every commit since then that changed
+# the item is a merge late_way_merge accepts, with LATE_WALKED set to `<steps from
+# HEAD> <the merged commit>` of the newest. 1 when one isn't, when none changed it,
+# and when git could not say.
+LATE_WALKED=""
+late_way_walk() {
+    local line c first second more now before base bases theirs n=0
+    LATE_WALKED=""
+    git rev-list --first-parent --parents "$1..HEAD" > "$WORK/way.line" || return 1
+    now=$(late_entry HEAD "$2") || return 1
+    while IFS= read -r line; do
+        n=$((n + 1))
+        read -r c first second more <<EOF_LINE
+$line
+EOF_LINE
+        [ -n "$first" ] || return 1
+        before=$(late_entry "$first" "$2") || return 1
+        if [ "$before" != "$now" ]; then
+            [ -n "$second" ] && [ -z "$more" ] || return 1
+            late_in_history "$second" "$3" || return 1
+            theirs=$(late_entry "$second" "$2") || return 1
+            bases=$(ask_merge_base --all "$first" "$second") && [ -n "$bases" ] || return 1
+            for base in $bases; do
+                base=$(late_entry "$base" "$2") || return 1
+                [ "$base" != "$theirs" ] || return 1
+            done
+            [ -n "$LATE_WALKED" ] || LATE_WALKED="$n $second"
+        fi
+        now=$before
+    done < "$WORK/way.line" || return 1
+    [ -n "$LATE_WALKED" ]
 }
 
 # ------------------------------------------------------------- the packet ---
@@ -1442,6 +1637,13 @@ late_main() {
             late_question || rc=$?
             [ "$rc" -eq 0 ] || late_closed "$rc"
             exit "$rc" ;;
+        --late-way)
+            [ -f "$LATE_FILE" ] || die 67 "--late-way needs the file with the lines --due-items printed"
+            late_way || rc=$?
+            if [ "$rc" -ne 0 ]; then echo "closed: $LATE_WHY"; exit "$rc"; fi
+            late_way_merge
+            [ -z "$LATE_MERGE" ] || echo "merge: $LATE_MERGE"
+            exit 0 ;;
         --late-plan) late_plan; exit 0 ;;
         --late-record) late_record; exit 0 ;;
         --late-gone) late_own_gone || die 65 "git could not say what a merge left of the judged tests"; exit 0 ;;

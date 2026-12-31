@@ -1264,6 +1264,39 @@ skills/demo/scripts/caller.sh"
 expect_listed "  ... and an evals change beside any other runs every suite" "$ALL_DEMO" \
     "has no check-skill.tsv"
 
+# Only a shared, all or walk row opts a skill in to the narrower selection. The
+# other kinds order and split the suites, and a skill that has just them has
+# never had its suites classified.
+for c in \
+    'cost\tone_test.sh\t5' \
+    'own-slice\tone_test.sh' \
+    'local-parts\t2' \
+    'cost\tone_test.sh\t5\nown-slice\ttwo_test.sh\nlocal-parts\t2'; do
+    select_tree
+    printf '%b\n' "$c" > "$ROOT/skills/demo/check-skill.tsv"
+    run_list skills/demo/scripts/one.sh
+    expect_listed "a check-skill.tsv with only [$c] runs every suite" "$ALL_DEMO" \
+        "has no shared, all or walk row"
+done
+run_list skills/demo/evals/evals.json
+expect_listed "  ... but an evals-only change still selects its readers" "" "selects 0 of 4 suites"
+# A malformed walk row still opts the skill in, so the row is reported and every
+# suite runs, on an evals-only change too.
+for c in 'walk' 'walk\t'; do
+    select_tree
+    printf 'cost\tone_test.sh\t5\n%b\n' "$c" > "$ROOT/skills/demo/check-skill.tsv"
+    run_list skills/demo/evals/evals.json
+    expect_listed "an evals-only change with the malformed row [$c] runs every suite" "$ALL_DEMO" \
+        "is a malformed walk row"
+done
+for c in 'shared\tpinned.sh' 'all\tpinned.sh' 'walk\ttwo_test.sh\tdata/*'; do
+    select_tree
+    printf 'cost\tone_test.sh\t5\n%b\n' "$c" > "$ROOT/skills/demo/check-skill.tsv"
+    run_list skills/demo/scripts/caller.sh
+    expect_listed "a [$c] row beside a cost row narrows" \
+        "skills/demo/scripts/caller_test.sh" "selects 1 of 4 suites"
+done
+
 # A Markdown file outside skills/ (a design doc) selects only the suites that
 # name it, so beside a script change it selects what the script change does.
 select_tree
@@ -2545,7 +2578,8 @@ rm -rf "$COPY"
 # run one at a time, costliest first: pass_test.sh (which also tries to write
 # the summary itself), fail_test.sh, slow_test.sh (marks that it started,
 # records its pids, then sleeps <sleep> seconds), later_test.sh.
-# unpicked_test.sh is never selected.
+# unpicked_test.sh is never selected. none.sh doesn't exist: its shared row is
+# only there so the fixture's skill opts in to a narrower selection.
 SUM_CHANGED="skills/demo/scripts/pass_test.sh
 skills/demo/scripts/fail_test.sh
 skills/demo/scripts/slow_test.sh
@@ -2557,7 +2591,7 @@ summary_tree() {
     mkdir -p "$d"
     rm -rf "$MARKS"; mkdir -p "$MARKS"
     rm -f "$SUMF"
-    printf 'cost\tpass_test.sh\t40\ncost\tfail_test.sh\t30\ncost\tslow_test.sh\t20\ncost\tlater_test.sh\t10\n' \
+    printf 'shared\tnone.sh\ncost\tpass_test.sh\t40\ncost\tfail_test.sh\t30\ncost\tslow_test.sh\t20\ncost\tlater_test.sh\t10\n' \
         > "$ROOT/skills/demo/check-skill.tsv"
     printf 'if [ -n "${SHIRABE_SUITE_SUMMARY+x}" ]; then\n  echo seen > "$MARKS/summary.seen"\n  echo forged > "$SHIRABE_SUITE_SUMMARY"\nfi\nexit 0\n' \
         > "$d/pass_test.sh"
@@ -3520,6 +3554,8 @@ fi
 # -- The skill gate's parts and slices (SKILL_GATE_PART, SUITE_SLICE) -------------
 # Six suites, each recording its name and the three variables as it saw them.
 # check-skill.tsv makes heavy_test.sh cost as much as the other five together.
+# none.sh doesn't exist: its shared row is only there so the fixture's skill
+# opts in to a narrower selection.
 SLICE_MARKS="$WORK/slice-marks"
 export SLICE_MARKS
 slice_tree() {
@@ -3530,7 +3566,7 @@ slice_tree() {
         printf 'printf "%%s %%s|%%s|%%s\\n" %s "${SUITE_SLICE-unset}" "${SUITE_SLICE_COSTS-unset}" "${SKILL_GATE_PART-unset}" >> "$SLICE_MARKS"\n' \
             "$s" > "$ROOT/skills/demo/scripts/${s}_test.sh"
     done
-    printf 'cost\theavy_test.sh\t500\ncost\ts1_test.sh\t100\ncost\ts2_test.sh\t100\ncost\ts3_test.sh\t100\ncost\ts4_test.sh\t100\ncost\ts5_test.sh\t100\n' \
+    printf 'shared\tnone.sh\ncost\theavy_test.sh\t500\ncost\ts1_test.sh\t100\ncost\ts2_test.sh\t100\ncost\ts3_test.sh\t100\ncost\ts4_test.sh\t100\ncost\ts5_test.sh\t100\n' \
         > "$ROOT/skills/demo/check-skill.tsv"
     : > "$SLICE_MARKS"
 }

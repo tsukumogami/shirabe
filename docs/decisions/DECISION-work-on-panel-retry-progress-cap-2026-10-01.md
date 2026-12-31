@@ -201,12 +201,49 @@ recordable but leaves the budget's refusal in place. It would help only if
 the fix were made inside the panel state, without a retry, and that path
 never touches `panel_retries`, so the ceiling could be stepped around.
 
+## Late rounds beside the cap
+
+For shirabe#3685 and shirabe#3679, 2026-12-30.
+
+**What a late round is.** A run whose retries are spent may go back to the panels
+at most twice for a test that was edited after they judged it. The panels owe that
+test a judgment, and nobody has found fault with it. A round that only a merge of
+the default branch made necessary isn't counted, once for each merged commit.
+
+**What it isn't.** It isn't a retry. This decision's ceiling of 3 and its count and
+progress rules stay as they are, and `panel-retry-budget.sh` grants and refuses as
+before. A blocking finding in a late round gets no retry, so it ends the run. A
+late round adds no line to `panel_retries`. Any open blocking
+finding, on whatever file, or a single reader's `weakens`, closes the way to one. A
+reader's `cant_tell` doesn't, since it finds no fault with the test.
+
+**Why.** The cap counts blocking rounds, because those are what a stuck run repeats.
+A late test edit isn't a sign of a stuck run: a CI failure, a merge or a gap the
+run found itself makes one after the panels passed. Before this, a run with no
+retry left ended there with its work done and no finding open.
+
+**Why two, and from koto's log.** Each round can cost a re-verifier for every panel
+and a verification, so the number has to be small. Two leaves room for one late edit
+before the pull request opens and one after CI. The count is read from koto's log of the
+session and not from a context key, since the agent can write any key.
+
+**What it adds to the worst case.** Two laps, each with up to one re-verifier for each
+of the three panels when nothing but tests changed, plus one more for each merged commit
+that changed a judged test. A panel round runs in full when more than that changed.
+
+**The same question before the suite.** `verification_ready` asks whether an edited
+test is due before it starts the suite, so a run doesn't pay for a verification
+whose pass can't be counted.
+
 ## References
 
 - shirabe#548
+- shirabe#3685 and shirabe#3679 (late rounds)
 - shirabe#2061 (the 2026-11-23 amendment)
 - shirabe#521 (panel sizing, out of scope here)
 - `DECISION-contradiction-retry-caps-2026-09-28.md`
 - `skills/work-on/koto-templates/work-on.md`
 - `skills/work-on/scripts/panel-retry-budget.sh`
 - `skills/work-on/scripts/panel-scope.sh`
+- `skills/work-on/scripts/test-change.sh`
+- `skills/work-on/references/red-first.md` (A late edit with no retry left)

@@ -219,11 +219,15 @@ skills/work-on/scripts/late-test-edit-head_test.sh
 skills/work-on/scripts/late-test-edit-git-fails_test.sh
 skills/work-on/scripts/late-test-edit-merge_test.sh
 skills/work-on/scripts/late-test-edit-undone_test.sh
+skills/work-on/scripts/late-test-rounds-merge_test.sh
+skills/work-on/scripts/late-test-rounds_test.sh
 skills/work-on/scripts/late-test-edit-doubts_test.sh
 skills/work-on/scripts/late-test-edit-forms_test.sh
 # An edited test held at pass_counting through a real koto; skips cleanly
 # without it.
 skills/work-on/scripts/test-change-routes_test.sh
+# The same with no panel retry left, and before the suite starts.
+skills/work-on/scripts/late-test-rounds-routes_test.sh
 # A fix round after done, through a real koto; the usage case runs on the
 # floor and the rest skips cleanly without the engine.
 skills/work-on/scripts/fix-round_test.sh
@@ -252,6 +256,11 @@ skills/work-on/scripts/after-a-stop_test.sh
 # and ci-gate come from run 52626032953. verification-hosted-coverage's is an
 # estimate until a macOS run has timed it: 20 from run 52561580277, scaled by how much
 # longer it takes on Linux since it lists the parts of a split check.
+# The costs of late-test-rounds and late-test-rounds-merge come from the macOS
+# skill gate, run 52858038808 of check-skill-gate.yml, one measurement with
+# other suites beside them. late-test-rounds-routes stays at 1: the jobs that
+# read this list have no koto, and the suite skips itself without it.
+cost: skills/work-on/scripts/late-test-rounds_test.sh 1809
 cost: skills/work-on/scripts/run-verification_test.sh 1196
 cost: skills/work-on/scripts/late-test-edit-git-fails_test.sh 939
 cost: skills/work-on/scripts/verification-changed_test.sh 681
@@ -262,6 +271,7 @@ cost: skills/work-on/scripts/test-change_test.sh 337
 cost: skills/work-on/scripts/late-test-edit-merge_test.sh 293
 cost: skills/work-on/scripts/checks-newest_test.sh 230
 cost: skills/work-on/scripts/verification-route_test.sh 196
+cost: skills/work-on/scripts/late-test-rounds-merge_test.sh 181
 cost: skills/work-on/scripts/check-pr-output_test.sh 147
 cost: skills/work-on/scripts/late-test-edit-sent-back_test.sh 142
 cost: skills/work-on/scripts/step-detail-check_test.sh 138
@@ -331,3 +341,4 @@ cost: skills/work-on/scripts/fix-round_test.sh 1
 cost: skills/work-on/scripts/setup-plan-backed-baseline_test.sh 1
 cost: skills/work-on/scripts/compaction-note_test.sh 1
 cost: skills/work-on/scripts/after-a-stop_test.sh 1
+cost: skills/work-on/scripts/late-test-rounds-routes_test.sh 1

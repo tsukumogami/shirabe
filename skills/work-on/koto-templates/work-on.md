@@ -66,7 +66,9 @@ variables:
       Issue type hint supplied by the plan orchestrator (code, docs, or task).
       At issue_type_routing, after implementation, a `code` hint with a
       recorded diff that touches anything but plain documentation takes the
-      code route with nothing asked (the code_route gate). Otherwise the type
+      code route with nothing asked (the code_route gate), and so does any
+      run a panel has judged before while an edited test is due for one,
+      whatever this hint. Otherwise the type
       is asked there, once, and the agent confirms or overrides this hint with
       changed_paths.txt in context. It is not submitted at analysis or
       implementation.
@@ -2074,7 +2076,11 @@ states:
     # code_route decides the common case from facts: a `code` hint
     # (ISSUE_TYPE) and a recorded diff that names a path review-level.sh
     # doesn't class as plain documentation take the code route on entry, with
-    # nothing asked (issue-type-route.sh). Code is the route that reviews the
+    # nothing asked (issue-type-route.sh). So does a run a panel has recorded
+    # in while an edited test is due for one, and that is asked first, before
+    # the hint and the paths: such a run came back to have the test judged,
+    # and the docs and task routes skip the panels, so the lap would spend a
+    # late round on nothing. Code is the route that reviews the
     # most, so the facts only ever add review. Every other case, a docs or
     # task hint, a documentation-only or empty diff, a record that isn't this
     # lap's (after paths_status: override), asks the agent, and every
@@ -3141,8 +3147,9 @@ states:
     # between the run deciding to verify here and the first check starting,
     # where the agent takes or waits for the host's turn. This is that point.
     #
-    # The state has no action, so entering it starts nothing. Its one gate
-    # reads whether the plan still fits the branch:
+    # The state has no action, so entering it starts nothing. Two gates read
+    # what a go would start: whether the plan still fits the branch, and
+    # whether a test is due that the counting after the suite would hold.
     #
     #   plan_fits       run-verification.sh --plan-fits. It compares the
     #                   recorded plan's head and merge-base with the current
@@ -3165,15 +3172,49 @@ states:
     #                                       holds (blocked ends it)
     #    -1  koto could not run it          holds (blocked ends it)
     #
+    #   tests_due       test-change.sh status --before-verification. It asks
+    #                   about the edited tests what pass_counting asks after
+    #                   the suite, so a long suite isn't spent on a commit
+    #                   that can't be counted (shirabe#3679). An observation
+    #                   pair isn't asked about: its second half is recorded
+    #                   later.
+    #     0  no edited test is due          a go starts the suite
+    #     4  a test is due and the panels can still be reached: a retry is
+    #        left and a panel has recorded, a late round is left, or only a
+    #        merge of the default branch made the test due                   implementation, on panels_due
+    #     5  a test is due, no retry is left and the panels can't be reached
+    #        any more, or that can't be told, but one judgment made here can
+    #        clear it
+    #                                       holds until that is recorded
+    #     3  a test is due and nothing here clears it as it stands: no
+    #        retry is left, or no panel has judged the run and its one lap
+    #        back is used
+    #                                       holds: put the test back as it
+    #                                       was judged, or blocked
+    #     2  the ledger has no header, or a record can't be read: koto's log
+    #        counts only with no retry left and no judgment to make here.
+    #        Uncommitted changes count then too, when they alone shut that
+    #        judgment or both late rounds are used
+    #                                       holds (blocked ends it)
+    #    -1  koto could not run it          holds (blocked ends it)
+    #        pass_counting asks again, since a commit can still land while
+    #        the suite runs.
+    #
     # No edge here is evidence-free, so it holds until the agent submits
-    # verification_go. On 0 and 4:
+    # verification_go. A go starts the suite only with plan_fits at 0 or 4 and
+    # tests_due at 0. With plan_fits at 3 it goes back to the plan whatever
+    # tests_due says, since planning starts nothing either.
     #   go       enter verification, whose action starts the suite on pool
     #            `suite` exactly as before: a host that sizes [pools.suite]
     #            still queues it after the go. Submitted on a tick that
     #            carries the host's job limit (--tick-env CARGO_BUILD_JOBS=<n>)
     #            where the host sets one; a host with no one-suite rule
     #            submits it at once.
-    #   blocked  stop at done_blocked, with the reason in detail.
+    #   panels_due  back to implementation, and from there through the panels
+    #            the test is due for. With no retry left this is a late round
+    #            (../references/red-first.md, A late edit with no retry left).
+    #   blocked  stop at done_blocked, with the reason in detail, whatever the
+    #            gates say.
     # A run that never submits go stays here: nothing verifies the change and
     # nothing passes, and koto status names this state.
     #
@@ -3188,19 +3229,28 @@ states:
         type: command
         command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" || exit 2; "{{PLUGIN_ROOT}}/skills/work-on/scripts/run-verification.sh" --plan-fits --session "{{SESSION_NAME}}"'
         timeout: 120
+      # pass_counting's time limit, for the same reason (#3061).
+      tests_due:
+        type: command
+        command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/test-change.sh" || exit 2; SHIRABE_GATE_LOG="{{SESSION_DIR}}/koto-{{SESSION_NAME}}.state.jsonl" SHIRABE_GATE_NAME=tests_due "{{PLUGIN_ROOT}}/skills/work-on/scripts/test-change.sh" status "{{SESSION_NAME}}" --before-verification'
+        timeout: 180
     accepts:
       verification_go:
         type: enum
-        values: [go, blocked]
+        values: [go, panels_due, blocked]
         description: >-
           `go` starts the local verification suite: submit it once the host's
           turn is yours (at once on a host with no one-suite rule), on a tick
-          that carries the host's job limit. `blocked` ends the run at
+          that carries the host's job limit. It starts nothing while tests_due
+          is not 0. `panels_due` returns to implementation while tests_due
+          exits 4, so the panels judge the edited test before the suite runs.
+          `blocked` ends the run at
           done_blocked with the reason in `detail`.
       detail:
         type: string
         description: >-
-          With blocked, why verification can't start here.
+          With blocked, why verification can't start here. When a test is
+          due, the gate's held lines.
     transitions:
       - target: verification_plan
         when:
@@ -3211,13 +3261,21 @@ states:
       - target: verification
         when:
           gates.plan_fits.exit_code: 0
+          gates.tests_due.exit_code: 0
           verification_go: go
           vars.UNIT_ENDED:
             is_set: false
       - target: verification
         when:
           gates.plan_fits.exit_code: 4
+          gates.tests_due.exit_code: 0
           verification_go: go
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: implementation
+        when:
+          gates.tests_due.exit_code: 4
+          verification_go: panels_due
           vars.UNIT_ENDED:
             is_set: false
       - target: release_issue
@@ -3903,13 +3961,31 @@ states:
     #                  carries an open weakens or not-shown finding, read from
     #                  the panels' record through panel-scope.sh --due-items.
     #                  No line of test_change_ledger.jsonl but its header
-    #                  counts or holds anything. Exit 1 holds (finding
-    #                  test-change/held), 2 can't decide, 3 holds with nothing
-    #                  left to clear it: the panel retry budget is spent
-    #                  (panel-retry-budget.sh --remaining reports none left)
-    #                  and the edit can't be judged in place, or the run
-    #                  already went back once with no panel on record, a docs
-    #                  or task route that never reaches one.
+    #                  counts or holds anything. Every hold is finding
+    #                  test-change/held. With --late-rounds the exit says
+    #                  what can still clear it:
+    #                    1  held for another reason: a merged pull request
+    #                       with a retry left, uncommitted changes,
+    #                       a ledger with no header, or, with a retry left,
+    #                       an open finding on a test
+    #                    2  it can't be decided: a record the verdict rests on
+    #                       can't be read, or, with no retry left, the pull
+    #                       request, or koto's log or the way back while no
+    #                       judgment here is open. Uncommitted changes too,
+    #                       when no way back is left and they alone shut the
+    #                       judgment here, or both late rounds are used
+    #                    3  nothing: no retry and no late round is left and
+    #                       the edit can't be judged in place, or no panel
+    #                       has judged the test and no lap back is left
+    #                    4  the panels: a retry is left, or a late round is,
+    #                       or only a merge of the default branch made the
+    #                       test due
+    #                    5  one judgment made here, and no panel any more:
+    #                       no retry is left (and the way back is shut or
+    #                       can't be told), or the pull request has merged
+    #                  A late round is a way back to the panels for a run
+    #                  with no retry left. A run has two
+    #                  (../references/red-first.md, A late edit with no retry left).
     #                  A pass (exit 0) records the head it counted at as the
     #                  context key counted_head, here and at pr_precheck,
     #                  pr_creation (shared_tests_counted) and
@@ -3923,14 +3999,16 @@ states:
     # didn't write the edit reads it, the agent records the answer, and the
     # next tick reads this same gate again. The agent runs all of it, since
     # koto can't start a helper, so no gate or edge below knows about it:
-    # status exits 1 and prints the commands while panel-scope.sh --late-open
-    # says the edit may be judged so, whatever the retry budget, and
+    # status prints the commands, at exit 1, 4 or 5, while panel-scope.sh
+    # --late-open says the edit may be judged so, whatever the retry budget, and
     # panel-scope.sh --due-items counts a recorded `corrects`. The conditions
     # are in red-first.md (A late edit, judged once in place). A test file a
     # merge of the default branch changed goes the same way when the branch's
     # own change to it is still what the panels judged.
     #
-    # Otherwise a held run sends itself back with `declined`: implementation,
+    # Otherwise a held run sends itself back, with `panels_due` at exit 4 when
+    # the test is right as it stands and only needs judging, and with
+    # `declined` when it has to be reworked: implementation,
     # whose clear_on_entry drops the panels' stale results, then the panels again,
     # where --plan plans a re-verifier for each due item and the panels'
     # seats or re-verifier judge it. A unit routed as docs or task that edits
@@ -3950,10 +4028,16 @@ states:
     # this state plans a review of it. `test_gap` returns to implementation
     # like `declined`. The next lap reaches the run's first panel, whose
     # panel-scope.sh --plan plans a re-verifier for the test now due, so the
-    # fix is reviewed before verification runs again. Its two edges are the
-    # two holds a run can stop at short of a spent budget: an edit not yet
-    # counted (tests_counted 1), and a fix held only on its green
-    # (tests_counted 0, fix_green 1).
+    # fix is reviewed before verification runs again. Its edges are the
+    # holds a panel can still answer: an edit not yet counted (tests_counted 1
+    # or 4), and a fix held only on its green (tests_counted 0, fix_green 1).
+    #
+    # At exit 5 no edge leads back to the panels. The run stays, and clears
+    # the hold with the judgment made in place, or by putting the test back as
+    # it was judged. A fix whose own check fails waits for that too: the lap
+    # green_failed starts goes through the panels, so at 5 it would be a round
+    # nobody counts. Once the test is cleared, tests_counted is 0 and
+    # green_failed takes its edge there.
     gates:
       # Both gates carry their own time limit (#3061). Without one they run
       # under koto's 30 s command-gate default, and koto reads a command it
@@ -3970,19 +4054,21 @@ states:
         timeout: 180
       tests_counted:
         type: command
-        command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/test-change.sh" || exit 2; SHIRABE_GATE_LOG="{{SESSION_DIR}}/koto-{{SESSION_NAME}}.state.jsonl" SHIRABE_GATE_NAME=tests_counted "{{PLUGIN_ROOT}}/skills/work-on/scripts/test-change.sh" status "{{SESSION_NAME}}"'
+        command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/test-change.sh" || exit 2; SHIRABE_GATE_LOG="{{SESSION_DIR}}/koto-{{SESSION_NAME}}.state.jsonl" SHIRABE_GATE_NAME=tests_counted "{{PLUGIN_ROOT}}/skills/work-on/scripts/test-change.sh" status "{{SESSION_NAME}}" --late-rounds'
         timeout: 180
     accepts:
       counting_status:
         type: enum
-        values: [green_failed, declined, test_gap, blocked]
+        values: [green_failed, declined, test_gap, panels_due, blocked]
         description: >-
           Absent on the passing path: koto advances once fix_green and
           tests_counted pass. `green_failed` returns to implementation after a
           green that exited non-zero; `declined` returns to implementation
           while tests_counted holds an edited test or observation pair as due
           for a panel or under an open weakens or not-shown finding, so the
-          panels judge it again; `test_gap` returns to implementation for a
+          panels judge it again; `panels_due` returns to implementation while
+          tests_counted exits 4, so the panels judge a test that stays as it
+          is; `test_gap` returns to implementation for a
           test-only fix the run found itself, named in `detail`; `blocked`
           stops the run when a hold can't be cleared.
       detail:
@@ -4003,7 +4089,7 @@ states:
           vars.UNIT_ENDED:
             is_set: false
         context_assignments:
-          failure_reason: "pass_counting: an edited test or observation pair is still due for a panel or under an open adverse finding, and nothing can clear it any more: the panel retry budget is spent and the edit can't be judged in place (test-change.sh status says why), or the run already went back once and still reached no panel. The panels' record is in context as verdict_ledger.json."
+          failure_reason: "pass_counting: an edited test or observation pair is still due for a panel or under an open adverse finding, and nothing can clear it any more: the panel retry budget is spent, no late round can be used and the edit can't be judged in place (test-change.sh status says why), or no panel has judged the test and the run already went back once and still reached no panel. test-change.sh record lists the late rounds this run used and their test files. The panels' record is in context as verdict_ledger.json."
       - target: implementation
         when:
           gates.tests_counted.exit_code: 0
@@ -4037,6 +4123,35 @@ states:
           counting_status: test_gap
           vars.UNIT_ENDED:
             is_set: false
+      # tests_counted 4: due, and the panels can be reached. The edges at 1,
+      # and the answer that says so.
+      - target: implementation
+        when:
+          gates.tests_counted.exit_code: 4
+          counting_status: panels_due
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: implementation
+        when:
+          gates.tests_counted.exit_code: 4
+          gates.fix_green.exit_code: 1
+          counting_status: green_failed
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: implementation
+        when:
+          gates.tests_counted.exit_code: 4
+          counting_status: declined
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: implementation
+        when:
+          gates.tests_counted.exit_code: 4
+          counting_status: test_gap
+          vars.UNIT_ENDED:
+            is_set: false
+      # tests_counted 5: due, and the panels can't be reached any more. Only a
+      # stop leads on; every edge to implementation would be another round.
       - target: release_issue
         when:
           gates.tests_counted.exit_code: 0
@@ -4066,6 +4181,22 @@ states:
       - target: release_issue
         when:
           gates.tests_counted.exit_code: 2
+          counting_status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
+        context_assignments:
+          failure_reason: "pass_counting blocked: ${evidence.detail}"
+      - target: release_issue
+        when:
+          gates.tests_counted.exit_code: 4
+          counting_status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
+        context_assignments:
+          failure_reason: "pass_counting blocked: ${evidence.detail}"
+      - target: release_issue
+        when:
+          gates.tests_counted.exit_code: 5
           counting_status: blocked
           vars.UNIT_ENDED:
             is_set: false
@@ -4804,6 +4935,14 @@ states:
         when:
           precheck_status: recount
           gates.tests_still_counted.exit_code: 3
+          vars.UNIT_ENDED:
+            is_set: false
+      # One that can't be decided (status exit 2) does as well: pass_counting
+      # asks again and has a way on for each answer, `blocked` included.
+      - target: pass_counting
+        when:
+          precheck_status: recount
+          gates.tests_still_counted.exit_code: 2
           vars.UNIT_ENDED:
             is_set: false
       - target: release_issue
@@ -5697,16 +5836,19 @@ states:
     # CI run again, and pr_creation reuses the open pull request. Each lap
     # whose re-verifier finds the test weakened spends a panel retry
     # (panel-retry-budget.sh), so the loop ends: at a spent budget the panel
-    # escalates, and a hold here that can't be judged in place exits 3 to
-    # done_blocked. That judgment rests on the pull request's checks and head,
+    # escalates. A test edited after that has two late rounds in a run, answered
+    # with `panels_due` or `test_gap` at tests_counted 4. Once they are used, a
+    # hold here that can't be judged in place exits 3 to done_blocked. That
+    # judgment rests on the pull request's checks and head,
     # and a failed read of them is no answer: with no retry left status exits 2,
     # which no edge takes without evidence, so the run stays here and the next
     # tick reads again (shirabe#3397).
     # `declined` keeps its route to ci_monitor, for a hold
-    # answered with a fix that isn't a test change. The two test_gap edges are pass_counting's: an edit not
-    # yet counted (tests_counted 1), and a fix held only on its green
-    # (tests_counted 0, fix_green 1); the second names fix_green so it can't
-    # overlap the counted edges below.
+    # answered with a fix that isn't a test change. The test_gap edges are
+    # pass_counting's: an edit not yet counted (tests_counted 1 or 4), and a fix
+    # held only on its green (tests_counted 0, fix_green 1); the last names
+    # fix_green so it can't overlap the counted edges below. At exit 5, as
+    # there, no edge leads back to the panels.
     gates:
       # Both carry pass_counting's time limit, for the same reason (#3061).
       fix_green:
@@ -5715,7 +5857,7 @@ states:
         timeout: 180
       tests_counted:
         type: command
-        command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/test-change.sh" || exit 2; SHIRABE_GATE_LOG="{{SESSION_DIR}}/koto-{{SESSION_NAME}}.state.jsonl" SHIRABE_GATE_NAME=tests_counted "{{PLUGIN_ROOT}}/skills/work-on/scripts/test-change.sh" status "{{SESSION_NAME}}"'
+        command: 'test -x "{{PLUGIN_ROOT}}/skills/work-on/scripts/test-change.sh" || exit 2; SHIRABE_GATE_LOG="{{SESSION_DIR}}/koto-{{SESSION_NAME}}.state.jsonl" SHIRABE_GATE_NAME=tests_counted "{{PLUGIN_ROOT}}/skills/work-on/scripts/test-change.sh" status "{{SESSION_NAME}}" --late-rounds'
         timeout: 180
       # A routing gate (DESIGN-output-gates Decision 9): is this run the
       # root, or a child /execute materialized? session-role.sh reads koto's
@@ -5737,7 +5879,7 @@ states:
     accepts:
       counting_status:
         type: enum
-        values: [green_failed, declined, test_gap, blocked]
+        values: [green_failed, declined, test_gap, panels_due, blocked]
         description: >-
           Absent on the passing path: koto routes once fix_green and
           tests_counted pass. `green_failed` returns to ci_monitor after a
@@ -5745,7 +5887,9 @@ states:
           holds an edited test or observation pair as due for a panel or
           under an open adverse finding and the answer isn't a test change;
           `test_gap` returns to implementation when the answer is a
-          test-only fix the panels must judge, named in `detail`; `blocked`
+          test-only fix the panels must judge, named in `detail`;
+          `panels_due` returns there while tests_counted exits 4, so the
+          panels judge a test that stays as it is; `blocked`
           stops the run when a hold can't be cleared.
       detail:
         type: string
@@ -5788,7 +5932,7 @@ states:
           vars.UNIT_ENDED:
             is_set: false
         context_assignments:
-          failure_reason: "ci_pass_counting: an edited test or observation pair is still due for a panel or under an open adverse finding, and nothing can clear it any more: the panel retry budget is spent and the edit can't be judged in place (test-change.sh status says why), or the run already went back once and still reached no panel. The panels' record is in context as verdict_ledger.json."
+          failure_reason: "ci_pass_counting: an edited test or observation pair is still due for a panel or under an open adverse finding, and nothing can clear it any more: the panel retry budget is spent, no late round can be used and the edit can't be judged in place (test-change.sh status says why), or no panel has judged the test and the run already went back once and still reached no panel. test-change.sh record lists the late rounds this run used and their test files. The panels' record is in context as verdict_ledger.json."
       - target: ci_monitor
         when:
           gates.tests_counted.exit_code: 0
@@ -5822,6 +5966,42 @@ states:
           counting_status: test_gap
           vars.UNIT_ENDED:
             is_set: false
+      # tests_counted 4: due, and the panels can be reached. The edges at 1,
+      # and the answer that says so.
+      - target: implementation
+        when:
+          gates.tests_counted.exit_code: 4
+          counting_status: panels_due
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: ci_monitor
+        when:
+          gates.tests_counted.exit_code: 4
+          gates.fix_green.exit_code: 1
+          counting_status: green_failed
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: ci_monitor
+        when:
+          gates.tests_counted.exit_code: 4
+          counting_status: declined
+          vars.UNIT_ENDED:
+            is_set: false
+      - target: implementation
+        when:
+          gates.tests_counted.exit_code: 4
+          counting_status: test_gap
+          vars.UNIT_ENDED:
+            is_set: false
+      # tests_counted 5: due, and the panels can't be reached any more. Only
+      # the fix's own green is repaired from here, and a stop.
+      - target: ci_monitor
+        when:
+          gates.tests_counted.exit_code: 5
+          gates.fix_green.exit_code: 1
+          counting_status: green_failed
+          vars.UNIT_ENDED:
+            is_set: false
       - target: release_issue
         when:
           gates.tests_counted.exit_code: 0
@@ -5851,6 +6031,22 @@ states:
       - target: release_issue
         when:
           gates.tests_counted.exit_code: 2
+          counting_status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
+        context_assignments:
+          failure_reason: "ci_pass_counting blocked: ${evidence.detail}"
+      - target: release_issue
+        when:
+          gates.tests_counted.exit_code: 4
+          counting_status: blocked
+          vars.UNIT_ENDED:
+            is_set: false
+        context_assignments:
+          failure_reason: "ci_pass_counting blocked: ${evidence.detail}"
+      - target: release_issue
+        when:
+          gates.tests_counted.exit_code: 5
           counting_status: blocked
           vars.UNIT_ENDED:
             is_set: false
@@ -7173,11 +7369,17 @@ submit nothing -- the run advances on its own.
 Say what kind of change this issue turned out to be. This is the only place the
 workflow asks, and it routes what happens next.
 
-You see this only when the facts didn't decide it. A run whose hint is `code` and
-whose changed paths include anything other than plain documentation takes the
-code route on entry, with nothing asked (the `code_route` gate). Here the hint is
-not `code`, or every changed path is documentation, or none was recorded, or the
-record isn't this round's (after `paths_status: override`).
+You see this only when the facts didn't decide it. Two things take the code route
+on entry, with nothing asked (the `code_route` gate): a review panel has recorded
+in this run and an edited test is due for one, whatever the hint and the changed
+paths; or the hint is `code` and the changed paths include anything other than
+plain documentation. Here neither was found: no edited test waits for a panel that
+judged this run before, unless the gate's `route:` line says that isn't known or there is no such line,
+and the hint is not `code`, or every changed path is
+documentation, or none was recorded. You also see it when the record of changed
+paths isn't this round's (after `paths_status: override`). When this round edits a
+test and no panel has judged the run yet, answer `code`: `docs` and `task` skip the
+panels, and the test would be held afterwards.
 
 Read `changed_paths.txt` for what the implementation actually touched, alongside
 the issue context in `context.md`:
@@ -7450,12 +7652,57 @@ the branch on every tick here:
   past this: a run with no plan counts as one that never had any, and a go would start
   every selected check. When the record itself is broken, submit `blocked`.
 
+A go starts the suite only when no edited test is due for a review panel. The
+`tests_due` gate (`test-change.sh status --before-verification`) asks that on every
+tick here, because the count after the suite would hold the run for the same test,
+and the suite would have run for nothing. Its `held:` lines name each test and the
+panels it's due for. At every exit but 0 a go starts nothing, so act on the exit in
+this same turn. None of these waits for a person or for the host's turn:
+
+- **exit 0**: no edited test is due. Submit the go as above.
+- **exit 4**: a test is due, and the panels can still judge it. While a panel retry is
+  left that's so whatever a reader answered or a panel found, and when koto's log can't
+  be read. Submit
+  `verification_go: panels_due`. The run returns to `implementation`; when the test is
+  right as it stands, go through it with no commit, and the panels the test is due
+  for judge it before the suite runs. With no panel retry left, the first line of the
+  gate's output says whether this uses one of the run's two late rounds
+  (`late round: counts, ...`) or none, because only a merge of the default branch made
+  the test due (`late round: merge <commit>, ...`). When one judgment made here could
+  clear the test too, the output has those commands. They cost no round, so use them
+  first and tick. When the reader doesn't say `corrects`, act on the exit you get then:
+  4 while a retry is left. With none left it's 3 after `weakens`, and after `cant_tell`
+  still 4 as long as a late round is open.
+- **exit 5**: no retry is left, the panels can't be reached any more or the output says
+  that can't be told, and one judgment made here can still clear the test. Run the commands the `held: one judgment here can clear this`
+  lines give, in their order, and tick. After `corrects` the exit is 0 and the go
+  counts. After any other answer, act on the exit the tick gives, 3 unless a record
+  couldn't be read.
+- **exit 3**: a test is due and nothing can clear it as it stands: no retry is left, or
+  no panel has judged this run and it already went back once. Put the test back
+  as the panels judged it, commit, and tick. A run with a plan plans again for that commit
+  first, and the new plan needs its own go before the suite runs. When
+  the change can't do without the edit, submit `verification_go: blocked` with the `held:` lines in `detail`, the
+  late rounds they name included.
+- **exit 2**, or -1: it can't be told whether a test is due or whether the panels can
+  still judge it, and the output says what couldn't be read, koto's log of the run
+  included. That isn't "nothing due", and the run stays here. Fix the cause and tick again, or submit
+  `blocked` with that line in `detail` when it can't be fixed. When it names uncommitted
+  changes, read what it says follows once they are committed before you commit or undo them.
+
+At exit 2, 3, 4 or 5 a go you gave earlier stays in force: when nothing was committed
+since, the tick that finds no test due starts the suite. After a commit, a run with a
+plan plans again first, and the new plan needs its own go. Take the host's turn again before that tick, and put the job
+limit (`--tick-env CARGO_BUILD_JOBS=<n>`) on it where the host sets one.
+
+`pass_counting` asks once more after the suite, since a commit can land while it runs.
+
 When a plan was out of date, `verification_plan_outdated` in the run's context keeps
 both commits. A new plan that leaves nothing to run here doesn't stop at this state, so
 the key is then the only lasting record of them.
 
 If verification can't start here, submit `verification_go: blocked` with the reason
-in `detail`, and the run ends at `done_blocked`. Until you submit one or the other,
+in `detail`, and the run ends at `done_blocked`. Until you submit one of the three,
 the run stays here: nothing verifies the change and nothing passes.
 
 You come back here whenever the run needs a new suite: after a fix round, after a
@@ -7780,8 +8027,26 @@ It reads the panels' record, never a line a run or anyone else writes into the
 test-change ledger, one `held:` line per hold:
 
 ```bash
-"{{PLUGIN_ROOT}}/skills/work-on/scripts/test-change.sh" status "{{SESSION_NAME}}"
+"{{PLUGIN_ROOT}}/skills/work-on/scripts/test-change.sh" status "{{SESSION_NAME}}" --late-rounds
 ```
+
+Its exit says what can clear a hold:
+
+- **1**: the run is held for another reason, such as uncommitted changes, which come
+  before exit 4, or, with a retry left, an open finding on a test that isn't due. The `held:` lines name it, and the paragraphs below say how to
+  answer each.
+- **2**: it can't be decided, and the run stays here. The output says what couldn't be
+  read: fix that and tick, and the gate reads it again. That includes koto's log of the
+  run when no retry is left and no judgment here is open, since the late rounds used are
+  counted from it. Submit `blocked` only when it can't be fixed. With no way back left it
+  can name uncommitted changes instead. The `held:` lines then say what follows once they
+  are committed, often that the run ends, so read them before you commit or undo anything.
+- **3**: nothing can clear it any more, and the next tick ends the run.
+- **4**: the panels can. While a panel retry is left that's so whatever a reader
+  answered. Submit `panels_due`, `declined` or `test_gap`, as below.
+- **5**: no retry is left, one judgment made here can, and the panels can't be reached
+  any more, or the output says that can't be told. The run stays here until that
+  judgment is recorded or the test is put back.
 
 An item is due for a panel when no seat or re-verifier of that panel judged it at
 its content now: `held: <path> due for <panel>`, or `held: observation due for
@@ -7819,8 +8084,11 @@ this (1)` to `(4)`; run them in that order:
 
 Commit nothing between the first step and the tick: the judgment is of HEAD. A
 `weakens` or `cant_tell` answer stands for that test for the rest of the run, with no
-second reader whatever is edited after it: the run goes back as below, or ends when
-no panel retry is left. When the edit can't be
+second reader whatever is edited after it. The run goes back as below while a panel
+retry is left. With none left `weakens` closes the late rounds too, and the run ends.
+`cant_tell` is no verdict on the test, so the panels may still judge it in a late round,
+and the run ends once both are used.
+When the edit can't be
 judged here, the line `held: can't be judged in place: ...` says why. After a merge
 of the default branch it names the file and what differs: your own change to it is
 another one now, replaying the merge gives another text, the merge conflicted in
@@ -7830,7 +8098,10 @@ was dropped: put those lines back, or leave the test as it is for the panels. Th
 lines the default branch brought in were reviewed where they came from, so don't
 rework or revert those.
 
-In that case, and for every other hold, submit `counting_status: declined`: the run
+At exit 4, when the test is right as it stands and only needs judging, submit
+`counting_status: panels_due`: the run returns to `implementation`, where you commit
+nothing, and goes through the panels again. For every other hold, and when the test
+has to be reworked, submit `counting_status: declined`: the run
 returns to `implementation`, where a weakening edit is reworked or reverted, and goes
 through the panels again, routed as `code` when the diff edits a test. The next
 round's `panel-scope.sh --plan` plans the panel's re-verifier for each due item,
@@ -7839,12 +8110,46 @@ the observation pair), so record that note while implementing
 (`test-change.sh note`). Nothing here waits for a person, and nothing you write
 into the ledger counts a test.
 
+**A late round.** With no panel retry left, a run can still go back to the panels for
+an edited test, at most twice. The first line of the gate's output tells you what
+going back costs, whichever answer you give:
+
+- `late round: counts, <n> of 2 used, at <commit>`: this one is counted.
+- `late round: merge <commit>, <n> of 2 used, at <commit>`: this one isn't. The test is due only
+  because the default branch was merged in, and that merged commit hasn't been used
+  for a round before.
+
+A late round is a full lap: `implementation`, the panels the test is due for, and
+verification again. So make every test edit you still have in mind in the same one.
+It gives no retry back: a blocking finding in it ends the run. Any blocking finding
+that is still open, on whatever file, closes the late rounds. With a retry left there
+is no such line, and rounds aren't counted. When one judgment here can clear the test
+as well, take that first; it uses no round.
+
+At exit 5 the late rounds are used, or closed for the reason the `held:` lines give.
+Have the edit judged here as above, or put the test back as the panels judged it and
+commit. No answer but `blocked` leads on from there. When a fix's own check fails as well,
+clear the test first: the exit is then 0, and `green_failed` takes the run back. One
+you submitted at exit 5 isn't lost: koto takes it on the tick that finds the test
+cleared.
+
+The local verification ran before a commit you make here, so the suite here hasn't run
+on it, and no state before the pull request runs it again. The pull request's checks are
+what verify it. In a repository that declares it has no hosted CI nothing does, so say
+in the summary that this commit wasn't verified. If neither way clears the test, submit
+`counting_status: blocked` with the `held:` lines in `detail`, the late rounds and
+their test files included.
+
 When `status` exits 3, an item is still held and nothing can clear it any more: the
-panel retry budget is spent (`held: budget spent: ...`) and the edit can't be judged
-in place, or the run already went back once with the items held and still no panel
-has recorded (`held: no panel reached: ...`), which is what a unit that keeps routing
-a test edit as `docs` or `task` reaches. The run ends at `done_blocked` on the next tick with no evidence. `held: uncommitted changes`
-means the work tree has changes the gate can't classify: commit them. `held: no
+panel retry budget is spent, no late round can be used and the edit can't be judged
+in place, or no panel has judged the test and no lap back is left
+(`held: no panel reached: ...`), which is what a unit that keeps routing
+a test edit as `docs` or `task` reaches. The run ends at `done_blocked` on the next tick with no evidence.
+koto can't put the gate's lines into that ending, so name the late rounds the run used
+and their test files in your final report. `test-change.sh record` lists them.
+`held: uncommitted changes`
+means the work tree has changes the gate can't classify: commit them, at exit 2 only
+after reading what follows. `held: no
 header` means the ledger `test_change_ledger.jsonl` was never started at
 `fix_determination`; that can't be fixed here. `pr_precheck` runs the same status
 again before a pull request opens, so a commit made after this count that edits a
@@ -8103,7 +8408,7 @@ One more gate checks what the branch carries, and holds the state until it passe
 
 An exit 2 means the check could not decide (a missing `shirabe` or `jq`, an unreadable range); run the command by hand, through `{{PLUGIN_ROOT}}/skills/work-on/scripts/check-branch-output.sh`, for the reason. On `SHARED_BRANCH` it passes at once: this child opens no pull request, and `/execute` checks the shared branch before it finalizes its own.
 
-`tests_still_counted` re-runs `"{{PLUGIN_ROOT}}/skills/work-on/scripts/test-change.sh" status "{{SESSION_NAME}}"`, the gate `pass_counting` passed. A commit made since then that edits a test, or changes one the panels judged, holds here (`held:` lines name the file and the panel it is due for). Submit `precheck_status: recount` to go back to `pass_counting`, which sends it back through the panels as before; nothing else moves the run past this gate while it holds. A hold the gate exits 3 on (`held: budget spent` or `held: no panel reached`) also takes `recount`, and `pass_counting` then ends the run at `done_blocked`.
+`tests_still_counted` re-runs `"{{PLUGIN_ROOT}}/skills/work-on/scripts/test-change.sh" status "{{SESSION_NAME}}"`, the gate `pass_counting` passed. A commit made since then that edits a test, or changes one the panels judged, holds here (`held:` lines name the file and the panel it is due for). Submit `precheck_status: recount` to go back to `pass_counting`, which sends it back through the panels as before; nothing else moves the run past this gate while it holds. A hold the gate exits 3 on (`held: budget spent` or `held: no panel reached`) also takes `recount`, and `pass_counting` then ends the run at `done_blocked`. An exit 2 means it couldn't be decided: fix what the output says couldn't be read and tick again, or submit `recount` when it can't be fixed here, and `pass_counting` asks again.
 
 The branch name is delivered to `pr_creation` and `ci_monitor` as `BRANCH`, so neither recovers it again.
 
@@ -8603,15 +8908,26 @@ on the passing path you submit nothing.
   returns the run to `ci_monitor` to fix and push. A green that ran past its bound
   (`timed out:`) never finished and says nothing about the fix: record it again with
   the longer `--timeout` it names, not `green_failed`.
-- `tests_counted`: `"{{PLUGIN_ROOT}}/skills/work-on/scripts/test-change.sh" status "{{SESSION_NAME}}"`.
+- `tests_counted`: `"{{PLUGIN_ROOT}}/skills/work-on/scripts/test-change.sh" status "{{SESSION_NAME}}" --late-rounds`.
   It holds an edited test or observation pair exactly as at `pass_counting`: due
   for a panel that hasn't judged it at its content now, or under an open
-  weakens or not-shown finding. When `status` exits 3 nothing can clear the
-  hold any more (the panel retry budget is spent and the edit can't be judged in
-  place, or the run went back once and still no panel has recorded) and the run
-  ends at `done_blocked`.
+  weakens or not-shown finding, and its exits mean what they mean there. At 4 the
+  panels can still judge the test, and with no panel retry left the first line of
+  the output says whether going back uses one of the run's two late rounds
+  (`late round: counts, ...`) or none (`late round: merge <commit>, ...`). At 5
+  only one judgment made here can clear it. When `status` exits 3 nothing can
+  clear the hold any more (the panel retry budget is spent, no late round can be
+  used and the edit can't be judged in place, or no panel has judged the test and
+  no lap back is left) and the run ends at `done_blocked`. Name the late rounds it
+  used and their test files in your final report; `test-change.sh record` lists
+  them.
 
-  When `status` exits 2 with `held: not decided: the pull request could not be read`,
+  When `status` exits 2, it couldn't decide and the run stays here. The output says
+  what couldn't be read, koto's log of the run included: fix that and tick, and the
+  gate reads it again. With no way back left it can name uncommitted changes: read what
+  it says follows once they are committed before you commit or undo them.
+
+  When it exits 2 with `held: not decided: the pull request could not be read`,
   a read of GitHub failed and nothing is settled: the `can't be judged in place`
   line names the read. The run stays here. Submit nothing, wait a minute, and
   tick: the gate reads again, and the run goes on or ends by that answer. A failed
@@ -8619,8 +8935,8 @@ on the passing path you submit nothing.
   can't read it, tell whoever started the run which read fails, leave the run
   here, and tick again later. Only they can decide to give up on it.
 
-  With a retry left, `status` exits 1 on the same failed read, and the
-  `can't be judged in place` line names it. Wait a minute and tick once more
+  With a retry left, the same failed read doesn't hold the run at 2: a due test still
+  gives 4, and the `can't be judged in place` line names the read. Wait a minute and tick once more
   before you answer the hold: the read may answer, and one judgment here may
   then clear it. If it fails again, answer the hold as below.
 
@@ -8646,7 +8962,19 @@ How you answer a hold depends on what the answer is:
 
   Commit nothing in between. The run goes on when the reader said `corrects` for
   every test. `weakens` or `cant_tell` stands for that test for the rest of the
-  run, and you answer in one of the ways below.
+  run, and you answer in one of the ways below. With no panel retry left `weakens` ends
+  the run, while `cant_tell` leaves the test to the panels as long as a late round is open.
+- **`status` exits 4 and the test stays as it is**: submit
+  `counting_status: panels_due`. The run returns to `implementation`; commit nothing
+  there and finish as usual, and the panels the test is due for judge it. Then
+  verification and CI run again, so a late round costs more here than before the
+  pull request opened.
+- **`status` exits 5**: the panels can't be reached any more, because no retry is left
+  or the pull request has merged. Have the edit judged here, as above. If the reader doesn't say `corrects`, put the test back as the panels
+  judged it, commit and push, or submit `counting_status: blocked` with the `held:`
+  lines in `detail`, the late rounds and their test files included. No other answer
+  leads on from there, `green_failed` for a failed green apart: it goes to `ci_monitor`,
+  not to the panels.
 - **The answer is a test change**: submit `counting_status: test_gap` with
   `detail` naming what the test change fixes. Use it when the held item is a
   test the CI fix edited and the test itself is what you keep, rework or
@@ -8657,19 +8985,21 @@ How you answer a hold depends on what the answer is:
   re-verifier judges the test at its new content before verification runs
   again, and the run comes back here once CI passes on the new head. A
   re-verifier that finds the test weakened sends the run back to
-  `implementation` and spends one panel retry; once the budget is spent the
-  run ends at `done_blocked`.
+  `implementation` and spends one panel retry; once the budget is spent, that
+  finding ends the run at `done_blocked`.
 - **A merge of the default branch changed the test and no judgment here can clear
   it**: `held: can't be judged in place: ...` names the file and what differs, or
-  the reader said `weakens` or `cant_tell`. While the pull request is open, submit
+  the reader said `cant_tell`, or `weakens` with a panel retry left. While the pull request is open, submit
   `counting_status: test_gap` with that line in `detail`, so the panels judge the
-  test; when nothing in it needs changing, go through `implementation` with no
-  commit.
+  test, or `panels_due` at exit 4 when nothing in it needs changing, and go through
+  `implementation` with no commit. The first such round for a merged commit isn't
+  counted as a late round.
 - **The pull request has merged already**: a `corrects` from the reader ends the
   run as usual. For anything else no commit can follow, so don't submit
-  `test_gap` or `declined`: submit `counting_status: blocked`, with `detail` naming
+  `test_gap`, `panels_due` or `declined`: submit `counting_status: blocked`, with `detail` naming
   the test file and what the reader found or what the `held:` line says differs.
-  When `status` exits 3 the run ends blocked by itself. Either way give whoever
+  With a panel retry left `status` exits 1 here, or 5 while a judgment is open. When
+  it exits 3 the run ends blocked by itself. Either way give whoever
   started the run that finding, for a follow-up issue.
 - **The answer isn't a test change**: submit `counting_status: declined`, back
   to `ci_monitor`, when you revert the test edit and fix CI some other way.
@@ -8677,7 +9007,7 @@ How you answer a hold depends on what the answer is:
   again on the next green with nothing to judge it; don't answer a test hold
   that way.
 
-On the way back through `pr_creation` after `test_gap`, the run already has its
+On the way back through `pr_creation` after `test_gap` or `panels_due`, the run already has its
 pull request: push the new commits to the same branch and submit the same URL
 with `pr_status: created`. Don't open a second one. A child on `/execute`'s
 shared branch submits `pr_status: shared` as before.
@@ -8813,7 +9143,19 @@ naming what is left and why; the run ends at `done_blocked` with that reason.
 
 **Write the run-end brief first.** Write a few plain lines to `reasoning.md` in the run's scratch directory: what the run
 did, what was decided and why, and what is left for whoever comes next. No tokens or
-secrets. Then, from the worktree:
+secrets. When this run edited a test, look whether it used late rounds, the rounds a
+run without a panel retry can still take for an edited test:
+
+```bash
+"{{PLUGIN_ROOT}}/skills/work-on/scripts/test-change.sh" record "{{SESSION_NAME}}"
+```
+
+Copy its `late rounds:` line and the lines under it into the brief: how many of the
+two were used and for which test files, and each round that wasn't counted because the
+default branch had been merged in, with the merged commit. A line may leave out the
+commit a round started at. When it says `late rounds: not known, ...`, koto's log
+couldn't be read: write that, and don't guess a number. Say the same in your final
+report. With no `late rounds:` line, leave it out. Then, from the worktree:
 
 ```bash
 {{PLUGIN_ROOT}}/scripts/run-close.sh write {{SESSION_NAME}} <scratch>/reasoning.md
@@ -8835,7 +9177,8 @@ caller's leg, so a coordinator reads them from koto's record. Write the JSON to
 - `step` (required, at most 120 characters): the step the run ended on, such as
   `ci_green` or `analysis`.
 - `reason` (required, at most 500 characters): one plain sentence on why the run
-  ended there.
+  ended there. When the run used a late round, end it with how many, such as
+  `1 of 2 late rounds used`, or `late rounds not known`; the brief has the test files.
 - `artifact` and `record` (optional, at most 300 characters each): a document the
   run wrote, by path, or a record it wrote, by URL. Leave both out unless the
   run produced one.

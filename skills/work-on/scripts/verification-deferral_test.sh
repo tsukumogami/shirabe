@@ -271,15 +271,16 @@ esac
 # be read (2, -1) has no way out but blocked, so the two states can't loop.
 WANT=$(printf '%s\n' \
     "verification_plan|gates.plan_fits.exit_code: 3;verification_go: go;" \
-    "verification|gates.plan_fits.exit_code: 0;verification_go: go;" \
-    "verification|gates.plan_fits.exit_code: 4;verification_go: go;" \
+    "verification|gates.plan_fits.exit_code: 0;gates.tests_due.exit_code: 0;verification_go: go;" \
+    "verification|gates.plan_fits.exit_code: 4;gates.tests_due.exit_code: 0;verification_go: go;" \
+    "implementation|gates.tests_due.exit_code: 4;verification_go: panels_due;" \
     "release_issue|gates.plan_fits.exit_code: 0;verification_go: blocked;" \
     "release_issue|gates.plan_fits.exit_code: 3;verification_go: blocked;" \
     "release_issue|gates.plan_fits.exit_code: 4;verification_go: blocked;" \
     "release_issue|gates.plan_fits.exit_code: 2;verification_go: blocked;" \
     "release_issue|gates.plan_fits.exit_code: -1;verification_go: blocked;" | sort)
 GOT=$(printf '%s\n' "$EDGES" | awk -F'|' '$1 == "verification_ready" && $2 != "unit_ended" { print $2 "|" $3 }' | sort)
-eq "verification_ready routes a go on 3 to verification_plan and on 0 and 4 to verification, and blocked on every other code to the hand-back" "$WANT" "$GOT"
+eq "verification_ready routes a go on 3 to verification_plan and on 0 and 4 to verification with no test due, panels_due to implementation, and blocked on every other code to the hand-back" "$WANT" "$GOT"
 
 BACK=$(printf '%s\n' "$EDGES" | awk -F'|' '$1 == "ci_monitor" && $2 == "verification_ready"')
 case "$BACK" in

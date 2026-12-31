@@ -2,8 +2,11 @@
 # late-test-edit-sent-back_test.sh -- the late test edits
 # one judgment in place may not clear, one case per condition of
 # references/red-first.md (A late edit, judged once in place). In each the
-# panel retry budget is spent, so the run ends as it did before there was a
-# short way: test-change.sh status exits 3, and a held line says why.
+# panel retry budget is spent, so the run goes back to the panels in a late
+# round: test-change.sh status exits 1 with a `late round:` line, and a held line
+# says why no single reader may judge. Where a reader already answered weakens the
+# way back is closed as well, and status exits 3. After cant_tell it isn't: the
+# panels may still judge the test.
 #
 # This suite holds the conditions on the edit and on the panels' record;
 # late-test-edit-head_test.sh holds those on where the run stands and what its
@@ -18,16 +21,19 @@ set -uo pipefail
 
 # ----------------------------------------------------------- sent back --------
 
+# answers_no <judgment>: what status does after it, ends_here or sent_back.
+answers_no() { if [ "$1" = weakens ]; then echo ends_here; else echo sent_back; fi; }
+
 for j in weakens cant_tell; do
     case_of "said_$j"
     late_edit
     at_pass_counting
     judged_as "$j"
-    sent_back "the reader says $j, with no second try" "$T was already read in this run as $j"
+    "$(answers_no "$j")" "the reader says $j, with no second try" "$T was already read in this run as $j"
     printf '# a remark\n' >> "$T"
     commit_all "test: a remark"
     at_pass_counting
-    sent_back "a trivial commit to the test after $j opens no second read" "$T was already read in this run as $j"
+    "$(answers_no "$j")" "a trivial commit to the test after $j opens no second read" "$T was already read in this run as $j"
 done
 
 # edit_names <sed script>: an edit of the longer test, committed.
@@ -54,7 +60,7 @@ commit_all "test: a remark"
 at_pass_counting
 status "$S"
 due_everywhere "$V"
-sent_back "a renamed test read as weakens" "$V was already read in this run as weakens, under the name $P"
+ends_here "a renamed test read as weakens" "$V was already read in this run as weakens, under the name $P"
 
 # Read while it was much longer, renamed, then cut back: the whole difference
 # since the read shows no rename, and the commit does.
@@ -80,13 +86,17 @@ due_everywhere "$V"
 sent_back "a test renamed in a commit of its own" "$V was already read in this run as cant_tell, under the name $P"
 git config --unset diff.renames
 
-case_of read_at_gone
-late_edit
-at_pass_counting
-judged_as weakens
-git reset -q --soft HEAD~1 && printf '# a remark\n' >> "$T" && commit_all "test: committed anew"
-at_pass_counting
-sent_back "a read whose commit left the history" "a commit a reader answered weakens or cant_tell at is no longer in HEAD's history"
+# A weakens that can't be followed to HEAD still closes the way back. A cant_tell
+# closes only the second read, followed or not.
+for j in weakens cant_tell; do
+    case_of "read_at_gone_$j"
+    late_edit
+    at_pass_counting
+    judged_as "$j"
+    git reset -q --soft HEAD~1 && printf '# a remark\n' >> "$T" && commit_all "test: committed anew"
+    at_pass_counting
+    "$(answers_no "$j")" "a read as $j whose commit left the history" "a commit a reader answered weakens or cant_tell at is no longer in HEAD's history"
+done
 
 case_of corrects_then_weakens
 late_edit
@@ -102,7 +112,7 @@ cat "$W/first" > "$T"
 commit_all "test: the earlier content"
 deferred
 fixture_eq "the test is as it was when read as corrects" "$(git rev-parse HEAD~2:"$T")" "$(git rev-parse HEAD:"$T")"
-sent_back "content once read as corrects, after a weakens" "$T was already read in this run as weakens"
+ends_here "content once read as corrects, after a weakens" "$T was already read in this run as weakens"
 
 case_of shipping
 late_edit

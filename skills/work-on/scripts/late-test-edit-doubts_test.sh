@@ -128,13 +128,13 @@ ruled() {
 }
 finding "{\"kind\": \"file\", \"path\": \"$U\"}" open
 ruled review/test-edit-weakens
-sent_back "another test held as weakens" "$U is held under an open weakens finding of review"
+ends_here "another test held as weakens" "$U is held under an open weakens finding of review"
 finding "{\"kind\": \"file\", \"path\": \"$U\"}" closed
 ruled review/test-edit-weakens
 asks "a closed weakens finding on another test doesn't close it" 0
 finding '{"kind": "file", "path": "greet.sh"}' open
 ruled review/observation-not-shown
-sent_back "an observation held as not shown, located on another file" "the observation pair is held under an open not-shown finding of review"
+ends_here "an observation held as not shown, located on another file" "the observation pair is held under an open not-shown finding of review"
 
 # ------------------------------------------------------------- failing --------
 

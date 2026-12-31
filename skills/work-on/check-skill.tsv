@@ -1,0 +1,112 @@
+# check-skill.tsv -- how long this skill's suites take, for scripts/check-skill.sh.
+# scripts/check-skill.sh's header defines each kind of row;
+# .claude/shirabe-extensions/README.md has the rule for keeping them current.
+# Tab-separated.
+#
+# cost <suite> <seconds>: the suite's wall seconds on a hosted macOS runner,
+# with up to four suites at once: the eight macOS slices of run 52858038808 of
+# check-skill-gate.yml. run-verification_test.sh's comes from main's run
+# 52847091891: in the other it ran beside two suites of over 1600 s, which
+# probably slowed it down. Each figure is a single measurement, and macOS times
+# vary from run to run. The skill gate balances its slices on these rows, which
+# keeps the longest suites apart. Without a shared, all or walk row, `--changed`
+# still runs every suite.
+cost	late-test-rounds_test.sh	1809
+cost	late-test-edit-git-fails_test.sh	1618
+cost	late-test-rounds-routes_test.sh	1535
+cost	run-verification_test.sh	1389
+cost	panel-scope_test.sh	1030
+cost	late-test-edit-undone_test.sh	717
+cost	verification-changed_test.sh	709
+cost	review-level_test.sh	560
+cost	retry-clearing_test.sh	506
+cost	twins-reported_test.sh	454
+cost	late-test-edit-merge_test.sh	428
+cost	finalization-shape_test.sh	411
+cost	checks-newest_test.sh	404
+cost	test-change_test.sh	401
+cost	check-pr-output_test.sh	267
+cost	late-test-edit-sent-back_test.sh	265
+cost	test-change-routes_test.sh	254
+cost	review-level-routes_test.sh	241
+cost	late-test-edit_test.sh	240
+cost	output-gates-routing_test.sh	238
+cost	verification-hosted-coverage_test.sh	228
+cost	decide-first-routes_test.sh	212
+cost	verification-route_test.sh	200
+cost	ci-relevant_test.sh	196
+cost	panel-scope-findings_test.sh	195
+cost	late-test-edit-head_test.sh	181
+cost	late-test-rounds-merge_test.sh	181
+cost	start-suite_test.sh	172
+cost	record-changed-paths_test.sh	157
+cost	late-test-edit-doubts_test.sh	140
+cost	verification-placement_test.sh	114
+cost	scrutiny-decider-routes_test.sh	113
+cost	has-commits_test.sh	103
+cost	probe_test.sh	103
+cost	take-release_engine_test.sh	101
+cost	pr-checks_test.sh	100
+cost	verification-nomap_test.sh	93
+cost	verification-stale-run_engine_test.sh	92
+cost	decide-first-gate_test.sh	90
+cost	run-cascade_test.sh	90
+cost	work-on-open_test.sh	79
+cost	closing-keyword-gate_test.sh	75
+cost	offload-canary_test.sh	63
+cost	red-first-routes_test.sh	60
+cost	pre-pr-evidence_test.sh	58
+cost	red-first_test.sh	58
+cost	verification-deferral_test.sh	58
+cost	check-branch-output_test.sh	57
+cost	offload-canary-routes_test.sh	57
+cost	ci-passing-timeout_test.sh	54
+cost	start-suite-routes_test.sh	51
+cost	clean-build-output_test.sh	46
+cost	panel-retry-budget_test.sh	46
+cost	ci-cancel-after-merge_test.sh	40
+cost	probe-routes_test.sh	37
+cost	verification-plan_test.sh	34
+cost	ci-none-declared_test.sh	32
+cost	stale-hosted-record_test.sh	31
+cost	workflow-start_test.sh	26
+cost	verification-map-sections_test.sh	21
+cost	issue-type-route_test.sh	20
+cost	leg-result_test.sh	20
+cost	fix-kind_test.sh	19
+cost	step-detail-check_test.sh	19
+cost	twin-jobs_test.sh	19
+cost	await-removals-routes_test.sh	18
+cost	ci-gate_test.sh	18
+cost	late-test-edit-forms_test.sh	17
+cost	verification-plan-log_test.sh	16
+cost	verification-pool_test.sh	16
+cost	fix-round_test.sh	14
+cost	review-level-rules_engine_test.sh	11
+cost	scratch-copy_test.sh	11
+cost	work-on-requires_test.sh	11
+cost	cascade-chaining_test.sh	10
+cost	check-staleness_test.sh	10
+cost	session-name_test.sh	8
+cost	verification-eligibility_test.sh	8
+cost	verification-lib_test.sh	8
+cost	named-job-filter_test.sh	7
+cost	ci-monitor-role_test.sh	6
+cost	settled-policy_test.sh	6
+cost	setup-plan-backed-baseline_test.sh	6
+cost	extract-context_test.sh	5
+cost	held-pr-push_test.sh	5
+cost	record-choice_test.sh	5
+cost	result-fields_test.sh	5
+cost	after-a-stop_test.sh	4
+cost	terminal-retention_test.sh	4
+cost	cancel-reason_test.sh	3
+cost	check-pr-url_test.sh	3
+cost	check-pre-pr-referents_test.sh	3
+cost	verification-map-schema_test.sh	3
+cost	decision-reasons_test.sh	2
+cost	scratch-copy-settings_test.sh	2
+cost	verify-cascade-commit_test.sh	2
+cost	compaction-note_test.sh	1
+cost	find-anchor-plan_test.sh	1
+cost	pr-url_test.sh	1

@@ -52,10 +52,17 @@ stateDiagram-v2
     ci_pass_counting --> ci_monitor : counting_status: declined, gates.tests_counted.exit_code: 1, vars.UNIT_ENDED: {"is_set":false}
     ci_pass_counting --> implementation : counting_status: test_gap, gates.tests_counted.exit_code: 1, vars.UNIT_ENDED: {"is_set":false}
     ci_pass_counting --> implementation : counting_status: test_gap, gates.fix_green.exit_code: 1, gates.tests_counted.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}
+    ci_pass_counting --> implementation : counting_status: panels_due, gates.tests_counted.exit_code: 4, vars.UNIT_ENDED: {"is_set":false}
+    ci_pass_counting --> ci_monitor : counting_status: green_failed, gates.fix_green.exit_code: 1, gates.tests_counted.exit_code: 4, vars.UNIT_ENDED: {"is_set":false}
+    ci_pass_counting --> ci_monitor : counting_status: declined, gates.tests_counted.exit_code: 4, vars.UNIT_ENDED: {"is_set":false}
+    ci_pass_counting --> implementation : counting_status: test_gap, gates.tests_counted.exit_code: 4, vars.UNIT_ENDED: {"is_set":false}
+    ci_pass_counting --> ci_monitor : counting_status: green_failed, gates.fix_green.exit_code: 1, gates.tests_counted.exit_code: 5, vars.UNIT_ENDED: {"is_set":false}
     ci_pass_counting --> release_issue : counting_status: blocked, gates.fix_green.exit_code: 1, gates.tests_counted.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}
     ci_pass_counting --> release_issue : counting_status: blocked, gates.fix_green.exit_code: 2, gates.tests_counted.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}
     ci_pass_counting --> release_issue : counting_status: blocked, gates.tests_counted.exit_code: 1, vars.UNIT_ENDED: {"is_set":false}
     ci_pass_counting --> release_issue : counting_status: blocked, gates.tests_counted.exit_code: 2, vars.UNIT_ENDED: {"is_set":false}
+    ci_pass_counting --> release_issue : counting_status: blocked, gates.tests_counted.exit_code: 4, vars.UNIT_ENDED: {"is_set":false}
+    ci_pass_counting --> release_issue : counting_status: blocked, gates.tests_counted.exit_code: 5, vars.UNIT_ENDED: {"is_set":false}
     ci_pass_counting --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
     closing_check --> result_report : gates.worktree_closed.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}
     closing_check --> ci_monitor : closing_status: pushed, gates.worktree_closed.exit_code: 3, vars.UNIT_ENDED: {"is_set":false}
@@ -188,10 +195,16 @@ stateDiagram-v2
     pass_counting --> implementation : counting_status: declined, gates.tests_counted.exit_code: 1, vars.UNIT_ENDED: {"is_set":false}
     pass_counting --> implementation : counting_status: test_gap, gates.tests_counted.exit_code: 1, vars.UNIT_ENDED: {"is_set":false}
     pass_counting --> implementation : counting_status: test_gap, gates.fix_green.exit_code: 1, gates.tests_counted.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}
+    pass_counting --> implementation : counting_status: panels_due, gates.tests_counted.exit_code: 4, vars.UNIT_ENDED: {"is_set":false}
+    pass_counting --> implementation : counting_status: green_failed, gates.fix_green.exit_code: 1, gates.tests_counted.exit_code: 4, vars.UNIT_ENDED: {"is_set":false}
+    pass_counting --> implementation : counting_status: declined, gates.tests_counted.exit_code: 4, vars.UNIT_ENDED: {"is_set":false}
+    pass_counting --> implementation : counting_status: test_gap, gates.tests_counted.exit_code: 4, vars.UNIT_ENDED: {"is_set":false}
     pass_counting --> release_issue : counting_status: blocked, gates.fix_green.exit_code: 1, gates.tests_counted.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}
     pass_counting --> release_issue : counting_status: blocked, gates.fix_green.exit_code: 2, gates.tests_counted.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}
     pass_counting --> release_issue : counting_status: blocked, gates.tests_counted.exit_code: 1, vars.UNIT_ENDED: {"is_set":false}
     pass_counting --> release_issue : counting_status: blocked, gates.tests_counted.exit_code: 2, vars.UNIT_ENDED: {"is_set":false}
+    pass_counting --> release_issue : counting_status: blocked, gates.tests_counted.exit_code: 4, vars.UNIT_ENDED: {"is_set":false}
+    pass_counting --> release_issue : counting_status: blocked, gates.tests_counted.exit_code: 5, vars.UNIT_ENDED: {"is_set":false}
     pass_counting --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
     plan_context_injection --> setup_plan_backed : gates.await_removals.exit_code: 0, gates.context_artifact.exists: true, issue_source: github, status: completed, vars.UNIT_ENDED: {"is_set":false}
     plan_context_injection --> plan_validation : gates.await_removals.exit_code: 0, gates.context_artifact.exists: true, issue_source: plan_outline, status: completed, vars.UNIT_ENDED: {"is_set":false}
@@ -222,6 +235,7 @@ stateDiagram-v2
     pr_precheck --> probe_near : gates.branch_docs_visibility.exit_code: 0, gates.on_feature_branch_pr.exit_code: 1, gates.probe_value_absent.exit_code: 0, gates.tests_still_counted.exit_code: 0, precheck_status: override, vars.UNIT_ENDED: {"is_set":false}
     pr_precheck --> pass_counting : gates.tests_still_counted.exit_code: 1, precheck_status: recount, vars.UNIT_ENDED: {"is_set":false}
     pr_precheck --> pass_counting : gates.tests_still_counted.exit_code: 3, precheck_status: recount, vars.UNIT_ENDED: {"is_set":false}
+    pr_precheck --> pass_counting : gates.tests_still_counted.exit_code: 2, precheck_status: recount, vars.UNIT_ENDED: {"is_set":false}
     pr_precheck --> release_issue : gates.on_feature_branch_pr.exit_code: 1, precheck_status: blocked, vars.UNIT_ENDED: {"is_set":false}
     pr_precheck --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
     probe_arm_far --> fix_determination : vars.UNIT_ENDED: {"is_set":false}
@@ -379,8 +393,9 @@ stateDiagram-v2
     verification_plan --> release_issue : gates.verification_route_plan.exit_code: 5, plan_status: blocked, vars.UNIT_ENDED: {"is_set":false}
     verification_plan --> unit_ended : vars.UNIT_ENDED: {"is_set":true}
     verification_ready --> verification_plan : gates.plan_fits.exit_code: 3, vars.UNIT_ENDED: {"is_set":false}, verification_go: go
-    verification_ready --> verification : gates.plan_fits.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}, verification_go: go
-    verification_ready --> verification : gates.plan_fits.exit_code: 4, vars.UNIT_ENDED: {"is_set":false}, verification_go: go
+    verification_ready --> verification : gates.plan_fits.exit_code: 0, gates.tests_due.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}, verification_go: go
+    verification_ready --> verification : gates.plan_fits.exit_code: 4, gates.tests_due.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}, verification_go: go
+    verification_ready --> implementation : gates.tests_due.exit_code: 4, vars.UNIT_ENDED: {"is_set":false}, verification_go: panels_due
     verification_ready --> release_issue : gates.plan_fits.exit_code: 0, vars.UNIT_ENDED: {"is_set":false}, verification_go: blocked
     verification_ready --> release_issue : gates.plan_fits.exit_code: 3, vars.UNIT_ENDED: {"is_set":false}, verification_go: blocked
     verification_ready --> release_issue : gates.plan_fits.exit_code: 4, vars.UNIT_ENDED: {"is_set":false}, verification_go: blocked
@@ -717,6 +732,9 @@ stateDiagram-v2
     end note
     note left of verification_ready
         gate: plan_fits
+    end note
+    note left of verification_ready
+        gate: tests_due
     end note
     note left of waiting_record
         gate: question_recorded

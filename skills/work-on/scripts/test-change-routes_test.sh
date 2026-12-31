@@ -37,6 +37,10 @@
 #                     panel plans a re-verifier for the due test alone
 #                     (items-due) before verification runs again, and once
 #                     every re-verifier judged it the run finalizes
+#                     This case and the edited test run with the check in front
+#                     of the suite stubbed to pass, so the test meets
+#                     pass_counting. late-test-rounds-routes_test.sh covers
+#                     the stop before the suite
 #   end to end        the shipped pass_counting in a fixture: a panel round's
 #                     corrects counts the edited test, a later commit to it
 #                     holds it (`held: <test> due for scrutiny`), --plan plans
@@ -112,80 +116,7 @@ WORKDIR=$(mktemp -d) || exit 1
 cleanup() { [ -n "${WORKDIR:-}" ] && rm -rf "$WORKDIR"; return 0; }
 ktg_on_exit cleanup
 
-export HOME="$WORKDIR/home"
-mkdir -p "$HOME"
-unset KOTO_DECIDER KOTO_DECIDER_API_KEY KOTO_DECIDER_ENDPOINT
-export GIT_CONFIG_NOSYSTEM=1
-git config --global user.email t@example.com
-git config --global user.name t
-# koto validates a variable value against ^[a-zA-Z0-9._/:@+ \-]*$; a checkout
-# under a directory outside it is reached through a symlink.
-case "$PLUGIN_ROOT" in
-    *[!a-zA-Z0-9._/:@+\ -]*)
-        ln -s "$PLUGIN_ROOT" "$WORKDIR/plugin"
-        PLUGIN_ROOT="$WORKDIR/plugin"
-        ;;
-esac
-TC="$PLUGIN_ROOT/skills/work-on/scripts/test-change.sh"
-FK="$PLUGIN_ROOT/skills/work-on/scripts/fix-kind.sh"
-RF="$PLUGIN_ROOT/skills/work-on/scripts/red-first.sh"
-RL="$PLUGIN_ROOT/skills/work-on/scripts/review-level.sh"
-PS="$PLUGIN_ROOT/skills/work-on/scripts/panel-scope.sh"
-. "$PLUGIN_ROOT/scripts/lib/panel-round-testlib.sh"
-
-# gh: `issue view <n> ... --json ...` prints <issues>/<n>.json. The directory
-# is written into the stand-in, since koto passes a gate or action command only
-# an allowlisted environment.
-GH_ISSUES="$WORKDIR/issues"
-mkdir -p "$WORKDIR/bin" "$GH_ISSUES"
-# take_issue's claim read (`gh api ...`) goes to the shared stand-in, which
-# answers with an issue the login `me` already holds, so the walk takes it
-# with no write.
-. "$PLUGIN_ROOT/scripts/lib/gh-issue-testlib.sh"
-# red-first.sh starts nothing on a busy machine: a limit no load reaches, and
-# a lock of this suite's own.
-export SHIRABE_SUITE_LOAD_LIMIT=100000 XDG_STATE_HOME="$WORKDIR/state"
-_path=$PATH
-gh_issue_stand_in "$WORKDIR/claimgh"
-PATH=$_path
-{
-    echo '#!/usr/bin/env bash'
-    printf 'PR="%s/pr"\n' "$WORKDIR"
-    # The branch's pull request, acme/widgets#7, from $WORKDIR/pr/checks and
-    # $WORKDIR/pr/head; a missing file is a read that fails. checks-newest.sh
-    # also reads its URL with its head, and when it was marked ready (never). A
-    # read of another pull request is refused.
-    cat <<'GH'
-args="$*"
-refuse() { echo "gh stand-in: refused, $1: $args" >&2; exit 1; }
-case "$1 $2" in
-    "pr checks"|"pr view") case "${3:-}" in -*) ;; *) refuse "not the branch's pull request" ;; esac ;;
-esac
-case "$args" in
-    "pr checks "*) cat "$PR/checks"; exit ;;
-    "pr view --json url,headRefOid --jq "*) head=$(cat "$PR/head") || exit 1; printf 'https://github.com/acme/widgets/pull/7\t%s\n' "$head"; exit ;;
-    "pr view --json headRefOid --jq .headRefOid") cat "$PR/head"; exit ;;
-    "pr view "*) refuse "unknown fields" ;;
-    "api graphql "*READY_FOR_REVIEW_EVENT*)
-        case "$args" in "api graphql --include -f owner=acme -f name=widgets -F pr=7 "*" --hostname github.com") ;; *) refuse "not pull request 7 of acme/widgets" ;; esac
-        printf 'HTTP/2.0 200 OK\r\nDate: %s\r\n\r\n' "$(jq -nr 'now | strftime("%a, %d %b %Y %H:%M:%S GMT")')"
-        echo '{"data": {"repository": {"pullRequest": {"state": "OPEN", "isDraft": false, "mergeable": "MERGEABLE", "updatedAt": "2020-01-01T00:00:00Z", "timelineItems": {"nodes": []}}}}}'
-        exit ;;
-esac
-GH
-    printf '[ "$1" = api ] && exec "%s/gh" "$@"\n' "$WORKDIR/claimgh"
-    echo '[ "$1 $2" = "issue view" ] || { echo "gh stand-in: unsupported $*" >&2; exit 1; }'
-    printf 'f="%s/$3.json"\n' "$GH_ISSUES"
-    echo '[ -f "$f" ] || { echo "gh stand-in: no issue $3" >&2; exit 1; }'
-    echo 'cat "$f"'
-} > "$WORKDIR/bin/gh"
-chmod +x "$WORKDIR/bin/gh"
-export PATH="$WORKDIR/bin:$PATH"
-
-jq -n --arg b "Running \`./greet.sh ''\` prints \`Hello, !\` instead of \`error: name required\`." \
-    '{body: $b, labels: [{name: "bug"}]}' > "$GH_ISSUES/1.json"
-jq -n '{body: "Drop the exclamation mark: ./greet.sh World should print Hello, World. Update the expected value in tests/greet_test.sh to match.", labels: []}' > "$GH_ISSUES/2.json"
-jq -n '{body: "Add a test for a second name.", labels: []}' > "$GH_ISSUES/3.json"
+. "$SCRIPT_DIR/testdata/test-change-routes-testlib.sh" || exit 1
 
 # ==============================================================================
 echo "--- the declarations"
@@ -204,11 +135,42 @@ case "$(q '.states.pass_counting.gates.tests_counted.command')" in
     *"test-change.sh\" status \"{{SESSION_NAME}}\""*) pass "tests_counted runs test-change.sh status" ;;
     *) fail "tests_counted is [$(q '.states.pass_counting.gates.tests_counted')]" ;;
 esac
-[ "$(q '[.states.pass_counting.transitions[] | select(.when.counting_status == "declined") | "\(.when["gates.tests_counted.exit_code"])>\(.target)"] | join(",")')" = "1>implementation" ] \
+case "$(q '.states.pass_counting.gates.tests_counted.command')" in
+    *" --late-rounds"*) pass "tests_counted asks for the late rounds" ;;
+    *) fail "tests_counted doesn't ask for the late rounds: [$(q '.states.pass_counting.gates.tests_counted.command')]" ;;
+esac
+case "$(q '.states.verification_ready.gates.tests_due.command')" in
+    *"test-change.sh\" status \"{{SESSION_NAME}}\" --before-verification"*) pass "verification_ready asks for a due test before the suite" ;;
+    *) fail "tests_due is [$(q '.states.verification_ready.gates.tests_due')]" ;;
+esac
+for st in pass_counting ci_pass_counting; do
+    [ "$(q "[.states.$st.transitions[] | select(.when[\"gates.tests_counted.exit_code\"] == 4) | \"\(.when.counting_status)>\(.target)\"] | sort | join(\",\")")" \
+        = "blocked>release_issue,declined>$([ "$st" = pass_counting ] && echo implementation || echo ci_monitor),green_failed>$([ "$st" = pass_counting ] && echo implementation || echo ci_monitor),panels_due>implementation,test_gap>implementation" ] \
+        && pass "$st: every answer has its edge while the panels are open (exit 4)" || fail "$st: the exit-4 edges are [$(q ".states.$st.transitions")]"
+    # At 5 the panels are closed: only the end, and after CI the fix's own green,
+    # which goes to ci_monitor. From pass_counting that lap would reach the panels.
+    [ "$(q "[.states.$st.transitions[] | select(.when[\"gates.tests_counted.exit_code\"] == 5) | \"\(.when.counting_status)/\(.when[\"gates.fix_green.exit_code\"] // \"-\")\"] | sort | join(\",\")")" \
+        = "$([ "$st" = pass_counting ] && echo "blocked/-" || echo "blocked/-,green_failed/1")" ] \
+        && pass "$st: with the panels closed (exit 5), no edge leads back to them" || fail "$st: the exit-5 edges are [$(q ".states.$st.transitions")]"
+    [ "$(q "[.states.$st.transitions[] | select(.when.counting_status == \"panels_due\") | .when[\"gates.tests_counted.exit_code\"]] | map(tostring) | join(\",\")")" = 4 ] \
+        && pass "$st: panels_due leads on at exit 4 alone" || fail "$st: the panels_due edges are [$(q ".states.$st.transitions")]"
+done
+# At 2 nothing is decided, so the run holds: only the agent's own blocked leads on.
+for st in verification_ready pass_counting ci_pass_counting; do
+    [ "$st" = verification_ready ] && gate=tests_due || gate=tests_counted
+    [ "$(q "[.states.$st.transitions[] | select(.when[\"gates.$gate.exit_code\"] == 2) | \"\(.when.counting_status)>\(.target)\"] | join(\",\")")" \
+        = "$([ "$st" = verification_ready ] || echo "blocked>release_issue")" ] \
+        && pass "$st: a $gate that can't decide (exit 2) ends nothing by itself" || fail "$st: the exit-2 edges are [$(q ".states.$st.transitions")]"
+done
+# verification_ready's blocked edges don't name tests_due; nothing else may leave it out.
+[ "$(q '[.states.verification_ready.transitions[] | select((.when["gates.tests_due.exit_code"] // "-") == "-") | "\(.when.verification_go // "-")>\(.target)"] | unique | join(",")')" \
+    = "blocked>release_issue,go>verification_plan" ] \
+    && pass "verification_ready: only blocked and a go on an outdated plan lead on whatever tests_due says" || fail "the edges without tests_due are [$(q '.states.verification_ready.transitions')]"
+[ "$(q '[.states.pass_counting.transitions[] | select(.when.counting_status == "declined") | "\(.when["gates.tests_counted.exit_code"])>\(.target)"] | join(",")')" = "1>implementation,4>implementation" ] \
     && pass "declined goes back to implementation" || fail "the declined edges are [$(q '[.states.pass_counting.transitions[] | select(.when.counting_status == "declined")]')]"
 [ "$(q '[.states.pass_counting.transitions[] | select(.when["gates.tests_counted.exit_code"] == 3) | "\(.when | keys | join("+"))>\(.target)"] | join(",")')" = "gates.tests_counted.exit_code>release_issue" ] \
     && pass "exit 3, the retry budget spent, goes to done_blocked (through the hand-back) with no evidence" || fail "the exit-3 edges are [$(q '.states.pass_counting.transitions')]"
-[ "$(q '[.states.pass_counting.transitions[] | select(.when.counting_status == "test_gap") | "\(.when["gates.tests_counted.exit_code"])/\(.when["gates.fix_green.exit_code"] // "-")>\(.target)"] | join(",")')" = "1/->implementation,0/1>implementation" ] \
+[ "$(q '[.states.pass_counting.transitions[] | select(.when.counting_status == "test_gap") | "\(.when["gates.tests_counted.exit_code"])/\(.when["gates.fix_green.exit_code"] // "-")>\(.target)"] | join(",")')" = "1/->implementation,0/1>implementation,4/->implementation" ] \
     && pass "a test gap goes back to implementation from a held edit or a fix held on its green" \
     || fail "the test_gap edges are [$(q '[.states.pass_counting.transitions[] | select(.when.counting_status == "test_gap")]')]"
 # A run with no hosted-of-record record has hosted_settled at 0 (the gate
@@ -219,12 +181,12 @@ esac
 [ "$(q '.states.ci_pass_counting.gates.tests_counted.command')" = "$(q '.states.pass_counting.gates.tests_counted.command')" ] \
     && [ "$(q '.states.ci_pass_counting.gates.fix_green.command')" = "$(q '.states.pass_counting.gates.fix_green.command')" ] \
     && pass "ci_pass_counting runs pass_counting's two gates" || fail "ci_pass_counting's gates are [$(q '.states.ci_pass_counting.gates')]"
-[ "$(q '[.states.ci_pass_counting.transitions[] | select(.when.counting_status == "declined") | .target] | join(",")')" = ci_monitor ] \
+[ "$(q '[.states.ci_pass_counting.transitions[] | select(.when.counting_status == "declined") | "\(.when["gates.tests_counted.exit_code"])>\(.target)"] | join(",")')" = "1>ci_monitor,4>ci_monitor" ] \
     && pass "declined at ci_pass_counting goes back to ci_monitor" || fail "the declined edges are [$(q '.states.ci_pass_counting.transitions')]"
-[ "$(q '[.states.ci_pass_counting.transitions[] | select(.when.counting_status == "test_gap") | "\(.when["gates.tests_counted.exit_code"])/\(.when["gates.fix_green.exit_code"] // "-")>\(.target)"] | join(",")')" = "1/->implementation,0/1>implementation" ] \
+[ "$(q '[.states.ci_pass_counting.transitions[] | select(.when.counting_status == "test_gap") | "\(.when["gates.tests_counted.exit_code"])/\(.when["gates.fix_green.exit_code"] // "-")>\(.target)"] | join(",")')" = "1/->implementation,0/1>implementation,4/->implementation" ] \
     && pass "a test gap at ci_pass_counting goes back to implementation, as at pass_counting" \
     || fail "ci_pass_counting's test_gap edges are [$(q '[.states.ci_pass_counting.transitions[] | select(.when.counting_status == "test_gap")]')]"
-[ "$(q '.states.ci_pass_counting.accepts.counting_status.values | join(",")')" = "green_failed,declined,test_gap,blocked" ] \
+[ "$(q '.states.ci_pass_counting.accepts.counting_status.values | join(",")')" = "green_failed,declined,test_gap,panels_due,blocked" ] \
     && pass "ci_pass_counting accepts test_gap" || fail "ci_pass_counting accepts [$(q '.states.ci_pass_counting.accepts.counting_status.values')]"
 [ "$(q '[.states | to_entries[] | . as $s | .value.transitions[]? | select(.when.counting_status == "test_gap") | $s.key] | unique | join(",")')" = "ci_pass_counting,pass_counting" ] \
     && pass "test_gap leaves only the two counting states" || fail "test_gap edges leave [$(q '[.states | to_entries[] | . as $s | .value.transitions[]? | select(.when.counting_status == "test_gap") | $s.key] | unique')]"
@@ -238,114 +200,16 @@ esac
     && pass "every pr_precheck edge toward pr_creation needs tests_still_counted to pass" || fail "pr_precheck's edges are [$(q '.states.pr_precheck.transitions')]"
 grep -qE 'gh pr (edit|comment)' "$TC" && fail "test-change.sh calls gh pr edit or comment" || pass "test-change.sh writes nothing to a pull request"
 
-# ==============================================================================
-# The repository.
-REPO="$WORKDIR/repo"
-mkdir -p "$REPO/tests" "$REPO/.claude/shirabe-extensions"
-cd "$REPO" || exit 1
-git init -q -b main .
-cat > greet.sh <<'EOF'
-#!/bin/sh
-echo "Hello, $1!"
-EOF
-cat > tests/run.sh <<'EOF'
-#!/bin/sh
-# Runs every tests/*_test.sh; non-zero when any fails.
-rc=0
-for t in tests/*_test.sh; do
-    [ -e "$t" ] || continue
-    sh "$t" || rc=1
-done
-exit $rc
-EOF
-cat > tests/greet_test.sh <<'EOF'
-#!/bin/sh
-out=$(./greet.sh World)
-[ "$out" = "Hello, World!" ] || { echo "expected Hello, World! got $out"; exit 1; }
-EOF
-printf '# greet\n\n## Repo Visibility: Private\n' > CLAUDE.md
-printf '%s\n' '{"schema":"shirabe-verification-map/v1","commands":{"tests":{"run":["sh","tests/run.sh"]}},"entries":[],"default":["tests"]}' \
-    > .claude/shirabe-extensions/verification-map.json
-chmod +x greet.sh tests/run.sh tests/greet_test.sh
-git add -A
-git commit -q -m init
-
-RESP=""
-STATE=""
-tick() {
-    if [ -n "${2:-}" ]; then
-        RESP=$(koto next "$1" --with-data "$2" --no-cleanup 2>/dev/null)
-    else
-        RESP=$(koto next "$1" --no-cleanup 2>/dev/null)
-    fi
-    STATE=$(koto status "$1" 2>/dev/null | jq -r '.current_state // empty')
-}
-slog() { printf '%s' "$HOME/.koto/sessions/$1/koto-$1.state.jsonl"; }
-visits() {
-    jq -s --arg st "$2" '[.[] | select(.type == "transitioned" and .payload.to == $st)] | length' "$(slog "$1")" 2>/dev/null
-}
-expect_state() { [ "$STATE" = "$2" ] && pass "$1: at $2" || fail "$1: at [$STATE], expected $2"; }
-gate_stdout() {
-    printf '%s' "$RESP" | jq -r --arg g "$1" '.blocking_conditions[]? | select(.name == $g) | .failure.captured.stdout // ""'
-}
-ledger() { koto context get "$1" test_change_ledger.jsonl 2>/dev/null; }
-
-# walk_to_implementation <session> <issue> <level> [<more init vars>...]: a
-# branch off main and a session through fix_determination to implementation
-# (a change) or reproduce (a fix), where the level is raised to <level>
-# (review_level_check sets it from the facts, and keeps a raise).
-walk() {
-    local s=$1 n=$2 level=$3
-    shift 3
-    git checkout -q "${WALK_FROM:-main}"
-    git checkout -q -b "case-$s"
-    koto init "$s" --template "$TEMPLATE" --var ARTIFACT_PREFIX="issue_$n" --var ISSUE_NUMBER="$n" \
-        --var PLUGIN_ROOT="$PLUGIN_ROOT" "$@" >/dev/null 2>"$WORKDIR/init.err" \
-        || { fail "$s: koto init failed: $(cat "$WORKDIR/init.err")"; return 1; }
-    tick "$s" "{\"mode\":\"issue_backed\",\"issue_number\":\"$n\"}"
-    tick "$s" '{"status":"override"}'
-    tick "$s" '{"status":"override"}'
-    printf '# Issue %s\n\n## Acceptance Criteria\n\n- [ ] greet prints the greeting the issue asks for\n' "$n" | koto context add "$s" context.md >/dev/null 2>&1
-    printf 'plan\n' | koto context add "$s" plan.md >/dev/null 2>&1
-    # The plan_ready tick runs through fix_determination and leaves it: its
-    # kind_route gate routes on the kind the action has just recorded.
-    tick "$s" '{"plan_outcome":"plan_ready"}'
-    [ "$(visits "$s" fix_determination)" = 1 ] || { fail "$s: fix_determination entered [$(visits "$s" fix_determination)] times"; return 1; }
-    case "$STATE" in implementation|reproduce) ;; *) fail "$s: at [$STATE], not past fix_determination"; return 1 ;; esac
-    "$RL" set "$s" "$level" >/dev/null 2>"$WORKDIR/set.err" || { fail "$s: review-level.sh set failed: $(cat "$WORKDIR/set.err")"; return 1; }
-    return 0
-}
-
-settle_verification() {
-    local i=0
-    # A local run holds at verification_ready until the go (shirabe#2485).
-    [ "$STATE" = verification_ready ] && tick "$1" '{"verification_go":"go"}'
-    while [ "$STATE" = verification ] && [ "$i" -lt 12 ]; do
-        tick "$1"
-        i=$((i + 1))
-    done
-}
-
-drop_mark() {
-    printf '#!/bin/sh\necho "Hello, $1"\n' > greet.sh
-    sed -i.bak 's/Hello, World!/Hello, World/g' tests/greet_test.sh && rm -f tests/greet_test.sh.bak
-}
-
-# record_round <session> <panel> <round JSON>: records a round, each entry
-# given the run its decision in <panel>_scope.json names.
-record_round() {
-    printf '%s\n' "$3" > "$WORKDIR/round.json"
-    panel_round_runs "$1" "$2" "$WORKDIR/round.json"
-    "$PS" --record "$2" "$1" "$WORKDIR/round.json" 2>"$WORKDIR/record.err" \
-        || fail "$1: panel-scope.sh --record $2 failed: $(cat "$WORKDIR/record.err")"
-}
-JUDGED='"test_edits":[{"path":"tests/greet_test.sh","judgment":"corrects"}]'
+test_change_repo || exit 1
 
 # ==============================================================================
 echo "--- an edited test no panel judged: held as due, then counted from the panels"
 
+# The check in front of the suite always passes here. A test that becomes due
+# while the suite runs meets pass_counting the same way.
+stub_gate "$TEMPLATE" "$WORKDIR/no-early-check/work-on.md" verification_ready tests_due 0
 S=tc_edit
-if walk "$S" 2 full --var ISSUE_TYPE=task; then
+if TEMPLATE="$WORKDIR/no-early-check/work-on.md" walk "$S" 2 full --var ISSUE_TYPE=task; then
     expect_state "a change" implementation
     [ "$(ledger "$S" | head -n 1 | jq -r '"\(.event)|\(.author)"')" = "header|agent:$S" ] \
         && pass "fix_determination wrote the ledger's header with the run as author" \
@@ -499,7 +363,7 @@ echo "--- a test gap found at pass_counting: back through implementation to a re
 
 
 S=tc_gap
-if walk "$S" 2 full; then
+if TEMPLATE="$WORKDIR/no-early-check/work-on.md" walk "$S" 2 full; then
     drop_mark
     git commit -q -am "feat: drop the exclamation mark"
     "$TC" note "$S" --file tests/greet_test.sh --reason "the issue asks for the expected value to change" >/dev/null 2>&1
@@ -590,65 +454,8 @@ fi
 
 # ==============================================================================
 # The shipped pr_precheck, ci_monitor and ci_pass_counting blocks, run by a
-# fixture that starts in front of them: no gh call, no pull request.
-
-# extract_state <name>: the state's block from the template's frontmatter.
-extract_state() {
-    awk -v want="  $1:" '
-        $0 == want { found = 1; print; next }
-        found && /^  [a-zA-Z_][a-zA-Z0-9_]*:$/ { exit }
-        found && /^---$/ { exit }
-        found { print }
-    ' "$TEMPLATE"
-}
-# stub_block <block> <gate=exit>...: the named gates' commands replaced.
-stub_block() {
-    local block="$1"; shift
-    printf '%s\n' "$block" | awk -v stubs="$*" '
-        BEGIN { n = split(stubs, a, " "); for (i = 1; i <= n; i++) { split(a[i], kv, "="); ex[kv[1]] = kv[2] } }
-        /^      [a-z_]+:$/ { gate = $1; sub(/:$/, "", gate) }
-        /^        command:/ { if (gate in ex) { print "        command: \"exit " ex[gate] "\""; next } }
-        # The rule-distance probe gates pass, as they do for a run in no arm;
-        # probe_test.sh and probe-routes_test.sh exercise them.
-        /^        command:/ { if (gate == "probe_ack" || gate == "probe_value_absent") { print "        command: \"exit 0\""; next } }
-        { print }'
-}
-# fixture <file> <first-state> <blocks> <stub terminals...>
-fixture() {
-    local f=$1 first=$2 blocks=$3 t
-    shift 3
-    {
-        printf '%s\n' '---' 'name: test-change-fixture' 'version: "1.0"' \
-            'description: The shipped counting blocks after a passing check.' 'initial_state: start' \
-            'variables:' \
-            '  PLUGIN_ROOT:' '    description: plugin root' '    required: false' \
-            '  SHARED_BRANCH:' '    description: shared branch' '    required: false' \
-            '  VERIFICATION:' '    description: verification' '    required: false' \
-            '    default: auto' '    values: [auto, local, hosted-ci]' \
-            'states:' '  start:' '    transitions:' "      - target: $first"
-        printf '%s\n' "$blocks"
-        printf '%s\n' '  cascade_entry:' '    transitions:' '      - target: done'
-        for t in "$@"; do printf '%s\n' "  $t:" '    terminal: true'; done
-        printf '%s\n' '  release_issue:' '    transitions:' '      - target: done_blocked'
-        printf '%s\n' '  done:' '    terminal: true' '  done_blocked:' '    terminal: true' '    failure: true' \
-            '    accepts:' '      failure_reason:' '        type: string' '---' '' '## start' '' 'Start.'
-        for t in $(printf '%s\n' "$blocks" | awk '/^  [a-z_]+:$/ { sub(/:$/, ""); print $1 }') cascade_entry "$@" done release_issue done_blocked; do
-            printf '%s\n' '' "## $t" '' 'Stub.'
-        done
-    } > "$f"
-    # The cut-out states name unit_ended: its shipped declarations.
-    unit_ended_fixture "$TEMPLATE" "$f"
-}
-# fixture_session <session> <template>: a session on the current branch with
-# impl_base, the rules copy and a change determination, and the ledger's header.
-fixture_session() {
-    koto init "$1" --template "$2" --var PLUGIN_ROOT="$PLUGIN_ROOT" --var VERIFICATION=local >"$WORKDIR/init.err" 2>&1 \
-        || { fail "$1: koto init failed: $(cat "$WORKDIR/init.err")"; return 1; }
-    git rev-parse HEAD | koto context add "$1" impl_base >/dev/null 2>&1
-    koto context add "$1" review_level_rules.tsv < "$PLUGIN_ROOT/skills/work-on/references/review-level-rules.tsv" >/dev/null 2>&1
-    printf '{"ts":"t","event":"determine","kind":"change","source":"none"}\n' | koto context add "$1" fix_kind.jsonl >/dev/null 2>&1
-    "$TC" init "$1" >/dev/null 2>"$WORKDIR/tcinit.err" || { fail "$1: test-change.sh init failed: $(cat "$WORKDIR/tcinit.err")"; return 1; }
-}
+# fixture that starts in front of them (fixture, in the test library): no gh
+# call, no pull request.
 
 echo "--- end to end: a test edited after the panels looked is held until a re-verifier judges it"
 
@@ -1007,6 +814,9 @@ git checkout -q main
 git checkout -q -b case-ci-unread-no
 S=tc_ci_unread_no
 if fixture_session "$S" "$WORKDIR/ci-gap.md"; then
+    # Merged, so no late round is open either; late-test-rounds-routes_test.sh
+    # has the rounds an open pull request still allows.
+    echo MERGED > "$WORKDIR/pr/state"
     ci_unread "$S"
     echo '[{"name":"test","bucket":"fail"}]' > "$WORKDIR/pr/checks"
     tick "$S"

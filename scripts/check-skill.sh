@@ -110,8 +110,11 @@
 # the merge-base is used. Only the base changes; what follows is the same.
 # A part of a split skill (--local-part) always uses the merge-base.
 # CHECK_SKILL_CHANGED, when set, still wins. Selection is opt-in: a
-# skill with no check-skill.tsv runs every suite, unless every changed path is
-# under an evals/ (the rule below). Otherwise each changed path is classified,
+# skill whose check-skill.tsv has no `shared`, `all` or `walk` row, or that has
+# no such file, runs every suite, unless every changed path is under an evals/
+# (the rule below). `cost`, `own-slice` and `local-parts` rows order and split
+# the suites; they say nothing about what a suite reads, so they don't opt a
+# skill in. Otherwise each changed path is classified,
 # and any path that selects every suite settles the run:
 #   - nothing changed, or no merge-base: every suite;
 #   - a path under any skill's evals/ (skills/<name>/evals/): the suites
@@ -204,9 +207,10 @@
 #                                  whatever else the path selects. A suite
 #                                  whose walk covers several globs has a row
 #                                  for each
-#   cost <suite file name> <secs>  the suite's measured CPU seconds; suites
-#                                  launch costliest first, unlisted ones last
-#                                  in glob order
+#   cost <suite file name> <secs>  the suite's measured seconds, CPU or wall as
+#                                  the file's own header says, the same for
+#                                  every row; suites launch costliest first,
+#                                  unlisted ones last in glob order
 #   own-slice <suite file name>    under SUITE_SLICE i/n with n of 2 or more,
 #                                  the suite takes slice n to itself: when it
 #                                  is among the suites that would launch,
@@ -952,6 +956,13 @@ map_rows() {
     awk -F'\t' -v k="$1" '$1 == k { sub(/^[^\t]*\t/, ""); print }' "$MAP"
 }
 
+# opted_in: 0 when check-skill.tsv has a row of a kind that says what a suite
+# reads, a malformed one included, so walk_problem gets to see it.
+opted_in() {
+    [ -f "$MAP" ] || return 1
+    awk -F'\t' '$1 == "shared" || $1 == "all" || $1 == "walk" { f = 1 } END { exit !f }' "$MAP"
+}
+
 # changed_paths: the paths this branch changes, one per line (see "Selecting
 # suites"). Returns 1 when there is no merge-base to diff against.
 changed_paths() {
@@ -1279,15 +1290,17 @@ READERS=""
 READERS_DONE=""
 select_suites() {
     local paths p name rows every sourced shared names hits units engines s
-    if [ ! -f "$MAP" ]; then
-        # Without the file, a change only to evals/ still selects, since the
-        # rule needs none of its rows.
+    if ! opted_in; then
+        # Nobody has classified the suites, so a narrower selection could miss
+        # one. A change only to evals/ still selects, since that rule needs no
+        # row.
         if [ ${#suites[@]} -gt 0 ] && paths=$(changed_paths) && [ -n "$paths" ] \
             && ! grep -qv "$EVALS_PATH_RE" <<<"$paths"; then
             SELECTED=$(evals_readers)
             return
         fi
         ALL_REASON="$SKILL_DIR has no check-skill.tsv"
+        [ ! -f "$MAP" ] || ALL_REASON="$MAP has no shared, all or walk row"
         return
     fi
     if [ ${#suites[@]} -eq 0 ]; then

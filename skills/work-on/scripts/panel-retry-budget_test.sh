@@ -398,10 +398,20 @@ OUT2=$(budget acct scrutiny 4 2>/dev/null)
 OUT3=$(budget acct scrutiny 3 2>/dev/null)
 if [ "$OUT" = "verdict=retry retry=1 ceiling=3" ] \
     && [ "$OUT2" = "verdict=retry retry=2 ceiling=3" ] \
-    && [ "$OUT3" = "verdict=retry retry=3 ceiling=3" ]; then
+    && [ "${OUT3%%$'\n'*}" = "verdict=retry retry=3 ceiling=3" ]; then
     pass "the printed retry number counts the grants"
 else
     fail "printed [$OUT] [$OUT2] [$OUT3]"
+fi
+# The first two grants above are one line each. The last one also says what a
+# test edited after it needs.
+LAST=${OUT3#*$'\n'}
+if [ "$(printf '%s\n' "$OUT3" | wc -l | tr -d ' ')" = 2 ] \
+    && [[ $LAST == "last retry: a test edited from now on still needs a panel's judgment"* ]] \
+    && [[ $LAST == *"at most two late rounds"* ]] && [[ $LAST == *"one judgment in place"* ]]; then
+    pass "the last grant says how a test edited later gets judged"
+else
+    fail "the last grant printed [$OUT3]"
 fi
 OUT=$(budget acct scrutiny 1 2>/dev/null)
 case "$OUT" in
