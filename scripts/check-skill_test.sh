@@ -1270,6 +1270,7 @@ expect_listed "  ... and an evals change beside any other runs every suite" "$AL
 for c in \
     'cost\tone_test.sh\t5' \
     'own-slice\tone_test.sh' \
+    'alone\tone_test.sh' \
     'local-parts\t2' \
     'cost\tone_test.sh\t5\nown-slice\ttwo_test.sh\nlocal-parts\t2'; do
     select_tree
@@ -3841,6 +3842,104 @@ else
         fail "  ... the $GATE_N slices do not list every coordinate suite exactly once; missing or repeated: $(printf '%s\n' $GATE_ALL $COORD_ALL | sort | uniq -u | tr '\n' ' ')$(printf '%s\n' $GATE_ALL | sort | uniq -d | tr '\n' ' ')"
     fi
 fi
+
+# -- Suites that run alone, and the figures of a pass (shirabe#3754) ---------------
+# Every suite notes its start and its end. `timed` has an alone row and a cost
+# between the others', so suites come before and after it.
+ALONE_LOG="$WORK/alone-log"
+export ALONE_LOG
+alone_tree() {
+    local s
+    new_tree
+    mkdir -p "$ROOT/skills/demo/scripts"
+    for s in a b c d timed; do
+        printf 'echo "start %s" >> "$ALONE_LOG"\nsleep 1\necho "end %s" >> "$ALONE_LOG"\n' "$s" "$s" \
+            > "$ROOT/skills/demo/scripts/${s}_test.sh"
+    done
+    printf 'cost\ta_test.sh\t50\ncost\tb_test.sh\t40\ncost\ttimed_test.sh\t30\ncost\tc_test.sh\t20\ncost\td_test.sh\t10\n' \
+        > "$ROOT/skills/demo/check-skill.tsv"
+    : > "$ALONE_LOG"
+}
+# overlaps: `timed`, when it ran beside another suite, and `others`, when two
+# others ran beside each other.
+overlaps() {
+    awk '$1 == "end" { delete on[$2]; next }
+         { for (o in on) f[($2 == "timed" || o == "timed") ? "timed" : "others"] = 1; on[$2] = 1 }
+         END { print (f["timed"] ? "timed " : "") (f["others"] ? "others" : "") }' "$ALONE_LOG"
+}
+alone_tree
+export CHECK_SKILL_JOBS=3
+run_check
+expect "without an alone row every suite passes" 0 "ok: bash skills/demo/scripts/timed_test.sh"
+[ "$(overlaps)" = "timed others" ] && pass "  ... and the suites run beside each other" \
+    || fail "  ... the suites run beside each other: $(tr '\n' ',' < "$ALONE_LOG")"
+printf 'alone\ttimed_test.sh\nalone\ta_test.sh\n' >> "$ROOT/skills/demo/check-skill.tsv"
+# alone_run <what> <the log's first lines> <SUITE_SLICE> [args...]: those lines
+# reach to the end of the last suite with an alone row.
+alone_run() {
+    local what=$1 want=$2 slice=$3
+    shift 3
+    : > "$ALONE_LOG"
+    run_part "" "$slice" "$@"
+    expect "$what: the suites pass" 0
+    case "$(tr '\n' ',' < "$ALONE_LOG")" in
+        "$want"*) pass "  ... and the marked one runs beside no other" ;;
+        *) fail "  ... the log begins [$(tr '\n' ',' < "$ALONE_LOG")], want [$want]" ;;
+    esac
+}
+alone_run "alone rows" "start a,end a,start b,end b,start timed,end timed," ""
+[ "$(overlaps)" = others ] && pass "  ... with the last two beside each other" \
+    || fail "  ... with the last two beside each other: $(tr '\n' ',' < "$ALONE_LOG")"
+# The balance puts a, c and d in one half, b and timed in the other.
+alone_run "an alone row, in the first slice" "start a,end a," 1/2
+alone_run "an alone row, in the last slice" "start b,end b,start timed,end timed," 2/2
+printf 'local-parts\t2\n' >> "$ROOT/skills/demo/check-skill.tsv"
+alone_run "an alone row, in the first local part" "start a,end a," "" --local-part 1
+alone_run "an alone row, in the last local part" "start b,end b,start timed,end timed," "" --local-part 2
+unset CHECK_SKILL_JOBS
+
+# The row opts nothing in to the narrower selection, and names a suite.
+alone_tree
+printf 'alone\ttimed_test.sh\n' > "$ROOT/skills/demo/check-skill.tsv"
+run_check
+expect "an alone row by itself is accepted" 0 "check-skill: demo passed"
+for row in 'alone\tgone_test.sh' 'alone\ttimed.sh' 'alone\t../timed_test.sh' 'alone\t' 'alone'; do
+    alone_tree
+    printf "$row\n" >> "$ROOT/skills/demo/check-skill.tsv"
+    run_check
+    expect "the row [$row] is refused" 2 "check-skill: an alone row of check-skill.tsv names [" \
+        "which is not one of skills/demo's suites"
+    [ -s "$ALONE_LOG" ] && fail "  ... but a suite ran"
+done
+run_part "" 1/2 --list
+expect "  ... in a slice too, and when only listing" 2 "an alone row of check-skill.tsv names ["
+
+# A passing suite's and a passing case's `figure: ` lines are shown.
+new_tree
+mkdir -p "$ROOT/skills/demo/scripts" "$ROOT/scripts/cases"
+printf 'echo hidden\necho "figure: best 12 ms"\necho "not a figure: 3"\n' > "$ROOT/skills/demo/scripts/timed_test.sh"
+printf '#!/bin/sh\necho hidden\necho "figure: ratio 0.5"\n' > "$ROOT/scripts/cases/timed.sh"
+printf '#!/bin/sh\nexit 1\n' > "$ROOT/scripts/cases/bad.sh"
+chmod +x "$ROOT/scripts/cases/timed.sh" "$ROOT/scripts/cases/bad.sh"
+write_evals '{"skill_name": "demo", "evals": [{"name": "timed-case", "grader": "script", "handoff": "demo", "run": "scripts/cases/timed.sh", "alone": true}]}'
+track_tree
+run_check
+expect "a pass prints the figures of its suites and its cases" 0 \
+    "ok: bash skills/demo/scripts/timed_test.sh
+    figure: best 12 ms" \
+    "ok: script cases (1 of 1 passed)
+    demo timed-case
+      figure: ratio 0.5"
+if out_has hidden || out_has "not a figure"; then
+    fail "  ... and nothing else of their output: $OUT"
+else
+    pass "  ... and nothing else of their output"
+fi
+write_evals '{"skill_name": "demo", "evals": [{"name": "timed-case", "grader": "script", "handoff": "demo", "run": "scripts/cases/timed.sh"}, {"name": "bad", "grader": "script", "handoff": "demo", "run": "scripts/cases/bad.sh"}]}'
+run_check
+expect "a passing case's figures are shown beside another's failure" 1 "FAIL: script case: demo bad" \
+    "    demo timed-case
+      figure: ratio 0.5"
 
 # -- What a suite starts with, and the runner it starts through -------------------
 # A suite is a background job of the check, and a bash without job control

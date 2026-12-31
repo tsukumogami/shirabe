@@ -620,9 +620,27 @@ class ContainmentTest(unittest.TestCase):
                 rule = m.group(1)
                 self.assertIn("handoff-execute-contract' (#1): %s" % rule, out)
 
+    def test_a_wrong_key_or_mark_is_refused_by_both(self):
+        for more in ({"allone": True}, {"Alone": True}, {"alone": "true"}, {"alone": 1}, {"alone": None},
+                     {"timeout": 0}, {"timeout": "60"}, {"timeout": 301}, {"timeout": 600},
+                     {"timeout": 600, "alone": False}, {"timeout": 601, "alone": True}):
+            with self.subTest(more=more):
+                rc, out = self.fx.check([script_case(**more)])
+                self.assertEqual(rc, 1, out)
+                rrc, rout = self.fx.runner()
+                self.assertEqual(rrc, 1, rout)
+                m = re.search(r"^FAIL 34 handoff-execute-contract: refused: (.*)$", rout, re.M)
+                self.assertIsNotNone(m, rout)
+                self.assertIn("handoff-execute-contract' (#1): %s" % m.group(1), out)
+
     def test_a_contained_run_passes_both(self):
-        rc, out = self.fx.check([script_case()])
-        self.assertEqual(rc, 0, out)
+        for more in {}, {"alone": True}, {"alone": False}, {"timeout": 5}, {"timeout": 300}, \
+                {"timeout": 600, "alone": True}:
+            with self.subTest(more=more):
+                rc, out = self.fx.check([script_case(**more)])
+                self.assertEqual(rc, 0, out)
+                rrc, rout = self.fx.runner()
+                self.assertEqual(rrc, 0, rout)
 
 
 class HandoffPartsTest(unittest.TestCase):

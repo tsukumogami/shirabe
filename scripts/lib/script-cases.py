@@ -36,7 +36,10 @@ script case to run needs no repository. --for takes neither --scenario nor
 --jobs <n> (1 to 99, default 1) runs up to n of --for's or --all's cases at
 once. The results print in the order a one-at-a-time run prints them, each
 once it and every case before it are done, a case's lines together. Each case
-keeps its own time limit, counted from its own start. With --all and more than
+keeps its own time limit, counted from its own start. A case whose entry says
+`"alone": true` starts only when no other case is running, and no other starts
+until it has ended, whatever <n> is; its time doesn't count that wait. It is for
+a case that times something. With --all and more than
 one job, standard error gets `script-cases: took <skill> <id> <name>: 14.6 s`
 after each result, since the times the results print at no longer give it, and
 a case that ends with no result of its own is a FAIL that says it did not run.
@@ -73,6 +76,11 @@ cases also carry a number in `id`; a new one takes none. In every output line
 this text shows, above or below, a case with no id has its name alone:
 `PASS <name>`.
 
+A case may also set `timeout` (below) and `alone`, true for a case that runs
+beside no other (--jobs, above). A key that isn't one of CASE_KEYS is refused,
+and so are an `alone` that isn't true or false and a `timeout` longer than the
+case may have.
+
 Before anything runs, `run` is split into words on spaces and checked:
 
   - the first word must resolve through realpath to a regular file, not a
@@ -87,7 +95,8 @@ Before anything runs, `run` is split into words on spaces and checked:
 
 A case that breaks a rule is refused with the rule named and counts as a
 failed case. scripts/lib/check-evals-shape.py refuses the same cases with the
-same rule text, calling containment() here rather than keeping a copy.
+same rule text, calling containment() and entry_problem() here rather than
+keeping a copy.
 
 The words are executed directly, never through a shell, from the
 repository root, with this closed environment and nothing else from the
@@ -104,7 +113,8 @@ RUNNER_ variable, and no CI, reaches a case.
 
 Each case runs in its own process
 group and the group is killed (SIGKILL) when its timeout runs out: 300
-seconds, or a shorter `timeout` (in seconds) the case sets. A TERM or INT to
+seconds, or the `timeout` (in seconds) the case sets. That may be shorter, and
+for a case marked `alone` it may be up to 600. A TERM or INT to
 the runner kills every running case's group the same way, and starts no other
 case, before the runner exits (143 or 130). One signal is enough, whenever it
 lands. A caller that keeps the runner in its own process group, as
@@ -117,6 +127,7 @@ sequences stripped (newline and tab kept), cut to its last 200 lines.
 Output, one line per case, then the total over the script cases run:
 
   PASS 34 handoff-execute-contract
+      figure: <a line of its output that starts so>
   FAIL 35 other-case: exited 1
       <reason lines>
   DESCRIBED 2 some-described-behaviour
@@ -124,6 +135,10 @@ Output, one line per case, then the total over the script cases run:
   described: N description cases listed; graded cases don't run
   script cases: P of N passed
   script cases: R of N listed ran
+
+A passing case's output isn't printed, except the lines that start with
+`figure: `, the last 200 of them: a timed case prints its times so, and how
+close it was to its limit can then be read from any run.
 
 The last line is --all's, and a <skill> selection prints it only when a
 listed case didn't run; a case its rules refuse counts as run. The
@@ -193,6 +208,7 @@ Exit codes:
   130, 143 - stopped by INT or TERM; every running case's group is killed
 """
 
+import contextlib
 import hashlib
 import importlib.util
 import json
@@ -212,6 +228,10 @@ from concurrent.futures import TimeoutError as NotDoneYet
 
 SCHEMA = "script-cases-summary/v1"
 DEFAULT_TIMEOUT = 300
+# The most a case marked `alone` may ask for in `timeout`. A case that times
+# something takes as many times longer as the machine is slower, and can't be
+# split over cases the way a hand-off can.
+ALONE_TIMEOUT = 600
 REASON_LINES = 200
 # How long, in seconds, the main thread waits at most before it looks for a
 # stop. Python runs a signal's handler in the main thread, between two
@@ -226,6 +246,11 @@ HANDOFF = "scripts/check-handoff.sh"
 HANDOFF_ROUTES = "scripts/check-handoff.routes.tsv"
 SLICING = re.compile(r"[A-Z][A-Z0-9_]*/([1-9][0-9]*)")
 CASES_DIR = "scripts/cases/"
+# Every key a script case may carry. `tier` is read by the shape check alone.
+CASE_KEYS = ("name", "grader", "handoff", "run", "id", "tier", "timeout", "alone")
+# A passing case's lines that start so are printed under its PASS line.
+# scripts/check-skill.sh passes a passing suite's on by the same prefix.
+FIGURE = "figure: "
 GRADED_REFUSAL = "graded cases don't run"
 DESCRIPTION = "description"
 EXEMPTION = "script_case_exemption"
@@ -401,14 +426,33 @@ def containment(run, index, root=ROOT):
     return [candidate] + args, None
 
 
+def entry_problem(case):
+    """What is wrong with a script case's keys, its `alone` or its `timeout`, or
+    None. A key nobody reads is refused, so a misspelt `alone` can't go
+    unnoticed."""
+    unknown = sorted(set(case) - set(CASE_KEYS))
+    if unknown:
+        return "a script case has no key `%s`; its keys are %s" % (
+            label(unknown[0]), ", ".join("`%s`" % key for key in CASE_KEYS))
+    if not isinstance(case.get("alone", False), bool):
+        return "`alone` must be true or false"
+    return case_timeout(case)[1]
+
+
 def case_timeout(case):
-    """The case's timeout in seconds, or (None, problem)."""
+    """The case's timeout in seconds, or (None, problem). It's 300 unless the
+    case sets its own: at most 300, or 600 when it's marked `alone`. A longer
+    one is refused, so no entry names a time its case doesn't get."""
     if "timeout" not in case:
         return DEFAULT_TIMEOUT, None
     value = case["timeout"]
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+    # `not value > 0` rather than `value <= 0`: JSON as Python reads it has NaN.
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not value > 0:
         return None, "`timeout` must be a positive number of seconds"
-    return min(value, DEFAULT_TIMEOUT), None
+    if value > (ALONE_TIMEOUT if case.get("alone") is True else DEFAULT_TIMEOUT):
+        return None, ("`timeout` may be at most %d seconds, or %d for a case marked `alone`"
+                      % (DEFAULT_TIMEOUT, ALONE_TIMEOUT))
+    return value, None
 
 
 SHIRABE_BUILD = ["cargo", "build", "--release", "--locked", "-p", "shirabe"]
@@ -636,6 +680,47 @@ class HeldExit:
         HeldExit.holding = False
         if HeldExit.status is not None:
             raise SystemExit(HeldExit.status)
+
+
+class Turns:
+    """Which cases may run beside each other. One marked `alone` starts only
+    when no other case is running, and no other starts until it has ended.
+
+    Cases start in the order they ask, so none starts past an alone case that
+    waits, and that one is held up by the cases already running and no others.
+    For the pool's threads only: the main thread must never wait here, since
+    the signal handler runs in it. The wait needs no look at a stop: that kills
+    the cases running, their turns end, and execute() starts none after them.
+    """
+
+    def __init__(self):
+        self.changed = threading.Condition()
+        self.asked = []
+        self.running = 0
+        self.alone = False
+
+    @contextlib.contextmanager
+    def turn(self, alone):
+        """A block that runs in the case's turn."""
+        me = object()
+        with self.changed:
+            self.asked.append(me)
+            self.changed.wait_for(lambda: self.asked[0] is me and not self.alone
+                                  and not (alone and self.running))
+            self.asked.pop(0)
+            self.running += 1
+            self.alone = alone
+            self.changed.notify_all()
+        try:
+            yield
+        finally:
+            with self.changed:
+                self.running -= 1
+                self.alone = False
+                self.changed.notify_all()
+
+
+TURNS = Turns()
 
 
 class CasePool(ThreadPoolExecutor):
@@ -903,6 +988,8 @@ def judge_case(case, index):
     argv, problem = containment(case.get("run"), index)
     timeout = DEFAULT_TIMEOUT
     if argv is not None:
+        problem = entry_problem(case)
+    if argv is not None and problem is None:
         timeout, problem = case_timeout(case)
     if problem is not None:
         passed, status, text = False, "refused: " + problem, ""
@@ -911,6 +998,8 @@ def judge_case(case, index):
     if passed:
         result["verdict"] = "pass"
         lines = ["PASS %s" % number_and_name(case)]
+        figures = [line for line in text.split("\n") if line.startswith(FIGURE)]
+        lines.extend("    " + line for line in figures[-REASON_LINES:])
     else:
         output = tail_lines(text)
         result["verdict"] = "fail"
@@ -923,10 +1012,11 @@ def judge_case(case, index):
 def clocked_case(case, index):
     """judge_case, and the seconds it took, for a case --all runs beside others.
     --for has timed_case(), which also writes the time to its times file and
-    heeds its stop file."""
-    started = time.monotonic()
-    result, lines = judge_case(case, index)
-    return result, lines, time.monotonic() - started
+    heeds its stop file. The time is the case's own, without the wait for its turn."""
+    with TURNS.turn(case.get("alone") is True):
+        started = time.monotonic()
+        result, lines = judge_case(case, index)
+        return result, lines, time.monotonic() - started
 
 
 def run_case(skill, case, index, pool, future=None):
@@ -976,7 +1066,14 @@ def timed_case(skill, case, index, times_fd, stop_file):
 
     Not for a case that ended once a stop was on: the stop may have ended it.
     Standard output has a line as the case starts and the same one as it ends.
+    The case waits for its turn first, before the line that says it started.
     """
+    with TURNS.turn(case.get("alone") is True):
+        return case_in_turn(skill, case, index, times_fd, stop_file)
+
+
+def case_in_turn(skill, case, index, times_fd, stop_file):
+    """timed_case(), once the case has its turn."""
     named = "%s %s" % (skill, number_and_name(case))
     if times_fd is not None:
         with PRINTING:

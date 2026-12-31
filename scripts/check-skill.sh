@@ -112,8 +112,8 @@
 # CHECK_SKILL_CHANGED, when set, still wins. Selection is opt-in: a
 # skill whose check-skill.tsv has no `shared`, `all` or `walk` row, or that has
 # no such file, runs every suite, unless every changed path is under an evals/
-# (the rule below). `cost`, `own-slice` and `local-parts` rows order and split
-# the suites; they say nothing about what a suite reads, so they don't opt a
+# (the rule below). `cost`, `own-slice`, `alone` and `local-parts` rows order and
+# split the suites; they say nothing about what a suite reads, so they don't opt a
 # skill in. Otherwise each changed path is classified,
 # and any path that selects every suite settles the run:
 #   - nothing changed, or no merge-base: every suite;
@@ -188,10 +188,12 @@
 # five times a second. Once a stop is handled, only a suite that passed or
 # skipped itself still gets its line: any other may just have been cut off. The
 # `ok:` and `FAIL:` lines keep the glob's order. `check-skill: suites took <n>
-# s` closes step 4, and the same line for the script cases closes step 6.
+# s` closes step 4, and the same line for the script cases closes step 6. A
+# suite or script case that passed also has its lines that start with
+# `figure: ` printed, the suite's under its `ok:` line.
 #
 # check-skill.tsv sits at skills/<skill>/check-skill.tsv, tab-separated, with
-# `#` comments, and has six kinds of row:
+# `#` comments, and has seven kinds of row:
 #   shared <file under scripts/>   a change to it runs what it reaches, engine
 #                                  suites included, not only its unit suites
 #   all <file under scripts/>      the file runs every suite (a test runner),
@@ -222,6 +224,12 @@
 #                                  skill is refused (exit 2) whenever a slice
 #                                  of a non-empty suite list is taken, and
 #                                  under --local-part of a split check
+#   alone <suite file name>        the suite starts when no other suite of the
+#                                  run is running, and none starts until it has
+#                                  ended, in a slice and in a local part too.
+#                                  For a suite that times something. It keeps
+#                                  its place in the launch order. A row naming
+#                                  no suite of the skill is refused (exit 2)
 #   local-parts 2                  the skill's check is split in two for a
 #                                  developer's host (--local-part). The
 #                                  verification map then needs a row for each
@@ -474,7 +482,8 @@ fi
 # processors leaves the other half to whatever else the host runs; the floor of
 # 4 is what every host ran before this was computed, CI's small runners
 # included. Script cases have no such floor: they ran one at a time before, and
-# each has a time limit of its own (300 s in script-cases.py). Four at once on
+# each has a time limit of its own (300 s in script-cases.py, or up to 600 for
+# a case that runs alone). Four at once on
 # the hosted macOS runner, with 3 processors, took two of coordinate's cases
 # past it; one at a time they took 139 to 232 s there (the hosted runs of
 # shirabe#3089, December 2026). The ceiling of 14 leaves room under the
@@ -1438,11 +1447,14 @@ order_suites() {
     done
 }
 
-# read_own_slice: put the suites on the skill's own-slice rows in own_names, one
-# per line. A row naming no suite of the skill stops the run (exit 2).
-read_own_slice() {
+# row_suites <kind>: put the suites on the skill's rows of that kind in
+# ROW_SUITES, one per line. A row naming no suite of the skill stops the run
+# (exit 2).
+ROW_SUITES=""
+row_suites() {
     local t t_ok
-    own_names=$(map_rows own-slice | cut -f1)
+    # An empty name becomes a space, so the row is refused and not passed over.
+    ROW_SUITES=$(map_rows "$1" | awk -F'\t' '{ print ($1 == "" ? " " : $1) }')
     while IFS= read -r t; do
         [ -n "$t" ] || continue
         case "$t" in
@@ -1451,12 +1463,20 @@ read_own_slice() {
             *) t_ok=0 ;;
         esac
         if [ "$t_ok" = 0 ] || [ ! -f "$SKILL_DIR/scripts/$t" ]; then
-            echo "check-skill: an own-slice row of check-skill.tsv names [$(printf '%s' "$t" | tr -cd 'A-Za-z0-9._/ -')], which is not one of $SKILL_DIR's suites" >&2
+            echo "check-skill: an $1 row of check-skill.tsv names [$(printf '%s' "$t" | tr -cd 'A-Za-z0-9._/ -')], which is not one of $SKILL_DIR's suites" >&2
             exit 2
         fi
     done <<EOF
-$own_names
+$ROW_SUITES
 EOF
+}
+# The suites that run beside no other. Read before a part, a slice or --changed
+# leaves any suite out, so a wrong row is refused in every run.
+row_suites alone
+alone_names=$ROW_SUITES
+read_own_slice() {
+    row_suites own-slice
+    own_names=$ROW_SUITES
 }
 # split_own: sort the suites that would launch into own (those in own_names)
 # and rest, each in the order they came in.
@@ -1819,7 +1839,10 @@ report_ready() {
         kind=failed dis=0 reason=""
         [ ! -f "$RUNS/$NEXT.verdict" ] || IFS='	' read -r kind dis reason < "$RUNS/$NEXT.verdict"
         case "$kind" in
-            passed) echo "ok: bash ${suites[$NEXT]}" ;;
+            passed)
+                echo "ok: bash ${suites[$NEXT]}"
+                awk '/^figure: / { gsub(/[[:cntrl:]]/, ""); print "    " $0 }' "$RUNS/$NEXT.log"
+                ;;
             skipped) echo "skip: bash ${suites[$NEXT]}: $(suite_run_clean "$reason") (reported, not failed: CI is unset or empty)" ;;
             declared) echo "skip: bash ${suites[$NEXT]}: $(suite_run_clean "$reason") (declared)" ;;
             skipfail)
@@ -1863,10 +1886,18 @@ count_running() {
     RUNNING=0
 }
 SUITES_AT=$SECONDS
+LAST_ALONE=0
 for i in "${ORDER[@]+"${ORDER[@]}"}"; do
+    # A suite with an alone row waits until none runs, and so does the one
+    # launched after it.
+    THIS_ALONE=0
+    [ -z "$alone_names" ] || ! in_list "$(basename "${suites[$i]}")" "$alone_names" || THIS_ALONE=1
+    SLOTS=$JOBS
+    [ "$THIS_ALONE$LAST_ALONE" = 00 ] || SLOTS=1
+    LAST_ALONE=$THIS_ALONE
     # Slots are counted from live jobs, not from .rc files: a job whose wrapper
     # died writes none, and counting files would wait for it forever.
-    while count_running; [ "$RUNNING" -ge "$JOBS" ]; do
+    while count_running; [ "$RUNNING" -ge "$SLOTS" ]; do
         report_ready
         summary_tick
         sleep 0.2
@@ -2002,6 +2033,14 @@ fi
 # runner's `exempt:` line is shown too, and its `UNCOVERED` line, for a skill
 # with no script case and no accepted exemption, is a failure of its own.
 # Anything else but a pass fails closed, with the runner's output.
+# A case that passed has its `figure: ` lines shown, under its name.
+case_figures() {
+    awk '
+        /^== / { skill = substr($0, 4); d = 0; next }
+        /^PASS / { name = substr($0, 6); d = 1; next }
+        d && /^    figure: / { if (d == 1) print "    " skill " " name; d = 2; print "  " $0; next }
+        { d = 0 }' "$LOG"
+}
 report_script_cases() {
     local rc="$1" total line failed none uncovered
     grep "^exempt: $SKILL: " "$LOG"
@@ -2020,6 +2059,7 @@ report_script_cases() {
     total=$(sed -n 's/^script cases: \([0-9][0-9]* of [0-9][0-9]* passed\)$/\1/p' "$LOG" | tail -n 1)
     if [ "$rc" = 0 ] && [ -n "$total" ]; then
         echo "ok: script cases ($total)"
+        case_figures
         return
     fi
     failed=$(awk '
@@ -2042,6 +2082,7 @@ report_script_cases() {
 $failed
 EOF
         echo "    script cases: $total"
+        case_figures
         return
     fi
     show_log

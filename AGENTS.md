@@ -82,6 +82,13 @@ that, split the hand-off: give it a case per part
 slice of a suite whose row in `scripts/check-handoff.routes.tsv` declares
 slices). The shape check names any part without a case.
 
+A case that times something says `"alone": true` in its entry: the runner
+starts it when no other case is running, and starts none until it has ended.
+Such a case can't be split, so its entry may also ask for more time, up to
+`"timeout": 600`. Any other case may only shorten its 300 seconds, and a longer
+`timeout` is refused. A passing case's output isn't shown, except its lines
+that start with `figure: `.
+
 ## Running Evals
 
 `scripts/run-evals.sh` runs script-graded cases, through
