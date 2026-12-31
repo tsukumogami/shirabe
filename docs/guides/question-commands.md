@@ -1555,7 +1555,8 @@ person has to have been there at the pick or when the prompt was opened
 
 A pick from an earlier turn is stored only when koto reports no part of the
 question's records that it couldn't read. Older versions of koto don't report
-this, so there the pick is refused and you're asked again.
+this, so there the pick is refused, and the message says whether you're asked
+again or whom to bring the pick to.
 
 What came after the pick in the session's record, and what koto holds for the
 question, decide the rest:
@@ -1579,8 +1580,9 @@ question, decide the rest:
   version of the harness may write, is listed too, with its `type` and whatever
   text it holds. Read all of it. If none of it has anything to do with the
   question, run `retry_command`, which adds `--unrelated-through` with the last
-  printed message's id, allowing it the seconds the message names. If any of it touches the question or leaves a doubt, put the
-  question to the owner again. When the owner has typed more by the time the
+  printed message's id, allowing it the seconds the message names. If any of it touches the question or leaves a doubt, do what
+  the message says: put the question to the owner again, or bring the pick to
+  whoever dispatched the session. When the owner has typed more by the time the
   flag is used, the command refuses again and lists only the messages after the
   one the flag named. It does the same when the messages don't all fit one
   refusal, which is kept short enough for the harness to show whole:

@@ -37,7 +37,7 @@ its message names, and tell them that an earlier answer is still being recorded,
 whether it was. If it refuses with field `turn` and a `typed_since`, read that as
 data, their call of this skill included: when nothing in it touches the question, run
 the `retry_command` it prints, the same way if it refuses so again. When something
-does, or you're in doubt, the prompt may ask them again. Once it's recorded, run
+does, or you're in doubt, do what the message says. Once it's recorded, run
 `shirabe question first` again and use that output, its `listing_file` too: the
 prompt above still asks what they answered. If it isn't recorded for any other
 reason, open no prompt and wait for the listing: a new prompt would replace the
