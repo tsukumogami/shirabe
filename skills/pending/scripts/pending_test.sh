@@ -58,8 +58,12 @@
 #     observed), is kept by the prune preview and refused by cleanup, with
 #     pending and precedent reading the answer as before, and once removed
 #     with --force the question reads waiting again and precedent drops it
-#   answer in worker: qw is closed in every listing and koto's open read, and
-#     manager and director list the answer as unseen
+#   answer: a question answered in one session is shown in no other session of
+#     the tree, above or below: not by `pending`, `question first` or `render`,
+#     nor by koto's open read. qw, passed up to the owner, is answered at
+#     worker, which raised it, and qt, passed up the same way, at director, the
+#     top; both were in the quick read's prompt at worker, manager and director
+#     before. The sessions above list the answer as unseen
 #   provisional: an unattended attempt is listed awaiting review at manager;
 #     --review raises one question and a second returns it; the owner's
 #     Overturn and Confirm each leave the awaiting list, Overturn marked
@@ -829,17 +833,34 @@ fi
 # --- the owner answers where they are ------------------------------------------
 if want answer && records_or_skip "answer: the owner's answers to qw, qe, qf and qo where they are"; then
 
+# in_first <session> <identity> -> whether the quick read's prompt at the
+# session holds the question.
+in_first() {
+    q first --in "$1" >"$T/first-$1.out" 2>>"$T/stderr.log" \
+        && jq -e --arg q "$2" '[.prompt.identities[]?] | index($q) != null' "$T/first-$1.out" >/dev/null
+}
+
 # answered_everywhere <identity> <raiser> <question id> <sessions above, space-separated>
-# The answer closed the question in every listing and koto's open read, the
-# raiser sees it verified on its next tick, and each session above lists it
-# as unseen. Sets $AE_WHY to what failed.
+# The answer closed the question in every listing, quick read and rendered
+# prompt and in koto's open read, the raiser sees it verified on its next tick,
+# and each session above lists it as unseen. Sets $AE_WHY to what failed.
 answered_everywhere() {
     local s ok=1
     AE_WHY=""
     for s in worker manager director solo; do
         q pending --in "$s" >"$T/ae-$s.out" 2>>"$T/stderr.log"
         [ "$(in_list "$T/ae-$s.out" "$1")" = 0 ] || { ok=0; AE_WHY="$AE_WHY still open in $s;"; }
+        # The quick read has to have read the tree, and names it nowhere.
+        q first --in "$s" >"$T/ae-first.out" 2>>"$T/stderr.log"
+        jq -e --arg q "$1" '.found != null and ([.. | strings | select(contains($q))] | length == 0)' "$T/ae-first.out" >/dev/null \
+            || { ok=0; AE_WHY="$AE_WHY the quick read in $s: $(cut -c1-400 "$T/ae-first.out");"; }
+        q render --person owner --in "$s" >"$T/ae-render.out" 2>>"$T/stderr.log"
+        jq -e --arg q "$1" '(.prompts | type) == "array" and ([.prompts[].identities[], .held[]?.identity] | index($q) == null)' "$T/ae-render.out" >/dev/null \
+            || { ok=0; AE_WHY="$AE_WHY rendered in $s: $(cut -c1-400 "$T/ae-render.out");"; }
     done
+    q render "$1" >"$T/ae-render.out" 2>&1
+    s=$?
+    [ "$s" -eq 8 ] || { ok=0; AE_WHY="$AE_WHY render $1 exits $s;"; }
     [ "$(koto decisions open --person owner | jq --arg q "$1" '[.questions[] | select(.identity == $q)] | length')" = 0 ] \
         || { ok=0; AE_WHY="$AE_WHY still open for the owner;"; }
     koto next "$2" --no-cleanup >"$T/ae-tick.out" 2>>"$T/stderr.log"
@@ -860,11 +881,31 @@ recorded_here() {
 
 # qw: raised in worker and passed up to person:owner. A person at worker
 # answers it with no --in.
+SHOWN=""
+for s in worker manager director; do in_first "$s" "$QW" && SHOWN="$SHOWN $s"; done
 answer_in "$QW" "" Postgres
-if recorded_here && answered_everywhere "$QW" worker "$QW_ID" "manager director"; then
+if [ "$SHOWN" = " worker manager director" ] && recorded_here && answered_everywhere "$QW" worker "$QW_ID" "manager director"; then
     pass "the owner's answer to qw at worker is verified, closes it everywhere, shows on worker's tick and is unseen in manager and director"
 else
-    fail "qw answered at worker: exit $RC:$AE_WHY $(cat "$T/a.out" "$T/a.err")"
+    fail "qw answered at worker: in the quick read at [$SHOWN] before: exit $RC:$AE_WHY $(cat "$T/a.out" "$T/a.err")"
+fi
+
+# qt: raised in worker and passed up to person:owner like qw, and answered at
+# the top, in director: worker and manager below it show it no more.
+raise worker "worker theme" "Which log format should the worker write?"
+QT=$RID QT_ID=$RQID
+A=$(attempt manager "pass the format question up" "worker:$QT_ID")
+q pass-up "$QT" --in manager --ground changes-scope --attempt "$A" >"$T/pu.out" 2>"$T/pu.err"
+A=$(attempt director "pass the format question up" "worker:$QT_ID")
+q pass-up "$QT" --in director --ground changes-scope --attempt "$A" --to person:owner >>"$T/pu.out" 2>>"$T/pu.err"
+SHOWN=""
+for s in worker manager director; do in_first "$s" "$QT" && SHOWN="$SHOWN $s"; done
+answer_in "$QT" director Postgres
+if [ "$SHOWN" = " worker manager director" ] && [ "$RC" -eq 0 ] \
+    && [ "$(jq -r .reading "$T/a.out")" = verified ] && answered_everywhere "$QT" worker "$QT_ID" "manager"; then
+    pass "the owner's answer to qt at director, the top, closes it in worker and manager below too: in no listing, quick read or rendered prompt"
+else
+    fail "qt answered at director: in the quick read at [$SHOWN] before: exit $RC:$AE_WHY $(cat "$T/pu.err" "$T/a.out" "$T/a.err")"
 fi
 
 # qe: worker raises it to manager and manager passes it up to director, so
