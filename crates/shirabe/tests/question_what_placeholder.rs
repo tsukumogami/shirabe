@@ -3,6 +3,9 @@
 //! asks for a few words of your own, as in
 //! `--what "<a few words of your own on what is asked>"`. One that names the
 //! question itself, such as `<the question>`, is the older form.
+//!
+//! Only a placeholder in angle brackets right after the flag, with the word
+//! "question" in it, is recognised as the older form.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -65,22 +68,21 @@ fn skip_gap(mut rest: &str, quotes: bool) -> &str {
         if !skipped {
             break;
         }
-        line_start = c == '\n' || (line_start && !matches!(c, '\'' | '"'));
+        line_start = c == '\n' || line_start;
         rest = &rest[c.len_utf8()..];
     }
     rest
 }
 
-/// The placeholder at the start of `rest`, on one line, or `None`.
+/// The words between the angle brackets `rest` opens with, each line break
+/// inside them folded to a space. `None` when `rest` doesn't open with `<`, or
+/// no `>` closes it.
 fn placeholder(rest: &str) -> Option<String> {
     let mut rest = rest.strip_prefix('<')?;
     let mut text = String::new();
     while let Some(c) = rest.chars().next() {
         if c == '>' {
             return Some(text);
-        }
-        if text.len() > 200 {
-            return None;
         }
         if c.is_whitespace() || c == '\\' {
             rest = skip_gap(rest, false);
@@ -187,6 +189,18 @@ fn each_older_form_is_found() {
             "broken in a Rust comment",
             "/// attempt --what \"<the\n/// question>\" --result undecided",
         ),
+        (
+            "broken in a Rust module comment",
+            "//! attempt --what \"<the\n//! question>\" --result undecided",
+        ),
+        (
+            "broken in a block comment",
+            " * attempt --what\n *   \"<the question>\" --result undecided",
+        ),
+        (
+            "broken in a Markdown quote",
+            "> attempt --what\n> \"<the question>\" --result undecided",
+        ),
     ] {
         let found = older_forms(&format!("first line\n{text}\n"));
         assert_eq!(found.len(), 1, "{form}: {text}");
@@ -201,6 +215,7 @@ fn the_present_forms_and_other_flags_pass() {
         "attempt --what \"<a few words of your\n#  own on what is asked>\" --result undecided",
         "record --what \"<a few words of your own on what the choice is about>\"",
         "attempt --what <text> --result undecided",
+        "attempt --what <the question, never closed",
         "set --what-file <question file>",
         "For `--what`, write a few words yourself; don't copy the question's text.",
         "raise --question <question> --option <option>",
