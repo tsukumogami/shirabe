@@ -328,9 +328,10 @@ impl Doubt {
             Doubt::Record(_) => return Failure::refused(
                 "turn",
                 format!(
-                    "the prompt for {identity} was answered earlier, and this session's record couldn't be read after the pick just now, so whether the owner has typed something since can't be told. The pick is not recorded and {stands}{}",
+                    "{}the prompt for {identity} was answered earlier, and this session's record couldn't be read after the pick just now, so whether the owner has typed something since can't be told. The pick is not recorded and {stands}{}",
+                    if late { super::session::RUN_AGAIN } else { "" },
                     if late {
-                        format!(". Run the same command once more. If it's refused again, tell {BRING_PICK}")
+                        format!(". If it's refused again, tell {BRING_PICK}")
                     } else {
                         ": run the same command again, and put the question to the owner again if it is refused this way each time".to_string()
                     }

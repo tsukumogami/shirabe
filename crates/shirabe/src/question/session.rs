@@ -898,22 +898,29 @@ pub enum Asked {
 pub const IF_A_SECRET: &str =
     "If the pick is a password, a token or a key, say only that and don't repeat it";
 
+/// How a refusal of a pick starts when the session's record couldn't be read.
+/// The reason follows it.
+pub const RUN_AGAIN: &str = "Run the same command once more: ";
+
 /// The refusal of a pick made in a prompt. The person has given their reply,
 /// so the next step passes it on and doesn't ask them again; `say` is the
 /// sentence for them. `why` says what was read and what came of it, and
 /// `question` what is known of the question. With `kind`
-/// [`CauseKind::Unread`] another run may record the pick, so that comes first.
-/// The reply's shape may not have been looked at then, so the words say what to
-/// do with a secret; for the other kinds the caller adds that where it's needed.
+/// [`CauseKind::Unread`] another run may record the pick, so the message starts
+/// with that and `why` follows its colon: a session that reads only the start
+/// does the right thing. The reply's shape may not have been looked at then, so
+/// the words say what to do with a secret; for the other kinds the caller adds
+/// that where it's needed.
 pub fn unattended_pick(why: &str, question: Asked, kind: CauseKind) -> Failure {
-    let (tell, secret) = if kind == CauseKind::Unread {
+    let (first, tell, secret) = if kind == CauseKind::Unread {
         (
-            "Run the same command once more. \
-If it's refused again, tell the person what `say` holds and, in this same turn, bring",
+            RUN_AGAIN,
+            "If it's refused again, tell the person what `say` holds and, in this same turn, bring",
             format!(" {IF_A_SECRET}."),
         )
     } else {
         (
+            "",
             "Tell the person what `say` holds. In this same turn, bring",
             String::new(),
         )
@@ -922,7 +929,7 @@ If it's refused again, tell the person what `say` holds and, in this same turn, 
         EXIT_NO_PERSON,
         "no_person_turn",
         format!(
-            "{why}. {tell} their pick, word for word, to whoever dispatched this session; \
+            "{first}{why}. {tell} their pick, word for word, to whoever dispatched this session; \
 if nobody did, repeat the pick in your reply.{secret} Don't put the question to them again."
         ),
     )

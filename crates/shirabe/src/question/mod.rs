@@ -6153,7 +6153,7 @@ fn answer_reads(
     // before it asks koto for anything, as `render` refuses.
     if mode == RunMode::Unattended && record.is_none() {
         return Err(session::unattended_pick(
-            &format!("no person can be shown to be attending this session: it runs unattended and its record can't be read, so nothing was recorded for {}", a.identity),
+            &format!("no person can be shown to be attending this session; it runs unattended and its record can't be read, so nothing was recorded for {}", a.identity),
             session::Asked::Unknown,
             CauseKind::Unread,
         ));
@@ -6388,7 +6388,7 @@ fn answer_reads(
         match why {
             session::NotAnswered::NoPerson(kind) => session::unattended_pick(
                 &if kind == CauseKind::Unread {
-                    format!("this session's record couldn't be read to the end, so nothing shows whether a person was there when the prompt for {} was opened: the pick isn't recorded, and {stands}", a.identity)
+                    format!("this session's record couldn't be read to the end, so nothing shows whether a person was there when the prompt for {} was opened; the pick isn't recorded, and {stands}", a.identity)
                 } else {
                     format!("nothing that counts for this pick shows that a person was there when the prompt for {} was opened, or that they typed here shortly before the pick, so the pick isn't recorded as a person's answer and {stands}", a.identity)
                 },
