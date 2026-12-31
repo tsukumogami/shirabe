@@ -1,22 +1,28 @@
 """time_reads.py -- times `shirabe question first` against a plain koto read of
 the same store, for pending-first_engine_test.sh, and judges the times.
 
-time_reads.py run <shirabe> <koto> <planted> <first.rs> <limit> <margin> <rounds> <wanted>
-    Prints `figure: ` lines, then a line per check: `PASS` or `FAIL`, a tab and
-    what was checked. Exits 0 when every check could be made, passed or not.
+time_reads.py run <shirabe> <koto> <planted> <first.rs> <limit> <rounds> <wanted> <checks>
+    Prints a `figure: ` line as soon as it is measured, so a run that is cut
+    off keeps the earlier ones. Writes a line per check to the file <checks>:
+    `PASS` or `FAIL`, a tab and what was checked. Exits 0 when it came to its
+    end, whether the checks passed or not.
 time_reads.py judge <best ms> <worst ms> <plain ms> <limit> <first.rs>
     Judges made-up times by the same rule: prints why they fail, or nothing.
+time_reads.py planted <best ms> <worst ms> <plain ms> <limit> <first.rs>
+    The check line that made-up times of a planted run give.
 
-A round takes each command in turn, three times over, so whatever slows the
-machine slows them alike. The ratio is the quick read's best time over the
+A round takes each command in turn, three times over, so that whatever slows
+the machine meets them all. The ratio is the quick read's best time over the
 plain read's best. A plain read is `koto session list --state`: it reads every
 session's log, and the quick read never calls it, so nothing that slows the
 quick read alone makes the plain one slower too.
 
-judge() is the one rule, for the real runs and for the planted ones. The first
-round also takes the planted runs: the folder <planted> holds a koto that reads
-the whole store once more before the first call of each command. They have to
-fail the rule with <margin> added to the limit.
+judge() is the one rule, for the real runs and for the planted ones. After the
+real rounds comes one with planted runs and plain reads of its own: the folder
+<planted> holds a koto that reads the whole store once more before the first
+call of each command. Those runs have to fail the rule. They come last because
+a planted read can outlive a command that stopped at its own time limit, and
+would slow the reads after it.
 
 <wanted> is the prompt a run has to show, as JSON: the identities, sorted, how
 many were found, how many are elsewhere, and what wasn't read.
@@ -32,6 +38,7 @@ import time
 RUNS = 3
 # Printed and no longer the rule: a slow machine takes longer for every read.
 TARGET_MS = 2000
+PLAIN = "koto session list --state"
 
 
 def stop_ms(source):
@@ -46,13 +53,27 @@ def stop_ms(source):
 
 
 def judge(best, worst, plain, limit, stop):
-    """Why the times fail, or an empty list."""
-    why = []
+    """Why the times fail by the ratio and why by the command's own time limit,
+    each empty when they don't."""
+    ratio = stopped = ""
     if best / plain >= limit:
-        why.append("%.2f of the plain read, the limit is %.2f" % (best / plain, limit))
+        ratio = "%.2f of the plain read, the limit is %.2f" % (best / plain, limit)
     if worst >= stop:
-        why.append("a run took %d ms, and the command stops its reads at %d" % (worst, stop))
-    return why
+        stopped = "a run took %d ms, and the command stops its reads at %d" % (worst, stop)
+    return ratio, stopped
+
+
+def judge_planted(name, best, worst, plain, limit, stop):
+    """Whether a planted run was caught, and which rule caught it."""
+    ratio, stopped = judge(best, worst, plain, limit, stop)
+    if ratio:
+        return True, "%s is caught by the ratio: %s" % (name, "; ".join(filter(None, (ratio, stopped))))
+    if stopped:
+        return True, ("%s is caught by the %d ms alone: %s. Its ratio was %.2f, under the limit of %.2f, "
+                      "so this machine doesn't show that the ratio catches it"
+                      % (name, stop, stopped, best / plain, limit))
+    return False, ("%s isn't caught: %.2f of the plain read, under the limit of %.2f. One more read of the "
+                   "whole store has to fail; look at LIMIT, not at the command" % (name, best / plain, limit))
 
 
 def timed(argv, env):
@@ -89,76 +110,99 @@ def first_line(argv):
     return out.decode().splitlines()[0]
 
 
-def run(shirabe, koto, planted, source, limit, margin, rounds, wanted):
-    limit, margin, rounds, wanted = float(limit), float(margin), int(rounds), json.loads(wanted)
+def figure(text):
+    print("figure: " + text, flush=True)
+
+
+def take(label, ways, wanted):
+    """One round: each way in turn, RUNS times. Prints a line per way and
+    returns the wall times by name, and what was wrong with a run by name."""
+    wall = {name: [] for name, _, _ in ways}
+    cpu = {name: [] for name, _, _ in ways}
+    broken = {}
+    for _ in range(RUNS):
+        for name, argv, env in ways:
+            took, used, status, output = timed(argv, env)
+            wall[name].append(took)
+            cpu[name].append(used)
+            # A quick run that found less proves nothing. A planted one may run
+            # into the command's own limit, which is a way to fail.
+            if name == PLAIN and status != 0:
+                broken[name] = "exit %s" % status
+            elif name in ("first", "first --in") and (status != 0 or shown(output) != wanted):
+                broken[name] = "exit %s, prompt %s" % (status, json.dumps(shown(output)))
+    for name, _, _ in ways:
+        line = "%s: %s %s ms, processor time %s" % (label, name, three(wall[name]), three(cpu[name]))
+        if name != PLAIN and PLAIN not in broken:
+            line += ", ratio %.2f, of processor time %.2f; best %s %d ms" % (
+                min(wall[name]) / min(wall[PLAIN]), min(cpu[name]) / min(cpu[PLAIN]),
+                "under" if min(wall[name]) < TARGET_MS else "not under", TARGET_MS)
+        figure(line)
+    return wall, broken
+
+
+def run(shirabe, koto, planted, source, limit, rounds, wanted, checks):
+    limit, rounds, wanted = float(limit), int(rounds), json.loads(wanted)
     stop = stop_ms(source)
     own = dict(os.environ, CLAUDE_CODE_SESSION_ID="harness-1")
     outside = dict(os.environ, CLAUDE_CODE_SESSION_ID="harness-2")
     path = planted + os.pathsep + os.environ["PATH"]
     quick = [shirabe, "question", "first"]
-    plain = "koto session list --state"
-    real = [(plain, [koto, "session", "list", "--state"], own),
-            ("first", quick, own),
+    plain = [(PLAIN, [koto, "session", "list", "--state"], own)]
+    real = [("first", quick, own),
             ("first --in", quick + ["--in", "lane-2"], outside)]
     slowed = [("planted first", quick, dict(own, PATH=path)),
               ("planted first --in", quick + ["--in", "lane-2"], dict(outside, PATH=path))]
 
-    print("figure: %s, %s, %d processors" % (first_line([shirabe, "--version"]),
-                                             first_line([koto, "version"]), os.cpu_count() or 0))
-    print("figure: best/middle/worst of %d runs in ms, taken in turn; limit %.2f of the plain read" % (RUNS, limit))
-    checks = []
-    ratios = {}
-    for number in range(1, rounds + 1):
-        ways = real + (slowed if number == 1 else [])
-        wall = {name: [] for name, _, _ in ways}
-        cpu = {name: [] for name, _, _ in ways}
-        broken = {}
-        for _ in range(RUNS):
-            for name, argv, env in ways:
-                took, used, status, output = timed(argv, env)
-                wall[name].append(took)
-                cpu[name].append(used)
-                # A quick run that found less proves nothing. A planted one may
-                # run into the command's own limit, which is a way to fail.
-                if name == plain and status != 0:
-                    broken[name] = "exit %s" % status
-                elif name in ("first", "first --in") and (status != 0 or shown(output) != wanted):
-                    broken[name] = "exit %s, prompt %s" % (status, json.dumps(shown(output)))
-        base, base_cpu = min(wall[plain]), min(cpu[plain])
-        for name, _, _ in ways:
-            line = "round %d: %s %s ms, processor time %s" % (number, name, three(wall[name]), three(cpu[name]))
-            if name == plain:
-                print("figure: " + line)
-                if name in broken:
-                    checks.append((False, "round %d: %s: %s" % (number, name, broken[name])))
-                continue
-            best, worst = min(wall[name]), max(wall[name])
-            print("figure: %s, ratio %.2f, of processor time %.2f; best %s %d ms"
-                  % (line, best / base, min(cpu[name]) / base_cpu,
-                     "under" if best < TARGET_MS else "not under", TARGET_MS))
-            if name.startswith("planted"):
-                why = judge(best, worst, base, limit + margin, stop)
-                checks.append((bool(why), "%s fails the limit by %.2f or more: %s"
-                               % (name, margin, "; ".join(why) or "%.2f of the plain read" % (best / base))))
-                continue
-            ratios.setdefault(name, []).append(best / base)
-            checks.append((name not in broken, "round %d: %s holds the whole prompt in each run%s"
-                           % (number, name, ": " + broken[name] if name in broken else "")))
-            why = judge(best, worst, base, limit, stop)
-            checks.append((not why, "round %d: %s took %d ms at best, %.2f of the plain read's %d%s"
-                           % (number, name, best, best / base, base, ": " + "; ".join(why) if why else "")))
-    for name, all_rounds in ratios.items():
-        print("figure: %s, ratio over %d rounds: %.2f to %.2f" % (name, rounds, min(all_rounds), max(all_rounds)))
-    for good, what in checks:
-        print("%s\t%s" % ("PASS" if good else "FAIL", what))
+    with open(checks, "w", encoding="utf-8") as out:
+        def check(good, what):
+            print("%s\t%s" % ("PASS" if good else "FAIL", what), file=out, flush=True)
+
+        def usable(label, broken):
+            """A round whose plain read failed has nothing to be judged by."""
+            if PLAIN in broken:
+                check(False, "%s: %s: %s" % (label, PLAIN, broken[PLAIN]))
+            return PLAIN not in broken
+
+        figure("%s, %s, %d processors" % (first_line([shirabe, "--version"]),
+                                          first_line([koto, "version"]), os.cpu_count() or 0))
+        figure("best/middle/worst of %d runs in ms, taken in turn. The best fails at %.2f of the plain read's best, "
+               "any run fails at %d ms, and %d ms decides nothing" % (RUNS, limit, stop, TARGET_MS))
+        ratios = {name: [] for name, _, _ in real}
+        for number in range(1, rounds + 1):
+            label = "round %d" % number
+            wall, broken = take(label, plain + real, wanted)
+            judged = usable(label, broken)
+            for name, _, _ in real:
+                check(name not in broken, "%s: %s holds the whole prompt in each run%s"
+                      % (label, name, ": " + broken[name] if name in broken else ""))
+                if not judged:
+                    continue
+                best, base = min(wall[name]), min(wall[PLAIN])
+                ratios[name].append(best / base)
+                why = "; ".join(filter(None, judge(best, max(wall[name]), base, limit, stop)))
+                check(not why, "%s: %s took %d ms at best, %.2f of the plain read's %d%s"
+                      % (label, name, best, best / base, base,
+                         ": %s. What to do is beside LIMIT in pending-first_engine_test.sh" % why if why else ""))
+        for name, taken in ratios.items():
+            if taken:
+                figure("%s, ratio over %d rounds: %.2f to %.2f" % (name, len(taken), min(taken), max(taken)))
+        wall, broken = take("planted round", plain + slowed, wanted)
+        if usable("planted round", broken):
+            for name, _, _ in slowed:
+                check(*judge_planted(name, min(wall[name]), max(wall[name]), min(wall[PLAIN]), limit, stop))
 
 
 if __name__ == "__main__":
     if len(sys.argv) == 10 and sys.argv[1] == "run":
         run(*sys.argv[2:])
-    elif len(sys.argv) == 7 and sys.argv[1] == "judge":
+    elif len(sys.argv) == 7 and sys.argv[1] in ("judge", "planted"):
         b, w, p, most = (float(a) for a in sys.argv[2:6])
-        for reason in judge(b, w, p, most, stop_ms(sys.argv[6])):
-            print(reason)
+        if sys.argv[1] == "judge":
+            for reason in filter(None, judge(b, w, p, most, stop_ms(sys.argv[6]))):
+                print(reason)
+        else:
+            caught, what = judge_planted("a planted run", b, w, p, most, stop_ms(sys.argv[6]))
+            print("%s\t%s" % ("PASS" if caught else "FAIL", what))
     else:
         sys.exit(__doc__)

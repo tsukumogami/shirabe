@@ -15,5 +15,5 @@
 cost	pending_test.sh	90
 cost	thin-skill_test.sh	1
 cost	question-lifecycle_engine_test.sh	60
-cost	pending-first_engine_test.sh	65
+cost	pending-first_engine_test.sh	70
 alone	pending-first_engine_test.sh

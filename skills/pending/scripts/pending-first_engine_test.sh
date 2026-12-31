@@ -63,6 +63,9 @@ pass() { PASS=$((PASS + 1)); echo "PASS: $1"; }
 fail() { FAIL=$((FAIL + 1)); echo "FAIL: $1"; }
 # same <what> <got> <wanted>
 same() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1: got $2, wanted $3"; fi; }
+# phase <what>: prints how long the part that ends here took.
+SINCE=$SECONDS
+phase() { echo "figure: $1: $((SECONDS - SINCE)) s"; SINCE=$SECONDS; }
 must() { "$@" >"$T/out" 2>&1 || { echo "FAIL: $*: $(head -c 600 "$T/out")"; exit 1; }; }
 
 # A koto that notes each call, for counting them.
@@ -133,8 +136,10 @@ printf 'lane-1\n' >"$T/lane-1"
 must koto context add lane-2 coord/predecessor --from-file "$T/lane-1"
 must koto decisions carry --in lane-w --to session:lane-2 --reason "lane-1 was replaced" --by=session -- lane-w "${CARRIED#*/}"
 
+phase "building the small store"
 own_small=$(calls first)
 in_small=$(calls outside --in lane-2)
+phase "the counted calls on the small store"
 
 # The store grows by copies of the leaves and of a session nobody dispatched,
 # each given a long log first.
@@ -152,6 +157,7 @@ must python3 "$HERE/testdata/grow_logs.py" "$STORE" plain \
     18500000:lane-2 13200000:low 10500000:lane-1 5800000:lane-w "5800000:$A" 5400000:loose \
     4300000:leaf-1-c0 3600000:leaf-2-c0 3300000:leaf-3-c0 \
     3200000:plain-c0 2900000:plain-c1 2800000:plain-c2
+phase "growing the store"
 
 # 1
 large=$(find "$STORE" -name 'koto-*.state.jsonl' -size +4000 | wc -l | tr -d ' ')
@@ -172,16 +178,32 @@ first >"$T/own.json"
 same "2: the session's own first prompt" "$(jq -r "$shown" "$T/own.json")" "[$wanted,3,1,[]]"
 outside --in lane-2 >"$T/in.json"
 same "2: the prompt for a run given by name" "$(jq -r "$shown" "$T/in.json")" "[$wanted,3,1,[]]"
+phase "checks 1 and 2"
 
 # 3
-# A ratio, since a slow machine is slow at every read. LIMIT is the highest
-# ratio measured in a round on any machine plus the spread there, the highest
-# minus the lowest over n rounds: 0.70 + (0.70 - 0.47) = 0.93, n = 16.
+# A ratio, since a slow machine is slow at every read. LIMIT is the middle
+# between the highest ratio of a real round and the lowest of a planted run,
+# over all rounds on all machines, so both have the same room:
+# (0.70 + 1.26) / 2 = 0.98, from 28 rounds, eight of them with planted runs
+# in each round and the others with planted runs once per run of this suite.
 # Provisional: those rounds are from one machine.
-# MARGIN is by how much the planted runs have to miss LIMIT at least; their
-# lowest ratio on that machine was 1.26.
-LIMIT=0.93
-MARGIN=0.25
+#
+# To work it out again, run this suite by its path on each machine, with
+# PENDING_FIRST_ROUNDS=<n> for more rounds, and take the ratios of both ways of
+# calling from the `figure: ` lines. LIMIT times the plain read's best has to
+# stay under 2000 ms on each machine at its normal speed. If the highest real
+# ratio reaches the lowest planted one on a machine, there is no such limit.
+#
+# A slow machine slows both reads, but not by exactly the same factor: the
+# command reads with several koto processes at once, the plain read is one. And
+# a koto whose plain read became faster raises the ratio with the command
+# unchanged. So when a ratio fails:
+#   - run the suite again with nothing beside it;
+#   - compare the plain read's time and koto's version with the `figure: ` lines
+#     of an earlier pass on that machine;
+#   - if koto's plain read became faster, work LIMIT out again;
+#   - otherwise the command became slower.
+LIMIT=0.98
 ROUNDS=${PENDING_FIRST_ROUNDS:-3}
 TIMES="$HERE/testdata/time_reads.py"
 FIRST_RS="$ROOT/crates/shirabe/src/question/first.rs"
@@ -189,10 +211,17 @@ FIRST_RS="$ROOT/crates/shirabe/src/question/first.rs"
 # The rule itself, on made-up times and a made-up limit, which stay when LIMIT
 # moves: best, worst, the plain read's best.
 judged() { python3 "$TIMES" judge "$1" "$2" "$3" 0.75 "$FIRST_RS" 2>&1; }
+planted() { python3 "$TIMES" planted "$1" "$2" "$3" 0.75 "$FIRST_RS" 2>&1 | tr '\t' ' '; }
 same "3: 2500 ms beside a plain read of 4000 is within a limit of 0.75" "$(judged 2500 3000 4000)" ""
 same "3: a ratio at the limit fails" "$(judged 750 800 1000)" "0.75 of the plain read, the limit is 0.75"
 same "3: a run of 4 seconds fails whatever the ratio" "$(judged 2500 4000 9000)" \
     "a run took 4000 ms, and the command stops its reads at 4000"
+same "3: a planted run over the limit names the ratio" "$(planted 1500 1600 1000)" \
+    "PASS a planted run is caught by the ratio: 1.50 of the plain read, the limit is 0.75"
+same "3: a planted run stopped at 4 seconds says the ratio wasn't shown" "$(planted 3900 4000 6000)" \
+    "PASS a planted run is caught by the 4000 ms alone: a run took 4000 ms, and the command stops its reads at 4000. Its ratio was 0.65, under the limit of 0.75, so this machine doesn't show that the ratio catches it"
+same "3: a planted run within both fails the suite" "$(planted 700 800 1000)" \
+    "FAIL a planted run isn't caught: 0.70 of the plain read, under the limit of 0.75. One more read of the whole store has to fail; look at LIMIT, not at the command"
 echo 'const LIMIT: Duration = other();' >"$T/no-limit.rs"
 if python3 "$TIMES" judge 1 1 1000 0.75 "$T/no-limit.rs" >"$T/out" 2>&1; then
     fail "3: without the command's own time limit in its source nothing is judged"
@@ -209,20 +238,40 @@ printf '#!/bin/sh\n[ "$1" != version ] || "%s" session list --state >/dev/null 2
     "$KOTO" "$KOTO" >"$T/planted/koto"
 chmod +x "$T/planted/koto"
 
-if python3 "$TIMES" run "$SH" "$KOTO" "$T/planted" "$FIRST_RS" "$LIMIT" "$MARGIN" "$ROUNDS" "[$wanted,3,1,[]]" \
-    >"$T/times" 2>"$T/out"; then
-    grep '^figure: ' "$T/times"
-    while IFS=$'\t' read -r verdict what; do
-        case "$verdict" in
-            PASS) pass "3: $what" ;;
-            FAIL) fail "3: $what" ;;
-        esac
-    done <"$T/times"
-    # Per round: the prompt and the time, for both ways. Once: the planted two.
-    same "3: every check was made" "$(grep -c '^\(PASS\|FAIL\)' "$T/times")" "$((ROUNDS * 4 + 2))"
+# A plain read that fails is the only thing reported: there is nothing to judge
+# the other times by. The stand-ins answer at once.
+mkdir -p "$T/failing"
+printf '#!/bin/sh\n[ "$1" = version ] || exit 3\necho koto\n' >"$T/failing/koto"
+printf '#!/bin/sh\necho %s\n' "'{\"prompt\": null, \"found\": 0, \"elsewhere\": 0, \"unread\": []}'" >"$T/failing/shirabe"
+chmod +x "$T/failing/koto" "$T/failing/shirabe"
+if python3 "$TIMES" run "$T/failing/shirabe" "$T/failing/koto" "$T/failing" "$FIRST_RS" 0.75 1 "[[],0,0,[]]" "$T/checks" \
+    >/dev/null 2>"$T/out"; then
+    same "3: a failed plain read reports only itself" "$(grep '^FAIL' "$T/checks" | cut -f 2)" \
+        "round 1: koto session list --state: exit 3
+planted round: koto session list --state: exit 3"
 else
-    fail "3: the times could not be taken: $(head -c 600 "$T/out")"
+    fail "3: a failed plain read reports only itself: $(head -c 600 "$T/out")"
 fi
+
+# The figures go straight to this suite's output, so a run that is cut off
+# keeps those already taken; the checks made so far are reported too.
+: >"$T/checks"
+ended=yes
+python3 "$TIMES" run "$SH" "$KOTO" "$T/planted" "$FIRST_RS" "$LIMIT" "$ROUNDS" "[$wanted,3,1,[]]" "$T/checks" \
+    2>"$T/out" || ended=no
+while IFS=$'\t' read -r verdict what; do
+    case "$verdict" in
+        PASS) pass "3: $what" ;;
+        FAIL) fail "3: $what" ;;
+    esac
+done <"$T/checks"
+if [ "$ended" = no ]; then
+    fail "3: the times could not all be taken: $(tail -c 600 "$T/out")"
+elif ! grep -q '^FAIL' "$T/checks"; then
+    # Per round: the prompt and the time, for both ways. Once: the planted two.
+    same "3: every check was made" "$(grep -c '^PASS' "$T/checks")" "$((ROUNDS * 4 + 2))"
+fi
+phase "the timed rounds"
 
 # 4. More calls make the command slower on every machine, whatever a ratio
 # shows, so their number is fixed.
@@ -238,6 +287,7 @@ counted "4: koto calls at the session, on the small store" "$own_small" "$FIRST_
 counted "4: koto calls at the session, on the large store" "$(calls first)" "$FIRST_CALLS"
 counted "4: koto calls with --in, on the small store" "$in_small" "$IN_CALLS"
 counted "4: koto calls with --in, on the large store" "$(calls outside --in lane-2)" "$IN_CALLS"
+phase "the counted calls on the large store"
 
 # 5
 sums() { find "$HOME" -type f ! -name context-reads.jsonl -exec cksum {} + | sort; }
@@ -271,6 +321,7 @@ esac
 outside --in lane-2 >"$T/gone.json"
 same "8: a run whose only anchor was removed" \
     "$(jq -r '[(.prompt.identities // [] | sort), .found, .unread] | tojson' "$T/gone.json")" "[$wanted,3,[]]"
+phase "checks 5 to 8"
 
 echo
 echo "$PASS passed, $FAIL failed"
