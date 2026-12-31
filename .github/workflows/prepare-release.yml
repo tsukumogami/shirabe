@@ -69,6 +69,7 @@ jobs:
         macos-floor.yml: macOS floor: coordinate-reconcile
         macos-floor.yml: macOS floor: execute
         macos-floor.yml: macOS floor: hooks
+        macos-floor.yml: macOS floor: install
         macos-floor.yml: macOS floor: plan
         macos-floor.yml: macOS floor: preflight
         macos-floor.yml: macOS floor: rule-registry

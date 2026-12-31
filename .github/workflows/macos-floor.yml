@@ -137,7 +137,7 @@ env:
   # The most macOS jobs one run may have running at once. The organization's
   # repositories share one limit on concurrent macOS jobs, about 50 going by
   # the most seen running together (December 2026), and with no limit here a
-  # run would take 22 of them. Eight is about a sixth, and by the suites' times
+  # run would take 23 of them. Eight is about a sixth, and by the suites' times
   # in late December 2026 a run then takes about 70 minutes in place of about
   # 40; the macOS minutes it uses are the same. Each max-parallel below limits
   # only its own job, so they share the number out: floor 3, coordinate 2,
