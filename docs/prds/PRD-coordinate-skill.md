@@ -272,7 +272,9 @@ job.
   identity it kept at launch, and asks the owner before landing one it
   can't confirm. That check reads koto's record of the leg, never a
   message, and its wording stops at "not confirmed as the delegate's" or
-  "origin unchecked".
+  "origin unchecked". The question to the owner says the same in a plain
+  sentence instead: that the coordinator can't tell whether the result came
+  from the worker it started, and why.
 
 ### Vocabulary
 

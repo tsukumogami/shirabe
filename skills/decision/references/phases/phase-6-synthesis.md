@@ -132,7 +132,9 @@ here, so write it for a person who has read nothing else:
   and neither holds the words `What happens next:`, which `raise` writes
   itself.
 - Every part is in plain words: no ids, hashes, file or script names, error codes
-  or names from the code. `raise` refuses them.
+  or names from the code. `raise` refuses them in `context`, `problem`,
+  `question` and the options. It doesn't check `ground`, `waiting` and the
+  question's own `label` for them, so look at those three yourself.
 
 ```json
 {"label": "SQLite", "reason": "One file on disk, no server to run.", "next": "I set it up today and move the cache to it."}

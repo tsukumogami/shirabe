@@ -431,6 +431,12 @@ pub struct Given {
 /// [`parse_input`] for `raise`, which also takes the need an older plugin
 /// sends ([`sent_by_an_older_plugin`]) and the fixed texts of released
 /// scripts ([`words::released`]).
+///
+/// Most older needs are both, but each lets something of its own through. An
+/// older plugin's need, known by its shape, may have parts of fewer words than
+/// asked for and options without a `next`; its words are still checked. A
+/// released text, known word for word, skips the word check, and may lack
+/// `next` when its script never gave one; its parts are still counted.
 pub fn parse_raised(bytes: &[u8]) -> Result<Given, Refusal> {
     let value = serde_json::from_slice(bytes).unwrap_or(Value::Null);
     let old = sent_by_an_older_plugin(&value);
@@ -486,11 +492,15 @@ pub fn parse_carried(bytes: &[u8], stored: &Content) -> Result<Given, Refusal> {
 }
 
 /// Refuse a question or need that holds a word the person can't look up
-/// ([`words`]) in one of the parts below. `command` and `needed` aren't read: a
-/// command is what the first holds, and the second is where a need gives an
-/// exact name. Nor are `label`, `ground`, `waiting` and an option's `rule`, and
-/// nor is the option label that names a stuck run's state
-/// ([`words::released::state_label`]). [`parse_input`] doesn't ask for this, since the review of a provisional
+/// ([`words`]) in one of the parts below. These aren't read:
+///
+/// - `command` and `needed`: a command is what the first holds, and the second
+///   is where a need gives an exact name;
+/// - `label`, `ground`, `waiting` and an option's `rule`;
+/// - the option label that names a stuck run's state
+///   ([`words::released::state_label`]).
+///
+/// [`parse_input`] doesn't ask for this, since the review of a provisional
 /// decision goes through it and quotes words recorded earlier. `carries` says
 /// that the caller named a stored question, whose text this one doesn't match.
 fn check_words(c: &Content, carries: bool) -> Result<(), Refusal> {
@@ -501,7 +511,9 @@ fn check_words(c: &Content, carries: bool) -> Result<(), Refusal> {
     ];
     let options = c.prompt_options();
     let labels: Vec<&str> = options.iter().map(|o| o.label.as_str()).collect();
-    // Only a question asks what a stuck run does next; a need never does.
+    // The exact name is let off because plugins tell a session to put a stuck
+    // run as a question with it. None of them puts one as a need, so a need's
+    // labels are all read, whatever they say.
     let state = match c.body {
         Body::Options(_) => words::released::state_label(&labels),
         Body::Need { .. } => None,
@@ -533,7 +545,10 @@ fn check_words(c: &Content, carries: bool) -> Result<(), Refusal> {
         None => Ok(()),
         Some(first) => Err(Refusal {
             words: found.clone(),
-            ..refuse(&first.part, words::message(&found, carries, stuck_run))
+            ..refuse(
+                &first.part,
+                words::message(&found, words::Asked { carries, stuck_run }),
+            )
         }),
     }
 }

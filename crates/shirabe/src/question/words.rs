@@ -217,6 +217,8 @@ fn is_hash(s: &str) -> bool {
 /// What `w`, a word with the marks around it taken off, is when it is refused.
 fn kind_of(w: &str) -> Option<Kind> {
     if w.is_empty()
+        // A reference to an issue or a pull request. `deploy.sh#12` passes too,
+        // on purpose: a repository can have a script's name.
         || matches_re!(r"^([\w.-]+/)?[\w.-]*#\d+$", w)
         // A mail address.
         || matches_re!(r"^[\w.+-]+@[\w-]+(\.[\w-]+)*\.[A-Za-z]+$", w)
@@ -234,8 +236,10 @@ fn kind_of(w: &str) -> Option<Kind> {
     }
     let segments: Vec<&str> = w.split('/').collect();
     let folders = segments.len() - 1;
-    // An address written without its scheme.
+    // An address written without its scheme. `main.rs` and `lib.rs` start none:
+    // in a question they are the source files.
     if folders > 0
+        && !matches_re!(r"(?i)^(main|lib)\.rs$", segments[0])
         && matches_re!(
             r"(?i)^[a-z0-9-]+(\.[a-z0-9-]+)*\.(com|org|net|io|dev|app|ai|sh|rs)$",
             segments[0]
@@ -347,14 +351,21 @@ pub fn check<'a>(parts: impl IntoIterator<Item = (String, &'a str)>) -> Vec<Foun
     out
 }
 
-/// What the refusal says: each word, its part, and how to put it. `carries`
-/// says that the caller named a stored question; one that didn't is told that
-/// it can. `stuck_run` says that this is a stuck run's question: a name from the
-/// code was refused in the label it goes on with, or that label was let off and
-/// another part was refused. There the general advice, followed in the label,
-/// would lead to an answer that an older plugin doesn't count, so the one form
-/// it does count is named ([`released::state_label`]).
-pub fn message(found: &[Found], carries: bool, stuck_run: bool) -> String {
+/// What [`message`] has to know of the question it refuses.
+#[derive(Clone, Copy, Default)]
+pub struct Asked {
+    /// The caller named a stored question. One that didn't is told that it can.
+    pub carries: bool,
+    /// This is a stuck run's question: a name from the code was refused in the
+    /// label it goes on with, or that label was let off and another part was
+    /// refused. There the general advice, followed in the label, would lead to
+    /// an answer that an older plugin doesn't count, so the one form it does
+    /// count is named ([`released::state_label`]).
+    pub stuck_run: bool,
+}
+
+/// What the refusal says: each word, its part, and how to put it.
+pub fn message(found: &[Found], asked: Asked) -> String {
     let named: Vec<String> = found
         .iter()
         .take(MOST_NAMED)
@@ -371,12 +382,12 @@ pub fn message(found: &[Found], carries: bool, stuck_run: bool) -> String {
             advice.push(line);
         }
     }
-    let exception = if stuck_run {
+    let exception = if asked.stuck_run {
         " One exception: a question on how a stuck run goes on keeps the state's exact name in the label `go on to <state>`, with `stop the run` as the only other option, each written exactly so. Plugins of 0.85.0 and older count no other form of the name."
     } else {
         ""
     };
-    let again = if carries {
+    let again = if asked.carries {
         ""
     } else {
         " A question that was already asked can be raised again as it stands: name it with `--carries`."
@@ -541,6 +552,19 @@ mod tests {
         }
     }
 
+    /// Two files with a slash between them aren't an address, though `rs` ends
+    /// a site's name too.
+    #[test]
+    fn a_source_file_before_a_slash_starts_no_address() {
+        for word in ["main.rs/lib.rs", "lib.rs/main.rs", "Main.rs/words.rs"] {
+            let text = format!("It fails in {word} now");
+            assert_eq!(kinds(&text), [(word.to_string(), Kind::Path)], "{text}");
+        }
+        for word in ["docs.rs/serde", "tokio.rs/tokio/tutorial", "bun.sh/docs"] {
+            assert_eq!(kinds(&format!("See {word} first")), [], "{word}");
+        }
+    }
+
     /// The endings that are a site's too: a country's (`sh`, `py`, `md`, `rs`,
     /// `pl`, `cc`, `so`) or a company's (`java`). A file in a folder is refused,
     /// with a line number as well, even one named like a site; a site the check
@@ -668,7 +692,7 @@ mod tests {
             ("options[0].reason".to_string(), "run-all.sh passes"),
         ]);
         assert_eq!(
-            message(&found, false, false),
+            message(&found, Asked::default()),
             "The person sees only the prompt and can't look these up: `9f3c2ab` in `context` (a hash), `run-all.sh` in `options[0].reason` (a script's name). Say what each thing is, not its code: for a hash, what the change does; for a script's name, what the script does. A link to a pull request or an issue, `#123` and `owner/repo#123` are fine, and a command to run goes in `command`. A question that was already asked can be raised again as it stands: name it with `--carries`."
         );
     }
@@ -680,7 +704,7 @@ mod tests {
             "The retry_limit is too low, so the check stops with exit code 2.",
         )]);
         assert_eq!(
-            message(&found, false, false),
+            message(&found, Asked::default()),
             "The person sees only the prompt and can't look these up: `retry_limit` in `problem` (a name from the code), `exit code 2` in `problem` (an error code). Say what each thing is, not its code: for an error code, what went wrong; for a name from the code, what it stands for. A link to a pull request or an issue, `#123` and `owner/repo#123` are fine, and a command to run goes in `command`. A question that was already asked can be raised again as it stands: name it with `--carries`."
         );
         let kinds: Vec<_> = found.iter().map(|f| f.to_json()["kind"].clone()).collect();
@@ -691,7 +715,11 @@ mod tests {
     #[test]
     fn only_a_caller_without_carries_is_told_of_it() {
         let found = check([("problem".to_string(), "run-all.sh fails")]);
-        let (without, with) = (message(&found, false, false), message(&found, true, false));
+        let carries = Asked {
+            carries: true,
+            ..Asked::default()
+        };
+        let (without, with) = (message(&found, Asked::default()), message(&found, carries));
         assert_eq!(
             without,
             format!("{with} A question that was already asked can be raised again as it stands: name it with `--carries`.")
@@ -747,7 +775,7 @@ mod tests {
                 found[0].to_json(),
                 json!({"part": "problem", "word": word, "kind": key})
             );
-            let m = message(&found, false, false);
+            let m = message(&found, Asked::default());
             assert!(
                 m.contains(&format!("`{word}` in `problem` ({name}).")),
                 "{m}"
@@ -790,8 +818,7 @@ mod tests {
         let text = text.join(" ");
         let m = message(
             &check([("context".to_string(), text.as_str())]),
-            false,
-            false,
+            Asked::default(),
         );
         assert!(m.contains("`step9.sh` in `context`"), "{m}");
         assert!(m.contains(", and 2 more. Say what"), "{m}");

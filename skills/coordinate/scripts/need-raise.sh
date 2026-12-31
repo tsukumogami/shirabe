@@ -78,11 +78,9 @@ KEY=$(need_key "$NEED")
 # Each option is three lines: its label, why to choose it, what happens next.
 # No part of a need holds a line break (need-lib.sh), so none can move a line.
 option() { printf '%s\n%s\n%s' "$1" "$2" "$3"; }
-# fits <bytes> <text> <instead>: the text, or what to use instead when it is
-# over the bytes `raise` takes there. The names a need holds can be longer.
-fits() {
-    if [ "$(printf '%s' "$2" | wc -c)" -le "$1" ]; then printf '%s' "$2"; else printf '%s' "$3"; fi
-}
+# fits <label>: whether it is within the 128 bytes `raise` takes there. The
+# names a need holds can be longer.
+fits() { [ "$(printf '%s' "$1" | wc -c)" -le 128 ]; }
 # label: the need word for word, which `shirabe question recheck` reads what to
 # check from. Over the 128 bytes `raise` takes there: its start, then the first
 # 8 hex of its key's checksum, so two needs don't share a label. koto lets an
@@ -90,10 +88,10 @@ fits() {
 # many words to read as a need, so the re-check checks nothing for it.
 label() {
     local s="$NK $NARG" sum=${KEY##*-}
-    if [ -n "$(fits 128 "$NEED" "")" ]; then printf '%s' "$NEED"; return; fi
-    if [ -n "$(fits 128 "$s" "")" ]; then printf '%s' "$s"; return; fi
+    if fits "$NEED"; then printf '%s' "$NEED"; return; fi
+    if fits "$s"; then printf '%s' "$s"; return; fi
     s=${s:0:115}
-    while [ -z "$(fits 128 "$s... ${sum:0:8}" "")" ]; do s=${s%?}; done
+    while ! fits "$s... ${sum:0:8}"; do s=${s%?}; done
     printf '%s... %s' "$s" "${sum:0:8}"
 }
 O3=$(option "Do it another way" "You know a better way than the two above." \
@@ -201,7 +199,9 @@ raise() {
 # `needed`, which is shown with the need and gives the name, and in `label`,
 # the need word for word, which the re-check reads. There is one general phrase
 # and no form with blanks ("npm token"): that may not be what the person calls
-# it, and the exact name stands right beside the question.
+# it, and the exact name stands right beside the question. `plain` first takes
+# the name out where that phrase stands before it already ("the credential
+# npm_token"), so that the phrase isn't said twice.
 without_name() {
     local said="the repository"
     [ "$NK" = credential ] && said="the credential"

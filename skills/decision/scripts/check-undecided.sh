@@ -21,7 +21,9 @@
 #     `options` each with a non-empty `label`, a `reason` of at least five
 #     words and a one-line `next` (what happens once it is chosen), the first
 #     of them the report's Recommendation, a `ground` string and a `waiting`
-#     array. `raise` checks more, such as parts that repeat each other;
+#     array. `raise` checks more, such as parts that repeat each other and
+#     words the person can't look up (a hash, a script's name), so a question
+#     that is whole here can still be refused there;
 #   - `<key_dir>/context.md`, `research.md` and `alternatives.md`: still
 #     present, since an undecided decision removes no intermediate key.
 #

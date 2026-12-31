@@ -160,9 +160,9 @@ eq "a repository named like a script can stand in a reference to its pull reques
 # shirabe it calls. testdata/need-raise-0.83.0.sh is that plugin's script, and
 # 0.84.0, the last to send a need this way, shipped the same bytes and the
 # same two libraries. need-raise-0.71.0.sh is the one of 0.68.0 to 0.71.0,
-# whose text for a held run is another, and need-raise-7e94de58d.sh is
-# 0.85.0's: fixed copies nobody updates. Each is laid beside the current
-# need-lib.sh and phrasing-lib.sh, which are the same bytes as 0.83.0's.
+# whose text for a held run is another, and need-raise-0.85.0.sh is 0.85.0's:
+# fixed copies nobody updates. Each is laid beside the current need-lib.sh and
+# phrasing-lib.sh, which are the same bytes as 0.83.0's.
 lay_plugin() {
     mkdir -p "$T/plugin-$1/skills/coordinate/scripts" "$T/plugin-$1/skills/coordinate/references"
     cp "$2" "$T/plugin-$1/skills/coordinate/scripts/need-raise.sh"
@@ -171,7 +171,8 @@ lay_plugin() {
 }
 lay_plugin 0.71.0 "$HERE/testdata/need-raise-0.71.0.sh"
 lay_plugin 0.83.0 "$HERE/testdata/need-raise-0.83.0.sh"
-lay_plugin 0.85.0 "$HERE/testdata/need-raise-7e94de58d.sh"
+lay_plugin 0.84.0 "$HERE/testdata/need-raise-0.83.0.sh"
+lay_plugin 0.85.0 "$HERE/testdata/need-raise-0.85.0.sh"
 OLDP="$T/plugin-0.83.0"
 sha256_of() { if command -v sha256sum > /dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d ' ' -f 1; }
 while read -r sum lib; do
@@ -271,16 +272,16 @@ eq "the re-check takes a shortened label for no other need: it checks nothing" "
 # That holds for 0.84.0's and 0.85.0's script too, which quote the reason a
 # result is held for: a coordinator keeps the plugin it started with. 0.84.0's
 # says for neither answer what happens next, and the prompt says so.
-cp "$HERE/testdata/origin-hold-0.84.0.sh" "$T/plugin-0.83.0/skills/coordinate/scripts/origin-hold.sh"
-cp "$HERE/testdata/origin-hold-7e94de58d.sh" "$T/plugin-0.85.0/skills/coordinate/scripts/origin-hold.sh"
-cp "$HERE/dispatch-common.sh" "$T/plugin-0.83.0/skills/coordinate/scripts/"
+cp "$HERE/testdata/origin-hold-0.84.0.sh" "$T/plugin-0.84.0/skills/coordinate/scripts/origin-hold.sh"
+cp "$HERE/testdata/origin-hold-0.85.0.sh" "$T/plugin-0.85.0/skills/coordinate/scripts/origin-hold.sh"
+cp "$HERE/dispatch-common.sh" "$T/plugin-0.84.0/skills/coordinate/scripts/"
 cp "$HERE/dispatch-common.sh" "$T/plugin-0.85.0/skills/coordinate/scripts/"
 HOLDS=0
 while read -r plugin status reason; do
     HOLDS=$((HOLDS + 1))
     case "$plugin" in
         current) script="$HERE/origin-hold.sh" ;;
-        0.84.0) script="$T/plugin-0.83.0/skills/coordinate/scripts/origin-hold.sh" ;;
+        0.84.0) script="$T/plugin-0.84.0/skills/coordinate/scripts/origin-hold.sh" ;;
         0.85.0) script="$T/plugin-0.85.0/skills/coordinate/scripts/origin-hold.sh" ;;
     esac
     phrase="not confirmed as the delegate's"

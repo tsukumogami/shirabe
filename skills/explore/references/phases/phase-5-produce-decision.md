@@ -101,8 +101,10 @@ are keys in `decision-<topic>`.
 
    The question is raised as the decision wrote it; only `ground` and
    `waiting` may be replaced. When `raise` refuses the content itself, nothing
-   was raised: its message goes into the summary as a failed hand-back, as an
-   exit 1 above does.
+   was raised. If it refuses the wording (its error has `words`, each with the
+   part that holds it), say in those parts what each thing is, change nothing
+   else, and raise the question again. Any other refusal goes into the summary
+   as a failed hand-back, as an exit 1 above does.
 3. Write no Decision Record, no chosen option and no assumption for it.
 4. In a turn a person started in an attended session, present the question
    with `shirabe question render <identity>` and record the reply with

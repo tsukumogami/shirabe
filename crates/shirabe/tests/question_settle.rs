@@ -1778,6 +1778,21 @@ fn a_moot_close_of_a_question_waiting_on_a_person_is_refused() {
     let j = refused(&out, "moot");
     let msg = j["error"]["message"].as_str().unwrap();
     assert!(msg.contains("shirabe question withdraw"), "{msg}");
+    assert!(msg.contains("Don't withdraw one that offers `go on to` a state on a ruling: leave it open for that person's own answer."), "{msg}");
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+}
+
+/// A carry moves only where a question is listed.
+#[test]
+fn a_question_carried_from_the_owner_is_not_settled_and_a_stuck_runs_is_not_closed_on_intent() {
+    let carried = r#"{"entry":"carried","session":"manager","session_id":"sid-manager","id":"000000000009","from":{"kind":"person","handle":"owner"},"to":{"kind":"session","name":"manager"},"counted":true}"#;
+    let s = setup_with("session:manager", carried);
+    let out = plain_settle(&s).assert().code(1).get_output().clone();
+    let j = refused(&out, "identity");
+    assert_eq!(j["error"]["carried_from"], json!("person:owner"));
+    let msg = j["error"]["message"].as_str().unwrap();
+    assert!(msg.contains("settle --on-intent"), "{msg}");
+    assert!(msg.ends_with("Don't close one that offers `go on to` a state that way: only the owner's own answer to it moves the stuck run on"), "{msg}");
     assert!(s.writes().is_empty(), "{:?}", s.writes());
 }
 

@@ -5,9 +5,9 @@
 #
 # wait_leg runs leg-origin.sh --gate on a promoted result. Only `confirmed`
 # goes on to take_report; `unchecked`, `not_confirmed` and a read that failed
-# come here. The hold raises one question to the run's owner, naming the
-# unit by its dispatch topic and the status, never an id, and lands nothing
-# until the owner answers: `accept` lands the result and records that the
+# come here. The hold raises one question to the run's owner, which names the
+# unit by its dispatch topic, never an id, and says in plain words what
+# couldn't be told, and lands nothing until the owner answers: `accept` lands the result and records that the
 # owner accepted it; `refuse` leaves the result on koto's record, abandons
 # the leg's request, and sends the unit back to dispatch on a new leg
 # (dispatch-worker.sh --releg, which admits a promoted leg only when its key
@@ -17,8 +17,9 @@
 #   origin_hold      {topic, request, leg, status, reason, phrase, answer}
 #                    written by `enter` once per leg; `settle` adds answer.
 #                    status is unchecked, not_confirmed or unreadable;
-#                    phrase is the wording every output uses: "origin
-#                    unchecked" or "not confirmed as the delegate's".
+#                    phrase is the wording every output but the question
+#                    uses: "origin unchecked" or "not confirmed as the
+#                    delegate's".
 #   origin_question  the raised question's identity, written by the
 #                    template's `raised` edge, never by this script.
 # The leg key legs/<request>/<leg> gets origin_answer (accept or refuse)

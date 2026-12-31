@@ -20,8 +20,9 @@
 # unreadable history or no origin_hold. settle: accept writes origin_answer
 # on the leg key and origin_hold and an entry; refuse abandons the request
 # too; a re-run writes nothing; a failed abandon said and not fatal. Every
-# output, entry, key and content: no harness or dispatch id, and only the
-# two phrases.
+# output, entry, key and content: no harness or dispatch id, and no accusing
+# word. The question's content says it in plain words, the others with one of
+# the two phrases.
 #
 # Usage: bash skills/coordinate/scripts/origin-hold_test.sh
 # Exit codes: 0 all pass; 1 a failure. Needs jq. bash 3.2.
@@ -131,8 +132,8 @@ run() { OUT=$(bash "$S" "$@" --session coord 2>"$T/err"); RC=$?; ERR=$(cat "$T/e
 field() { jq -r ".$1" "$ST/ctx/origin_hold"; }
 nentries() { grep -c . "$ST/entries.log" | tr -d ' '; }
 
-# clean <title>: nothing written or printed so far names an id or goes past
-# the two phrases.
+# clean <title>: nothing written or printed so far names an id or accuses
+# anyone.
 clean() {
     local all
     all=$(cat "$ST/entries.log" "$ST/ctx/origin_hold" "$ST/ctx/legs/req_a/work-on" "$T/content.json" 2>/dev/null; printf '%s\n%s\n' "$OUT" "$ERR")
