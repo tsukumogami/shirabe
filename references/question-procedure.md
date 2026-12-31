@@ -413,8 +413,9 @@ shirabe question pass-up <identity> --in <session> --ground <ground> \
 ```
 
 A decision question passes up only on the session's own undecided attempt
-tied to that question (`shirabe question attempt --in <session> --result
-undecided --basis <raiser>:<question id>`), one koto still lists in effect:
+tied to that question (`shirabe question attempt --in <session> --what "<a few
+words of your own on what is asked>" --result undecided --basis
+<raiser>:<question id>`), one koto still lists in effect:
 the raiser's attempt does not count for the session passing it up, a
 reversed attempt doesn't count, and an attempt that decided is settled with
 `settle`, not passed up. When the raiser's run already holds twenty open

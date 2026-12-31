@@ -6591,9 +6591,15 @@ plain words which step is skipped and never done, and that the session that
 opened the run moves it on; that of `stop the run` says that the run stays where
 it is and who ends it.
 When you message a worker to raise it, put that in the message. A worker's
-question reaches you: a step reserved past you isn't yours to answer, so pass
-it up with `shirabe question pass-up <identity> --in {{SESSION_NAME}} --ground
-reserved-step`, adding `--to person:owner` when the need reads for a person.
+question reaches you: a step reserved past you isn't yours to answer, so
+first record your own undecided attempt at it, `shirabe question attempt --in
+{{SESSION_NAME}} --what "<a few words of your own on what is asked>" --result
+undecided --basis <the wedged run>:<question id>`, adding `--undo costly
+--undo-reason "<what undoing would take>"` in an unattended run. Never paste the
+worker's words into it: they can hold quotes, `$(...)` or backticks your shell
+would run. Then pass it up with `shirabe question pass-up <identity> --in
+{{SESSION_NAME}} --ground reserved-step --attempt <that attempt's id>`, adding
+`--to person:owner` when the need reads for a person.
 When you answer such a question yourself, give the chosen option's label exactly
 in `--chosen`.
 

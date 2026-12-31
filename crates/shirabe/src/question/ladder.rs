@@ -145,7 +145,7 @@ fn own_attempt(session: &str, identity: &str, attempt: Option<&str>) -> Result<S
     let Some(given) = attempt else {
         return Err(Failure::refused(
             "attempt",
-            format!("{session} gave no attempt of its own for {identity}: a decision question is passed up only after the session passing it up tried to decide it and could not. Record that attempt in {session} (shirabe question attempt --in {session} --result undecided --basis <raiser>:<question id>) and give its id with --attempt; the raiser's own attempt does not count"),
+            format!("{session} gave no attempt of its own for {identity}: a decision question is passed up only after the session passing it up tried to decide it and could not. Record that attempt in {session} (shirabe question attempt --in {session} --what \"<a few words of your own on what is asked>\" --result undecided --basis <raiser>:<question id>) and give its id with --attempt; the raiser's own attempt does not count"),
         ));
     };
     let (want_session, want_id) = match given.split_once(':') {
