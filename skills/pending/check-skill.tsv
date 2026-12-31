@@ -9,7 +9,11 @@
 # rows are estimates from the work each suite does, to be replaced by a
 # measured run.
 # pending-first_engine_test.sh is measured.
+#
+# alone <suite>: pending-first_engine_test.sh compares times, so it runs when
+# no other suite does.
 cost	pending_test.sh	90
 cost	thin-skill_test.sh	1
 cost	question-lifecycle_engine_test.sh	60
 cost	pending-first_engine_test.sh	29
+alone	pending-first_engine_test.sh

@@ -19,9 +19,14 @@
 #   2. the first prompt holds the owner's questions in the tree, a carried one,
 #      one left with the earlier run and one far below among them; the one
 #      outside the tree is only counted, with and without --in;
-#   3. the best of three runs takes under two seconds, with and without --in,
-#      and each run holds the whole prompt;
-#   4. the number of koto calls is what it was before the store grew;
+#   3. the command's best time of three stays under LIMIT times the best time of
+#      a plain koto read of the same store, taken in turn with it, with and
+#      without --in; no run takes the four seconds after which the command stops
+#      its own reads, and each run holds the whole prompt. A koto that reads the
+#      whole store once more fails the same rule. The times are printed on
+#      `figure: ` lines, which the case runner and check-skill.sh show on a pass
+#      too (testdata/time_reads.py has the rule);
+#   4. the number of koto calls is a fixed one, before the store grows and after;
 #   5. the command changes no file but koto's own note of a key it read;
 #   6. it and `question pending` agree on which of the owner's questions
 #      belong to the session;
@@ -169,36 +174,71 @@ outside --in lane-2 >"$T/in.json"
 same "2: the prompt for a run given by name" "$(jq -r "$shown" "$T/in.json")" "[$wanted,3,1,[]]"
 
 # 3
-# The best run decides, so a busy machine doesn't fail the case. The middle and
-# the worst are printed too; PENDING_FIRST_RUNS=10 gives figures to compare.
-RUNS=${PENDING_FIRST_RUNS:-3}
-now() { python3 -c 'import time; print(int(time.time() * 1000))'; }
-# took <function> <args>: the milliseconds of each run, the fastest first. A
-# quick run that found less proves nothing, so each run's prompt is kept too.
-took() {
-    local i=0 s
-    : >"$T/prompts"
-    while [ "$i" -lt "$RUNS" ]; do
-        i=$((i + 1))
-        s=$(now)
-        "$@" >"$T/run.json"
-        echo $(($(now) - s))
-        jq -r "$shown" "$T/run.json" >>"$T/prompts" || echo unreadable >>"$T/prompts"
-    done | sort -n
-}
-for way in "first" "outside --in lane-2"; do
-    # shellcheck disable=SC2086 # the words are the function and its arguments
-    took $way >"$T/took"
-    same "3: $way holds the whole prompt in each of $RUNS runs" \
-        "$(grep -cxF -- "[$wanted,3,1,[]]" "$T/prompts") of $(wc -l <"$T/prompts" | tr -d ' ')" "$RUNS of $RUNS"
-    ms=$(sed -n 1p "$T/took")
-    line="3: $way took $ms ms at best of $RUNS, $(sed -n "$(((RUNS + 1) / 2))p" "$T/took") in the middle, $(sed -n '$p' "$T/took") at worst"
-    if [ "$ms" -lt 2000 ]; then pass "$line"; else fail "$line, wanted a best under 2000"; fi
-done
+# A ratio, since a slow machine is slow at every read. LIMIT is the highest
+# ratio measured in a round on any machine plus the spread there, the highest
+# minus the lowest over n rounds: 0.60 + (0.60 - 0.47) = 0.73, n = 8.
+# Provisional: those are the first rounds on one machine. Eight later ones there
+# went up to 0.70, so the final number is worked out from all of them and from
+# the hosted machines'.
+# MARGIN is by how much the planted runs have to miss LIMIT at least; their
+# lowest ratio over the same rounds was 1.26.
+LIMIT=0.73
+MARGIN=0.25
+ROUNDS=${PENDING_FIRST_ROUNDS:-4}
+TIMES="$HERE/testdata/time_reads.py"
+FIRST_RS="$ROOT/crates/shirabe/src/question/first.rs"
 
-# 4
-same "4: koto calls at the session" "$(calls first)" "$own_small"
-same "4: koto calls with --in" "$(calls outside --in lane-2)" "$in_small"
+# The rule itself, on made-up times: best, worst, the plain read's best.
+judged() { python3 "$TIMES" judge "$1" "$2" "$3" "$LIMIT" "$FIRST_RS" 2>&1; }
+same "3: 2500 ms beside a plain read of 4000 is within the limit" "$(judged 2500 3000 4000)" ""
+same "3: a ratio at the limit fails" "$(judged 730 800 1000)" "0.73 of the plain read, the limit is 0.73"
+same "3: a run of 4 seconds fails whatever the ratio" "$(judged 2500 4000 9000)" \
+    "a run took 4000 ms, and the command stops its reads at 4000"
+echo 'const LIMIT: Duration = other();' >"$T/no-limit.rs"
+if python3 "$TIMES" judge 1 1 1000 "$LIMIT" "$T/no-limit.rs" >"$T/out" 2>&1; then
+    fail "3: without the command's own time limit in its source nothing is judged"
+elif grep -q 'where the command.s own time limit is read from' "$T/out"; then
+    pass "3: without the command's own time limit in its source nothing is judged"
+else
+    fail "3: without the command's own time limit in its source: $(head -c 600 "$T/out")"
+fi
+
+# The planted slowdown: a koto that reads every session's log once more before
+# the first call the command makes.
+mkdir -p "$T/planted"
+printf '#!/bin/sh\n[ "$1" != version ] || "%s" session list --state >/dev/null 2>&1\nexec "%s" "$@"\n' \
+    "$KOTO" "$KOTO" >"$T/planted/koto"
+chmod +x "$T/planted/koto"
+
+if python3 "$TIMES" run "$SH" "$KOTO" "$T/planted" "$FIRST_RS" "$LIMIT" "$MARGIN" "$ROUNDS" "[$wanted,3,1,[]]" \
+    >"$T/times" 2>"$T/out"; then
+    grep '^figure: ' "$T/times"
+    while IFS=$'\t' read -r verdict what; do
+        case "$verdict" in
+            PASS) pass "3: $what" ;;
+            FAIL) fail "3: $what" ;;
+        esac
+    done <"$T/times"
+    # Per round: the prompt and the time, for both ways. Once: the planted two.
+    same "3: every check was made" "$(grep -c '^\(PASS\|FAIL\)' "$T/times")" "$((ROUNDS * 4 + 2))"
+else
+    fail "3: the times could not be taken: $(head -c 600 "$T/out")"
+fi
+
+# 4. More calls make the command slower on every machine, whatever a ratio
+# shows, so their number is fixed.
+FIRST_CALLS=14
+IN_CALLS=14
+# counted <what> <calls> <wanted>
+counted() {
+    if [ "$2" = "$3" ]; then pass "$1"; else
+        fail "$1: $2, wanted $3. If the change is meant to add or drop a koto call, set FIRST_CALLS or IN_CALLS in this suite to the new number and say why in the commit"
+    fi
+}
+counted "4: koto calls at the session, on the small store" "$own_small" "$FIRST_CALLS"
+counted "4: koto calls at the session, on the large store" "$(calls first)" "$FIRST_CALLS"
+counted "4: koto calls with --in, on the small store" "$in_small" "$IN_CALLS"
+counted "4: koto calls with --in, on the large store" "$(calls outside --in lane-2)" "$IN_CALLS"
 
 # 5
 sums() { find "$HOME" -type f ! -name context-reads.jsonl -exec cksum {} + | sort; }

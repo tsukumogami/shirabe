@@ -25,7 +25,8 @@
 # restate none of its rules and keep the skill's own on the bounded pass, how
 # the reply starts and an item without a reply, and what the load line prints.
 # first runs skills/pending/scripts/pending-first_engine_test.sh: the first
-# prompt from a store of about 2,300 sessions, in under two seconds.
+# prompt from a store of about 2,300 sessions, in less time than a set share of
+# a plain koto read of that store. It compares times, so its case runs alone.
 # lifecycle-tree and lifecycle-machines each run one part of
 # question-lifecycle_engine_test.sh on two scratch hosts sharing a fake bucket:
 # the key, moot, on-intent and carry rules on one host's tree, and the adoption

@@ -619,7 +619,8 @@
       "name": "first-prompt-from-a-large-store",
       "grader": "script",
       "handoff": "pending",
-      "run": "scripts/cases/pending.sh first"
+      "run": "scripts/cases/pending.sh first",
+      "alone": true
     },
     {
       "grader": "description",
