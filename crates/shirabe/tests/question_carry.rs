@@ -96,8 +96,11 @@ fn carrying_an_open_question_says_how_to_withdraw_it() {
         {"name": "old", "joined_by": null, "newest": false},
         {"name": "solo", "joined_by": "supersede", "newest": true}
     ]}]});
-    let cant = "solo can't: only old, which raised it, or a session that continues it can.";
-    for (what, raiser, chain, addressee, in_, waits, other) in [
+    // A chain that doesn't name the session it was asked about can't be read.
+    let unread = json!({"v": 1, "stretches": []});
+    let cant = " solo can't: only old, which raised it, or a session that continues it can.";
+    let unknown = " Whether solo continues old, which raised it, couldn't be read; the command works as printed for old.";
+    for (what, raiser, chain, addressee, in_, waits, who) in [
         (
             "its raiser",
             "solo",
@@ -105,7 +108,7 @@ fn carrying_an_open_question_says_how_to_withdraw_it() {
             &owner,
             "solo",
             "wait on the owner",
-            false,
+            "",
         ),
         (
             "a continuing session",
@@ -114,7 +117,7 @@ fn carrying_an_open_question_says_how_to_withdraw_it() {
             &owner,
             "solo",
             "wait on the owner",
-            false,
+            "",
         ),
         (
             "another session",
@@ -123,7 +126,16 @@ fn carrying_an_open_question_says_how_to_withdraw_it() {
             &owner,
             "old",
             "wait on the owner",
-            true,
+            cant,
+        ),
+        (
+            "a session whose chain can't be read",
+            "old",
+            Some(&unread),
+            &owner,
+            "old",
+            "wait on the owner",
+            unknown,
         ),
         (
             "a session's question",
@@ -132,7 +144,7 @@ fn carrying_an_open_question_says_how_to_withdraw_it() {
             &manager,
             "solo",
             "wait for an answer",
-            false,
+            "",
         ),
     ] {
         let s = Standin::new();
@@ -154,11 +166,10 @@ fn carrying_an_open_question_says_how_to_withdraw_it() {
         let message = said["message"].as_str().unwrap();
         assert!(
             message.starts_with(&format!(
-                "{first} is still open, so both questions {waits} until it is withdrawn. Withdraw it now: `{command}`."
+                "{first} is still open, so both questions {waits} until it is withdrawn. Withdraw it now: `{command}`.{who} If koto refuses "
             )),
             "{what}: {message}"
         );
-        assert_eq!(message.contains(cant), other, "{what}: {message}");
         assert!(
             message.ends_with(&format!(
                 "`shirabe question withdraw {new} --in solo --reason '{first} was answered'`."

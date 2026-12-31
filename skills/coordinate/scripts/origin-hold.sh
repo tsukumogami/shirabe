@@ -7,11 +7,12 @@
 # goes on to take_report; `unchecked`, `not_confirmed` and a read that failed
 # come here. The hold raises one question to the run's owner, which names the
 # unit by its dispatch topic, never an id, and says in plain words what
-# couldn't be told, and lands nothing until the owner answers: `accept` lands the result and records that the
-# owner accepted it; `refuse` leaves the result on koto's record, abandons
-# the leg's request, and sends the unit back to dispatch on a new leg
-# (dispatch-worker.sh --releg, which admits a promoted leg only when its key
-# says the owner refused its origin). Neither answer erases the status.
+# couldn't be told, and lands nothing until the owner answers: `accept` lands
+# the result and records that the owner accepted it; `refuse` leaves the
+# result on koto's record, abandons the leg's request, and sends the unit back
+# to dispatch on a new leg (dispatch-worker.sh --releg, which admits a
+# promoted leg only when its key says the owner refused its origin). Neither
+# answer erases the status.
 #
 # Context keys (the coordinator's own session; state-keys.md):
 #   origin_hold      {topic, request, leg, status, reason, phrase, answer}

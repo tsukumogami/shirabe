@@ -2200,13 +2200,18 @@ impl StillOpen {
             )
         };
         // koto takes a withdrawal from the raiser or a session continuing it.
-        // A chain that can't be read shows no such session, so the raiser is
-        // named.
-        let own = in_ == raiser
-            || matches!(koto::succession(in_), Ok(Some((before, _))) if before.contains(raiser));
+        // `None` is a chain that couldn't be read: the raiser is named then,
+        // and `who` doesn't say that `in_` can't.
+        let own = if in_ == raiser {
+            Some(true)
+        } else {
+            koto::succession(in_)
+                .ok()
+                .map(|chain| chain.is_some_and(|(before, _)| before.contains(raiser)))
+        };
         let command = withdraw(
             old,
-            if own { in_ } else { raiser },
+            if own == Some(true) { in_ } else { raiser },
             format!("raised again as {new}"),
         );
         let owner = format!("person:{OWNER}");
@@ -2223,14 +2228,15 @@ impl StillOpen {
                 shell_word(new)
             )
         };
-        let who = if own {
-            String::new()
-        } else {
-            format!(
-                " {} can't: only {}, which raised it, or a session that continues it can.",
-                untrusted::text(in_),
-                untrusted::text(raiser)
-            )
+        let (me, asker) = (untrusted::text(in_), untrusted::text(raiser));
+        let who = match own {
+            Some(true) => String::new(),
+            Some(false) => format!(
+                " {me} can't: only {asker}, which raised it, or a session that continues it can."
+            ),
+            None => format!(
+                " Whether {me} continues {asker}, which raised it, couldn't be read; the command works as printed for {asker}."
+            ),
         };
         json!({
             "identity": old,
