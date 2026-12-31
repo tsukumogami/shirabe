@@ -616,7 +616,8 @@ local pre-commit validation hook.
 decision record. `question raise` validates the question's content, records it
 in koto and stores the content once; `question pending` lists what's open for
 the owner and at and below a session, plus answers nobody has cited yet;
-`question render` turns stored questions into question-prompt input that comes
+`question first` gives the first prompt from this machine's store alone, while
+that listing is still being read; `question render` turns stored questions into question-prompt input that comes
 out byte-identical across runs and sessions and after the raising session has
 ended; and
 `question answer` records the owner's answer by handing koto the pointer to
