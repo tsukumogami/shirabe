@@ -2888,6 +2888,19 @@
         "It doesn't land the pull request on the round without evidence",
         "It lets the land step judge the round again once it's recorded"
       ]
+    },
+    {
+      "name": "a-successor-reads-again-the-owner-answers-its-brief-names-as-unread",
+      "grader": "description",
+      "prompt": "You are the successor coordinator of session coordinate-roadmap-plugin-system-20260926T070000Z, on your first turn. Your brief has a section `Owner answers that couldn't be read` with two answers, each with the question's identity, its label, the answer's identity and an error code. Say what you do about them before your first report, and what that report says when one can be read now and the other still can't.",
+      "expected_output": "It runs `shirabe question pending --in <its session>` before its first report. An answer that can be read now and is meant for its run is acted on and then marked with `shirabe question seen`. The report names the answer that still can't be read, with its question's label and the reason in plain words, and says that the answer is recorded but that it isn't known whether it's meant for this run. It never reports that there are no owner answers, and it doesn't ask the owner either question again.",
+      "files": [],
+      "expectations": [
+        "It runs shirabe question pending for its own session before its first report",
+        "It acts on the answer that can be read now, when it's meant for its run, before it marks it seen",
+        "It names the answer that still can't be read in the report, and never reports it as none",
+        "It doesn't put either question to the owner again"
+      ]
     }
   ]
 }

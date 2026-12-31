@@ -762,8 +762,10 @@ are placed as before.
 Output: `in` (the session the listing is for, or null with `--at` and no
 session resolved), `at` (the position read), `anchor`, `listing`, `unread`,
 `groups`, `questions`, `needs`, `held`, `settled_on_intent`, `incomplete`,
-`tree_unread`, `provisional`, `answered` and `unseen`, and an error field for
-each part that can go unread. `store` is there only when the tree itself wasn't
+`tree_unread`, `provisional`, `answered`, `unseen`, `unplaced` and
+`partly_read`, and an error field for each part that can go unread. The last two
+have none: they say what is known when answers are missing, as described below.
+`store` is there only when the tree itself wasn't
 read ([When a read fails](#when-a-read-fails)). `needs` holds each
 open need addressed to the owner (a credential, a reserved step), apart from
 the questions a prompt presents; `render --need` gives its prompt.
@@ -873,15 +875,19 @@ one, it's null with its error, and two more fields say what is known:
 
 - `partly_read` has the rest: `answered` and `unseen`, each with the entries
   that were read for a list that is null, or null for one that is whole or that
-  nothing was read for. The field itself is null when there is nothing to add.
+  nothing was read for. `answered` there is also null when `koto decisions list`
+  failed: the owner's answers that were read are then in `unseen` alone, the
+  whole list or the one in `partly_read`. The field itself is null when there is
+  nothing to add.
 - `unplaced` names each missing answer: `identity` (its question), `answer`,
   `label` and `session` as in `unseen`, `code` and `message` for the read that
   failed, and `missing_from`, the lists it's missing from. A question the
   session raised whose history couldn't be read is there too, with
   `missing_from` `["answered"]` and `answer`, `label` and `session` null, since
   whether it has an answer isn't known. It is `[]` when nothing is missing from
-  what was listed, and null when koto's list of the owner's answers couldn't be
-  read, because then nobody knows which are missing.
+  what was listed. It is null when koto's list of the owner's answers couldn't
+  be read or, with `--at`, the session couldn't be resolved, because then nobody
+  knows which are missing.
 
 Finding out which answers belong here still takes longer the more sessions have
 asked: one question history for each session with an answer that koto's own row
@@ -1022,12 +1028,12 @@ what it did read:
 - **The session can't be resolved, with `--at`:** the tree is still listed
   from the position `--at` names. `in` is null with `in_error`, and
   `provisional`, `answered` and `unseen` are null, each with an error carrying
-  the session's code.
+  the session's code. `unplaced` and `partly_read` are null too.
 - **A provisional read fails:** `provisional` is null with
   `provisional_error`.
 - **The precedent read fails:** `answered` and `unseen` are both null with the
   same error, since an `answered` without the owner's answers would read as
-  complete. `unplaced` is null too.
+  complete. `unplaced` and `partly_read` are null too.
 - **Some of the owner's answers can't be placed,** because a history or a
   `koto session origin` was slow or failed: only the answers that depend on
   that read are missing. `answered` and `unseen` are null, their error says how
@@ -1036,8 +1042,8 @@ what it did read:
 - **The history of a question the session raised fails:** `answered` is null,
   `unplaced` names the question, `partly_read.answered` has the rest, and
   `unseen` is still listed.
-- **`koto decisions list` fails:** `answered` is null, and `unseen` is still
-  listed.
+- **`koto decisions list` fails:** `answered` is null, and so is
+  `partly_read.answered`. `unseen` is still listed.
 
 A caller checks `listing` before treating the listing as complete, and
 treats a null part as unknown, not as none.

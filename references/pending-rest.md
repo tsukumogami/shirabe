@@ -133,7 +133,9 @@ When `unplaced` holds any, only some answers are missing from `answered` or
 `unseen`. Name each one: its `label`, the session it was given in and why it
 couldn't be read, from its `message`; when that holds an identity or an error
 code, say the reason in your own words. It may have reached this session or not, so never
-count it as either. One with `answer` null is a question this session raised:
+count it as either. For each one with an `answer`, tell the person that their
+answer is recorded and still counts, so they needn't give it again. One with
+`answer` null is a question this session raised:
 say that whether it has been answered isn't known. Then print what
 `partly_read` holds in place of the null list, under that list's heading, and
 say there that it isn't all of them. A `partly_read` list that is empty means

@@ -946,9 +946,9 @@ handover, since `--check` doesn't read it. A successor's brief input carries
 them as `unseen_answers` (each `identity`, `answer`, `text`, `label` and, for
 an answer given through an app, `program`),
 which `render-brief.sh` lists under "Owner answers not yet marked seen", and
-`shirabe question seen <session>:<id> --in <session>` marks one read. It takes
-`unseen_unplaced` and `unseen_unread` under the same names, and lists them
-under "Owner answers that couldn't be read".
+`shirabe question seen <session>:<id> --in <session>` marks one read. The input also
+carries `unseen_unplaced` and `unseen_unread` under the same names, and
+`render-brief.sh` lists them under "Owner answers that couldn't be read".
 A record written before these sections existed
 has every gap at its first start under this version; fill them once. A
 rotation's carry copies the three sections into the next rotation as they
