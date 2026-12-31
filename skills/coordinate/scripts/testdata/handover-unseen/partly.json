@@ -19,10 +19,18 @@
   "partly_read": {
     "answered": [
       {
-        "text": "Pin v2.1.0.",
-        "decider": "person:owner",
-        "session": "coordinate-roadmap-plugin-system-20260926T070000Z",
-        "reading": "verified"
+        "identity": "dfff1914-r/7",
+        "answer": {
+          "below": true,
+          "cited": false,
+          "id": "12",
+          "identity": "dfff1914-r/7",
+          "label": "loader-pin",
+          "reading": "verified",
+          "session": "coordinate-roadmap-plugin-system-20260926T070000Z",
+          "text": "Pin v2.1.0.",
+          "time": "2026-09-26T09:00:00Z"
+        }
       }
     ],
     "unseen": [

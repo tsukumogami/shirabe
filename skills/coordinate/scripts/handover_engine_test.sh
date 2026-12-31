@@ -490,6 +490,61 @@ grep -qF "This run was imported from session \`$SRC\` in workspace \`$WS_B\`" <<
     || bad "  ... whose report was read on C, naming B as the source" "$(host_on c koto context get "$S" reconcile/report.md 2>&1 | head -5)"
 eq "  ... and the handover read still carries the cap" "1" "$(handover | jq -r .cap)"
 
+echo "== 6b. an answer the handover couldn't read, through the brief to the successor's report =="
+# state-handover.sh's output goes through render-brief.sh into a brief, and
+# reconcile-report-get.sh reads that brief beside a new listing. The listings are
+# testdata/handover-unseen/partly.json and what it becomes once the missing
+# answer is read; crates/shirabe/tests/question_listing_form.rs holds that file
+# to the program's form.
+U="$T/unread"
+mkdir -p "$U"
+cat > "$U/shirabe" <<EOF
+#!/bin/sh
+[ "\$1 \$2" = "question pending" ] && [ -s "$U/now.json" ] || exit 1
+cat "$U/now.json"
+EOF
+chmod +x "$U/shirabe"
+BRIEF_C="$(host_ws c)/unread-brief.md"
+PARTLY="$HERE/testdata/handover-unseen/partly.json"
+# to_brief: the handover's fields into a successor's brief, recorded as lane.
+to_brief() {
+    SHIRABE_BIN="$U/shirabe" handover > "$U/handover.json" 2> "$U/err" || return 1
+    jq '{topic: "handover", repo: "acme/widgets", unit: "The roadmap", entry_point: "coordinate",
+         entry_args: ["docs/roadmaps/ROADMAP-handover.md"], run_mode: "", role: "manager", grant: ["merge-pr"],
+         phase: "executing", authority: "You are working for the owner on acme/widgets.",
+         goal: "Continue the roadmap from Feature 2.", checkpoints: ["The PR is ready."], acceptance: ["CI is green."],
+         dispatcher_session: "coordinate-roadmap-handover-20260926T070000Z", reports_to: "coord-alpha",
+         decisions: [], read_first: [], out_of_scope: [], surfaces: [], standing_rules: []}
+        + (with_entries(select(.key == "unseen_unplaced" or .key == "unseen_unread")))' "$U/handover.json" > "$U/input.json" \
+        && bash "$PS/render-brief.sh" --input "$U/input.json" --stdout > "$BRIEF_C" 2>> "$U/err" \
+        && state --host briefs:lane "$BRIEF_C"
+}
+report_part() { SHIRABE_BIN="$U/shirabe" run reconcile-report-get.sh --md 2> "$U/err" | awk '/^## Owner answers that/ { on = 1; next } on && NF'; }
+ASK="\`shirabe question pending --in $S\`"
+
+cp "$PARTLY" "$U/now.json"
+to_brief; eq "the brief is rendered from the handover and recorded" 0 $?
+STILL="Not all of them show in the listing now. For one that can't be read, run $ASK again later:
+- \`8c41d0aa-w/3\`: answer \`worker-f2:9\` still can't be read (koto_timeout)"
+eq "while it can't be read, the successor's report names it once" "$STILL" "$(report_part)"
+# The missing answer read: as an answer not marked seen, or as one already seen,
+# which the listing shows under answered alone, its place an object.
+jq '.partly_read.unseen[0] as $u | .partly_read.answered[0] as $a
+    | .listing = "complete" | .unread = [] | .answered_error = null | .unseen_error = null | .partly_read = null | .unplaced = []
+    | .answered = [$a, ($a | .identity = "8c41d0aa-w/3" | .answer += {identity: "8c41d0aa-w/3", session: "worker-f2", id: "9"})]
+    | .unseen = [$u]' "$PARTLY" > "$U/seen.json"
+jq '.answered |= .[:1] | .unseen += [.unseen[0] | .identity = "8c41d0aa-w/3" | .session = "worker-f2" | .id = "9" | .answer = "worker-f2:9"]' "$U/seen.json" > "$U/unseen.json"
+ALL="All of them can be read now: the listing is complete and shows every answer the brief names. Run $ASK to see them."
+cp "$U/unseen.json" "$U/now.json"; eq "once it is read, under unseen, all can be read" "$ALL" "$(report_part)"
+cp "$U/seen.json" "$U/now.json"; eq "  ... and under answered alone" "$ALL" "$(report_part)"
+jq '.answered |= .[:1]' "$U/seen.json" > "$U/now.json"
+case "$(report_part)" in *"- \`8c41d0aa-w/3\`: answer \`worker-f2:9\` isn't in the listing now."*) ok "  ... and a listing without it doesn't count as read" ;; *) bad "  ... and a listing without it doesn't count as read" "$(report_part)" ;; esac
+# A handover whose listing failed names none.
+rm -f "$U/now.json"
+to_brief; eq "a brief from a handover that couldn't name them is rendered and recorded" 0 $?
+cp "$U/seen.json" "$U/now.json"
+eq "  ... and its section is a form the report knows" "The brief couldn't name them. The owner's answers can be read now: the listing is complete." "$(report_part)"
+
 echo "== 7. a discipline rotation on the session: the carry, its gate and the import =="
 # docs/designs/current/DESIGN-coordinator-record-teardown.md, Decision 3: host A
 # runs a first rotation that sets a hold and a go-ahead and closes; the second

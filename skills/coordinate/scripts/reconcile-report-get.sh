@@ -45,6 +45,17 @@
 # first. The sealed report and its seal hold no record line: --check and the
 # JSON mode never read it.
 #
+# After the report --md adds one part more when a brief recorded in record/host
+# (briefs:<label>) has render-brief.sh's section on owner answers that couldn't
+# be read: the line `## Owner answers that couldn't be read at the handover`,
+# then what `shirabe question pending --in S` says of them now. Some don't show,
+# each named; all can be read; or the read failed. The read is made only then,
+# stops after 30 seconds (RECONCILE_ANSWERS_DEADLINE), and never changes the exit
+# code. A brief that is there and can't be read gets the part too. --relay asks
+# for the part's first line. A recorded brief that isn't there any more gets one
+# sentence, which --relay doesn't ask for. With no such section, or no brief
+# recorded, nothing is read or printed.
+#
 # directed_transitions lists every `koto next --to` in the run, as
 # "<seq> <from>-><to>": a directed transition passes any gate, so a reader is
 # told rather than trusting the route.
@@ -55,7 +66,8 @@
 # the record holds no Run `role` row (the gap no-role), nothing printed;
 # 64 usage.
 #
-# Requires: bash 3.2+, jq, koto, and a sha256 tool (sha256sum or shasum).
+# Requires: bash 3.2+, jq, koto, shirabe for that part (SHIRABE_BIN, else on
+# PATH), and a sha256 tool (sha256sum or shasum).
 set -uo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -117,6 +129,86 @@ if [ -n "$SESSION" ]; then
     esac
 fi
 
+# The owner answers the run's brief says couldn't be read at the handover.
+# render-brief.sh writes that section; its heading is matched whole.
+UNREAD_SECTION="## Owner answers that couldn't be read"
+UNREAD_LINE="## Owner answers that couldn't be read at the handover"
+# 30 seconds: `question pending` ends its own reads after its first ones at 20
+# (LISTING_BUDGET), and the first ones get the rest.
+UNREAD_SECS=${RECONCILE_ANSWERS_DEADLINE:-30}
+
+# unread_brief: reads every brief record/host names. HAS is 1 when one has the
+# section, its answers in $T/named.jsonl; BAD when one is there and can't be
+# read, or a line of its section has another form; GONE when one isn't there.
+unread_brief() {
+    local b n=0
+    HAS=0 BAD=0 GONE=0 WHICH=The
+    : > "$T/named.jsonl"
+    jq -r 'to_entries[] | select(.key | startswith("briefs:")) | .value | tostring' "$T/host" > "$T/briefs" || { BAD=1; return; }
+    while IFS= read -r b; do
+        n=$((n + 1))
+        [ "$n" = 1 ] || WHICH=A
+        case "$b" in /*) ;; *) BAD=1; continue ;; esac
+        [ -e "$b" ] || { GONE=1; continue; }
+        [ -f "$b" ] && [ -r "$b" ] || { BAD=1; continue; }
+        grep -qxF -- "$UNREAD_SECTION" "$b" || continue
+        # A brief whose predecessor couldn't name any has no list lines.
+        awk -v h="$UNREAD_SECTION" '/^## / { on = ($0 == h); next } on && /^- /' "$b" > "$T/lines"
+        jq -R -c -n 'inputs | capture("^- `(?<identity>[^`]+)`.*: answer `(?<answer>[^`]+)` \\(")' "$T/lines" > "$T/one.jsonl" || { BAD=1; continue; }
+        [ "$(wc -l < "$T/one.jsonl")" -eq "$(wc -l < "$T/lines")" ] || BAD=1
+        [ -s "$T/lines" ] && [ ! -s "$T/one.jsonl" ] && continue
+        HAS=1
+        cat "$T/one.jsonl" >> "$T/named.jsonl"
+    done < "$T/briefs"
+}
+
+# unread_now: what the listing says now of the answers in $T/named.jsonl. It
+# never fails the report: a read that fails or runs late is what it says.
+unread_now() {
+    local ask=$1 why="" rc
+    rd_idle "$T"
+    RD_OUT="$T/pending.json" rd_deadline "$UNREAD_SECS" "${SHIRABE_BIN:-shirabe}" question pending --in "$SESSION" < /dev/null 2> /dev/null
+    rc=$?
+    if [ "$rc" = 124 ]; then
+        why="the listing took longer than $UNREAD_SECS seconds"
+    # An answer counts as read only when the listing shows it: `unseen` names it
+    # `<session>:<id>`, `answered` as an object. A listing that neither has the
+    # whole list nor names what is missing from it shows nothing. -e: jq exits 0
+    # on an empty file without it.
+    elif ! jq -er --arg ask "$ask" --slurpfile named "$T/named.jsonl" '
+        def id: if type == "object" then "\(.session):\(.id)" else . end;
+        [(.unseen, .answered, .partly_read.unseen, .partly_read.answered) // [] | .[] | .answer | id] as $shown
+        | [(.unplaced // [])[] | select(.missing_from | index("unseen"))] as $unplaced
+        | if (.unseen | type) != "array" and $unplaced == [] then error("no list") else . end
+        | [$unplaced[] | "- `\(.identity)`: \(if .answer then "answer `\(.answer)`" else "its answer" end) still can'"'"'t be read (\(.code))"] as $still
+        | [$named | unique[] | . as $n | select(($shown | index($n.answer) | not)
+                and ([$unplaced[] | select(.answer == $n.answer or .identity == $n.identity)] == []))
+             | "- `\(.identity)`: answer `\(.answer)` isn'"'"'t in the listing now. It may have been marked seen since; `koto decisions history \(.identity)` shows it"] as $absent
+        | (.listing == "complete") as $complete
+        | if $still + $absent != [] then "Not all of them show in the listing now. For one that can'"'"'t be read, run \($ask) again later:\n\n"
+            + ($still + $absent + (if $absent != [] and ($complete | not) then ["- The listing came back partial, so it may lack others"] else [] end) | join("\n"))
+          elif $named == [] then "The brief couldn'"'"'t name them. The owner'"'"'s answers can be read now: \(if $complete then "the listing is complete" else "their list is whole" end)."
+          else "All of them can be read now: the listing \(if $complete then "is complete and " else "" end)shows every answer the brief names. Run \($ask) to see them." end' "$T/pending.json" 2> /dev/null; then
+        why="the listing failed or came back without the owner's answers"
+    fi
+    [ -z "$why" ] || echo "They couldn't be read this time either: $why. Run $ask before relying on this report."
+}
+
+# unread_part: what --md prints after the report about those answers. The
+# report ends with an empty line.
+unread_part() {
+    local ask="\`shirabe question pending --in $SESSION\`"
+    [ "$GONE" = 0 ] || printf '%s\n' "$WHICH brief recorded for this run isn't at its recorded place any more, so this report can't say whether it named owner answers that couldn't be read."
+    [ "$HAS$BAD" != 00 ] || return 0
+    [ "$GONE" = 0 ] || echo
+    printf '%s\n\n' "$UNREAD_LINE"
+    [ "$HAS" = 0 ] || unread_now "$ask"
+    case "$HAS$BAD" in
+        01) echo "$WHICH brief recorded for this run can't be read, so it isn't known whether it names any. Run $ask before relying on this report." ;;
+        11) printf '\n%s\n' "Not every brief recorded for this run can be read whole, so there may be answers this part doesn't name. Run $ask before relying on this report." ;;
+    esac
+}
+
 case "$MODE" in
     check) exit 0 ;;
     md|relay)
@@ -129,8 +221,10 @@ case "$MODE" in
             4) echo "reconcile-report-get: no record line without the run's role; close the handover gap no-role, then print the report" >&2; exit 4 ;;
             *) fail 2 "the record line can't be read" ;;
         esac
+        unread_brief
         if [ "$MODE" = md ]; then
             "$BASH" "$HERE/reconcile-report.sh" md --record-line "$RL" < "$T/report.json" || fail 2 "the report could not be rendered"
+            unread_part
             exit 0
         fi
         "$BASH" "$HERE/reconcile-report.sh" md --record-line "$RL" < "$T/report.json" > "$T/sealed.md" || fail 2 "the report could not be rendered"
@@ -144,9 +238,17 @@ case "$MODE" in
                 next }
             { sub(/[ \r]+$/, ""); if (i < n && $0 == want[i + 1]) i++ }
             END { if (i < n) print want[i + 1] }' "$T/sealed.md" "$RELAY") || fail 2 "the relay couldn't be compared"
-        [ -z "$MISSING" ] && exit 0
-        printf 'reconcile-report-get: the relay drops or rewrites a line of the report, or moves it out of order; paste the report as --md prints it, then your own lines after it. First missing: %s\n' "$MISSING" >&2
-        exit 1 ;;
+        [ -z "$MISSING" ] || {
+            printf 'reconcile-report-get: the relay drops or rewrites a line of the report, or moves it out of order; paste the report as --md prints it, then your own lines after it. First missing: %s\n' "$MISSING" >&2
+            exit 1
+        }
+        # Only the part's first line is looked for, with no second read: the
+        # answers it names can change between two listings.
+        [ "$HAS$BAD" = 00 ] || tr -d '\r' < "$RELAY" | sed 's/ *$//' | grep -xF -- "$UNREAD_LINE" > /dev/null || {
+            printf 'reconcile-report-get: the relay leaves out the part about owner answers after the report, which starts with the line: %s. Run --md again and copy that part, from that line to its end, after the report\n' "$UNREAD_LINE" >&2
+            exit 1
+        }
+        exit 0 ;;
     json)
         DIRECTED=$("$BASH" "$RD_COORD_LOG" directed-since --session "$SESSION" --from 0)
         case $? in 0|1) ;; *) fail 2 "the session log can't be read" ;; esac

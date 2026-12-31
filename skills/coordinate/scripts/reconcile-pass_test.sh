@@ -1318,6 +1318,160 @@ rm -f "$CASE/record-line.rc"
 printf 'Record: session `%s` on `acme/widgets`. Role: lead.\n' "$SESSION" > "$CASE/record-line"
 MD=$(get --md); rc=$?
 eq "a line that isn't a record line is never printed: exit 2, nothing printed" "2 " "$rc $MD"
+echo "== the owner answers the brief says couldn't be read =="
+new_case unread-answers
+record "[$(hold with-pr "$PR12")]"
+pass
+printf '%s\n' "$RL" > "$CASE/record-line"
+# The listing: prints <case>/pending.json after <case>/pending.sleep seconds,
+# exiting with <case>/pending.rc.
+cat > "$CASE/shirabe" <<'STUB'
+#!/usr/bin/env bash
+echo "shirabe $*" >> "$STUB_DIR/log"
+[ -f "$STUB_DIR/pending.sleep" ] && sleep "$(cat "$STUB_DIR/pending.sleep")"
+cat "$STUB_DIR/pending.json"
+exit "$(cat "$STUB_DIR/pending.rc" 2>/dev/null || echo 0)"
+STUB
+chmod +x "$CASE/shirabe"
+# The two forms of the section are render-brief.sh's; handover_engine_test.sh
+# takes both from there, beside a listing in the program's own form.
+SECTION="## Owner answers that couldn't be read"
+printf '# Brief\n\n%s\n\nRun it:\n\n- `r-1/7` (a `quoted` label): answer `w-1:9` (koto_timeout)\n- `r-1/8`: answer `w-2:4` (koto_timeout)\n\n## Keep-alive\n\n- `r-9/9`: answer `w-9:9` (not one of them)\n' "$SECTION" > "$CASE/named.md"
+printf '# Brief\n\n%s\n\nYour predecessor could not read the list.\n\n## Keep-alive\n' "$SECTION" > "$CASE/unnamed.md"
+printf '# Brief\n\nIt quotes "%s" in a sentence.\n\n## Keep-alive\n' "$SECTION" > "$CASE/without.md"
+brief() { jq -nc --arg b "$1" '{"briefs:start": $b}' > "$CASE/ctx/record%host"; }
+listing() { printf '%s\n' "$1" > "$CASE/pending.json"; rm -f "$CASE/pending.rc" "$CASE/pending.sleep"; }
+part() { SHIRABE_BIN="$CASE/shirabe" get --md > "$CASE/md"; echo "$?" > "$CASE/md.rc"; awk -v h="$HEAD_LINE" '$0 == h { on = 1 } on' "$CASE/md"; }
+arelay() { STUB_DIR="$CASE" PATH="$T/bin:$PATH" SHIRABE_BIN="$CASE/shirabe" bash "$G" --session "$SESSION" --relay "$CASE/relay.md" 2> "$CASE/relay.err"; echo $?; }
+HEAD_LINE="## Owner answers that couldn't be read at the handover"
+ASK="\`shirabe question pending --in $SESSION\`"
+SOME="Not all of them show in the listing now. For one that can't be read, run $ASK again later:"
+
+rm -f "$CASE/ctx/record%host"
+listing '{}'
+: > "$CASE/log"
+get --md > "$CASE/plain"
+part > /dev/null
+cmp -s "$CASE/plain" "$CASE/md"; check "no brief recorded: the report as it was" $?
+brief "$CASE/without.md"
+part > /dev/null
+cmp -s "$CASE/plain" "$CASE/md"; check "a brief without the section: the report byte for byte" $?
+eq "  ... exit 0" 0 "$(cat "$CASE/md.rc")"
+cp "$CASE/plain" "$CASE/relay.md"
+eq "  ... and --relay asks for nothing more" 0 "$(arelay)"
+grep -q '^shirabe ' "$CASE/log" && bad "  ... with no listing read in any of them" "$(grep '^shirabe ' "$CASE/log")" || ok "  ... with no listing read in any of them"
+
+brief "$CASE/named.md"
+listing '{"listing":"complete","unseen":[{"identity":"r-1/7","answer":"w-1:9"}],"answered":[{"identity":"r-1/8","answer":{"session":"w-2","id":"4"}}],"unplaced":[],"partly_read":null}'
+eq "all read: the part's line, then that they can be read" "$HEAD_LINE
+
+All of them can be read now: the listing is complete and shows every answer the brief names. Run $ASK to see them." "$(part)"
+eq "  ... exit 0" 0 "$(cat "$CASE/md.rc")"
+eq "  ... after the report as it was" "$(cat "$CASE/plain")" "$(awk -v h="$HEAD_LINE" '$0 == h { exit } { print }' "$CASE/md")"
+eq "  ... from one listing of this run" "shirabe question pending --in $SESSION" "$(grep '^shirabe ' "$CASE/log")"
+: > "$CASE/log"
+get --check; get > /dev/null
+grep -q '^shirabe ' "$CASE/log" && bad "  ... which --check and the JSON mode don't make" "$(cat "$CASE/log")" || ok "  ... which --check and the JSON mode don't make"
+
+listing '{"listing":"partial","unseen":null,"answered":null,"partly_read":{"answered":null,"unseen":[{"identity":"r-1/8","answer":"w-2:4"}]},"unplaced":[{"identity":"r-1/7","answer":"w-1:9","code":"koto_timeout","missing_from":["answered","unseen"]},{"identity":"r-3/1","answer":null,"code":"koto_failed","missing_from":["unseen"]},{"identity":"r-4/1","answer":null,"code":"koto_failed","missing_from":["answered"]}]}'
+eq "some unread: each named with its code, one the brief doesn't name too" "$HEAD_LINE
+
+$SOME
+
+- \`r-1/7\`: answer \`w-1:9\` still can't be read (koto_timeout)
+- \`r-3/1\`: its answer still can't be read (koto_failed)" "$(part)"
+cp "$CASE/md" "$CASE/relay.md"
+eq "--relay: the report with the part passes" 0 "$(arelay)"
+sed 's/$/\r/' "$CASE/md" > "$CASE/relay.md"
+eq "  ... carriage returns aside" 0 "$(arelay)"
+: > "$CASE/log"
+cp "$CASE/plain" "$CASE/relay.md"
+eq "  ... without the part it's refused" 1 "$(arelay)"
+eq "  ... saying what is missing and how to get it" "reconcile-report-get: the relay leaves out the part about owner answers after the report, which starts with the line: $HEAD_LINE. Run --md again and copy that part, from that line to its end, after the report" "$(cat "$CASE/relay.err")"
+grep -q '^shirabe ' "$CASE/log" && bad "  ... with no second listing" "$(cat "$CASE/log")" || ok "  ... with no second listing"
+
+GONE="- \`r-1/8\`: answer \`w-2:4\` isn't in the listing now. It may have been marked seen since; \`koto decisions history r-1/8\` shows it"
+listing '{"listing":"complete","unseen":[{"identity":"r-1/7","answer":"w-1:9"}],"answered":[],"unplaced":[],"partly_read":null}'
+eq "an answer the listing doesn't show isn't called read" "$HEAD_LINE
+
+$SOME
+
+$GONE" "$(part)"
+listing '{"listing":"partial","unseen":[{"identity":"r-1/7","answer":"w-1:9"}],"answered":[],"unplaced":[],"partly_read":null}'
+eq "  ... and a listing that came back partial is said beside it" "$HEAD_LINE
+
+$SOME
+
+$GONE
+- The listing came back partial, so it may lack others" "$(part)"
+listing '{"listing":"partial","unseen":[{"identity":"r-1/7","answer":"w-1:9"},{"identity":"r-1/8","answer":"w-2:4"}],"answered":[],"unplaced":[],"partly_read":null}'
+eq "a listing partial for another reason that shows them all: all read, and not called complete" "$HEAD_LINE
+
+All of them can be read now: the listing shows every answer the brief names. Run $ASK to see them." "$(part)"
+
+brief "$CASE/unnamed.md"
+listing '{"listing":"complete","unseen":[],"answered":[],"unplaced":[],"partly_read":null}'
+eq "a brief that names none, its section a known form: a complete listing" "$HEAD_LINE
+
+The brief couldn't name them. The owner's answers can be read now: the listing is complete." "$(part)"
+listing '{"listing":"partial","unseen":[],"answered":[],"unplaced":[],"partly_read":null}'
+eq "  ... and one partial for another reason" "$HEAD_LINE
+
+The brief couldn't name them. The owner's answers can be read now: their list is whole." "$(part)"
+
+failed() { eq "$1" "$HEAD_LINE
+
+They couldn't be read this time either: $2. Run $ASK before relying on this report." "$(part)"; eq "  ... exit 0" 0 "$(cat "$CASE/md.rc")"; }
+listing '{"listing":"partial","unseen":null,"unseen_error":{"code":"koto_timeout"},"answered":[],"unplaced":null}'
+failed "a listing with no list and nothing named is a failed read" "the listing failed or came back without the owner's answers"
+listing 'not JSON'; echo 2 > "$CASE/pending.rc"
+failed "a listing that fails" "the listing failed or came back without the owner's answers"
+: > "$CASE/pending.json"
+failed "a listing that prints nothing" "the listing failed or came back without the owner's answers"
+listing '{"listing":"complete","unseen":[]}'; echo 20 > "$CASE/pending.sleep"
+export RECONCILE_ANSWERS_DEADLINE=1
+failed "a listing past the deadline doesn't hold the report" "the listing took longer than 1 seconds"
+unset RECONCILE_ANSWERS_DEADLINE
+cp "$CASE/md" "$CASE/relay.md"
+eq "  ... and --relay takes that part too" 0 "$(arelay)"
+
+UNREADABLE="$HEAD_LINE
+
+The brief recorded for this run can't be read, so it isn't known whether it names any. Run $ASK before relying on this report."
+: > "$CASE/log"
+# A folder in the brief's place can't be read by root either.
+mkdir "$CASE/folder.md"
+brief "$CASE/folder.md"
+eq "a recorded brief that is there and can't be read is said, not passed over" "$UNREADABLE" "$(part)"
+eq "  ... exit 0" 0 "$(cat "$CASE/md.rc")"
+cp "$CASE/plain" "$CASE/relay.md"
+eq "  ... and --relay asks for it" 1 "$(arelay)"
+printf '%s\n\n- an answer in another form\n' "$SECTION" > "$CASE/other.md"
+brief "$CASE/other.md"
+eq "a section in another form is one too" "$UNREADABLE" "$(part)"
+grep -q '^shirabe ' "$CASE/log" && bad "  ... with no listing read for either" "$(cat "$CASE/log")" || ok "  ... with no listing read for either"
+
+GONE_LINE="recorded for this run isn't at its recorded place any more, so this report can't say whether it named owner answers that couldn't be read."
+brief "$CASE/no-such-brief.md"
+part > /dev/null
+eq "a recorded brief that is gone: one sentence after the report, no heading" "$(cat "$CASE/plain")
+
+The brief $GONE_LINE" "$(cat "$CASE/md")"
+eq "  ... which --relay doesn't ask for" 0 "$(arelay)"
+
+# Several briefs: every one is read, whatever the ones before it were.
+jq -nc --arg a "$CASE/folder.md" --arg b "$CASE/no-such-brief.md" --arg c "$CASE/named.md" --arg d "$CASE/unnamed.md" \
+    '{"briefs:a": $a, "briefs:b": $b, "briefs:c": $c, "briefs:d": $d}' > "$CASE/ctx/record%host"
+listing '{"listing":"complete","unseen":[{"identity":"r-1/7","answer":"w-1:9"}],"answered":[],"unplaced":[],"partly_read":null}'
+eq "several briefs, two before the one that names answers unread: its answers, then that not all could be read" "$HEAD_LINE
+
+$SOME
+
+$GONE
+
+Not every brief recorded for this run can be read whole, so there may be answers this part doesn't name. Run $ASK before relying on this report." "$(part)"
+grep -qxF "A brief $GONE_LINE" "$CASE/md" && ok "  ... and the one that is gone has its sentence" || bad "  ... and the one that is gone has its sentence" "$(cat "$CASE/md")"
+
 echo "== a report sealed before an import =="
 new_case imported
 record "[]"
