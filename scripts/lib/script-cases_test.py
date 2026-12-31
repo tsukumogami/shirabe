@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Tests for script-cases.py: how it takes one TERM or one INT (shirabe#3484),
-which cases it runs beside each other, and what it prints of a case that passed
-(shirabe#3754).
+which cases it runs beside each other, how long each may run, and what it
+prints of a case that passed (shirabe#3754).
 
 Usage: python3 scripts/lib/script-cases_test.py
 
-Each test runs a copy of the runner in a small tree. The tests of a stop send it
+Each test runs a copy of the runner in a small tree, except those of the time
+limits, which call it as a module. The tests of a stop send it
 one signal at a moment they bring about on purpose, so none depends on timing:
 
   blocked   the main thread is blocked in a wait. The signal goes to another
@@ -26,6 +27,7 @@ check-skill.sh.
 Python 3.9 floor, standard library only; needs git.
 """
 
+import importlib.util
 import json
 import os
 import re
@@ -37,6 +39,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 RUNNER = os.path.join(HERE, "script-cases.py")
@@ -491,6 +494,61 @@ class CasesAlone(SmallTree):
         status, out, log = self.run_cases(cases, ["--all", "--jobs", "2"])
         self.assertEqual(status, 0, out)
         self.assertEqual([line.split()[0] for line in log], ["start", "start", "end", "end"])
+
+
+class TimeLimits(unittest.TestCase):
+    """How long a case may run: 300 seconds, or up to 600 when it runs alone."""
+
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location("script_cases", RUNNER)
+        cls.cases = importlib.util.module_from_spec(spec)
+        # No __pycache__ left beside the script in the work tree.
+        sys.dont_write_bytecode = True
+        spec.loader.exec_module(cls.cases)
+
+    def given(self, case):
+        """The time limit the runner starts this case with, None when it
+        doesn't start it, and the lines it prints."""
+        limits = []
+
+        def execute(_argv, timeout):
+            limits.append(timeout)
+            return True, "", ""
+
+        with unittest.mock.patch.object(self.cases, "execute", execute), \
+                unittest.mock.patch.object(self.cases, "containment", lambda *_: (["x"], None)):
+            _result, lines = self.cases.judge_case(case, None)
+        return (limits or [None])[0], "\n".join(lines)
+
+    def test_what_a_case_gets(self):
+        for more, seconds in (({}, 300), ({"alone": True}, 300), ({"timeout": 20}, 20), ({"timeout": 300}, 300),
+                              ({"timeout": 600, "alone": True}, 600), ({"timeout": 20, "alone": True}, 20)):
+            with self.subTest(more=more):
+                self.assertEqual(self.given(SmallTree.case("x", **more)), (seconds, "PASS x"))
+
+    def test_too_long_a_limit_is_refused(self):
+        rule = "`timeout` may be at most 300 seconds, or 600 for a case marked `alone`"
+        for more in ({"timeout": 600}, {"timeout": 301}, {"timeout": 600, "alone": False},
+                     {"timeout": 601, "alone": True}, {"timeout": float("inf"), "alone": True}):
+            with self.subTest(more=more):
+                seconds, lines = self.given(SmallTree.case("x", **more))
+                self.assertIsNone(seconds)
+                self.assertIn("FAIL x: refused: " + rule, lines)
+
+    def test_a_limit_that_is_no_time_is_refused(self):
+        for value in 0, -1, "60", True, None, float("nan"):
+            with self.subTest(value=value):
+                seconds, lines = self.given(SmallTree.case("x", timeout=value))
+                self.assertIsNone(seconds)
+                self.assertIn("FAIL x: refused: `timeout` must be a positive number of seconds", lines)
+
+    def test_the_timed_case_of_pending_gets_600(self):
+        path = os.path.join(HERE, "..", "..", "skills", "pending", "evals", "evals.json")
+        with open(path, encoding="utf-8") as fh:
+            case, = [c for c in json.load(fh)["evals"] if c.get("name") == "first-prompt-from-a-large-store"]
+        self.assertIs(case.get("alone"), True)
+        self.assertEqual(self.given(case)[0], 600)
 
 
 class Figures(SmallTree):

@@ -620,7 +620,8 @@
       "grader": "script",
       "handoff": "pending",
       "run": "scripts/cases/pending.sh first",
-      "alone": true
+      "alone": true,
+      "timeout": 600
     },
     {
       "grader": "description",

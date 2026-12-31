@@ -482,7 +482,8 @@ fi
 # processors leaves the other half to whatever else the host runs; the floor of
 # 4 is what every host ran before this was computed, CI's small runners
 # included. Script cases have no such floor: they ran one at a time before, and
-# each has a time limit of its own (300 s in script-cases.py). Four at once on
+# each has a time limit of its own (300 s in script-cases.py, or up to 600 for
+# a case that runs alone). Four at once on
 # the hosted macOS runner, with 3 processors, took two of coordinate's cases
 # past it; one at a time they took 139 to 232 s there (the hosted runs of
 # shirabe#3089, December 2026). The ceiling of 14 leaves room under the

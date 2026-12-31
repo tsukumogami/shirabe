@@ -78,7 +78,8 @@ this text shows, above or below, a case with no id has its name alone:
 
 A case may also set `timeout` (below) and `alone`, true for a case that runs
 beside no other (--jobs, above). A key that isn't one of CASE_KEYS is refused,
-and so is an `alone` that isn't true or false.
+and so are an `alone` that isn't true or false and a `timeout` longer than the
+case may have.
 
 Before anything runs, `run` is split into words on spaces and checked:
 
@@ -112,7 +113,8 @@ RUNNER_ variable, and no CI, reaches a case.
 
 Each case runs in its own process
 group and the group is killed (SIGKILL) when its timeout runs out: 300
-seconds, or a shorter `timeout` (in seconds) the case sets. A TERM or INT to
+seconds, or the `timeout` (in seconds) the case sets. That may be shorter, and
+for a case marked `alone` it may be up to 600. A TERM or INT to
 the runner kills every running case's group the same way, and starts no other
 case, before the runner exits (143 or 130). One signal is enough, whenever it
 lands. A caller that keeps the runner in its own process group, as
@@ -226,6 +228,10 @@ from concurrent.futures import TimeoutError as NotDoneYet
 
 SCHEMA = "script-cases-summary/v1"
 DEFAULT_TIMEOUT = 300
+# The most a case marked `alone` may ask for in `timeout`. A case that times
+# something takes as many times longer as the machine is slower, and can't be
+# split over cases the way a hand-off can.
+ALONE_TIMEOUT = 600
 REASON_LINES = 200
 # How long, in seconds, the main thread waits at most before it looks for a
 # stop. Python runs a signal's handler in the main thread, between two
@@ -421,25 +427,32 @@ def containment(run, index, root=ROOT):
 
 
 def entry_problem(case):
-    """What is wrong with a script case's keys or its `alone`, or None. A key
-    nobody reads is refused, so a misspelt `alone` can't go unnoticed."""
+    """What is wrong with a script case's keys, its `alone` or its `timeout`, or
+    None. A key nobody reads is refused, so a misspelt `alone` can't go
+    unnoticed."""
     unknown = sorted(set(case) - set(CASE_KEYS))
     if unknown:
         return "a script case has no key `%s`; its keys are %s" % (
             label(unknown[0]), ", ".join("`%s`" % key for key in CASE_KEYS))
     if not isinstance(case.get("alone", False), bool):
         return "`alone` must be true or false"
-    return None
+    return case_timeout(case)[1]
 
 
 def case_timeout(case):
-    """The case's timeout in seconds, or (None, problem)."""
+    """The case's timeout in seconds, or (None, problem). It's 300 unless the
+    case sets its own: at most 300, or 600 when it's marked `alone`. A longer
+    one is refused, so no entry names a time its case doesn't get."""
     if "timeout" not in case:
         return DEFAULT_TIMEOUT, None
     value = case["timeout"]
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+    # `not value > 0` rather than `value <= 0`: JSON as Python reads it has NaN.
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not value > 0:
         return None, "`timeout` must be a positive number of seconds"
-    return min(value, DEFAULT_TIMEOUT), None
+    if value > (ALONE_TIMEOUT if case.get("alone") is True else DEFAULT_TIMEOUT):
+        return None, ("`timeout` may be at most %d seconds, or %d for a case marked `alone`"
+                      % (DEFAULT_TIMEOUT, ALONE_TIMEOUT))
+    return value, None
 
 
 SHIRABE_BUILD = ["cargo", "build", "--release", "--locked", "-p", "shirabe"]

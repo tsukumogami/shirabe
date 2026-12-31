@@ -32,7 +32,8 @@ skill. It checks the file the eval harness reads without running it:
     (containment) against the repository two directories above the skill's
     directory, so both refuse a case with the same rule text;
   - a script entry has no key that file doesn't know, and an `alone`, which
-    has the case run beside no other, is true or false (entry_problem, there);
+    has the case run beside no other, is true or false, and a `timeout` is no
+    longer than that case may have (entry_problem, there);
   - a script entry whose `run` is `scripts/check-handoff.sh <from> <to>`,
     with or without a <part>, has <from> the skill whose file holds it and
     <to> its `handoff`;
@@ -299,7 +300,7 @@ class Repo:
         self._cases = None
 
     def entry_problem(self, entry):
-        """What is wrong with a script entry's keys or its `alone`, or None."""
+        """What is wrong with a script entry's keys, `alone` or `timeout`, or None."""
         if self._cases is None:
             self._cases = load_script_cases()
         return self._cases.entry_problem(entry)

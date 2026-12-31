@@ -621,7 +621,9 @@ class ContainmentTest(unittest.TestCase):
                 self.assertIn("handoff-execute-contract' (#1): %s" % rule, out)
 
     def test_a_wrong_key_or_mark_is_refused_by_both(self):
-        for more in {"allone": True}, {"Alone": True}, {"alone": "true"}, {"alone": 1}, {"alone": None}:
+        for more in ({"allone": True}, {"Alone": True}, {"alone": "true"}, {"alone": 1}, {"alone": None},
+                     {"timeout": 0}, {"timeout": "60"}, {"timeout": 301}, {"timeout": 600},
+                     {"timeout": 600, "alone": False}, {"timeout": 601, "alone": True}):
             with self.subTest(more=more):
                 rc, out = self.fx.check([script_case(**more)])
                 self.assertEqual(rc, 1, out)
@@ -632,7 +634,8 @@ class ContainmentTest(unittest.TestCase):
                 self.assertIn("handoff-execute-contract' (#1): %s" % m.group(1), out)
 
     def test_a_contained_run_passes_both(self):
-        for more in {}, {"alone": True}, {"alone": False}, {"timeout": 5}:
+        for more in {}, {"alone": True}, {"alone": False}, {"timeout": 5}, {"timeout": 300}, \
+                {"timeout": 600, "alone": True}:
             with self.subTest(more=more):
                 rc, out = self.fx.check([script_case(**more)])
                 self.assertEqual(rc, 0, out)
