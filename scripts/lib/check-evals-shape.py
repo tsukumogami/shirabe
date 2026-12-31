@@ -31,6 +31,8 @@ skill. It checks the file the eval harness reads without running it:
     applies before it executes a case, checked by the same function
     (containment) against the repository two directories above the skill's
     directory, so both refuse a case with the same rule text;
+  - a script entry has no key that file doesn't know, and an `alone`, which
+    has the case run beside no other, is true or false (entry_problem, there);
   - a script entry whose `run` is `scripts/check-handoff.sh <from> <to>`,
     with or without a <part>, has <from> the skill whose file holds it and
     <to> its `handoff`;
@@ -296,6 +298,12 @@ class Repo:
         self._error = None
         self._cases = None
 
+    def entry_problem(self, entry):
+        """What is wrong with a script entry's keys or its `alone`, or None."""
+        if self._cases is None:
+            self._cases = load_script_cases()
+        return self._cases.entry_problem(entry)
+
     def containment(self, run):
         """The rule a `run` breaks, or None."""
         if self._cases is None:
@@ -336,6 +344,10 @@ def check_script_case(where, entry, skill, repo):
         if key in entry:
             problems.append("%s: a `grader: script` case runs a command, so it carries no `%s`"
                             % (where, key))
+    problem = repo.entry_problem({key: value for key, value in entry.items()
+                                  if key not in ("prompt", "expectations")})
+    if problem is not None:
+        problems.append("%s: %s" % (where, problem))
     run = entry.get("run")
     if non_empty_string(run):
         problem = repo.containment(run)

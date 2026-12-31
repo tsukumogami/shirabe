@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Tests for how script-cases.py takes one TERM or one INT (shirabe#3484).
+"""Tests for script-cases.py: how it takes one TERM or one INT (shirabe#3484),
+which cases it runs beside each other, and what it prints of a case that passed
+(shirabe#3754).
 
 Usage: python3 scripts/lib/script-cases_test.py
 
-Each test runs a copy of the runner in a small tree and sends it one signal at
-a moment it brings about on purpose, so none depends on timing:
+Each test runs a copy of the runner in a small tree. The tests of a stop send it
+one signal at a moment they bring about on purpose, so none depends on timing:
 
   blocked   the main thread is blocked in a wait. The signal goes to another
             thread of the runner, so Python notes it and nothing interrupts the
@@ -26,6 +28,7 @@ Python 3.9 floor, standard library only; needs git.
 
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -371,6 +374,15 @@ class OneSignal(unittest.TestCase):
         self.plant("proc.communicate(timeout=WAKE)", "proc.communicate()")
         self.misses("blocked", self.FOR, **self.building())
 
+    def test_a_stop_while_cases_wait_for_their_turn(self):
+        # `two` runs alone: it waits for `one`, or `one` and `three` for it.
+        for order, first in (("one", "two", "three"), "one"), (("two", "one", "three"), "two"):
+            self.write("skills/demo/evals/evals.json", json.dumps({"skill_name": "demo", "evals": [
+                {"name": name, "grader": "script", "run": "scripts/cases/waiter.sh " + name, "alone": name == "two"}
+                for name in order]}))
+            for args in ["--for", "demo", "--jobs", "3"], ["--all", "--jobs", "3"]:
+                self.ends("blocked", args, started="pid." + first)
+
 
 # Notes its start and its end. One that isn't alone waits for the other of its
 # pair to have started, for ten seconds at most, so a run that starts only one
@@ -390,8 +402,8 @@ echo "end $1" >> log
 """
 
 
-class CasesAlone(unittest.TestCase):
-    """A case whose entry says `"alone": true` (shirabe#3754)."""
+class SmallTree(unittest.TestCase):
+    """A tree with one skill, whose cases a test gives."""
 
     write = OneSignal.write
 
@@ -422,6 +434,10 @@ class CasesAlone(unittest.TestCase):
     def case(name, **more):
         return dict({"name": name, "grader": "script", "run": "scripts/cases/notes.sh " + name}, **more)
 
+
+class CasesAlone(SmallTree):
+    """A case whose entry says `"alone": true` (shirabe#3754)."""
+
     def test_it_runs_with_no_other_case(self):
         orders = (["a1", "a2", "x", "b1", "b2"], ["x", "a1", "a2", "b1", "b2"],
                   ["a1", "a2", "b1", "b2", "x"], ["a1", "a2", "x", "y", "b1", "b2"])
@@ -445,6 +461,60 @@ class CasesAlone(unittest.TestCase):
                                 "a case that runs alone may start only when no other case is running, and no "
                                 "other starts until it has ended: %s" % ", ".join(log))
                             going.add(name)
+                        # Two cases that aren't alone do run beside each other.
+                        self.assertLess(max(log.index("start a1"), log.index("start a2")),
+                                        min(log.index("end a1"), log.index("end a2")), log)
+
+    def test_its_time_leaves_out_the_wait_for_its_turn(self):
+        self.write("scripts/cases/slow.sh", "#!/bin/sh\nsleep 3\n", 0o755)
+        subprocess.run(["git", "-C", self.root, "add", "scripts"], check=True)
+        cases = [self.case("slow", run="scripts/cases/slow.sh"), self.case("x", alone=True)]
+        status, out, _log = self.run_cases(cases, ["--all", "--jobs", "2"])
+        self.assertEqual(status, 0, out)
+        took = re.search(r"^script-cases: took demo x: ([0-9.]+) s$", out, re.M)
+        self.assertIsNotNone(took, out)
+        self.assertLess(float(took.group(1)), 2.5, out)
+
+    def test_a_wrong_mark_is_refused(self):
+        for more, why in (({"alone": "true"}, "`alone` must be true or false"),
+                          ({"alone": 1}, "`alone` must be true or false"),
+                          ({"alone": None}, "`alone` must be true or false"),
+                          ({"allone": True}, "a script case has no key `allone`; its keys are `name`, ")):
+            for args in ["demo"], ["--for", "demo"], ["--all", "--jobs", "2"]:
+                with self.subTest(more=more, args=args):
+                    status, out, log = self.run_cases([self.case("x", **more)], args)
+                    self.assertEqual((status, log), (1, []), out)
+                    self.assertIn("FAIL x: refused: " + why, out)
+
+    def test_a_case_marked_false_runs_beside_others(self):
+        cases = [self.case(name, alone=False) for name in ("a1", "a2")]
+        status, out, log = self.run_cases(cases, ["--all", "--jobs", "2"])
+        self.assertEqual(status, 0, out)
+        self.assertEqual([line.split()[0] for line in log], ["start", "start", "end", "end"])
+
+
+class Figures(SmallTree):
+    """The lines of a passing case's output that are printed all the same."""
+
+    def figures(self, last, args):
+        self.write("scripts/cases/figures.sh", "#!/bin/sh\necho 'figure: best 12 ms'\necho hidden\n"
+                   "echo ' figure: not at the start'\necho 'figure: ratio 0.5' >&2\n" + last, 0o755)
+        subprocess.run(["git", "-C", self.root, "add", "scripts"], check=True)
+        return self.run_cases([self.case("x", run="scripts/cases/figures.sh")], args)
+
+    def test_a_pass_prints_them(self):
+        for args in ["demo"], ["--for", "demo"], ["--all"], ["--all", "--jobs", "2"]:
+            with self.subTest(args=args):
+                status, out, _log = self.figures("", args)
+                self.assertEqual(status, 0, out)
+                self.assertIn("PASS x\n    figure: best 12 ms\n    figure: ratio 0.5\n", out)
+                self.assertNotIn("hidden", out)
+                self.assertNotIn("not at the start", out)
+
+    def test_a_failure_prints_everything_as_before(self):
+        status, out, _log = self.figures("exit 1\n", ["demo"])
+        self.assertEqual(status, 1, out)
+        self.assertIn("FAIL x: exited 1\n    figure: best 12 ms\n    hidden\n", out)
 
 
 if __name__ == "__main__":
