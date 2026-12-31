@@ -19,8 +19,8 @@
 #   the skill says the reply starts with what is stopped, that who asked is not
 #     the stopped lane, and when "nothing needs a decision" may be said
 #   SKILL.md itself says what a pass that reads nothing else needs: when
-#     nothing needs a decision, that a listing not back yet keeps the pass
-#     open, that what was answered in this pass is answered whatever the
+#     nothing needs a decision, which file the listing goes to and is read
+#     from, that a listing not back yet keeps the pass open, that what was answered in this pass is answered whatever the
 #     listing shows, which `unread` is said aloud, and that a prompt isn't
 #     opened with no person there
 #   each command block that is a plain `shirabe question answer <identity>`
@@ -133,6 +133,8 @@ c=$(cat "$SKILL" "$REST" | grep -ci 'escalat')
 ALONE=$(flat "$SKILL")
 for phrase in 'only when `listing` is `complete`, that `say` is empty and no question or step is open for them' \
     "say that it's still being read, and don't close the pass" \
+    "giving it the quick read's \`listing_file\`, if any: \`shirabe question pending --listing-file '<path>'\`" \
+    "ask what it left out, with the same path, or the file the command's output went to when nothing is at that path" \
     "**No person is there:**" "Open no prompt." \
     'Whatever `answer` recorded in this pass is answered, even when the listing still shows it as open' \
     "One whose answer wasn't recorded stays open." \

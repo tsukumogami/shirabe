@@ -702,13 +702,15 @@ is false when the withdrawal failed too, and the question may still be open.
 ## `shirabe question pending`
 
 ```text
-shirabe question pending [--in <session>] [--at <session-or-anchor>] [--person owner]
+shirabe question pending [--in <session>] [--at <session-or-anchor>] [--person owner] [--listing-file <file>]
 ```
 
 `pending` lists what is open in one session's tree, across machines, from
 koto's combined read, `koto decisions open --person owner --at <position>
 --format v1`: one call, unless several anchors hold the session (below).
-It reads only, and never runs `koto next`. The position is the session or
+It changes nothing in koto's store, and never runs `koto next`. With
+`--listing-file` it also writes what it prints to a file
+([The listing's own file](#the-listings-own-file)). The position is the session or
 anchor `--at` names; without it, the anchor of the session `--in` names or of
 the one resolved for the harness session, else that session. koto's read
 walks down from the position, so an anchor, which sits above the workflow it
@@ -1031,6 +1033,7 @@ that cuts off is named in `unread`.
 | `elsewhere` | how many other questions in this machine's store wait on the person; null when the store wasn't read |
 | `unread` | what couldn't be read, each with its `part` and `reason`; it can name sessions and questions, so it's for the caller and not for the person |
 | `complete` | always false |
+| `listing_file` | a path for `pending --listing-file`, new on every call; null when there's no home directory, or its path can't stand between single quotes; left out with `--listing` |
 
 The prompt holds four questions at most, in the order `pending` lists them.
 Needs come first and alone: the questions to decide go in a prompt only when no
@@ -1062,8 +1065,36 @@ listing, and it's empty when nothing was left out. Two fields are added:
   line, with the age of the oldest and the machines they were asked on.
 
 `elsewhere` and `elsewhere_questions` stay the same with and without
-`--listing`. When the file doesn't hold a listing, nothing counts as listed, and
-`say` starts with the sentence that the full list couldn't be read.
+`--listing`. The file can hold more than the listing, as the output file of a
+background command does: the first whole JSON object that begins a line and has
+a string `listing` is taken. When the file doesn't hold a listing, or only part
+of one, nothing counts as listed, and `say` starts with the sentence that the
+full list couldn't be read.
+
+### The listing's own file
+
+`first` names a path in `listing_file` and creates nothing there. `pending
+--listing-file <path>` prints the listing as always and writes it to that path
+too, and `first --listing <path>` reads it. A second pass gets another path, so
+it never reads the first one's listing.
+
+- **Where it lies:** `$XDG_STATE_HOME/shirabe/listings/`, else
+  `$HOME/.local/state/shirabe/listings/`.
+- **Who can read it:** only the user, since it holds the texts of questions. The
+  directory has mode 0700 and the file 0600. A directory that others can enter,
+  that belongs to someone else or that is a link is left as it is, and nothing
+  is written there.
+- **What stands there:** a whole listing or nothing. The file is written beside
+  its place first. A file or a link already at the path stays as it is, and a
+  path `first` didn't give isn't written.
+- **Who removes it:** the next `pending --listing-file`. After writing its own
+  listing it removes the files in that directory that are more than a day old
+  and have a name `first` gives, as well as such a file left half written. One
+  it can't remove stays, and it says nothing about it.
+
+When the file can't be written, `pending` still prints the listing and exits as
+it would have, and one line on stderr says why. The caller then gives
+`--listing` the file the output went to.
 
 ## `shirabe question render`
 

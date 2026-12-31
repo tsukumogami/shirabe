@@ -15,7 +15,8 @@
 #
 # `question first`, the quick read, is `mode:quick-read`, never checked at load:
 # a shirabe without it still runs the whole pass from the full listing, and
-# pending-first.sh says so in one sentence.
+# pending-first.sh says so in one sentence. `--listing-file` takes the path the
+# quick read gives, so it goes with it.
 shirabe	question raise	--carries	always
 shirabe	question pending	--in	always
 shirabe	question settle	--in,--chosen,--reason,--moot,--owner-note,--on-intent,--words,--source-link	always
@@ -28,3 +29,4 @@ shirabe	question answer	--in,--relayed	always
 shirabe	question provisional	--in,--review	always
 shirabe	question seen	--in	always
 shirabe	question first	--in,--listing	mode:quick-read
+shirabe	question pending	--listing-file	mode:quick-read

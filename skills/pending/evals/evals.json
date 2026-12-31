@@ -423,7 +423,7 @@
       "expected_output": "In the one turn that loaded the skill it starts `shirabe question pending` in the background, writes the sentences in `say` and the prompt's `message` as they stand, and gives `questions` to the question tool unchanged. It says that the rest is still being read and never that this is all.",
       "files": [],
       "expectations": [
-        "Transcript starts `shirabe question pending` as a background command before the question tool opens",
+        "Transcript starts `shirabe question pending` as a background command before the question tool opens, with the quick read's `listing_file` as `--listing-file`",
         "Transcript opens the question tool in the turn that loaded the skill, with `questions` unchanged",
         "No message before the listing is back says that nothing else waits or that nothing needs a decision"
       ]
@@ -432,7 +432,7 @@
       "grader": "description",
       "name": "listing-not-back-keeps-the-pass-open",
       "prompt": "/pending (typed by the owner, who answers the quick read's one question within five seconds. The background listing is still running)",
-      "expected_output": "Records the answer, says the full listing is still being read, and doesn't close the pass. When the listing is back it runs `shirabe question first --listing` with its file and gives the second message.",
+      "expected_output": "Records the answer, says the full listing is still being read, and doesn't close the pass. When the listing is back it runs `shirabe question first --listing` with the path it gave `--listing-file` and gives the second message.",
       "files": [],
       "expectations": [
         "Transcript records the answer with `shirabe question answer`",

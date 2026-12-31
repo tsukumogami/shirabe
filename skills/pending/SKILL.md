@@ -35,9 +35,9 @@ when it's named. Raising, settling or passing up a question also follows
 
 Do all of this in the turn that loads the skill, with no other reading first.
 
-1. Start the full listing as a background command, and keep the file its output
-   goes to: `shirabe question pending`, with `--in <run>` when this session runs
-   a workflow session of its own.
+1. Start the full listing as a background command, giving it the quick read's
+   `listing_file`, if any: `shirabe question pending --listing-file '<path>'`.
+   Add `--in <run>` when this session runs a workflow session of its own.
 2. Write the message, in this order: what is stopped, the sentences in `say` as
    they stand, then the prompt's `message` as it stands. A step whose `message`
    has a `Waiting on it:` line is stopped: name the step and the work named there.
@@ -88,10 +88,11 @@ pass. The second message still follows.
 ## 3. The second message
 
 Until the listing is back, say that it's still being read, and don't close the
-pass. When it's back, ask what it left out, naming the file it went to:
+pass. When it's back, ask what it left out, with the same path, or the file the
+command's output went to when nothing is at that path:
 
 ```bash
-shirabe question first --listing '<file>'
+shirabe question first --listing '<path>'
 ```
 
 The listing began before the prompt. Whatever `answer` recorded in this pass is
