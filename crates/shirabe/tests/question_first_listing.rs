@@ -326,6 +326,70 @@ fn a_step_stopped_on_another_machine_comes_with_the_listing() {
     );
 }
 
+/// What follows the last brace of a listing in the file of a background
+/// command, byte for byte: the listing's own line end, then what the session's
+/// harness adds.
+const ENDING: &str = include_str!("fixtures/question/background-ending.txt");
+
+const UNREAD: &str = "The full list couldn't be read, so this is only what this machine knows of.";
+
+/// The output of a background command can hold more than the listing: what
+/// went to stderr, and the line the harness adds once the command has ended.
+#[test]
+fn a_listing_is_found_among_what_else_its_file_holds() {
+    let s = Standin::new();
+    driving(&s, &[]);
+    open_for_owner(&s, &[asked(FAR, 3, None)]);
+    let l = listing("complete", &[FAR], &[]);
+    let line = l.to_string();
+    let ahead = "shirabe question pending: one read was slow\n";
+    let other = "{\"v\":1,\"note\":\"listing\"}\n";
+    let failed = ENDING.replace("code 0", "code 137");
+    assert_ne!(failed, ENDING);
+    for text in [
+        format!("{line}{ENDING}"),
+        format!("{ahead}{line}"),
+        format!("{ahead}{line}{ENDING}"),
+        format!("{line}{failed}"),
+        format!("{other}{line}{ENDING}"),
+        format!(
+            "{ahead}{}{ENDING}",
+            serde_json::to_string_pretty(&l).unwrap()
+        ),
+    ] {
+        let v = after(&s, &text);
+        assert_eq!(
+            (&v["say"], &v["not_listed"]),
+            (&json!([]), &json!(0)),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn a_listing_that_was_cut_off_is_not_read() {
+    let s = Standin::new();
+    driving(&s, &[]);
+    open_for_owner(&s, &[asked(FAR, 3, None)]);
+    let l = listing("complete", &[FAR], &[]);
+    let line = l.to_string();
+    let pretty = serde_json::to_string_pretty(&l).unwrap();
+    let cut = &line[..line.len() - 1];
+    let cut_pretty = &pretty[..pretty.len() - 2];
+    let refused = json!({"v": 1, "error": {"message": "no", "listing": "x"}}).to_string();
+    for text in [
+        format!("{cut}{ENDING}"),
+        format!("{cut}\n{ENDING}"),
+        format!("{cut_pretty}\n{ENDING}"),
+        format!("{refused}\n{ENDING}"),
+        // Not at the start of a line, so it's part of something else.
+        format!("read {line}\n{ENDING}"),
+        ENDING.to_string(),
+    ] {
+        assert_eq!(said(&after(&s, &text))[0], UNREAD, "{text}");
+    }
+}
+
 #[test]
 fn a_file_that_holds_no_listing_leaves_nothing_out() {
     let s = Standin::new();
