@@ -5792,7 +5792,7 @@ fn answer_owed(a: &AnswerArgs, known: &AnswerKnown, cause: &Failure) -> Failure 
     // koto takes a typed reply only from the latest turn
     // (`session::owner_typed_turn`), so for one this is the one chance. A
     // pick stands until the owner may have changed their mind
-    // (`session::answer_verdict`).
+    // (`session::judge_pick`).
     let until = if a.typed {
         "It works only in this turn: once the turn ends the answer can't be recorded, and the question has to be asked again."
     } else {
@@ -6267,12 +6267,25 @@ fn answer_reads(
         }
     };
     known.call = Some((call.clone(), position));
-    if let Some(out) = against_close(&a.identity, &h, record.as_deref(), &call, position)? {
+    let hosted = session::hosted();
+    // Judged once. What it refuses is said further down, after the refusals
+    // that say more.
+    let verdict = session::judge_pick(
+        record.as_deref(),
+        &call,
+        position,
+        mode,
+        crate::question_guard::DispatchMode::from_process(),
+        crate::question_guard::wall_clock_ms(),
+        hosted,
+    );
+    let late = verdict.late;
+    let closed = against_close(&a.identity, &h, record.as_deref(), &call, position, late)?;
+    if let Some(out) = closed {
         return Ok(Ready::Stands(out));
     }
     // A prompt nobody answered is refused in its own words, before koto and
     // before anything could keep it. One with an answer goes on.
-    let hosted = session::hosted();
     if let Some(why) = record
         .as_deref()
         .and_then(|p| unanswered(p, &call, position, hosted))
@@ -6316,19 +6329,10 @@ fn answer_reads(
     // recorded or was made, or when the prompt was opened. Both read
     // `session::person_can_answer`, except where the session's host shows its
     // prompts: there any turn will do, and an unattended session only needs
-    // the record to place the call. A pick from an earlier turn may be one
-    // they have since taken back, so what they typed since is read by the
-    // caller first.
-    let since = session::answer_verdict(
-        record.as_deref(),
-        &call,
-        position,
-        mode,
-        crate::question_guard::DispatchMode::from_process(),
-        crate::question_guard::wall_clock_ms(),
-        hosted,
-    )
-    .map_err(|why| {
+    // the record to place the call. A pick from an earlier turn, or one that
+    // doesn't pass as of now, may be one they have since taken back, so what
+    // they typed since is read by the caller first.
+    let since = verdict.since.map_err(|why| {
         match why {
             session::NotAnswered::NoPerson(kind) => session::unattended_pick(
                 &if kind == CauseKind::Unread {
@@ -6347,7 +6351,7 @@ fn answer_reads(
         .with("identity", json!(a.identity))
     })?;
     // Before what was typed since: no flag passes over what koto holds.
-    let not_read = held::check(&a.identity, &h, record.as_deref(), &call, position)?;
+    let not_read = held::check(&a.identity, &h, record.as_deref(), &call, position, late)?;
     let (shown, left) = late::page(&since, a.unrelated_through.as_deref());
     if let Some(last) = shown.last() {
         let (retry, _, allow) = answer_retry(
@@ -6413,7 +6417,9 @@ fn answer_reads(
 /// already in effect, and a refusal that prints the close otherwise. koto
 /// would let the pick replace an answer whatever the two times are.
 ///
-/// A pick from an earlier turn replaces no close at all. One from the latest
+/// A pick from an earlier turn replaces no close at all, and neither does a
+/// `late` one ([`session::Verdict`]): the longer a prompt was open, the likelier
+/// the question was answered elsewhere meanwhile. Any other pick from the latest
 /// turn is the owner's newest word only when it was made after their other
 /// one, which may have come from another session: it is held back when that
 /// can't be shown. On a question raised with options, koto takes no later
@@ -6428,6 +6434,7 @@ fn against_close(
     record: Option<&std::path::Path>,
     call: &str,
     position: usize,
+    late: bool,
 ) -> Result<Option<Value>, Failure> {
     let Some(close) = h.closing() else {
         return Ok(None);
@@ -6439,7 +6446,7 @@ fn against_close(
     // koto lets the owner's pick past a session's "no longer needed".
     let settled = h.has_options() && field("kind") != Some("moot");
     let pick = record.and_then(|p| late::read(p, call, position));
-    if let Some(p) = pick.filter(|p| !p.ended && !settled) {
+    if let Some(p) = pick.filter(|p| !p.ended && !late && !settled) {
         let owners = answered || field("kind") == Some("settled-on-intent");
         let closed_at = field("time").and_then(crate::question_guard::parse_timestamp);
         let newer = p.at.zip(closed_at).is_some_and(|(p, c)| p > c);
@@ -6466,7 +6473,7 @@ fn against_close(
     }
     let text = ["text", "words", "reason"].iter().find_map(|k| field(k));
     let hidden = text.is_some_and(content::holds_secret);
-    let what = if answered {
+    let what = if answered && !late {
         "already has an answer from the owner"
     } else {
         "is already closed"
@@ -6476,14 +6483,21 @@ fn against_close(
     } else {
         ""
     };
-    let next = if settled {
+    let why = if late {
+        "and nothing shows that a person is here now, so this pick doesn't replace it and nothing was recorded"
+    } else {
+        "and this pick can't be shown to be the same or the owner's newer word, so nothing was recorded"
+    };
+    let next = if late {
+        "The question stays closed. Tell the person what closed it. In this same turn, bring their pick, word for word, to whoever dispatched this session; if nobody did, repeat the pick in your reply. Don't put the question to them again".to_string()
+    } else if settled {
         "The question has options of its own, so what is recorded stands, and koto takes no other pick on it. If the owner wants something else now, raise a new question that says in plain words what was asked and what was answered (`shirabe question raise`), and put that one to them".to_string()
     } else {
         "If the owner may want something else now, put the question to them again in a new prompt with the header, text and options of the one this pick was made in (`render` refuses a closed question), and run this command in the turn they answer, without --call and --position".to_string()
     };
     Err(Failure::refused(
         "answered",
-        format!("{identity} {what}, printed in closed_by, and this pick can't be shown to be the same or the owner's newer word, so nothing was recorded. No flag changes that: a pick kept back this way never replaces what is there.{unprinted} Read the entry with `koto decisions show {session} {id}`. {next}"),
+        format!("{identity} {what}, printed in closed_by, {why}. No flag changes that: a pick kept back this way never replaces what is there.{unprinted} Read the entry with `koto decisions show {session} {id}`. {next}"),
     )
     .with("identity", json!(identity))
     .with(
@@ -6498,7 +6512,7 @@ fn against_close(
     )
     .with(
         "earlier_close",
-        json!(had(if settled {
+        json!(had(if settled || late {
             earlier::Now::Final
         } else {
             earlier::Now::Unclear

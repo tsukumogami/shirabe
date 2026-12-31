@@ -296,13 +296,13 @@ impl Doubt {
             Doubt::Record(CauseKind::Refused) => "this session's record can't be read after the pick, so whether the owner has typed something since can't be told",
             Doubt::Record(_) => return Failure::refused(
                 "turn",
-                format!("the prompt for {identity} was answered in an earlier turn, and this session's record couldn't be read after the pick just now, so whether the owner has typed something since can't be told. The pick is not recorded and the question stays open: run the same command again, and put the question to the owner again if it is refused this way each time"),
+                format!("the prompt for {identity} was answered earlier, and this session's record couldn't be read after the pick just now, so whether the owner has typed something since can't be told. The pick is not recorded and the question stays open: run the same command again, and put the question to the owner again if it is refused this way each time"),
             )
             .with("identity", json!(identity)),
         };
         Failure::refused(
             "turn",
-            format!("the prompt for {identity} was answered in an earlier turn, and {why}. The pick is not recorded, no flag changes that, and the question stays open: put it to the owner again"),
+            format!("the prompt for {identity} was answered earlier, and {why}. The pick is not recorded, no flag changes that, and the question stays open: put it to the owner again"),
         )
     }
 }
@@ -356,7 +356,7 @@ pub fn typed_since(
     let messages: Vec<Value> = shown.iter().map(Typed::json).collect();
     Failure::refused(
         "turn",
-        format!("the prompt for {identity} was answered in an earlier turn, and the record holds{more} since that the owner typed or may have, so nothing was recorded yet. Read every message in typed_since.{unlisted} If none has anything to do with the question, run `{retry}`, from the same harness session, allowing it {allow} seconds.{rest} If one touches it or leaves any doubt, don't: put the question to the owner again"),
+        format!("the prompt for {identity} was answered earlier, and the record holds{more} since that the owner typed or may have, so nothing was recorded yet. Read every message in typed_since.{unlisted} If none has anything to do with the question, run `{retry}`, from the same harness session, allowing it {allow} seconds.{rest} If one touches it or leaves any doubt, don't: put the question to the owner again"),
     )
     .with("identity", json!(identity))
     .with("typed_since", json!(messages))
@@ -373,14 +373,14 @@ pub fn reason(since: &[Typed], key: &str) -> String {
     let ids: Vec<&str> = since.iter().map(|m| m.id.as_str()).collect();
     let place = format!("Their words go in this session's koto context under {key}.");
     let all = format!(
-        "Picked in an earlier turn. What the owner typed since, or may have, was read as unrelated: {}. {place}",
+        "Picked earlier. What the owner typed since, or may have, was read as unrelated: {}. {place}",
         ids.join(", ")
     );
     if all.len() <= MAX_REASON {
         return all;
     }
     format!(
-        "Picked in an earlier turn. The {} messages the owner typed since, or may have, {} to {}, were read as unrelated. {place} The full list of ids is there too.",
+        "Picked earlier. The {} messages the owner typed since, or may have, {} to {}, were read as unrelated. {place} The full list of ids is there too.",
         ids.len(),
         ids[0],
         ids[ids.len() - 1]

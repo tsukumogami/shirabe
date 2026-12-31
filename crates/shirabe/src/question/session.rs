@@ -481,17 +481,29 @@ pub enum NotAnswered {
     Doubt(late::Doubt),
 }
 
+/// What [`judge_pick`] says of a pick.
+pub struct Verdict {
+    /// The pick's turn still runs, and the pick passes only as of an earlier
+    /// moment than now. What koto holds for the question then counts against
+    /// it as it does against a pick from an earlier turn.
+    pub late: bool,
+    /// What the owner typed since they made it, or why it isn't recorded.
+    pub since: Result<Vec<late::Typed>, NotAnswered>,
+}
+
 /// Whether the pick made at `position` of question-tool call `call` is a
 /// person's to record, reading the record koto reads (`None` when it can't
 /// be found), and what the owner typed since they made it: empty for a pick
-/// from the latest turn, or when they typed nothing. The caller has those
-/// messages read before it records the pick.
+/// from the latest turn that passes as of now, or when they typed nothing.
+/// The caller has those messages read before it records the pick.
 ///
 /// The call's turn has to pass [`person_can_answer`], the rule `render`
-/// applies before it prints the prompt, at one of two moments:
+/// applies before it prints the prompt, at one of these moments, asked in this
+/// order:
 ///
-/// - Now, or, for a call from an earlier turn, as of the pick, so neither the
-///   wait before a retry nor anything typed since changes it.
+/// - Now, for a call from the latest turn.
+/// - The pick, so neither the wait before a retry nor anything typed since
+///   changes it.
 /// - When the prompt was opened, as the guard judged it then: the turn as the
 ///   record held it up to the prompt's call, at the time the harness gave that
 ///   call. So a prompt that was allowed to open stays good however long it
@@ -502,19 +514,19 @@ pub enum NotAnswered {
 /// process running as them can change it; this doesn't guard against that,
 /// and neither does koto, which reads the same file.
 ///
-/// For a call from an earlier turn, what the record holds after the pick has
-/// to leave no [`late::Doubt`]. With no record there is nothing to judge the
-/// pick by, and it is refused. A record that holds no result for the call in
-/// the session's own conversation holds no pick either: that is refused here
-/// in an unattended session, and by koto in any other, which reads the same
-/// record, names the check that failed and keeps the owner's pick where there
-/// is one (a call a subagent made).
+/// For a call from an earlier turn, and for one that doesn't pass as of now,
+/// what the record holds after the pick has to leave no [`late::Doubt`]. With
+/// no record there is nothing to judge the pick by, and it is refused. A record
+/// that holds no result for the call in the session's own conversation holds no
+/// pick either: that is refused here in an unattended session, and by koto in
+/// any other, which reads the same record, names the check that failed and
+/// keeps the owner's pick where there is one (a call a subagent made).
 ///
 /// In a session whose host shows its prompts (`hosted`, from [`hosted`]) the
 /// turn doesn't have to pass that rule. An unattended one still needs the
 /// record to place the call in a turn, and what the record holds after the
 /// pick counts as for any other.
-pub fn answer_verdict(
+pub fn judge_pick(
     record: Option<&Path>,
     call: &str,
     position: usize,
@@ -522,7 +534,7 @@ pub fn answer_verdict(
     dispatch_mode: question_guard::DispatchMode,
     now_ms: Option<i64>,
     hosted: bool,
-) -> Result<Vec<late::Typed>, NotAnswered> {
+) -> Verdict {
     let (pick, whole) = record.map_or((None, false), |path| late::look(path, call, position));
     let pick = record.zip(pick);
     let ((turn, turn_read), now_ms) = match &pick {
@@ -532,44 +544,61 @@ pub fn answer_verdict(
     };
     let placed = pick.as_ref().map(|(_, p)| p).filter(|p| !p.turn.is_empty());
     let shown = hosted && (mode != RunMode::Unattended || placed.is_some());
-    let mut opening_read = true;
-    let mut there_at_opening = || {
+    let mut all_read = if placed.is_some() { turn_read } else { whole };
+    // The rule at an earlier moment: the turn as the record's first `end`
+    // bytes hold it, at the time `at`.
+    let mut passed_at = |end, at| {
         record.zip(placed).is_some_and(|(path, p)| {
-            let (from, at) = p.opened;
-            let (turn, read) = turn_as_of(path, &p.turn, from);
-            opening_read = read;
+            let (turn, read) = turn_as_of(path, &p.turn, end);
+            all_read &= read;
             person_can_answer(&turn, mode, dispatch_mode, at)
         })
     };
-    if !shown && !person_can_answer(&turn, mode, dispatch_mode, now_ms) && !there_at_opening() {
-        // Once the pick's turn ends it is judged as of the pick, so with a
-        // person there at the time the same command records it then.
-        let there_then = placed.is_some_and(|p| {
-            !p.ended && p.at.is_some() && person_can_answer(&turn, mode, dispatch_mode, p.at)
-        });
-        let read = if placed.is_some() {
-            turn_read && opening_read
-        } else {
-            whole
-        };
+    let there_now = shown || person_can_answer(&turn, mode, dispatch_mode, now_ms);
+    // Above, a pick whose turn still runs was judged as of now.
+    let running = placed.filter(|p| !p.ended && p.at.is_some());
+    if !there_now
+        && !running.is_some_and(|p| passed_at(p.end, p.at))
+        && !placed.is_some_and(|p| passed_at(p.opened.0, p.opened.1))
+    {
         let unknown = turn.origin == question_guard::Origin::Unknown;
-        return Err(NotAnswered::NoPerson(if !read {
+        let kind = if !all_read {
             CauseKind::Unread
-        } else if placed.is_none() || unknown || there_then {
+        } else if placed.is_none() || unknown {
             CauseKind::Unclear
         } else {
             CauseKind::Refused
-        }));
+        };
+        return Verdict {
+            late: false,
+            since: Err(NotAnswered::NoPerson(kind)),
+        };
     }
-    match pick {
-        Some((_, p)) if p.ended => p.since.map_err(NotAnswered::Doubt),
+    let late = !there_now && placed.is_some_and(|p| !p.ended);
+    let since = match pick {
+        Some((_, p)) if p.ended || !there_now => p.since.map_err(NotAnswered::Doubt),
         // The same question put again in the pick's own turn.
         Some((_, p)) if p.since == Err(late::Doubt::AskedAgain) => {
             Err(NotAnswered::Doubt(late::Doubt::AskedAgain))
         }
         None if record.is_none() => Err(NotAnswered::NoRecord),
         _ => Ok(Vec::new()),
-    }
+    };
+    Verdict { late, since }
+}
+
+/// [`judge_pick`]'s word on the pick alone.
+#[cfg(test)]
+fn answer_verdict(
+    record: Option<&Path>,
+    call: &str,
+    position: usize,
+    mode: RunMode,
+    dispatch_mode: question_guard::DispatchMode,
+    now_ms: Option<i64>,
+    hosted: bool,
+) -> Result<Vec<late::Typed>, NotAnswered> {
+    judge_pick(record, call, position, mode, dispatch_mode, now_ms, hosted).since
 }
 
 /// Whether `render` may print a prompt, from `record` (`None` when it can't
@@ -1461,8 +1490,8 @@ mod tests {
     #[test]
     fn a_pick_a_person_was_there_for_isnt_refused_for_good_while_its_turn_lasts() {
         // The person picked in a turn a notice began. Hours later, with that
-        // turn still the latest, nobody is known to be attending; once it
-        // ends, the same command is judged as of the pick.
+        // turn still the latest, nobody is known to be attending; the pick is
+        // judged as of the time it was made, as it is once the turn ends.
         let hours_later = question_guard::parse_timestamp(AT).map(|t| t + 5 * 3600 * 1000);
         let mut ask = asks("P3", "c");
         let mut result: Value = serde_json::from_str(&ask[1]).unwrap();
@@ -1483,10 +1512,7 @@ mod tests {
             let _ = std::fs::remove_file(&path);
             got
         };
-        assert_eq!(
-            verdict(&rows),
-            Err(NotAnswered::NoPerson(CauseKind::Unclear))
-        );
+        assert_eq!(verdict(&rows), Ok(vec![]));
         rows.push(notification("P4", 4));
         assert_eq!(verdict(&rows), Ok(vec![]));
     }

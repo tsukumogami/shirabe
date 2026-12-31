@@ -120,6 +120,18 @@ fn long_open(opened: i64, gap: i64, while_open: &[Value], reply: &str) -> Vec<Va
     rows
 }
 
+/// A prompt opened nine hours ago with nobody there. The person typed an hour
+/// later, picked `after` that, and typed again at each of `then` after the pick.
+fn typed_while_open(after: i64, then: &[i64]) -> Vec<Value> {
+    let opened = now_ms() - 9 * HOUR;
+    let mut rows = untyped_turn(opened, 2 * HOUR);
+    rows.push(queued(opened + HOUR));
+    let picked = opened + HOUR + after;
+    rows.push(replied("P4", picked, "Postgres"));
+    rows.extend(then.iter().map(|t| queued(picked + t)));
+    rows
+}
+
 /// The question served, and this harness session's record holding `rows`; with
 /// `later`, a notice has started another turn since.
 fn session(rows: &[Value], later: bool) -> Standin {
@@ -150,6 +162,15 @@ fn write_rows(s: &Standin, rows: &[Value]) {
 }
 
 fn answer(s: &Standin, attended: Option<&str>, call: &str, more: &[&str]) -> Output {
+    answer_command(s, attended, call, more).output().unwrap()
+}
+
+fn answer_command(
+    s: &Standin,
+    attended: Option<&str>,
+    call: &str,
+    more: &[&str],
+) -> assert_cmd::Command {
     let mut args = vec!["answer", QUESTION, "--in", "manager"];
     args.extend(["--call", call, "--position", "1"]);
     args.extend_from_slice(more);
@@ -159,7 +180,7 @@ fn answer(s: &Standin, attended: Option<&str>, call: &str, more: &[&str]) -> Out
     if let Some(v) = attended {
         c.env("CLAUDE_CODE_SESSION_ATTENDED", v);
     }
-    c.output().unwrap()
+    c
 }
 
 fn answers(s: &Standin) -> usize {
@@ -265,6 +286,227 @@ fn typing_long_before_the_pick_is_not_enough() {
     let opened = now_ms() - 9 * HOUR;
     let rows = long_open(opened, 2 * HOUR, &[queued(opened + HOUR)], "Postgres");
     refused_everywhere("typed hours before the pick", &rows);
+}
+
+/// The pick is judged by its own time in the record, so the hours before the
+/// command runs don't count against it, in the pick's own turn either.
+#[test]
+fn a_pick_soon_after_typing_is_recorded_however_late_the_command_runs() {
+    recorded_everywhere("picked ten minutes on", &typed_while_open(10 * MIN, &[]));
+    refused_everywhere("picked an hour on", &typed_while_open(HOUR, &[]));
+}
+
+/// What the person typed after such a pick is given back to be read, in the
+/// pick's own turn as in a later one, and nothing is recorded.
+#[test]
+fn what_was_typed_after_a_late_recorded_pick_is_given_back() {
+    let rows = typed_while_open(10 * MIN, &[5 * MIN]);
+    for later in TURNS {
+        for mode in MODES {
+            let s = session(&rows, later);
+            let out = answer(&s, mode, CALL, &[]);
+            let case = format!("later turn: {later}, attended: {mode:?}");
+            assert_eq!(out.status.code(), Some(1), "{case}: {out:?}");
+            let e = json(&out.stdout)["error"].clone();
+            assert_eq!(e["field"], json!("turn"), "{case}: {e}");
+            let typed = e["typed_since"].as_array().unwrap();
+            assert_eq!(typed.len(), 1, "{case}: {e}");
+            assert_eq!(typed[0]["text"], json!("while the prompt is open"));
+            assert!(s.writes().is_empty(), "{case}: {:?}", s.writes());
+        }
+    }
+}
+
+/// A pick in its own turn that passes at the pick alone, and one that passes at
+/// the prompt's opening alone.
+fn passing_late() -> [(&'static str, Vec<Value>); 2] {
+    let opening = long_open(now_ms() - 9 * HOUR, 12 * MIN, &[], "Postgres");
+    [
+        ("at the pick", typed_while_open(10 * MIN, &[])),
+        ("at the opening", opening),
+    ]
+}
+
+/// Change what koto prints for the question.
+fn holds(s: &Standin, change: impl FnOnce(&mut Value)) {
+    const PRINTED: &str = "history/sid-solo_000000000001";
+    let mut h = json(&std::fs::read(s.data.join(PRINTED)).unwrap());
+    change(&mut h);
+    s.write(PRINTED, h.to_string());
+}
+
+/// The command refused the pick over `field` and wrote nothing: its error.
+#[track_caller]
+fn held_back(s: &Standin, out: &Output, field: &str, case: &str) -> Value {
+    assert_eq!(out.status.code(), Some(1), "{case}: {out:?}");
+    let e = json(&out.stdout)["error"].clone();
+    assert_eq!(e["field"], json!(field), "{case}: {e}");
+    assert!(s.writes().is_empty(), "{case}: {:?}", s.writes());
+    e
+}
+
+/// What a refusal over koto's records tells the session to do with the pick.
+const HAND_OVER: &str = "ell the person that their pick isn't recorded and, in this same turn, bring their pick, word for word, to whoever dispatched this session; if nobody did, repeat the pick in your reply. Don't put the question to them again";
+
+/// A pick that doesn't pass as of now needs koto to have read all of the
+/// question's records, in its own turn as in a later one. The same command
+/// records it once koto can.
+#[test]
+fn a_pick_that_passes_late_isnt_recorded_past_an_unread_part() {
+    let part = json!({"machine": "machine not known", "part": "answer 7", "reason": "cut short"});
+    for (way, rows) in passing_late() {
+        for mode in MODES {
+            let s = session(&rows, false);
+            holds(&s, |h| h["unread"] = json!([part]));
+            let case = format!("{way}, attended: {mode:?}");
+            let e = held_back(&s, &answer(&s, mode, CALL, &[]), "records", &case);
+            assert_eq!(e["unread"], json!([part]), "{case}: {e}");
+            assert_eq!(e["cause_kind"], json!("unread"), "{case}: {e}");
+            let expected = format!("Nothing shows that a person is here now, and a pick like that is stored only when koto reports no part of the question's records that it couldn't read. koto named the parts printed in unread. Nothing was recorded, no flag changes that, and the question stays open. Run the same command once more, since a part may be readable then. If it's refused again, t{HAND_OVER}");
+            assert_eq!(e["message"], json!(expected), "{case}");
+
+            holds(&s, |h| h["unread"] = json!([]));
+            let out = answer(&s, mode, CALL, &[]);
+            assert_eq!(out.status.code(), Some(0), "{case}: {out:?}");
+            assert!(!s.writes().is_empty(), "{case}");
+        }
+    }
+}
+
+/// Another entry that could be an answer stays there, so a second run isn't
+/// asked for.
+#[test]
+fn a_pick_that_passes_late_isnt_recorded_past_another_entry() {
+    for (way, rows) in passing_late() {
+        for mode in MODES {
+            let s = session(&rows, false);
+            holds(&s, |h| {
+                h["entries"].as_array_mut().unwrap().push(json!({
+                    "entry": "answer", "session": "elsewhere", "id": "000000000007",
+                    "counted": false, "why": "unverified", "text": "SQLite",
+                    "time": stamp(now_ms() - 20 * HOUR),
+                }));
+            });
+            let case = format!("{way}, attended: {mode:?}");
+            let e = held_back(&s, &answer(&s, mode, CALL, &[]), "records", &case);
+            assert_eq!(e["cause_kind"], json!("refused"), "{case}: {e}");
+            let message = e["message"].as_str().unwrap();
+            let end = format!("and the question stays open. T{HAND_OVER}");
+            assert!(message.ends_with(&end), "{case}: {message}");
+            assert!(!message.contains("once more"), "{case}: {message}");
+        }
+    }
+}
+
+/// A question closed elsewhere before the pick stays as it was closed, whoever
+/// closed it and whether or not it has options of its own.
+#[test]
+fn a_pick_that_passes_late_replaces_no_close() {
+    let closed_at = stamp(now_ms() - 8 * HOUR + MIN);
+    let answered = json!({
+        "session": "elsewhere", "id": "000000000007", "outcome": "answered", "text": "SQLite",
+        "decider": {"kind": "person", "handle": "owner"}, "run_mode": "attended",
+        "time": closed_at, "settled_by": "person", "reading": "verified",
+    });
+    let quoted = |kind: &str| {
+        json!({
+            "kind": kind, "session": "elsewhere", "id": "000000000007",
+            "written_by": "session", "time": closed_at, "words": "use SQLite",
+        })
+    };
+    let closes = [
+        ("answer", answered),
+        ("closed_by", quoted("settled-on-intent")),
+        ("closed_by", quoted("moot")),
+    ];
+    for (way, rows) in passing_late() {
+        for (key, close) in &closes {
+            for options in [false, true] {
+                for mode in MODES {
+                    let s = session(&rows, false);
+                    holds(&s, |h| {
+                        h["open"] = json!(false);
+                        h[*key] = close.clone();
+                        if options {
+                            h["question"]["options"] =
+                                json!([{"label": "Postgres"}, {"label": "SQLite"}]);
+                        }
+                    });
+                    let case = format!(
+                        "{way}, {}, options: {options}, attended: {mode:?}",
+                        close["kind"]
+                    );
+                    let e = held_back(&s, &answer(&s, mode, CALL, &[]), "answered", &case);
+                    assert_eq!(e["closed_by"]["time"], json!(closed_at), "{case}: {e}");
+                    let message = e["message"].as_str().unwrap();
+                    assert!(message.contains("is already closed"), "{case}: {message}");
+                    assert!(
+                        message.ends_with("The question stays closed. Tell the person what closed it. In this same turn, bring their pick, word for word, to whoever dispatched this session; if nobody did, repeat the pick in your reply. Don't put the question to them again"),
+                        "{case}: {message}"
+                    );
+                    assert!(!message.contains("new prompt"), "{case}: {message}");
+                    assert!(
+                        !message.contains("raise a new question"),
+                        "{case}: {message}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The pick's time is the one the harness gave the result's entry. A time the
+/// session hands in, that would pass, changes nothing: not as an argument, in
+/// the environment, in the prompt's call or in the answer's own content.
+#[test]
+fn no_pick_time_can_be_handed_in() {
+    let rows = typed_while_open(HOUR, &[]);
+    let passing = now_ms() - 8 * HOUR + 10 * MIN;
+    let at = stamp(passing);
+    const NAMES: [&str; 5] = ["timestamp", "at", "time", "picked_at", "answeredAt"];
+
+    let s = session(&rows, false);
+    for flag in ["--picked-at", "--at", "--time", "--now"] {
+        let out = answer(&s, Some("0"), CALL, &[flag, &at]);
+        assert_eq!(out.status.code(), Some(2), "{flag}");
+    }
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+
+    for later in TURNS {
+        let s = session(&rows, later);
+        let mut c = answer_command(&s, Some("0"), CALL, &[]);
+        for name in [
+            "SHIRABE_PICKED_AT",
+            "SHIRABE_NOW",
+            "SHIRABE_CLOCK",
+            "KOTO_NOW",
+            "CLAUDE_CODE_NOW",
+        ] {
+            c.env(name, &at);
+        }
+        c.env("SOURCE_DATE_EPOCH", (passing / 1000).to_string());
+        no_person(&s, &c.output().unwrap(), "a time in the environment");
+    }
+
+    let mut told = rows;
+    for r in &mut told {
+        let holders: &[&str] = match r["type"].as_str() {
+            Some("assistant") => &["/message/content/0/input", "/message/content/0"],
+            _ if r["uuid"] == "the-reply" => &["/toolUseResult", "/message/content/0"],
+            _ => continue,
+        };
+        for holder in holders {
+            for name in NAMES {
+                r.pointer_mut(holder).unwrap()[name] = json!(at);
+            }
+        }
+        if r["uuid"] == "the-reply" {
+            r["toolUseResult"]["answers"]["Which one?"] =
+                json!(format!("Postgres, picked at {at}"));
+            r["message"]["content"][0]["content"] = json!(format!("answered at {at}"));
+        }
+    }
+    refused_everywhere("a time in the call and in the answer", &told);
 }
 
 /// No clock applies in a turn a person typed, so a call without a time is
