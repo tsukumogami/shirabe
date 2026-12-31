@@ -11,8 +11,8 @@
 #
 #   1. `command -v <tool>`. Resolves -> the tool is present.
 #   2. Otherwise `-x` against each SHIRABE_PREFLIGHT_ROOTS entry. A hit means
-#      installed but off PATH, and the remedy is `. ~/.tsuku/env` with no
-#      install offered.
+#      installed but off PATH, and the remedy is the line
+#      preflight_path_remedy gives for that folder, with no install offered.
 #   3. Only on a miss everywhere is the tool absent, and only then is an
 #      install route resolved at all.
 #
@@ -81,7 +81,7 @@ preflight_split_roots() {
     local home="${HOME-}" raw fallback=""
 
     if [ -n "$home" ]; then
-        fallback="$home/.tsuku/tools/current:$home/.shirabe/bin:$home/.local/bin"
+        fallback="$home/.tsuku/tools/current:$home/.koto/bin:$home/.shirabe/bin:$home/.local/bin"
     fi
     raw="${SHIRABE_PREFLIGHT_ROOTS-$fallback}"
 
@@ -203,6 +203,35 @@ preflight_resolve_tool() {
     PREFLIGHT_RESOLVE_KEYS="$PREFLIGHT_RESOLVE_KEYS$PREFLIGHT_NL$tool$PREFLIGHT_NL"
     PREFLIGHT_RESOLVE_DATA="$PREFLIGHT_RESOLVE_DATA$tool$PREFLIGHT_TAB$PREFLIGHT_STATUS$PREFLIGHT_TAB$PREFLIGHT_PATH$PREFLIGHT_NL"
     return 0
+}
+
+# preflight_path_remedy <path>
+#
+# Prints the one line that puts a program found off PATH on it. koto's and
+# shirabe's own install scripts each use a folder under HOME with an env file
+# beside it, so a program there gets that file, or the folder's PATH line when
+# the file isn't there to source. Every other folder gets tsuku's env file.
+#
+# The two folders are written with $HOME and not as the path found, so the line
+# holds for a HOME this report would not print. The quotes are for a HOME with
+# a space.
+preflight_path_remedy() {
+    local home="${HOME-}" own=""
+
+    if [ -n "$home" ]; then
+        case "${1-}" in
+            "$home/.koto/bin/"*) own=".koto" ;;
+            "$home/.shirabe/bin/"*) own=".shirabe" ;;
+        esac
+    fi
+
+    if [ -z "$own" ]; then
+        printf '. ~/.tsuku/env'
+    elif [ -r "$home/$own/env" ]; then
+        printf '. "$HOME/%s/env"' "$own"
+    else
+        printf 'export PATH="$HOME/%s/bin:$PATH"' "$own"
+    fi
 }
 
 # preflight_rendered_roots

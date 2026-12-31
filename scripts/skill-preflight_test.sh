@@ -449,6 +449,27 @@ for TOOL in koto shirabe; do
     fi
 done
 
+# A folder the check has no line of its own for gets tsuku's, whatever env file
+# lies beside it: one from the default list, and one a host configured.
+for DIR in .local/bin elsewhere/bin; do
+    run_reset
+    ROOT=$(new_root)
+    FAKEHOME=$(mktmp)
+    fake_bin "$FAKEHOME/$DIR" "koto"
+    : >"$FAKEHOME/${DIR%/bin}/env"
+    write_decl "$ROOT" "otherfolder" '#schema\tskill-requires/v1' 'koto\tversion\t-\talways'
+    if [ "$DIR" = ".local/bin" ]; then
+        RUN_ROOTS_MODE="unset"
+    else
+        RUN_ROOTS="$FAKEHOME/$DIR"
+    fi
+    RUN_HOME="$FAKEHOME"
+    run_preflight "$ROOT" "otherfolder" "koto in $DIR"
+    assert_contains "koto in $DIR: found, and tsuku's env file is the one named" \
+        "  . ~/.tsuku/env"
+    assert_not_contains "koto in $DIR: no other line is given" "\$HOME/"
+done
+
 # A root entry that fails the path allowlist is not rendered.
 run_reset
 ROOT=$(new_root)

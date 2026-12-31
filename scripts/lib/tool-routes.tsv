@@ -22,7 +22,9 @@
 #               or, when `info` refuses, that `tsuku install --dry-run
 #               <owner>/<repo>` succeeds, for a tool from a distributed source
 #               tsuku learns about only on its first install (#1450);
-#               `brew -` means brew resolves. `never` marks an
+#               `brew -` means brew resolves; `curl no-tsuku` means curl
+#               resolves and tsuku does not, and with tsuku there the record is
+#               left out of the report. `never` marks an
 #               excluded route. The verb vocabulary is closed and lives in the
 #               reader, so adding a driver is a code change, not a data change.
 #   5 command   Emitted verbatim if this record wins. `-` when excluded.
@@ -40,11 +42,17 @@
 # tsuku-source, whose dry run resolves there too (#1450, #1471). They carry no
 # version, so tsuku installs the newest or updates to it.
 #
+# koto and shirabe also have an install script of their own, for a host without
+# tsuku (#3757). It puts the program in a folder of its own and writes the env
+# file the command then loads.
+#
 # The env path is "$HOME/..." because the public-content check refuses a tilde
 # path on added lines. Keep the quotes: a home path may hold a space.
 #
 koto	tsuku	any	tsuku tsuku-source tsukumogami/koto	tsuku install tsukumogami/koto && . "$HOME/.tsuku/env"	-
+koto	install-script	any	curl no-tsuku	curl -fsSL https://raw.githubusercontent.com/tsukumogami/koto/main/install.sh | bash && . "$HOME/.koto/env"	-
 shirabe	tsuku	any	tsuku tsuku-source tsukumogami/shirabe	tsuku install tsukumogami/shirabe && . "$HOME/.tsuku/env"	-
+shirabe	install-script	any	curl no-tsuku	curl -fsSL https://raw.githubusercontent.com/tsukumogami/shirabe/main/install.sh | bash && . "$HOME/.shirabe/env"	-
 niwa	tsuku	any	tsuku tsuku-source tsukumogami/niwa	tsuku install tsukumogami/niwa && . "$HOME/.tsuku/env"	-
 gh	tsuku	linux	never	-	tsukumogami/tsuku#2245
 gh	tsuku	darwin	tsuku tsuku-info	tsuku install gh@latest && . "$HOME/.tsuku/env"	-

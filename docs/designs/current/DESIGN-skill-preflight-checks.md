@@ -672,9 +672,11 @@ Resolution runs first and is nearly free: `command -v` is a shell builtin at
 1. `command -v <tool>`. If it resolves, the tool is present; go to surface
    checks.
 2. Otherwise test each root in `SHIRABE_PREFLIGHT_ROOTS` with `-x`, defaulting
-   to `$HOME/.tsuku/tools/current:$HOME/.shirabe/bin:$HOME/.local/bin` and overridable per
-   R28. A hit means off-PATH, and the remedy is `. $HOME/.tsuku/env` with no install
-   offered.
+   to `$HOME/.tsuku/tools/current:$HOME/.koto/bin:$HOME/.shirabe/bin:$HOME/.local/bin`
+   and overridable per R28. A hit means off-PATH, with no install offered. The
+   remedy goes by the folder: the env file beside `$HOME/.koto/bin` or
+   `$HOME/.shirabe/bin`, or that folder's PATH line when the file isn't there, and
+   `. $HOME/.tsuku/env` for every other folder.
 3. Only on a miss everywhere is the tool absent, and only then is an install
    route resolved at all.
 
@@ -902,8 +904,9 @@ changing -- the binary is not the problem.
 shirabe /work-on: prerequisite not met, and nothing needs installing.
 
 koto is installed at /Users/you/.tsuku/tools/current/koto but is not on
-this shell's PATH. Checked PATH first, then ~/.tsuku/tools/current,
-~/.shirabe/bin, and ~/.local/bin.
+this shell's PATH. Checked PATH first, then
+/Users/you/.tsuku/tools/current, /Users/you/.koto/bin,
+/Users/you/.shirabe/bin, and /Users/you/.local/bin.
 
 /work-on declares koto. Every call to it will fail as written until
 PATH includes the directory above.
@@ -921,7 +924,8 @@ Do not reinstall koto. It is already here.
 shirabe /work-on: prerequisite not met.
 
 gh is not installed on this host. Checked PATH, then
-~/.tsuku/tools/current, ~/.shirabe/bin, and ~/.local/bin.
+/Users/you/.tsuku/tools/current, /Users/you/.koto/bin,
+/Users/you/.shirabe/bin, and /Users/you/.local/bin.
 
 /work-on declares gh. Every call to it will fail as written.
 
@@ -1067,30 +1071,36 @@ required and its version is compared literally.
 | 1, tool | Tool name. `[A-Za-z0-9._-]+`. The union of this column is the closed tool set field one of every `requires.tsv` is checked against. |
 | 2, route | Route identifier, printed in the no-route enumeration: `tsuku`, `homebrew`, `apt-get`, `cargo`. `[a-z0-9-]+`. |
 | 3, os | `any`, `darwin`, or `linux`, matched against `uname -s`. This is how an exclusion binds to an OS. |
-| 4, probe | The availability test, as a `<driver>`, a `<driver> <verb>` pair, or `<driver> tsuku-source <owner>/<repo>`. `-` means the route is unconditional. A record whose route is excluded carries `never`. |
+| 4, probe | The availability test, as a `<driver>`, a `<driver> <verb>` pair such as `curl no-tsuku`, or `<driver> tsuku-source <owner>/<repo>`. `-` means the route is unconditional. A record whose route is excluded carries `never`. |
 | 5, command | The command emitted verbatim if this record wins. `-` when the route is excluded. |
 | 6, citation | An issue reference (`tsukumogami/tsuku#2245`) or `-`. Mandatory and non-`-` on any record whose probe is `never`. |
 
 The probe field is what the earlier one-sentence description left unspecified, and
-it is the field the four routes differ in. It names a driver to resolve with
+it is the field the routes differ in. It names a driver to resolve with
 `command -v` and, optionally, a package-knowledge verb the reader runs against the
 tool name. `tsuku tsuku-info` means "`tsuku` resolves *and* `tsuku info <tool>`
 succeeds"; `tsuku tsuku-source <owner>/<repo>` means the same or, when `info`
 refuses, that `tsuku install --dry-run <owner>/<repo>` succeeds, for a tool from a
 source tsuku registers only on its first install; `brew -` means "`brew`
 resolves", which is all the design can establish
-for homebrew without a network call it will not make. The verb vocabulary is
-closed and lives in the reader, so the table cannot introduce a new command shape:
-adding a driver is a code change, not a data change. That is the property that
+for homebrew without a network call it will not make. `curl no-tsuku` means
+"`curl` resolves and `tsuku` does not"; where `tsuku` resolves, the record is left
+out of the report, so a `tsuku` that is slow to answer never loses to it. The verb
+vocabulary is closed and lives in the reader, so the table cannot introduce a new
+command shape: adding a driver is a code change, not a data change. That is the property that
 lets the Security section call this file an emitted-command source with a bounded
 grammar.
 
-The koto, shirabe, niwa and `gh` records, with `gh` showing all four route kinds:
+The koto, shirabe, niwa and `gh` records. `gh` shows the package-manager routes;
+koto and shirabe also have an install script of their own, for a host without
+tsuku:
 
 ```
 #schema	tool-routes/v1
 koto	tsuku	any	tsuku tsuku-source tsukumogami/koto	tsuku install tsukumogami/koto && . "$HOME/.tsuku/env"	-
+koto	install-script	any	curl no-tsuku	curl -fsSL https://raw.githubusercontent.com/tsukumogami/koto/main/install.sh | bash && . "$HOME/.koto/env"	-
 shirabe	tsuku	any	tsuku tsuku-source tsukumogami/shirabe	tsuku install tsukumogami/shirabe && . "$HOME/.tsuku/env"	-
+shirabe	install-script	any	curl no-tsuku	curl -fsSL https://raw.githubusercontent.com/tsukumogami/shirabe/main/install.sh | bash && . "$HOME/.shirabe/env"	-
 niwa	tsuku	any	tsuku tsuku-source tsukumogami/niwa	tsuku install tsukumogami/niwa && . "$HOME/.tsuku/env"	-
 gh	tsuku	linux	never	-	tsukumogami/tsuku#2245
 gh	tsuku	darwin	tsuku tsuku-info	tsuku install gh@latest && . "$HOME/.tsuku/env"	-

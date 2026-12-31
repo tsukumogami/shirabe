@@ -803,7 +803,7 @@ for TOOL in koto shirabe; do
         assert_eq "with a tsuku that ${CASE%%:*}: $TOOL's report is unchanged" "$WANT" "$ROUTE_OUT"
     done
     # The last case above is the slow one.
-    assert_has "with a tsuku that is slow:$TOOL still gets tsuku's command" \
+    assert_has "with a tsuku that is slow: $TOOL still gets tsuku's command" \
         "$ROUTE_OUT" "  $(table_command "$TOOL" tsuku)"
 done
 PREFLIGHT_LIB="$ROUTEDIR"

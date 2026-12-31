@@ -359,7 +359,7 @@ preflight_emit_unresolvable() {
             printf '\n'
             preflight_wrap "Put it on PATH:"
             printf '\n'
-            printf '  . ~/.tsuku/env\n'
+            printf '  %s\n' "$(preflight_path_remedy "$path")"
             printf '\n'
             preflight_wrap "Do not reinstall $tool. It is already here."
             ;;

@@ -483,6 +483,9 @@ PREFLIGHT_ROUTE_REASON=""
 #                           call gets its own probe budget and a timed-out
 #                           `info` never reaches the dry run, so the verb
 #                           waits at most one budget longer than tsuku-info.
+#   `<driver> no-tsuku`     ... and when tsuku does not resolve. Where tsuku
+#                           resolves, the record is not a route at all, and the
+#                           report does not name it.
 #   `never`                 the route is excluded; handled by the caller,
 #                           which needs the citation.
 #
@@ -493,7 +496,9 @@ PREFLIGHT_ROUTE_REASON=""
 #
 # Returns 0 when the route is available; 1 when it is not; 2 when the driver
 # resolved but `info` did not answer within the budget, so whether the route
-# is available is unknown. 1 and 2 put the reason in PREFLIGHT_ROUTE_REASON.
+# is available is unknown; 3 when the record does not apply to this host and is
+# to be left out of the report. 1 and 2 put the reason in
+# PREFLIGHT_ROUTE_REASON.
 preflight_route_available() {
     local probe="$1" tool="$2" driver verb arg="" key k s r
 
@@ -516,6 +521,7 @@ preflight_route_available() {
                     PREFLIGHT_ROUTE_REASON="$r"
                     [ "$s" = "ok" ] && return 0
                     [ "$s" = "slow" ] && return 2
+                    [ "$s" = "skip" ] && return 3
                     return 1
                 fi
             done <<<"$PREFLIGHT_ROUTE_DATA"
@@ -556,7 +562,7 @@ preflight_route_available() {
     fi
 
     case "$verb" in
-        -|tsuku-info|tsuku-source) ;;
+        -|tsuku-info|tsuku-source|no-tsuku) ;;
         *)
             PREFLIGHT_ROUTE_REASON="names an availability test this check does not implement, so the route was not used"
             preflight_route_memo "$key" "no" "$PREFLIGHT_ROUTE_REASON"
@@ -571,6 +577,18 @@ preflight_route_available() {
             return 1
             ;;
     esac
+
+    # A tsuku that is slow to answer must not lose to this route: a confirmed
+    # record beats an unconfirmed one above it, and <driver> resolving is all
+    # the confirmation this one needs. So it is out as soon as tsuku resolves,
+    # whatever tsuku says about the tool, and before <driver> is looked at.
+    if [ "$verb" = "no-tsuku" ]; then
+        preflight_route_driver_path tsuku
+        if [ "$?" != "1" ]; then
+            preflight_route_memo "$key" "skip" ""
+            return 3
+        fi
+    fi
 
     preflight_route_driver_path "$driver"
     case "$?" in
@@ -710,9 +728,6 @@ preflight_render_route() {
             ''|*[!a-z0-9-]*) continue ;;
         esac
 
-        n=${#route}
-        [ "$n" -gt "$width" ] && width=$n
-
         if [ "$probe" = "never" ]; then
             case "$citation" in
                 ''|-|*[!A-Za-z0-9._/#-]*)
@@ -771,6 +786,7 @@ preflight_render_route() {
                     unconfirmed_why="$PREFLIGHT_ROUTE_REASON"
                 fi
                 ;;
+            3) continue ;;
         esac
 
         reasons="$reasons$route$PREFLIGHT_TAB$PREFLIGHT_ROUTE_REASON$PREFLIGHT_NL"
@@ -811,6 +827,11 @@ preflight_render_route() {
 
     preflight_report_wrap "No install route is available on this host, so this report gives no command. Every route was checked:"
     printf '\n'
+    # The column is as wide as the longest route listed, so a record left out
+    # does not widen it.
+    while IFS="$PREFLIGHT_TAB" read -r k r; do
+        [ "${#k}" -gt "$width" ] && width=${#k}
+    done <<<"$reasons"
     while IFS="$PREFLIGHT_TAB" read -r k r; do
         [ -n "$k" ] || continue
         n=$(( width - ${#k} ))
@@ -881,7 +902,7 @@ preflight_emit_unresolvable() {
             printf '\n'
             preflight_report_wrap "Put it on PATH:"
             printf '\n'
-            printf '  . ~/.tsuku/env\n'
+            printf '  %s\n' "$(preflight_path_remedy "$path")"
             printf '\n'
             preflight_report_wrap "Do not reinstall $tool. It is already here."
             ;;
