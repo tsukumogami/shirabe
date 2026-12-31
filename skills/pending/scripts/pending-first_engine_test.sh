@@ -9,8 +9,10 @@
 # dispatched lane-w and eleven mid sessions, each with a hundred leaves. The
 # other half of the store is loose sessions nobody dispatched. The sessions are
 # koto's own, copied (testdata/fill_store.py), each with a log of about
-# 100,000 bytes. A long-lived store also holds a few logs many times that, so
-# koto's reads can take longer there.
+# 100,000 bytes. As in a store that has been used for months, twelve logs are
+# far larger, from 2.8 to 18.5 MB (testdata/grow_logs.py). The largest are where
+# the command has to read: the run the session drives, its anchor, the earlier
+# run, and the sessions in the tree whose questions wait on the owner.
 #
 # Proves, one line per case:
 #   1. the store and the tree are as large as the case needs;
@@ -138,8 +140,16 @@ done
 log=$(wc -c <"$STORE/plain/koto-plain.state.jsonl" | tr -d ' ')
 must python3 "$HERE/testdata/fill_store.py" "$STORE" 100 "${pairs[@]}"
 must python3 "$HERE/testdata/fill_store.py" "$STORE" 1180 -:plain
+jq -n '{choice: "a file", rationale: ("One file is enough for the cache. " * 30), alternatives_considered: ["a server"]}' >"$T/choice.json"
+must koto decisions record plain --with-data "@$T/choice.json"
+must python3 "$HERE/testdata/grow_logs.py" "$STORE" plain \
+    18500000:lane-2 13200000:low 10500000:lane-1 5800000:lane-w "5800000:$A" 5400000:loose \
+    4300000:leaf-1-c0 3600000:leaf-2-c0 3300000:leaf-3-c0 \
+    3200000:plain-c0 2900000:plain-c1 2800000:plain-c2
 
 # 1
+large=$(find "$STORE" -name 'koto-*.state.jsonl' -size +4000 | wc -l | tr -d ' ')
+same "1: logs over 2 MB" "$large" 12
 sessions=$(find "$STORE" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')
 koto session hierarchy --json "$A" >"$T/tree.json" 2>"$T/out" || fail "koto session hierarchy: $(head -c 600 "$T/out")"
 members=$(jq '[.members[].name] | unique | length' "$T/tree.json")
@@ -158,22 +168,26 @@ outside --in lane-2 >"$T/in.json"
 same "2: the prompt for a run given by name" "$(jq -r "$shown" "$T/in.json")" "[$wanted,3,1,[]]"
 
 # 3
-# best <function> <args>: the fastest of three runs, in milliseconds.
+# The best run decides, so a busy machine doesn't fail the case. The middle and
+# the worst are printed too; PENDING_FIRST_RUNS=10 gives figures to compare.
+RUNS=${PENDING_FIRST_RUNS:-3}
 now() { python3 -c 'import time; print(int(time.time() * 1000))'; }
-best() {
-    local low="" s took
-    for _ in 1 2 3; do
+# took <function> <args>: the milliseconds of each run, the fastest first.
+took() {
+    local i=0 s
+    while [ "$i" -lt "$RUNS" ]; do
+        i=$((i + 1))
         s=$(now)
         "$@" >/dev/null
-        took=$(($(now) - s))
-        [ -n "$low" ] && [ "$took" -ge "$low" ] || low=$took
-    done
-    echo "$low"
+        echo $(($(now) - s))
+    done | sort -n
 }
 for way in "first" "outside --in lane-2"; do
     # shellcheck disable=SC2086 # the words are the function and its arguments
-    ms=$(best $way)
-    if [ "$ms" -lt 2000 ]; then pass "3: $way took $ms ms"; else fail "3: $way took $ms ms, wanted under 2000"; fi
+    took $way >"$T/took"
+    ms=$(sed -n 1p "$T/took")
+    line="3: $way took $ms ms at best of $RUNS, $(sed -n "$(((RUNS + 1) / 2))p" "$T/took") in the middle, $(sed -n '$p' "$T/took") at worst"
+    if [ "$ms" -lt 2000 ]; then pass "$line"; else fail "$line, wanted a best under 2000"; fi
 done
 
 # 4
