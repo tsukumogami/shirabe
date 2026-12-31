@@ -488,14 +488,17 @@ pub enum NotAnswered {
 /// messages read before it records the pick.
 ///
 /// The call's turn has to pass [`person_can_answer`], the rule `render`
-/// applies before it prints the prompt and the guard applies when it opens.
-/// It is judged as of that opening, whichever turn is the latest now: from
-/// the record up to the prompt's call, with the time the harness gave that
-/// call. So a prompt that was allowed to open stays good however long it
-/// waits, and neither the wait nor anything typed after the call, whatever
-/// time it carries, makes a prompt good that was opened with nobody there.
-/// The time comes from nowhere else: a call without one passes only in a turn
-/// whose rule needs no clock. The record is a file of the user's own, so a
+/// applies before it prints the prompt, at one of two moments:
+///
+/// - Now, or, for a call from an earlier turn, as of the pick, so neither the
+///   wait before a retry nor anything typed since changes it.
+/// - When the prompt was opened, as the guard judged it then: the turn as the
+///   record held it up to the prompt's call, at the time the harness gave that
+///   call. So a prompt that was allowed to open stays good however long it
+///   waits. That time comes from nowhere else, and a call without one passes
+///   here only in a turn whose rule needs no clock.
+///
+/// Both read the harness's record. It is a file of the user's own, so a
 /// process running as them can change it; this doesn't guard against that,
 /// and neither does koto, which reads the same file.
 ///
@@ -517,22 +520,42 @@ pub fn answer_verdict(
     position: usize,
     mode: RunMode,
     dispatch_mode: question_guard::DispatchMode,
+    now_ms: Option<i64>,
     hosted: bool,
 ) -> Result<Vec<late::Typed>, NotAnswered> {
     let (pick, whole) = record.map_or((None, false), |path| late::look(path, call, position));
     let pick = record.zip(pick);
-    let ((turn, turn_read), opened) = match &pick {
-        Some((path, p)) => (turn_as_of(path, &p.turn, p.asked_from), p.asked_at),
-        None => ((question_guard::Turn::unknown(), whole), None),
+    let ((turn, turn_read), now_ms) = match &pick {
+        Some((path, p)) if p.ended => (turn_as_of(path, &p.turn, p.end), p.at.or(now_ms)),
+        Some((path, p)) => (turn_as_of(path, &p.turn, u64::MAX), now_ms),
+        None => ((question_guard::Turn::unknown(), whole), now_ms),
     };
     let placed = pick.as_ref().map(|(_, p)| p).filter(|p| !p.turn.is_empty());
     let shown = hosted && (mode != RunMode::Unattended || placed.is_some());
-    if !shown && !person_can_answer(&turn, mode, dispatch_mode, opened) {
-        let read = if placed.is_some() { turn_read } else { whole };
+    let mut opening_read = true;
+    let mut there_at_opening = || {
+        record.zip(placed).is_some_and(|(path, p)| {
+            let (from, at) = p.opened;
+            let (turn, read) = turn_as_of(path, &p.turn, from);
+            opening_read = read;
+            person_can_answer(&turn, mode, dispatch_mode, at)
+        })
+    };
+    if !shown && !person_can_answer(&turn, mode, dispatch_mode, now_ms) && !there_at_opening() {
+        // Once the pick's turn ends it is judged as of the pick, so with a
+        // person there at the time the same command records it then.
+        let there_then = placed.is_some_and(|p| {
+            !p.ended && p.at.is_some() && person_can_answer(&turn, mode, dispatch_mode, p.at)
+        });
+        let read = if placed.is_some() {
+            turn_read && opening_read
+        } else {
+            whole
+        };
         let unknown = turn.origin == question_guard::Origin::Unknown;
         return Err(NotAnswered::NoPerson(if !read {
             CauseKind::Unread
-        } else if placed.is_none() || unknown {
+        } else if placed.is_none() || unknown || there_then {
             CauseKind::Unclear
         } else {
             CauseKind::Refused
@@ -795,10 +818,10 @@ fn not_owner_typed<R: BufRead>(reader: R, turn: &str, read: &question_guard::Tur
     }
 }
 
-/// The refusal every command gives where no person is attending: exit 9,
-/// code `no_person_turn`, the same from `render` and `answer`, so a caller
-/// reads one code whichever refused. `why` says what was read, `what` what
-/// came of it.
+/// The refusal of `render`, and of a typed reply, where no person is
+/// attending: exit 9, code `no_person_turn`. [`unattended_pick`] has the same
+/// two, so a caller reads one code whichever refused. `why` says what was
+/// read, `what` what came of it.
 pub fn no_person_failure(why: &str, what: &str) -> Failure {
     Failure::new(
         EXIT_NO_PERSON,
@@ -808,6 +831,33 @@ pub fn no_person_failure(why: &str, what: &str) -> Failure {
 List them with `shirabe question pending`, and present them when a person types /shirabe:pending."
         ),
     )
+}
+
+/// The refusal of a pick made in a prompt. The person has given their reply,
+/// so the next step passes it on and doesn't ask them again; `say` is the
+/// sentence for them. `why` says what was read and what came of it. With
+/// `kind` [`CauseKind::Unread`] another run may record the pick, so that comes
+/// first.
+pub fn unattended_pick(why: &str, kind: CauseKind) -> Failure {
+    let tell = if kind == CauseKind::Unread {
+        "Run the same command once more. \
+If it's refused again, tell the person what `say` holds and, in this same turn, bring"
+    } else {
+        "Tell the person what `say` holds. In this same turn, bring"
+    };
+    Failure::new(
+        EXIT_NO_PERSON,
+        "no_person_turn",
+        format!(
+            "{why}. {tell} their pick, word for word, to whoever dispatched this session; \
+if nobody did, repeat the pick in your reply. Don't put the question to them again."
+        ),
+    )
+    .with(
+        "say",
+        json!("This answer isn't recorded, and the question is still open."),
+    )
+    .cause_kind(kind)
 }
 
 /// Refuse prompt input when no person can answer it now.
@@ -906,18 +956,17 @@ mod tests {
         position: usize,
         mode: RunMode,
         dispatch: DispatchMode,
+        now_ms: Option<i64>,
     ) -> Result<Vec<late::Typed>, NotAnswered> {
-        super::answer_verdict(record, call, position, mode, dispatch, false)
+        super::answer_verdict(record, call, position, mode, dispatch, now_ms, false)
     }
 
-    /// When the person typed, and when the prompt was opened: five minutes
-    /// later, well inside the guard's patience. `render` reads that moment
-    /// from the clock, `answer` from the record.
+    /// When the person typed, and the clock both verdicts read: five
+    /// minutes later, well inside the guard's patience.
     const AT: &str = "2026-12-03T12:00:00.000Z";
-    const OPENED: &str = "2026-12-03T12:05:00.000Z";
 
     fn now() -> Option<i64> {
-        question_guard::parse_timestamp(OPENED)
+        question_guard::parse_timestamp(AT).map(|t| t + 5 * 60 * 1000)
     }
 
     /// A user entry starting turn `pid` at `index`, with `labels` merged in.
@@ -991,13 +1040,8 @@ mod tests {
 
     /// The question-tool call `call` made in turn `pid`, and its result.
     fn asks(pid: &str, call: &str) -> Vec<String> {
-        asks_at(pid, call, OPENED)
-    }
-
-    /// [`asks`], with the prompt opened at `at`.
-    fn asks_at(pid: &str, call: &str, at: &str) -> Vec<String> {
         vec![
-            json!({"type": "assistant", "timestamp": at, "message": {"role": "assistant", "content": [
+            json!({"type": "assistant", "message": {"role": "assistant", "content": [
                 {"type": "tool_use", "id": call, "name": question_guard::QUESTION_TOOL, "input": {}}
             ]}})
             .to_string(),
@@ -1027,7 +1071,7 @@ mod tests {
     ) -> (bool, bool) {
         let path = scratch(rows);
         let render = render_verdict(Some(&path), mode, dispatch, now());
-        let answer = answer_verdict(Some(&path), call, 1, mode, dispatch).is_ok();
+        let answer = answer_verdict(Some(&path), call, 1, mode, dispatch, now()).is_ok();
         let _ = std::fs::remove_file(&path);
         (render, answer)
     }
@@ -1071,7 +1115,7 @@ mod tests {
         let none = DispatchMode::Unmarked;
         let v = (
             super::render_verdict(Some(&path), mode, none, now(), true),
-            super::answer_verdict(Some(&path), call, 1, mode, none, true).is_ok(),
+            super::answer_verdict(Some(&path), call, 1, mode, none, now(), true).is_ok(),
         );
         std::fs::remove_file(&path).unwrap();
         v
@@ -1104,7 +1148,7 @@ mod tests {
         let mode = RunMode::Unattended;
         let none = DispatchMode::Unmarked;
         assert!(!super::render_verdict(None, mode, none, now(), true));
-        assert!(super::answer_verdict(None, "c", 1, mode, none, true).is_err());
+        assert!(super::answer_verdict(None, "c", 1, mode, none, now(), true).is_err());
         // The latest turn has no id, and neither has the call's result.
         let bare = |row: String| {
             let mut e: Value = serde_json::from_str(&row).unwrap();
@@ -1238,8 +1282,11 @@ mod tests {
         // The person typed 40 minutes before the clock: past the guard's
         // patience, nobody is known to be attending.
         let late = || question_guard::parse_timestamp(AT).map(|t| t + 40 * 60 * 1000);
-        let mut rows = vec![typed("P1", 1), typed("P2", 2), notification("P3", 3)];
-        rows.extend(asks_at("P3", "c", "2026-12-03T12:40:00.000Z"));
+        let rows = with_call(
+            vec![typed("P1", 1), typed("P2", 2), notification("P3", 3)],
+            "P3",
+            "c",
+        );
         let path = scratch(&rows);
         for mode in [RunMode::Unattended, RunMode::Attended, RunMode::Unknown] {
             assert!(
@@ -1247,7 +1294,7 @@ mod tests {
                 "{mode:?}"
             );
             assert_eq!(
-                answer_verdict(Some(&path), "c", 1, mode, DispatchMode::Unmarked),
+                answer_verdict(Some(&path), "c", 1, mode, DispatchMode::Unmarked, late()),
                 Err(NotAnswered::NoPerson(CauseKind::Refused)),
                 "{mode:?}"
             );
@@ -1282,6 +1329,7 @@ mod tests {
                 1,
                 RunMode::Unattended,
                 DispatchMode::Interactive,
+                now(),
             )
         };
         assert_eq!(
@@ -1307,7 +1355,14 @@ mod tests {
             now()
         ));
         assert_eq!(
-            answer_verdict(None, "c", 1, RunMode::Unattended, DispatchMode::Interactive,),
+            answer_verdict(
+                None,
+                "c",
+                1,
+                RunMode::Unattended,
+                DispatchMode::Interactive,
+                now()
+            ),
             unread
         );
         // Render, finding no record `answer` reads, asks nothing either.
@@ -1320,7 +1375,14 @@ mod tests {
         // Outside an unattended session, a pick nothing can place is refused
         // too, and render leaves it to the guard.
         assert_eq!(
-            answer_verdict(None, "c", 1, RunMode::Attended, DispatchMode::Unmarked,),
+            answer_verdict(
+                None,
+                "c",
+                1,
+                RunMode::Attended,
+                DispatchMode::Unmarked,
+                now()
+            ),
             Err(NotAnswered::NoRecord)
         );
         assert!(render_verdict(
@@ -1345,7 +1407,8 @@ mod tests {
         rows.extend(asks("P3", "new"));
         let path = scratch(&rows);
         for mode in [RunMode::Unattended, RunMode::Attended, RunMode::Unknown] {
-            let verdict = |call| answer_verdict(Some(&path), call, 1, mode, DispatchMode::Unmarked);
+            let verdict =
+                |call| answer_verdict(Some(&path), call, 1, mode, DispatchMode::Unmarked, now());
             let old = verdict("old").expect("the pick can still be recorded");
             assert_eq!(old.len(), 1, "{mode:?} {old:?}");
             assert_eq!(
@@ -1357,43 +1420,113 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
-    /// `rows`, then the call `c` made in turn `pid` at `opened`, `open` while
-    /// the prompt waited, and the pick five hours after the person typed.
-    fn waited(mut rows: Vec<String>, pid: &str, opened: &str, open: &[String]) -> Vec<String> {
-        let mut ask = asks_at(pid, "c", opened);
-        let mut result: Value = serde_json::from_str(&ask.pop().unwrap()).unwrap();
-        result["timestamp"] = json!("2026-12-03T17:00:00.000Z");
-        rows.extend(ask);
-        rows.extend_from_slice(open);
-        rows.push(result.to_string());
-        rows
+    #[test]
+    fn attendance_is_judged_when_the_pick_was_made() {
+        // A notice ended the pick's turn, and the retry comes hours later:
+        // the person was there when they picked.
+        let hours_later = question_guard::parse_timestamp(AT).map(|t| t + 5 * 3600 * 1000);
+        let with_pick = |first: Vec<String>| {
+            let mut rows = first;
+            let mut ask = asks("P2", "c");
+            let mut result: Value = serde_json::from_str(&ask[1]).unwrap();
+            result["timestamp"] = json!(AT);
+            ask[1] = result.to_string();
+            rows.extend(ask);
+            rows.push(notification("P3", 3));
+            scratch(&rows)
+        };
+        let there = with_pick(vec![typed("P1", 1), typed("P2", 2)]);
+        // Nobody typed before this pick, and typing afterwards doesn't make
+        // someone there when it was made.
+        let nobody = with_pick(vec![notification("P1", 1), notification("P2", 2)]);
+        let verdict = |path: &Path| {
+            answer_verdict(
+                Some(path),
+                "c",
+                1,
+                RunMode::Unattended,
+                DispatchMode::Unmarked,
+                hours_later,
+            )
+        };
+        assert_eq!(verdict(&there), Ok(vec![]));
+        assert_eq!(
+            verdict(&nobody),
+            Err(NotAnswered::NoPerson(CauseKind::Refused))
+        );
+        let _ = std::fs::remove_file(&there);
+        let _ = std::fs::remove_file(&nobody);
     }
 
-    /// `answer`'s verdict on the call `c` in an unattended session.
-    fn unattended_verdict(rows: &[String]) -> Result<Vec<late::Typed>, NotAnswered> {
-        let path = scratch(rows);
-        let mode = RunMode::Unattended;
-        let got = answer_verdict(Some(&path), "c", 1, mode, DispatchMode::Unmarked);
-        let _ = std::fs::remove_file(&path);
+    #[test]
+    fn a_pick_a_person_was_there_for_isnt_refused_for_good_while_its_turn_lasts() {
+        // The person picked in a turn a notice began. Hours later, with that
+        // turn still the latest, nobody is known to be attending; once it
+        // ends, the same command is judged as of the pick.
+        let hours_later = question_guard::parse_timestamp(AT).map(|t| t + 5 * 3600 * 1000);
+        let mut ask = asks("P3", "c");
+        let mut result: Value = serde_json::from_str(&ask[1]).unwrap();
+        result["timestamp"] = json!(AT);
+        ask[1] = result.to_string();
+        let mut rows = vec![typed("P1", 1), typed("P2", 2), notification("P3", 3)];
+        rows.extend(ask);
+        let verdict = |rows: &[String]| {
+            let path = scratch(rows);
+            let got = answer_verdict(
+                Some(&path),
+                "c",
+                1,
+                RunMode::Unattended,
+                DispatchMode::Unmarked,
+                hours_later,
+            );
+            let _ = std::fs::remove_file(&path);
+            got
+        };
+        assert_eq!(
+            verdict(&rows),
+            Err(NotAnswered::NoPerson(CauseKind::Unclear))
+        );
+        rows.push(notification("P4", 4));
+        assert_eq!(verdict(&rows), Ok(vec![]));
+    }
+
+    /// `answer`'s verdict, in an unattended session five hours after the
+    /// person typed, on the call `c` made in turn `pid` at `opened` and picked
+    /// a minute ago; `open` came while the prompt waited.
+    fn waited(
+        mut rows: Vec<String>,
+        pid: &str,
+        opened: Option<&str>,
+        open: &[String],
+    ) -> Result<Vec<late::Typed>, NotAnswered> {
+        let mut ask = asks(pid, "c").into_iter().map(|row| {
+            let e: Value = serde_json::from_str(&row).unwrap();
+            e
+        });
+        let (mut call, mut result) = (ask.next().unwrap(), ask.next().unwrap());
+        if let Some(at) = opened {
+            call["timestamp"] = json!(at);
+        }
+        result["timestamp"] = json!("2026-12-03T16:59:00.000Z");
+        rows.push(call.to_string());
+        rows.extend_from_slice(open);
+        rows.push(result.to_string());
+        let path = scratch(&rows);
+        let got = answer_verdict(
+            Some(&path),
+            "c",
+            1,
+            RunMode::Unattended,
+            DispatchMode::Unmarked,
+            question_guard::parse_timestamp("2026-12-03T17:00:00.000Z"),
+        );
+        std::fs::remove_file(&path).unwrap();
         got
     }
 
     const NOBODY: Result<Vec<late::Typed>, NotAnswered> =
         Err(NotAnswered::NoPerson(CauseKind::Refused));
-
-    #[test]
-    fn attendance_is_judged_when_the_prompt_was_opened() {
-        // In the pick's own turn and once a notice has ended it, hours after
-        // the prompt was opened.
-        let there = vec![typed("P1", 1), typed("P2", 2), notification("P3", 3)];
-        let nobody = vec![notification("P1", 1), notification("P3", 3)];
-        for (first, want) in [(there, Ok(vec![])), (nobody, NOBODY)] {
-            let mut rows = waited(first, "P3", OPENED, &[]);
-            assert_eq!(unattended_verdict(&rows), want);
-            rows.push(notification("P4", 4));
-            assert_eq!(unattended_verdict(&rows), want);
-        }
-    }
 
     #[test]
     fn a_prompt_is_judged_by_the_guards_patience_to_the_millisecond() {
@@ -1402,41 +1535,31 @@ mod tests {
             ("2026-12-03T12:30:00.001Z", NOBODY),
         ] {
             let first = vec![typed("P1", 1), typed("P2", 2), notification("P3", 3)];
-            let rows = waited(first, "P3", opened, &[]);
-            assert_eq!(unattended_verdict(&rows), want, "{opened}");
+            assert_eq!(waited(first, "P3", Some(opened), &[]), want, "{opened}");
         }
     }
 
     #[test]
-    fn typing_after_the_call_counts_neither_for_nor_against_the_prompt() {
-        // `queued_typed` carries the time AT; the second one, a later time.
-        let mut later: Value = serde_json::from_str(&queued_typed()).unwrap();
-        later["timestamp"] = json!("2026-12-03T16:59:00.000Z");
-        for open in [queued_typed(), later.to_string()] {
-            let first = |typing: String| vec![typing, notification("P2", 2), notification("P3", 3)];
-            // Only the brief came before the call: nobody was there.
-            let rows = waited(first(typed("P1", 1)), "P3", OPENED, &[open.clone()]);
-            assert_eq!(unattended_verdict(&rows), NOBODY);
-            // Somebody typed before it.
-            let rows = waited(first(typed("P1", 2)), "P3", OPENED, &[open]);
-            assert_eq!(unattended_verdict(&rows), Ok(vec![]));
-        }
+    fn the_opening_is_judged_by_what_the_record_held_before_the_call() {
+        // `queued_typed` carries the time AT, before the opening, but comes
+        // after the call.
+        let opened = Some("2026-12-03T12:05:00.000Z");
+        let first = |typing| vec![typing, notification("P2", 2), notification("P3", 3)];
+        // Only the brief came before the call: nobody was there.
+        let open = [queued_typed()];
+        assert_eq!(waited(first(typed("P1", 1)), "P3", opened, &open), NOBODY);
+        assert_eq!(
+            waited(first(typed("P1", 2)), "P3", opened, &open),
+            Ok(vec![])
+        );
     }
 
     #[test]
-    fn a_call_without_a_time_passes_only_where_no_clock_applies() {
-        let without = |first: Vec<String>, pid: &str| {
-            let call = first.len();
-            let mut rows = waited(first, pid, OPENED, &[]);
-            let mut ask: Value = serde_json::from_str(&rows[call]).unwrap();
-            ask.as_object_mut().unwrap().remove("timestamp").unwrap();
-            rows[call] = ask.to_string();
-            unattended_verdict(&rows)
-        };
+    fn a_call_without_a_time_passes_at_the_opening_only_in_a_typed_turn() {
         let mut first = vec![typed("P1", 1), typed("P2", 2)];
-        assert_eq!(without(first.clone(), "P2"), Ok(vec![]));
+        assert_eq!(waited(first.clone(), "P2", None, &[]), Ok(vec![]));
         first.push(notification("P3", 3));
-        assert_eq!(without(first, "P3"), NOBODY);
+        assert_eq!(waited(first, "P3", None, &[]), NOBODY);
     }
 
     #[test]
@@ -1454,7 +1577,7 @@ mod tests {
         for call in ["gone", "sub"] {
             for mode in [RunMode::Attended, RunMode::Unknown] {
                 assert_eq!(
-                    answer_verdict(Some(&path), call, 1, mode, DispatchMode::Unmarked),
+                    answer_verdict(Some(&path), call, 1, mode, DispatchMode::Unmarked, now()),
                     Ok(vec![]),
                     "{call} {mode:?}"
                 );
@@ -1466,6 +1589,7 @@ mod tests {
                     1,
                     RunMode::Unattended,
                     DispatchMode::Unmarked,
+                    now()
                 ),
                 Err(NotAnswered::NoPerson(CauseKind::Unclear)),
                 "{call}"

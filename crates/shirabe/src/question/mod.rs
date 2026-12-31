@@ -6136,11 +6136,10 @@ fn answer_reads(
     // no record to read, no call can be placed, so the command refuses here,
     // before it asks koto for anything, as `render` refuses.
     if mode == RunMode::Unattended && record.is_none() {
-        return Err(session::no_person_failure(
-            "no person can be shown to be attending this session: it runs unattended and its record can't be read",
-            &format!("nothing was recorded and {} stays open", a.identity),
-        )
-        .cause_kind(CauseKind::Unread));
+        return Err(session::unattended_pick(
+            &format!("no person can be shown to be attending this session: it runs unattended and its record can't be read, so nothing was recorded and {} stays open", a.identity),
+            CauseKind::Unread,
+        ));
     }
     // A question raised on another machine may not be in this machine's
     // store at all; the combined read at the answering session still names
@@ -6313,11 +6312,11 @@ fn answer_reads(
         .cause_kind(CauseKind::Refused));
     }
     // The pick is recorded as a person's only when `render` would have put
-    // the prompt to them in the turn the call sits in, at the moment it was
-    // opened. Both read `session::person_can_answer`, except where the
-    // session's host shows its prompts: there any turn will do, and an
-    // unattended session only needs the record to place the call. A pick from
-    // an earlier turn may be one
+    // the prompt to them in the turn the call sits in, when the pick is
+    // recorded or was made, or when the prompt was opened. Both read
+    // `session::person_can_answer`, except where the session's host shows its
+    // prompts: there any turn will do, and an unattended session only needs
+    // the record to place the call. A pick from an earlier turn may be one
     // they have since taken back, so what they typed since is read by the
     // caller first.
     let since = session::answer_verdict(
@@ -6326,15 +6325,19 @@ fn answer_reads(
         position,
         mode,
         crate::question_guard::DispatchMode::from_process(),
+        crate::question_guard::wall_clock_ms(),
         hosted,
     )
     .map_err(|why| {
         match why {
-            session::NotAnswered::NoPerson(kind) => session::no_person_failure(
-                "no person had typed in this session recently enough to answer a prompt",
-                &format!("the prompt for {} was answered in a turn where no person was attending, so the pick is not recorded as a person's answer and the question stays open", a.identity),
-            )
-            .cause_kind(kind),
+            session::NotAnswered::NoPerson(kind) => session::unattended_pick(
+                &if kind == CauseKind::Unread {
+                    format!("this session's record couldn't be read to the end, so nothing shows whether a person was there when the prompt for {} was opened: the pick isn't recorded, and the question stays open", a.identity)
+                } else {
+                    format!("nothing shows that a person was there when the prompt for {} was opened, or that they typed here shortly before the pick, so the pick isn't recorded as a person's answer and the question stays open", a.identity)
+                },
+                kind,
+            ),
             session::NotAnswered::NoRecord => unverifiable(
                 "record",
                 "No record of this harness session was found, so nothing says when the pick was made or what the owner typed since.",

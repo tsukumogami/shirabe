@@ -420,17 +420,16 @@ pub fn keep(session: &str, key: &str, identity: &str, since: &[Typed]) -> Value 
 pub struct Pick {
     /// The id of the turn it was made in.
     pub turn: String,
-    /// The byte offset just past the entry holding the pick.
+    /// The byte offset just past the entry holding the pick, so the turn it
+    /// was made in can be read as it stood then.
     pub end: u64,
     /// When the pick was made, in milliseconds since the epoch.
     pub at: Option<i64>,
-    /// The byte offset at which the entry holding the prompt's call starts, so
-    /// the turn can be read as it stood when the prompt was opened. 0 for a
-    /// pick the record can't place.
-    pub asked_from: u64,
-    /// When the prompt it was made in was put to the owner: the time of that
-    /// same entry, in milliseconds since the epoch.
+    /// When the prompt it was made in was put to the owner, in the same unit.
     pub asked_at: Option<i64>,
+    /// Where the first entry holding the prompt's call starts, so the turn can
+    /// be read as it stood when the prompt was opened, and that entry's time.
+    pub opened: (u64, Option<i64>),
     /// Whether the record holds anything past the turn the pick was made in,
     /// or a line there it can't read or place. False only when the pick's own
     /// turn is still the latest; what came after it is then not judged.
@@ -445,8 +444,8 @@ impl Pick {
             turn: String::new(),
             end,
             at,
-            asked_from: 0,
             asked_at: None,
+            opened: (0, None),
             ended: true,
             since: Err(Doubt::Place),
         }
@@ -1073,8 +1072,8 @@ pub fn look(path: &Path, call: &str, position: usize) -> (Option<Pick>, bool) {
     let mut end = 0u64;
     let mut called = false;
     let mut asked: Option<Asked> = None;
-    let mut asked_from = 0u64;
     let mut asked_at = None;
+    let mut opened = (0, None);
     // The pick's turn, the offset past it and its time.
     let mut pick: Option<(String, u64, Option<i64>)> = None;
     let mut since = Since::default();
@@ -1124,10 +1123,9 @@ pub fn look(path: &Path, call: &str, position: usize) -> (Option<Pick>, bool) {
                         .map_or(&[][..], Vec::as_slice);
                     calls.insert(id.to_string(), Call::Question(shown.to_vec()));
                     if id == call {
-                        // The place and the time come from one entry, the
-                        // first that holds the call.
+                        asked_at = time_of(&e);
                         if !called {
-                            (asked_from, asked_at) = (from, time_of(&e));
+                            opened = (from, asked_at);
                         }
                         called = true;
                         asked = position
@@ -1178,8 +1176,8 @@ pub fn look(path: &Path, call: &str, position: usize) -> (Option<Pick>, bool) {
     let pick = Pick {
         end,
         at,
-        asked_from,
         asked_at,
+        opened,
         ended,
         since: match unread {
             Some(kind) => Err(Doubt::Record(kind)),
@@ -1344,9 +1342,10 @@ mod tests {
             picked("P1", "c")
         ));
         let p = read(&r.0, "c", 1).unwrap();
-        assert_eq!(p.asked_from, before.len() as u64);
-        assert_eq!(p.asked_at, parse_timestamp("2026-12-03T09:00:00.000Z"));
-        assert!(p.asked_at.is_some());
+        let first = parse_timestamp("2026-12-03T09:00:00.000Z");
+        assert!(first.is_some());
+        assert_eq!(p.opened, (before.len() as u64, first));
+        assert_eq!(p.asked_at, parse_timestamp("2026-12-03T11:59:00.000Z"));
     }
 
     #[test]

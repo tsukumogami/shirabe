@@ -2,10 +2,11 @@
 //! the koto stand-in.
 //!
 //! The question guard lets a turn no person typed open a prompt while a person
-//! typed in the session within the last 30 minutes. `answer` applies the same
-//! rule as of the same moment, the one the prompt was opened at: the harness's
-//! own record of the prompt's call says when that was. Nothing written after
-//! the call counts, whatever time it carries.
+//! typed in the session within the last 30 minutes. `answer` records the reply
+//! when that rule passes as of the same moment, the one the prompt was opened
+//! at: the harness's own record of the prompt's call says when that was. It
+//! records it too when the rule passes at the pick, so a person who typed
+//! shortly before picking counts whatever the opening was like.
 //!
 //! The record is read where koto reads it, under the account's home, which
 //! `KOTO_TEST_ACCOUNT_HOME` points at a directory under the stand-in's root.
@@ -13,6 +14,8 @@
 mod guard_records;
 mod question_support;
 
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
 use std::process::Output;
 
 use guard_records::{now_ms, queued_command, stamp};
@@ -186,8 +189,8 @@ fn recorded_everywhere(what: &str, rows: &[Value]) {
     }
 }
 
-/// `answer` refused the reply everywhere for want of a person when the prompt
-/// was opened, and left nothing behind.
+/// `answer` refused the reply everywhere for want of a person, both when the
+/// prompt was opened and at the pick, and left nothing behind.
 #[track_caller]
 fn refused_everywhere(what: &str, rows: &[Value]) {
     for later in TURNS {
@@ -246,19 +249,22 @@ fn a_prompt_opened_after_the_window_stays_refused() {
     refused_everywhere("opened two hours after the typing", &rows);
 }
 
-/// Typing into the session makes no prompt valid that was opened with nobody
-/// there. The message comes after the call in the record, so it doesn't count
-/// either when its time lies before the call's.
+/// A person who typed shortly before the pick was there for it, also when
+/// nobody was as the prompt opened.
 #[test]
-fn typing_before_the_pick_does_not_make_up_for_nobody_at_the_opening() {
+fn typing_shortly_before_the_pick_is_enough() {
     let opened = now_ms() - 4 * MIN;
-    for (what, at) in [
-        ("typed two minutes before the pick", opened + MIN),
-        ("typed after the call, stamped before it", opened - MIN),
-    ] {
-        let rows = long_open(opened, 2 * HOUR, &[queued(at)], "Postgres");
-        refused_everywhere(what, &rows);
-    }
+    let rows = long_open(opened, 2 * HOUR, &[queued(opened + MIN)], "Postgres");
+    recorded_everywhere("typed two minutes before the pick", &rows);
+}
+
+/// Typing long before the pick, while the prompt was open, shows nobody there
+/// at either moment.
+#[test]
+fn typing_long_before_the_pick_is_not_enough() {
+    let opened = now_ms() - 9 * HOUR;
+    let rows = long_open(opened, 2 * HOUR, &[queued(opened + HOUR)], "Postgres");
+    refused_everywhere("typed hours before the pick", &rows);
 }
 
 /// No clock applies in a turn a person typed, so a call without a time is
@@ -278,13 +284,21 @@ fn a_prompt_in_a_typed_turn_is_recorded_however_long_it_stays_open() {
 }
 
 /// Without the call's own time nothing says when the prompt was opened, and
-/// no other time stands in for it.
+/// no other time stands in for it: the pick then rests on who was there when
+/// it was made.
 #[test]
-fn a_call_without_a_time_in_an_untyped_turn_is_refused() {
-    let mut rows = long_open(now_ms() - 5 * MIN, 12 * MIN, &[], "Postgres");
-    let call = rows.iter().position(|r| r["type"] == "assistant").unwrap();
-    rows[call].as_object_mut().unwrap().remove("timestamp");
-    refused_everywhere("a call without a time", &rows);
+fn a_call_without_a_time_in_an_untyped_turn_rests_on_the_pick() {
+    let without = |opened: i64| {
+        let mut rows = long_open(opened, 12 * MIN, &[], "Postgres");
+        let call = rows.iter().position(|r| r["type"] == "assistant").unwrap();
+        rows[call].as_object_mut().unwrap().remove("timestamp");
+        rows
+    };
+    recorded_everywhere(
+        "no time, picked soon after the typing",
+        &without(now_ms() - 5 * MIN),
+    );
+    refused_everywhere("no time, picked hours later", &without(now_ms() - 9 * HOUR));
 }
 
 /// The opening time is read from the harness's record of the call and nowhere
@@ -303,6 +317,131 @@ fn no_opening_time_can_be_handed_in() {
         &s,
         &answer(&s, Some("0"), "toolu_other", &[]),
         "a call the record doesn't hold",
+    );
+}
+
+/// The refusal holds a sentence for the person and says where their pick goes.
+/// It doesn't send the session back to them with the same question.
+#[test]
+fn the_refusal_says_what_to_tell_the_person_and_where_the_pick_goes() {
+    let rows = long_open(now_ms() - 9 * HOUR, 2 * HOUR, &[], "Postgres");
+    for later in TURNS {
+        for mode in MODES {
+            let s = session(&rows, later);
+            let case = format!("later turn: {later}, attended: {mode:?}");
+            let e = no_person(&s, &answer(&s, mode, CALL, &[]), &case);
+            assert_eq!(
+                e["say"],
+                json!("This answer isn't recorded, and the question is still open."),
+                "{case}"
+            );
+            assert_eq!(e["identity"], json!(QUESTION), "{case}");
+            let message = e["message"].as_str().unwrap();
+            for part in [
+                "or that they typed here shortly before the pick",
+                "Tell the person what `say` holds. In this same turn, bring their pick, word for word, to whoever dispatched this session; if nobody did, repeat the pick in your reply.",
+                "Don't put the question to them again.",
+            ] {
+                assert!(message.contains(part), "{case}: {part}: {message}");
+            }
+            assert!(!message.contains("/shirabe:pending"), "{case}: {message}");
+        }
+    }
+}
+
+/// An answer the prompt's own record doesn't show to be the person's is
+/// refused however long the prompt was open.
+#[test]
+fn a_prompt_nobody_answered_is_refused_after_hours_too() {
+    type Change = fn(&mut Value);
+    let cases: [(&str, Change); 2] = [
+        ("closed by itself", |r| {
+            r["toolUseResult"]["answers"] = json!({});
+        }),
+        ("no person's word on the prompt", |r| {
+            r["permissionDecision"] = json!({"decision": "accept", "source": "config"});
+        }),
+    ];
+    for (what, change) in cases {
+        for mode in MODES {
+            let mut rows = long_open(now_ms() - 9 * HOUR, 12 * MIN, &[], "Postgres");
+            change(rows.last_mut().unwrap());
+            let s = session(&rows, false);
+            let out = answer(&s, mode, CALL, &[]);
+            let case = format!("{what}, attended: {mode:?}");
+            assert_ne!(out.status.code(), Some(0), "{case}");
+            assert_eq!(answers(&s), 0, "{case}");
+        }
+    }
+}
+
+/// A prompt a subagent opened isn't in the session's own conversation, so
+/// nothing places it in a turn. An attended session leaves it to koto, which
+/// refuses it.
+#[test]
+fn a_subagents_prompt_is_refused_after_hours_too() {
+    let mut rows = long_open(now_ms() - 9 * HOUR, 12 * MIN, &[], "Postgres");
+    for r in &mut rows {
+        if r["type"] == "assistant" || r["uuid"] == "the-reply" {
+            r["isSidechain"] = json!(true);
+        }
+    }
+    let s = session(&rows, false);
+    let out = answer(&s, Some("0"), CALL, &[]);
+    no_person(&s, &out, "a subagent's prompt");
+}
+
+/// `answer` in an unattended session whose record `hide` keeps from being
+/// read, and again once `show` has brought it back: refused with a next step
+/// that starts with the same command, which then records the pick.
+#[track_caller]
+fn unread_then_recorded(why: &str, hide: fn(&Path), show: fn(&Path)) {
+    let rows = long_open(now_ms() - 9 * HOUR, 12 * MIN, &[], "Postgres");
+    let s = session(&rows, false);
+    let record = s
+        .root
+        .join(format!("account/.claude/projects/long-open/{HID}.jsonl"));
+    hide(&record);
+    if std::fs::File::open(&record).is_ok() {
+        // No permission holds this user back.
+        return;
+    }
+    let e = no_person(&s, &answer(&s, Some("0"), CALL, &[]), why);
+    show(&record);
+    assert_eq!(e["cause_kind"], json!("unread"), "{e}");
+    assert_eq!(
+        e["say"],
+        json!("This answer isn't recorded, and the question is still open."),
+        "{e}"
+    );
+    let message = e["message"].as_str().unwrap();
+    assert!(message.contains(why), "{message}");
+    assert!(
+        message.ends_with(
+            ". Run the same command once more. If it's refused again, tell the person what `say` holds and, in this same turn, bring their pick, word for word, to whoever dispatched this session; if nobody did, repeat the pick in your reply. Don't put the question to them again."
+        ),
+        "{message}"
+    );
+    let out = answer(&s, Some("0"), CALL, &[]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(answers(&s), 1);
+}
+
+#[test]
+fn a_record_that_cant_be_found_is_worth_another_run() {
+    unread_then_recorded(
+        "it runs unattended and its record can't be read",
+        |p| std::fs::rename(p, p.with_extension("away")).unwrap(),
+        |p| std::fs::rename(p.with_extension("away"), p).unwrap(),
+    );
+}
+
+#[test]
+fn a_record_that_cant_be_read_is_worth_another_run() {
+    unread_then_recorded(
+        "this session's record couldn't be read to the end",
+        |p| std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o000)).unwrap(),
+        |p| std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o600)).unwrap(),
     );
 }
 
@@ -326,8 +465,8 @@ fn guard_allows(s: &Standin, rows: &[Value], attended: Option<&str>) -> bool {
     out.stdout.is_empty()
 }
 
-/// For one record and one opening time, `answer` records what the guard let
-/// open. The guard judges the record as it stands when the prompt opens;
+/// For one record and one opening time, picked long after anybody typed,
+/// `answer` records what the guard let open. The guard judges the record as it stands when the prompt opens;
 /// `answer` judges the same turns nine hours later.
 #[test]
 fn answer_records_what_the_guard_let_open_and_nothing_else() {
