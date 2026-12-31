@@ -349,10 +349,11 @@ pub fn check<'a>(parts: impl IntoIterator<Item = (String, &'a str)>) -> Vec<Foun
 
 /// What the refusal says: each word, its part, and how to put it. `carries`
 /// says that the caller named a stored question; one that didn't is told that
-/// it can. `stuck_run` says that a name from the code was refused in the label
-/// a stuck run's question goes on with. There the general advice would lead to
-/// an answer that an older plugin doesn't count, so the one form it does count
-/// is named ([`released::state_label`]).
+/// it can. `stuck_run` says that this is a stuck run's question: a name from the
+/// code was refused in the label it goes on with, or that label was let off and
+/// another part was refused. There the general advice, followed in the label,
+/// would lead to an answer that an older plugin doesn't count, so the one form
+/// it does count is named ([`released::state_label`]).
 pub fn message(found: &[Found], carries: bool, stuck_run: bool) -> String {
     let named: Vec<String> = found
         .iter()

@@ -111,7 +111,10 @@ shirabe question settle <identity> --in <session> --chosen <choice> \
 which records an `answered` entry by the session when the question waits on
 it, and a `settled` one when the session raised it (koto then takes the
 settle only on a basis it accepts: for a question waiting on the owner, an
-owner answer in effect with the same label). A `--basis` that names an owner
+owner answer in effect with the same label). For a stuck run's question an
+earlier answer isn't enough by itself: raise it when it hasn't been raised yet, and leave
+it open when it waits on the owner (step 6). Only an answer to that question
+moves the run. A `--basis` that names an owner
 answer is checked before koto is asked: the precedent read above has to list
 it in the session's chain, or the settle is refused. A
 basis naming the session's own decision is checked for its shape only.
@@ -347,7 +350,9 @@ The reader is a person who knows nothing of the run and sees only the prompt.
 Say what a thing is, not its code. `raise` refuses a run's or session's id, a
 decision's id, a hash, a file path or a file's name, a script's name, an error
 code or a name from the code (`retry_limit`) in `context`, `problem`, `question`
-or an option's `label`, `reason` or `next`, and names each word. This holds for
+or an option's `label`, `reason` or `next`, and names each word. One exception is a stuck run's
+label `go on to <state>`, taken with the state's exact name when the only other
+option is `stop the run`. The check holds for
 a question to another session too, since it can be passed up to a person. Links to a pull request or an issue,
 `#123` and `owner/repo#123` are fine. A command goes in `command`, and the exact
 name of what a need asks for in `needed`. When the question is about a name
@@ -482,14 +487,16 @@ or dismisses the prompt, nothing else runs there and no message is read. So a
 pass that presents questions is bounded. It puts decision questions before
 needs, reads each item again right before its prompt and drops one that is
 closed, settled or already met elsewhere (but never the review of a provisional
-decision for having been decided elsewhere), and ends when the person stops
+decision, or a stuck run's question, one that offers `go on to` a state, for
+having been decided elsewhere), and ends when the person stops
 answering or has answered what they came for. What is left stays open on the
 record for the next pass. A session whose work is reacting to messages, a
 coordinator above all, never holds a prompt open as a standing wait: what
 needs the owner waits on the record while the session carries on.
 
 A question whose answer is no longer needed is closed, not left open:
-`shirabe question withdraw <identity> --in <session> --reason <why>`. koto
+`shirabe question withdraw <identity> --in <session> --reason <why>`. What the
+owner said elsewhere doesn't make a stuck run's question one of these (step 6). koto
 keeps a session that holds an open question past cleanup, so a waiting run
 that will never be continued is withdrawn first. A withdrawal is recorded in
 the raiser or a session continuing it. When neither can record one any more
@@ -559,7 +566,7 @@ say so in your report.
 When koto refuses the owner's pick on its prompt check (`prompt_unverified`,
 exit 4) for a reason about the pick itself, it would refuse the same pick
 again, so the answer isn't dropped
-and the owner isn't asked again. `answer` keeps the pick on this machine,
+and the owner isn't asked again, except for a stuck run's question (below). `answer` keeps the pick on this machine,
 by question identity, and says so in the refusal's `kept`, naming the
 `root` of the question's tree and the `relay_command` that closes it.
 `pending` and `render --person owner` list it under `kept` and never prompt
@@ -579,6 +586,9 @@ shirabe question answer <identity> --relayed --in <root>
 That records the session's settle on the owner's intent with the prompt it
 came from as its source, which koto counts only from the root of the tree. A
 later answer from the owner, one given through an app included, replaces it.
+A close like this, or the one `answer` makes at once, doesn't move a stuck run:
+its question is asked again in the run, so tell the owner that they will be asked
+once more.
 From any other session the
 relay is refused naming the root, and so is `--in <root>` run from a session
 that doesn't drive the root: run it from the root's own session.

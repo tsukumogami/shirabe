@@ -211,7 +211,8 @@ to the owner as a prompt; list them so the owner can see what was decided in
 their name. Then, under **Answered, waiting to be closed** (`kept`, marked
 empty when there is none): questions the owner already answered in the
 prompt whose answer koto refused. Each answer is kept on this machine, and
-the question isn't put to the owner again unless that close fails (step 2).
+the question isn't put to the owner again unless that close fails or it is a
+stuck run's question (step 2).
 Show each with the owner's `reply`, when they gave it (`kept_at`) and the `root` session that closes it
 with its `relay_command`; when both are null the root couldn't be read just
 now, and a later pass may give it. One with a `root` and no `relay_command` has a
@@ -306,6 +307,8 @@ quoting their reply and the prompt it came from. Only the root of the
 question's tree can do this, run from the root's own session; from any
 other session the command is refused naming the root, even with `--in`
 naming it, so tell the person which session closes it and leave it there.
+On a stuck run's question this close doesn't move the run either: the question
+is asked again in the run, so tell the person that they will be asked once more.
 
 Either close can fail and leave the question open: with `not_counted`, koto
 doesn't take words relayed from this session, and with `field` `same_text`,
@@ -433,11 +436,13 @@ away. So this step is one bounded pass, never a wait for the queue to empty:
   prompt. When it is met, don't present it: withdraw it as moot (step 2) when this session
   raised it or sits on its raiser's dispatcher chain, and otherwise send its
   raiser (`raised_by`) a message saying it is met, so the raiser withdraws
-  it. Either way it leaves the pass. The review question of a provisional
-  decision is the exception: never withdraw it because the owner already decided
-  it elsewhere, since the next pass would only raise it again. Present it, with
-  what the owner is on record as having said in the message before the prompt, so
-  that repeating it takes one pick.
+  it. Either way it leaves the pass. Two questions are the exception: never
+  withdraw either because the owner already decided it elsewhere. The review
+  question of a provisional decision would only be raised again by the next
+  pass. A stuck run's question, one that offers `go on to` a state, is settled
+  only by the owner's own answer to it. Present it, with what the owner is on
+  record as having said in the message before the prompt, so that repeating it
+  takes one pick.
 - **Stop.** The pass ends when the person stops answering: they dismiss a
   prompt without answering, type something other than an answer, or say they're done. It also
   ends when the items they came for are answered, or when nothing is left. Don't render again to carry the pass past that. Say
@@ -502,7 +507,8 @@ A pick, or a reply typed as "Other", is recorded as the owner's own words,
 verified. An output with `relayed` true is the exception: this session asked the
 question, and koto took no answer in it, so `answer` closed the question on the
 owner's intent, as step 2's `--relayed` does. Tell the person that it's closed
-with what they chose, and never call it a verified answer. A reply the owner types in chat instead is their answer too, but
+with what they chose, and never call it a verified answer. On a stuck run's
+question, say too that they will be asked once more. A reply the owner types in chat instead is their answer too, but
 only to a question you put to them in the message they replied to, and that
 message must name the question's `header` (`#` and eleven hex digits) and,
 for an `--option` answer, that option's label; koto refuses it otherwise, so
@@ -538,7 +544,8 @@ message.
 Nothing is kept for either code, and nothing sends the answer on from here.
 When the refusal carries `kept`,
 the owner's answer is kept on this machine: tell the person it is held, it
-won't be asked of them again, and the session named in `root` closes it with
+won't be asked of them again (a stuck run's question will, as step 2 says), and
+the session named in `root` closes it with
 the printed `relay_command`. Run that command now when this session is the
 root. A refusal with `kept` and no `relay_command` says in its message why the
 question isn't closed now: pass that on, and run no relay for it in this pass. A question whose answer is kept refuses a new answer (`field` is

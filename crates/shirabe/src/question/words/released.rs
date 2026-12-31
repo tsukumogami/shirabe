@@ -3,8 +3,10 @@
 //! older. A session keeps the plugin it started with while an upgrade replaces
 //! the `shirabe` it calls, and a need refused for its words would never reach
 //! the owner. These texts skip the word check, and those from before an option
-//! had a `next` may lack it. Nothing else is let off, but for the one label
-//! of a stuck run's question ([`state_label`]).
+//! had a `next` may lack it. Nothing else is let off here, but for the one
+//! label of a stuck run's question ([`state_label`]). Two more things skip the
+//! check in `content`: a stored question raised again unchanged with
+//! `--carries`, and the review of a provisional decision.
 //!
 //! A content is one of them only when its context, problem, question, options
 //! and ground are that script's sentences word for word, around the names they

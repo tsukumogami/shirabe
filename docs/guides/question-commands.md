@@ -449,7 +449,8 @@ reason, the pick is kept on this machine and one of these follows:
   replaces it.
 - **Another session on this machine is the root.** The command exits 4 with
   `kept`, `root` and the `relay_command` that session runs to close it. The
-  question stays open, and nobody is asked again.
+  question stays open, and isn't put to anyone again. A stuck run's question is
+  asked anew once it is closed, since that close doesn't move the run.
 - **The root is on another machine.** The same, with no `relay_command`: a kept
   answer can't be relayed from another machine, and the message says so.
 
@@ -658,8 +659,9 @@ Four things aren't held to it:
   says that what happens next isn't recorded. A stuck run on 0.85.0 or
   older counts only its next state's exact name, so the label
   `go on to <state>` is taken when the only other option is `stop the run`.
-  Everything else in that question is checked. When the name is refused in a
-  label that starts with `go on to`, the refusal names these two labels.
+  Everything else in that question is checked. The refusal names these two labels
+  when the name is refused in a label that starts with `go on to`, and when the
+  label was taken but another part is refused.
 
 `--key <unit>/<decision>` names the decision, and `raise` refuses a key already
 open in the raiser's tree unless `--links-to` names that question. The check
@@ -2343,9 +2345,11 @@ or, when no answer was found, that whether the owner answered isn't known.
 
 `--review <session>:<id>` raises the review question to `person:owner` from
 the session `--in` names, which must hold the decision at or below it. The
-question quotes the decision's `what` and recorded reason, offers `Confirm`
-first and `Overturn`, and is labelled `provisional review <identity>`; the
-rest of its text is fixed. Before raising it, the command records the
+question quotes the decision's `what`. Of a reason laid out as `attempt` writes
+it, it quotes what was chosen and what undoing it takes; any other reason it
+quotes whole. `attempt` records no reason for the choice, so none is shown then.
+It offers `Confirm` first and `Overturn`, and is labelled
+`provisional review <identity>`; the rest of its text is fixed. Before raising it, the command records the
 session's own undecided attempt (`what` is `review of provisional decision
 <session>:<id>`, the ground `reserved-step`, since no session settles a
 review), and the question cites both the judgment and that attempt, printed

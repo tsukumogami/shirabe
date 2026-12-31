@@ -5428,7 +5428,8 @@ the question tool as they stand, and record the choice with `shirabe question
 answer <identity> --in {{SESSION_NAME}}`; `decision_next` then brings the entry
 back here to settle from koto. When this session raised the question itself, the
 output may have `relayed` true: the question is closed on what the owner chose,
-and koto didn't check it as their answer.
+and koto didn't check it as their answer. A stuck run's question is then asked
+again.
 
 When `shirabe question answer` exits 10 (`not_recorded`), koto didn't record
 the answer: tell the owner it is owed, not yet
@@ -6605,8 +6606,9 @@ it is still at the state it is stuck at, and says that it was closed before and
 why that didn't count.
 
 When the question waits on the owner, only their own answer to it counts: a pick
-in its prompt, one given through an app that koto counts on this machine, or a
-reply they typed in the session that put the question to them, recorded with
+in its prompt that koto records as their answer, one given through an app that
+koto counts on this machine, or a reply they typed in the session that put the
+question to them, recorded with
 `shirabe question answer <identity> --typed --option <label>`. What they said
 anywhere else doesn't move the run. Don't close the question on it, since they
 would then be asked twice: leave it open, and put it to them in a prompt with
@@ -7147,7 +7149,9 @@ brings the run back to `wait`, and the row then has to be written again.
 A decision the owner made outside the prompt that settles a question this run
 raised to them is a Standing row written with `--covers <identity>`
 (`references/loop.md`, Questions Addressed to This Run): the row withdraws the
-question with a reason citing it. No decision write closes a question waiting on the owner: `shirabe question settle`
+question with a reason citing it. Never cover a stuck run's question, one that
+offers `go on to` a state: leave it open and put it to the owner in a prompt.
+No decision write closes a question waiting on the owner: `shirabe question settle`
 refuses an `--owner-note` on one, and a Decisions entry it holds settles
 `withdrawn` only once koto shows it closed.
 

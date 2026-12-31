@@ -73,10 +73,12 @@ fn reason_parts(reason: &str) -> (Option<String>, Option<String>) {
     (Some(chosen.to_string()), undo)
 }
 
-/// The review question's context and problem: what was decided and why, first.
-/// They quote what the session recorded, whatever words it used, so the word
-/// check of `raise` isn't asked of them; the sentences around the quotes pass
-/// it. No session and no id is named: `label` holds the decision's identity.
+/// The review question's context and problem: what was decided first, then what
+/// was chosen and what undoing it takes, when the reason is laid out as
+/// `attempt` writes it. `attempt` has no field for why it was chosen, so no why
+/// is shown then; any other reason is quoted whole. They quote what the session
+/// recorded, whatever words it used, so the word check of `raise` isn't asked
+/// of them; the sentences around the quotes pass it. No session and no id is named: `label` holds the decision's identity.
 fn review_parts(what: &str, reason: &str) -> (String, String) {
     let ended = |s: &str| {
         let s = s.trim();

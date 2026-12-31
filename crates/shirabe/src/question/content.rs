@@ -478,10 +478,11 @@ pub fn parse_carried(bytes: &[u8], stored: &Content) -> Result<Given, Refusal> {
     }
 }
 
-/// Refuse a question or need whose shown parts hold a word the person can't
-/// look up ([`words`]). `command` and `needed` aren't read: a command is what
-/// the first holds, and the second is where a need gives an exact name. The
-/// label that names a stuck run's state isn't read either
+/// Refuse a question or need that holds a word the person can't look up
+/// ([`words`]) in one of the parts below. `command` and `needed` aren't read: a
+/// command is what the first holds, and the second is where a need gives an
+/// exact name. Nor are `label`, `ground`, `waiting` and an option's `rule`, and
+/// nor is the option label that names a stuck run's state
 /// ([`words::released::state_label`]). [`parse_input`] doesn't ask for this, since the review of a provisional
 /// decision goes through it and quotes words recorded earlier. `carries` says
 /// that the caller named a stored question, whose text this one doesn't match.
@@ -509,16 +510,18 @@ fn check_words(c: &Content, carries: bool) -> Result<(), Refusal> {
         }
     }
     let found = words::check(parts);
-    // A stuck run's question whose labels aren't written exactly so: the
-    // refusal names the form that is taken.
-    let stuck_run = matches!(c.body, Body::Options(_))
-        && options.iter().enumerate().any(|(i, o)| {
-            let part = format!("options[{i}].label");
-            o.label.to_lowercase().starts_with("go on to ")
-                && found
-                    .iter()
-                    .any(|f| f.kind == words::Kind::Code && f.part == part)
-        });
+    // A stuck run's question: the refusal names the form of the labels that is
+    // taken, for one that isn't written so, and for one that is, so that nobody
+    // rewords it along with the part that was refused.
+    let stuck_run = state.is_some()
+        || matches!(c.body, Body::Options(_))
+            && options.iter().enumerate().any(|(i, o)| {
+                let part = format!("options[{i}].label");
+                o.label.to_lowercase().starts_with("go on to ")
+                    && found
+                        .iter()
+                        .any(|f| f.kind == words::Kind::Code && f.part == part)
+            });
     match found.first() {
         None => Ok(()),
         Some(first) => Err(Refusal {

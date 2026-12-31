@@ -1283,22 +1283,32 @@ fn an_older_plugins_stuck_run_question_may_name_the_state_in_its_label_alone() {
     need["need"] = json!("reserved-step");
     need["needed"] = json!("Your word that the run may skip its step.");
     assert!(!refused(&need, "options[0].label"));
+    // The label is let off and another part is refused: the refusal names that
+    // part alone, and says that the label keeps the exact name. With a label
+    // that asks something else, or that has the name in spaces, it says nothing
+    // of it.
     let text = "The run is moved to record_find and does not come back here.";
-    for i in [0, 1] {
-        for part in ["reason", "next"] {
-            let mut v = stuck_run(&[go, stop]);
-            v["options"][i][part] = json!(text);
-            assert!(!refused(&v, &format!("options[{i}].{part}")));
+    for (label, told) in [
+        (go, true),
+        ("go on to record find", false),
+        ("raise the find", false),
+    ] {
+        for i in [0, 1] {
+            for part in ["reason", "next"] {
+                let mut v = stuck_run(&[label, stop]);
+                v["options"][i][part] = json!(text);
+                assert_eq!(refused(&v, &format!("options[{i}].{part}")), told);
+            }
         }
-    }
-    for part in ["context", "problem", "question"] {
-        let mut v = stuck_run(&[go, stop]);
-        v[part] = json!(format!("{text} Is that what you want for it?"));
-        assert!(!refused(&v, part));
+        for part in ["context", "problem", "question"] {
+            let mut v = stuck_run(&[label, stop]);
+            v[part] = json!(format!("{text} Is that what you want for it?"));
+            assert_eq!(refused(&v, part), told);
+        }
     }
 }
 
-/// What a refusal says when the name stands in a stuck run's label.
+/// What a refusal of a stuck run's question says about its labels.
 const STUCK_RUN_EXCEPTION: &str = "One exception: a question on how a stuck run goes on keeps the state's exact name in the label `go on to <state>`, with `stop the run` as the only other option, each written exactly so. Plugins of 0.85.0 and older count no other form of the name.";
 
 /// A session that follows the refusal gets its question raised: the labels are
