@@ -510,6 +510,12 @@
       "run": "scripts/cases/pending.sh recheck"
     },
     {
+      "name": "first-prompt-from-a-large-store",
+      "grader": "script",
+      "handoff": "pending",
+      "run": "scripts/cases/pending.sh first"
+    },
+    {
       "grader": "description",
       "id": 36,
       "name": "need-found-met-at-render",
