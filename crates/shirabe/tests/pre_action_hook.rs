@@ -681,6 +681,7 @@ fn a_refused_fetch_names_the_form_that_passes() {
                 && r.contains("write the earlier part as `git fetch [<remote> [<branch>...]]` with no options but `-q`, `--quiet`, `-v`, `--verbose`, `-p`, `--prune`, `--prune-tags`, `--tags`, `--no-tags`, `--all`, `-f` and `--force`")
                 && r.contains("in ASCII letters, digits, spaces and `/._+-` only")
                 && r.contains(REMOTE_NAME)
+                && r.contains("no `<branch>` starting with `+`")
                 && r.contains("only `;`, `&&`, `||` or a newline directly before or after it")
                 && r.contains("no newline in front that continues a `|` or follows a backslash")
                 && r.contains("no parentheses or backquotes around it")
