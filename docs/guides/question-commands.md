@@ -1361,9 +1361,10 @@ Refusals:
   tells the person whether the question is still open, where koto was asked;
 - exit 1 with `field: answered` instead of that exit 9 when the question was
   closed meanwhile. `closed_by` prints what closed it, and the message says whom
-  to bring the pick to. When the record couldn't be read to the end, or koto
-  names nothing that closed the question, the exit stays 9 and `say` says that
-  the question was closed already;
+  to bring the pick to. A refused pick that equals the owner's answer in effect
+  exits 0 with `already_recorded`. When the record couldn't be read to the end,
+  or koto names nothing that closed the question, the exit stays 9 and `say`
+  says that the question was closed already;
 - exit 1 with `field: turn` when the call is in an earlier turn, or the rule
   above doesn't hold as of now, and the owner may have changed their mind since
   ([a pick from an earlier turn](#a-pick-from-an-earlier-turn)), or when
@@ -1504,8 +1505,8 @@ the pick when the question guard's rule holds at either of two moments:
   hold at the pick. The rule is applied to what the session's record held before
   the question-tool call, as of the time of that call. So a prompt that the guard
   let open can be answered hours later, by an option or in the owner's own words.
-  The rule doesn't hold at the opening when the record places the pick in a turn
-  that began after the call.
+  The opening doesn't count when the record places the pick in a turn that began
+  after the call, or in no turn.
 
 Both times come from the harness's record of the session, never from an argument
 or a variable. The record is a file of the user's own, and `answer` doesn't guard
@@ -1516,8 +1517,9 @@ counts: a prompt that closed by itself, or a result that doesn't show that the
 owner answered, is refused. When the rule doesn't hold as of now, what the owner
 typed after the pick is given back to be read, as for
 [a pick from an earlier turn](#a-pick-from-an-earlier-turn). A message the person
-queued while the prompt was open may stand after the pick in the record. It is
-then given back to be read before the pick is recorded.
+queued while the prompt was open may stand after the pick in the record. When the
+rule doesn't hold as of now, it is then given back to be read before the pick is
+recorded.
 
 The question may have been answered elsewhere while the prompt was open. So a
 pick from the latest turn for which the rule doesn't hold as of now, but holds
@@ -1593,12 +1595,15 @@ question, decide the rest:
   an answer: what is recorded stands, and a different wish is a new question
   that says in plain words what was asked and what was answered.
 
-  Whenever the question was closed already, the output or the error carries
-  `earlier_close`, for a pick from the latest turn too: the close's `kind`,
-  `text`, `by` and `time`, and `say`, one plain sentence for the owner on what
-  had closed it and what became of their answer. `text` is null when koto
-  prints none or it has a secret's shape. A question a session closed as no
-  longer needed still takes the pick, a step included. One its own asker
+  When koto names what had closed the question, the output or the error carries
+  `earlier_close`, for a pick from the latest turn too, in these cases: the pick
+  is recorded, it is the owner's answer already, it is refused with
+  `field: answered`, or the command got as far as recording it and koto refused
+  it or didn't confirm it. It holds the close's `kind`, `text`, `by` and `time`,
+  and `say`, one plain sentence for the owner on what had closed it and what
+  became of their answer. `text` is null when koto prints none or it has a
+  secret's shape. A question a session closed as no longer needed still takes
+  the pick, a step included. One its own asker
   withdrew without `--moot` doesn't: koto refuses it with `field: id`.
 - **koto holds something else for the question, or can't say it read
   everything:** refused with `field: records`, flag or not. See
@@ -1650,8 +1655,10 @@ Nor does it list a tool call that ran under a standing approval, the call the
 owner gave it on included: the record marks later calls nobody was asked about
 the same way.
 
-In these cases it asks the owner again though they may have typed nothing, or
-nothing about the question:
+In the cases below it asks the owner again though they may have typed nothing,
+or nothing about the question. A pick that counts only as of an earlier moment,
+while its turn still runs, isn't put to them again
+([which moment counts](#which-moment-counts)). The cases:
 
 - a later message came from a kind of sender the command doesn't know, even
   when the record names it;
@@ -1672,11 +1679,12 @@ with `field: answered`.
 
 What a session closed on its own, by settling the question itself or saying it
 is no longer needed, is the one kind of close the two picks treat differently
-whatever the times are. A pick from the latest turn for which the rule holds as
-of now replaces it, since the owner's word outranks the session's. Any other
-pick doesn't: it is refused and the close is printed. For a pick from an earlier
-turn that a person was there for, the agent then asks the owner; for any other it
-tells them what closed the question.
+whatever the times are. Unless the question was settled and has options of its
+own, a pick from the latest turn for which the rule holds as of now replaces it,
+since the owner's word outranks the session's. Any other pick doesn't: it is
+refused, the close is printed, and the message says what comes next: putting the
+question to the owner in a new prompt, raising a new question, or telling them
+what closed it.
 
 When no record of the harness session can be found, the pick is refused, with
 or without `--call`: nothing says when it was made.

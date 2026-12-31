@@ -6357,7 +6357,7 @@ fn answer_reads(
                 &if kind == CauseKind::Unread {
                     format!("this session's record couldn't be read to the end, so nothing shows whether a person was there when the prompt for {} was opened: the pick isn't recorded, and {stands}", a.identity)
                 } else {
-                    format!("nothing shows that a person was there when the prompt for {} was opened, or that they typed here shortly before the pick, so the pick isn't recorded as a person's answer and {stands}", a.identity)
+                    format!("nothing that counts for this pick shows that a person was there when the prompt for {} was opened, or that they typed here shortly before the pick, so the pick isn't recorded as a person's answer and {stands}", a.identity)
                 },
                 question,
                 kind,
@@ -6444,9 +6444,10 @@ fn answer_reads(
 enum Shown {
     /// The pick passes as of now, or its turn has ended.
     Person,
-    /// It is `late` ([`session::Verdict`]): nothing shows a person there now.
+    /// It is `late` ([`session::Verdict`]): it counts only as of when it was
+    /// made or its prompt was opened.
     Late,
-    /// It is refused: nothing shows that a person was there for it.
+    /// It is refused: nothing that counts for it shows that a person was there.
     Nobody,
 }
 
@@ -6526,8 +6527,8 @@ fn against_close(
     };
     let why = match shown {
         Shown::Person => "and this pick can't be shown to be the same or the owner's newer word, so nothing was recorded",
-        Shown::Late => "and nothing shows that a person is here now, so this pick doesn't replace it and nothing was recorded",
-        Shown::Nobody => "and nothing shows that a person was there when its prompt was opened, or that they typed here shortly before the pick, so this pick doesn't replace it and nothing was recorded",
+        Shown::Late => "and this pick counts only as of when it was made or its prompt was opened, so it doesn't replace it and nothing was recorded",
+        Shown::Nobody => "and nothing that counts for this pick shows that a person was there when its prompt was opened, or that they typed here shortly before the pick, so this pick doesn't replace it and nothing was recorded",
     };
     let next = if late {
         "The question stays closed. Tell the person what closed it. In this same turn, bring their pick, word for word, to whoever dispatched this session; if nobody did, repeat the pick in your reply. Don't put the question to them again".to_string()
@@ -6544,8 +6545,10 @@ fn against_close(
     .with("closed_by", printed_close(close))
     .with(
         "earlier_close",
-        json!(had(if settled || late {
+        json!(had(if settled {
             earlier::Now::Final
+        } else if late {
+            earlier::Now::NotReplaced
         } else {
             earlier::Now::Unclear
         })),

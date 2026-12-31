@@ -22,6 +22,10 @@ pub enum Now<'a> {
     Stands,
     /// Refused: the question takes no other answer.
     Final,
+    /// Refused: the pick is late, or nothing that counts for it shows that a
+    /// person was there. The question isn't settled with options of its own, so
+    /// a later pick could still change it.
+    NotReplaced,
     /// Refused: it can't be shown to be newer than what is there.
     Unclear,
     /// It isn't known here, or something other than the close decided it.
@@ -132,7 +136,9 @@ impl Earlier {
             Who::Nobody(why) => {
                 return match now {
                     Now::Recorded(_) => format!("{why} Your answer may change nothing."),
-                    Now::Final | Now::Unclear => format!("{why} Your answer wasn't recorded."),
+                    Now::Final | Now::NotReplaced | Now::Unclear => {
+                        format!("{why} Your answer wasn't recorded.")
+                    }
                     Now::Stands | Now::Unknown => why.to_string(),
                 }
             }
@@ -143,6 +149,9 @@ impl Earlier {
             (Now::Final, _) => format!(
                 "{before}. That can't be changed here, so your new answer wasn't recorded."
             ),
+            (Now::NotReplaced, _) => {
+                format!("{before}. Your answer wasn't recorded, so that stands.")
+            }
             (Now::Unclear, _) => format!(
                 "{before}. It isn't clear that your new answer is the later one, so it wasn't recorded."
             ),

@@ -235,8 +235,8 @@ impl Typed {
     }
 }
 
-/// What a session does with a pick that isn't recorded when nothing shows that
-/// the person is still there. It follows other words in a sentence.
+/// What a session does with a `late` pick (`session::Verdict`) that isn't
+/// recorded. It follows other words in a sentence.
 const BRING_PICK: &str = "the person that their pick isn't recorded and, in this same turn, bring their pick, word for word, to whoever dispatched this session; if nobody did, repeat the pick in your reply. Don't put the question to them again";
 
 /// Why a pick from an earlier turn can't be recorded, whatever the owner
@@ -276,10 +276,9 @@ impl Doubt {
         self.refused(identity, None)
     }
 
-    /// [`Doubt::refusal`] for a `late` pick (`session::Verdict`): nothing
-    /// shows that the person is still there, so it says whom to bring the
-    /// pick to and doesn't put the question to them again. `open` is whether
-    /// koto reads the question as open.
+    /// [`Doubt::refusal`] for a `late` pick (`session::Verdict`): it says whom
+    /// to bring the pick to and doesn't put the question to the person again.
+    /// `open` is whether koto reads the question as open.
     pub fn late_refusal(self, identity: &str, open: bool) -> Failure {
         self.refused(identity, Some(open))
     }
@@ -389,9 +388,9 @@ pub fn typed_since(
     since_refusal(identity, shown, left, again, (retry, allow), next)
 }
 
-/// [`typed_since`] for a `late` pick (`session::Verdict`): nothing shows that
-/// the person is still there, so when a message touches the question, the pick
-/// goes to whoever dispatched the session, with what they typed.
+/// [`typed_since`] for a `late` pick (`session::Verdict`): when a message
+/// touches the question, the pick goes to whoever dispatched the session, with
+/// what the person typed.
 pub fn typed_since_late(
     identity: &str,
     shown: &[Typed],

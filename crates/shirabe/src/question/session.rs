@@ -483,20 +483,19 @@ pub enum NotAnswered {
 
 /// What [`judge_pick`] says of a pick.
 pub struct Verdict {
-    /// The pick's turn still runs, or may, since the record can't be read to
-    /// its end, and the pick passes only as of an earlier moment than now. What
-    /// koto holds for the question then counts against it as it does against a
-    /// pick from an earlier turn, and a refusal doesn't send the question back
-    /// to the person. The refusals `same_text` and `older_pick` don't look
-    /// at this: they come first and ask again for every pick, as before
-    /// (tsukumogami/shirabe#3750).
+    /// The pick counts only as of when it was made or its prompt was opened, and
+    /// its turn still runs. One that counts only as of the opening is late too
+    /// when the record can't be read to its end after it, whatever was read
+    /// before the break, a turn the person typed since included. What koto holds
+    /// for the question then counts against it as it does against a pick from an
+    /// earlier turn, and a refusal doesn't send the question back to the person.
+    /// The refusals `same_text` and `older_pick` don't look at this: they come
+    /// first and ask again for every pick, as before (tsukumogami/shirabe#3750).
     ///
-    /// A pick from an ended turn isn't late. The turn that runs now is another
-    /// one, which this verdict doesn't look at, so it can't say that nobody is
-    /// there now, and the pick's refusals are the ones it always had. Nor is a
-    /// pick late that passes at its own time when the record can't be read
-    /// after it: its turn counts as ended, and the pick's time is the one it is
-    /// judged by.
+    /// Any other pick from an ended turn isn't late, and its refusals are the
+    /// ones it always had. Nor is a pick late that passes at its own time when
+    /// the record can't be read after it: its turn counts as ended, and the
+    /// pick's time is the one it is judged by.
     pub late: bool,
     /// What the owner typed since they made it, or why it isn't recorded.
     pub since: Result<Vec<late::Typed>, NotAnswered>,

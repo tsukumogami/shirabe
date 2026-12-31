@@ -268,7 +268,7 @@ fn refusal(identity: &str, open: bool, found: &InTheWay, reply: Option<&str>) ->
     if let Some(u) = found.unread {
         // Every koto from `KOTO_MINIMUM` on reports it.
         why.push(if found.late {
-            "Nothing shows that a person is here now, and a pick like that is stored only when koto reports no part of the question's records that it couldn't read.".into()
+            "This pick counts only as of when it was made or its prompt was opened, and a pick like that is stored only when koto reports no part of the question's records that it couldn't read.".into()
         } else {
             "A pick from an earlier turn is stored only when koto reports no part of the question's records that it couldn't read. Older versions of koto don't report this, so there the pick is refused and you're asked again.".into()
         });

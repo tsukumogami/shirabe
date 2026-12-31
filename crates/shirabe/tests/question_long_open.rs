@@ -299,7 +299,7 @@ fn a_pick_soon_after_typing_is_recorded_however_late_the_command_runs() {
 /// What the person typed after such a pick is given back to be read, in the
 /// pick's own turn as in a later one, and nothing is recorded. When it touches
 /// the question, the pick goes to whoever dispatched the session while its own
-/// turn runs: nothing shows that the person is still there to be asked.
+/// turn runs.
 #[test]
 fn what_was_typed_after_a_late_recorded_pick_is_given_back() {
     let rows = typed_while_open(10 * MIN, &[5 * MIN]);
@@ -464,7 +464,7 @@ fn a_pick_that_passes_late_isnt_recorded_past_an_unread_part() {
             let e = held_back(&s, &answer(&s, mode, CALL, &[]), "records", &case);
             assert_eq!(e["unread"], json!([part]), "{case}: {e}");
             assert_eq!(e["cause_kind"], json!("unread"), "{case}: {e}");
-            let expected = format!("Nothing shows that a person is here now, and a pick like that is stored only when koto reports no part of the question's records that it couldn't read. koto named the parts printed in unread. Nothing was recorded, no flag changes that, and the question stays open. Run the same command once more, since a part may be readable then. If it's refused again, t{HAND_OVER}");
+            let expected = format!("This pick counts only as of when it was made or its prompt was opened, and a pick like that is stored only when koto reports no part of the question's records that it couldn't read. koto named the parts printed in unread. Nothing was recorded, no flag changes that, and the question stays open. Run the same command once more, since a part may be readable then. If it's refused again, t{HAND_OVER}");
             assert_eq!(e["message"], json!(expected), "{case}");
 
             holds(&s, |h| h["unread"] = json!([]));
@@ -500,15 +500,19 @@ fn a_pick_that_passes_late_isnt_recorded_past_another_entry() {
     }
 }
 
-/// The three ways a question is closed elsewhere at `closed_at`, each with the
-/// field koto prints it in: answered by the owner as `text`, settled on their
-/// words, and no longer needed.
-fn closes(closed_at: &str, text: &str) -> [(&'static str, Value); 3] {
+/// The ways a question is closed elsewhere at `closed_at`, each with the field
+/// koto prints it in: answered by the owner as `text`, settled on their words,
+/// no longer needed, and settled by a session as `text`.
+fn closes(closed_at: &str, text: &str) -> [(&'static str, Value); 4] {
     let answered = json!({
         "session": "elsewhere", "id": "000000000007", "outcome": "answered", "text": text,
         "decider": {"kind": "person", "handle": "owner"}, "run_mode": "attended",
         "time": closed_at, "settled_by": "person", "reading": "verified",
     });
+    let mut settled = answered.clone();
+    settled["outcome"] = json!("settled");
+    settled["decider"] = json!({"kind": "session"});
+    settled["settled_by"] = json!("session");
     let quoted = |kind: &str| {
         json!({
             "kind": kind, "session": "elsewhere", "id": "000000000007",
@@ -519,6 +523,7 @@ fn closes(closed_at: &str, text: &str) -> [(&'static str, Value); 3] {
         ("answer", answered),
         ("closed_by", quoted("settled-on-intent")),
         ("closed_by", quoted("moot")),
+        ("answer", settled),
     ]
 }
 
@@ -534,9 +539,45 @@ fn closed_by(s: &Standin, (key, close): &(&str, Value), options: bool) {
 }
 
 /// Why a pick that passes late replaces no close.
-const NOBODY_NOW: &str = "and nothing shows that a person is here now, so this pick doesn't replace it and nothing was recorded.";
+const COUNTS_EARLIER: &str = "and this pick counts only as of when it was made or its prompt was opened, so it doesn't replace it and nothing was recorded.";
 /// Why a refused pick replaces none.
-const NOBODY_THEN: &str = "and nothing shows that a person was there when its prompt was opened, or that they typed here shortly before the pick, so this pick doesn't replace it and nothing was recorded.";
+const NOBODY_THEN: &str = "and nothing that counts for this pick shows that a person was there when its prompt was opened, or that they typed here shortly before the pick, so this pick doesn't replace it and nothing was recorded.";
+
+/// The sentence for the owner on a pick that replaces no close. Only a question
+/// settled with options of its own takes no other pick.
+#[track_caller]
+fn says_what_stands(s: &Standin, e: &Value, case: &str) {
+    let h = json(&std::fs::read(s.data.join("history/sid-solo_000000000001")).unwrap());
+    let options = h["question"]["options"]
+        .as_array()
+        .is_some_and(|o| !o.is_empty());
+    let close = [&h["answer"], &h["closed_by"]]
+        .into_iter()
+        .find(|c| c.is_object())
+        .unwrap();
+    let before = match (close["kind"].as_str(), close["outcome"].as_str()) {
+        (Some("moot"), _) => {
+            let say = "Nobody is waiting for this any more: it was closed as no longer needed. Your answer wasn't recorded.";
+            assert_eq!(e["earlier_close"]["say"], json!(say), "{case}: {e}");
+            return;
+        }
+        (Some(_), _) => {
+            "This had been decided in your name as use SQLite, from something you said earlier"
+        }
+        (None, Some("settled")) => "A session had already settled this as SQLite",
+        _ => "You had already answered this with SQLite",
+    };
+    let after = if options {
+        "That can't be changed here, so your new answer wasn't recorded."
+    } else {
+        "Your answer wasn't recorded, so that stands."
+    };
+    assert_eq!(
+        e["earlier_close"]["say"],
+        json!(format!("{before}. {after}")),
+        "{case}: {e}"
+    );
+}
 
 /// The refusal of a pick on a closed question: it prints the close, says `why`
 /// the pick doesn't replace it, and sends the pick to whoever dispatched the
@@ -550,6 +591,7 @@ fn stays_closed(s: &Standin, out: &Output, closed_at: &str, why: &str, case: &st
         json!("elsewhere:000000000007"),
         "{case}: {e}"
     );
+    says_what_stands(s, &e, case);
     let message = e["message"].as_str().unwrap();
     assert!(message.contains("is already closed"), "{case}: {message}");
     assert!(message.contains(why), "{case}: {message}");
@@ -585,8 +627,70 @@ fn a_pick_that_passes_late_replaces_no_close() {
                         close.1["kind"]
                     );
                     let out = answer(&s, mode, CALL, &[]);
-                    stays_closed(&s, &out, &closed_at, NOBODY_NOW, &case);
+                    stays_closed(&s, &out, &closed_at, COUNTS_EARLIER, &case);
                 }
+            }
+        }
+    }
+}
+
+/// The person has typed a turn since, and the last line is still being written:
+/// the pick passes only at the opening, and the refusal doesn't say that nobody
+/// is here.
+#[test]
+fn a_record_that_breaks_off_after_a_typed_turn_doesnt_say_that_nobody_is_here() {
+    let closed_at = stamp(now_ms() - 8 * HOUR);
+    let mut rows = long_open(now_ms() - 9 * HOUR, 12 * MIN, &[], "Postgres");
+    rows.push(typed("P8", 8, now_ms() - MIN / 2));
+    for close in &closes(&closed_at, "SQLite") {
+        for options in [false, true] {
+            for mode in MODES {
+                let s = session(&rows, false);
+                closed_by(&s, close, options);
+                let record = s
+                    .root
+                    .join(format!("account/.claude/projects/long-open/{HID}.jsonl"));
+                let mut text = std::fs::read_to_string(&record).unwrap();
+                text.push_str("{\"type\": \"assis");
+                std::fs::write(&record, text).unwrap();
+                let case = format!("{}, options: {options}, attended: {mode:?}", close.1);
+                let out = answer(&s, mode, CALL, &[]);
+                stays_closed(&s, &out, &closed_at, COUNTS_EARLIER, &case);
+            }
+        }
+    }
+}
+
+/// The person typed the turn the prompt opened in, and the record places the
+/// pick in a turn begun since. The refusal speaks of what counts for the pick, on an
+/// open question and on a closed one. No record from the harness is known to
+/// look like this.
+#[test]
+fn a_person_at_the_opening_in_another_turn_isnt_denied() {
+    let opened = now_ms() - 9 * HOUR;
+    let rows = [
+        typed("P1", 1, opened - MIN),
+        ask(opened),
+        notice("P5", 5, opened + HOUR),
+        replied("P5", now_ms() - MIN, "Postgres"),
+    ];
+    let closed_at = stamp(now_ms() - 8 * HOUR);
+    for later in TURNS {
+        for mode in MODES {
+            let case = format!("later turn: {later}, attended: {mode:?}");
+            let s = session(&rows, later);
+            let e = no_person(&s, &answer(&s, mode, CALL, &[]), &case);
+            let message = e["message"].as_str().unwrap();
+            assert!(
+                message.starts_with("nothing that counts for this pick shows that a person was there when the prompt for sid-solo/000000000001 was opened, or that they typed here shortly before the pick, so"),
+                "{case}: {message}"
+            );
+            for close in &closes(&closed_at, "SQLite") {
+                let s = session(&rows, later);
+                closed_by(&s, close, false);
+                let case = format!("{case}, {}", close.1);
+                let out = answer(&s, mode, CALL, &[]);
+                stays_closed(&s, &out, &closed_at, NOBODY_THEN, &case);
             }
         }
     }
@@ -1193,7 +1297,7 @@ fn a_record_that_cant_be_read_on_a_closed_question_says_it_was_closed() {
             "{case}: {message}"
         );
         let out = answer(&s, Some("0"), CALL, &[]);
-        stays_closed(&s, &out, &closed_at, NOBODY_NOW, &case);
+        stays_closed(&s, &out, &closed_at, COUNTS_EARLIER, &case);
     }
 }
 

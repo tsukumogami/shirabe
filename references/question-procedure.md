@@ -679,15 +679,15 @@ header, text and options, answered in its own turn, or, for a question raised
 with options of its own, a new question that says in plain words what was asked
 and what was answered. A pick from the latest turn is refused the same way only
 when it can't be shown to be newer than what the owner answered elsewhere, or
-when nothing shows that a person is still there: then the message says not to
-ask again. It says the same of a pick from an earlier turn when nothing shows
-that a person was there for it.
+when it counts only as of when it was made or its prompt was opened: then the
+message says not to ask again. It says the same of a pick from an earlier turn
+when nothing that counts for it shows that a person was there.
 Whenever the output or the error carries `earlier_close`, tell the owner the
 sentence in its `say`, as it stands: it says what had closed the question and
 what became of their answer.
 
-A pick from an earlier turn, or one made when nothing shows that a person is
-still there, is stored only when koto reports no part of the
+A pick from an earlier turn, or one that counts only as of when it was made or
+its prompt was opened, is stored only when koto reports no part of the
 question's records that it couldn't read. Older versions of koto don't report
 this, so there the pick is refused, and the message says whether to ask again or
 whom to bring the pick to.
