@@ -90,20 +90,73 @@ struct Read {
     /// store wasn't read.
     elsewhere: Option<Vec<Value>>,
     unread: Vec<Value>,
+    /// What the full listing left out, when it was given.
+    after: Option<After>,
+}
+
+/// What this machine's store holds beside a full listing that has come back.
+#[derive(Default)]
+struct After {
+    /// The person's questions in this session's tree that it doesn't list.
+    missing: Vec<String>,
+    /// The ones of `elsewhere` that it doesn't list. `None` when the store
+    /// wasn't read.
+    outside: Option<Vec<Value>>,
+    /// Whether the file didn't hold a listing, so nothing was left out.
+    unreadable: bool,
+}
+
+/// The lists of `pending`'s output that show a question, or say how many
+/// couldn't be read.
+const LISTS: [&str; 7] = [
+    "questions",
+    "needs",
+    "met",
+    "held",
+    "kept",
+    "incomplete",
+    "unread_questions",
+];
+
+/// The identities `pending`'s output lists, from the tree and, when the tree
+/// went unread, from the store.
+fn listed_in(file: &std::path::Path) -> Option<BTreeSet<String>> {
+    let v: Value = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
+    // A refusal is an object too: `listing` says that one was made.
+    v.get("listing").and_then(Value::as_str)?;
+    let mut ids = BTreeSet::new();
+    for lists in [Some(&v), v.get("store")].into_iter().flatten() {
+        for q in LISTS
+            .iter()
+            .filter_map(|k| lists.get(k).and_then(Value::as_array))
+            .flatten()
+        {
+            ids.extend(q.as_str().or_else(|| identity(q)).map(str::to_string));
+        }
+    }
+    Some(ids)
 }
 
 pub(super) fn run(a: &FirstArgs) -> Value {
     let started = Instant::now();
-    let read = koto::by_local(started + LIMIT, || {
+    let listed = a.listing.as_deref().map(listed_in);
+    let mut read = koto::by_local(started + LIMIT, || {
         let checked = match &a.in_ {
             Some(s) => check_name("in", "--in", s),
             None => Ok(()),
         };
         match checked.and_then(|_| koto::check_version()) {
-            Ok(()) => read(a.in_.as_deref(), started + LIMIT),
+            Ok(()) => read(
+                a.in_.as_deref(),
+                started + LIMIT,
+                listed.as_ref().map(|l| l.as_ref()),
+            ),
             Err(f) => failed(&f),
         }
     });
+    if let Some(l) = &listed {
+        read.after.get_or_insert_with(After::default).unreadable = l.is_none();
+    }
     printed(read, a.elsewhere)
 }
 
@@ -122,7 +175,11 @@ fn left(part: &str, reason: &str) -> Value {
     json!({"part": part, "reason": reason})
 }
 
-fn read(given: Option<&str>, deadline: Instant) -> Read {
+/// Read this machine's store. `listed` is given once the full listing has come
+/// back: what it lists, or `None` within when it couldn't be read. No prompt
+/// is made then.
+fn read(given: Option<&str>, deadline: Instant, listed: Option<Option<&BTreeSet<String>>>) -> Read {
+    let is_listed = |i: &str| listed.flatten().is_some_and(|l| l.contains(i));
     let mut r = Read::default();
     let mut tree: BTreeMap<String, Value> = BTreeMap::new();
     let mut read_any = false;
@@ -181,12 +238,51 @@ fn read(given: Option<&str>, deadline: Instant) -> Read {
         }
         Err(why) => r.unread.push(left("this machine's whole store", &why)),
     }
+    if listed.is_some() {
+        tree.retain(|i, _| !is_listed(i));
+        let outside = r.elsewhere.as_ref().map(|qs| {
+            let left_out = |q: &&Value| identity(q).is_some_and(|i| !is_listed(i));
+            qs.iter().filter(left_out).cloned().collect()
+        });
+        r.after = Some(After {
+            missing: still_open(tree),
+            outside,
+            unreadable: false,
+        });
+        return r;
+    }
     // An earlier run's tree may be all that was read: what it holds is no
     // longer in `elsewhere`, so it has to be asked or counted here.
     if read_any || !tree.is_empty() {
         ask(&mut r, tree);
     }
     r
+}
+
+/// The questions of the tree that are open for the person, whatever keeps one
+/// out of a prompt.
+fn still_open(tree: BTreeMap<String, Value>) -> Vec<String> {
+    let candidates = candidates(tree);
+    let seen = looked_at(&candidates);
+    let open = candidates.into_iter().zip(seen);
+    open.filter(|(_, s)| !matches!(s, Seen::Drop))
+        .map(|((i, _), _)| i)
+        .collect()
+}
+
+/// The questions of the tree that may be the person's, each with whether
+/// koto's list has it waiting on them now.
+fn candidates(tree: BTreeMap<String, Value>) -> Vec<(String, bool)> {
+    tree.into_iter()
+        .filter(|(_, q)| may_be_owners(q))
+        .map(|(i, q)| (i, q.get("addressee").is_some_and(is_owner)))
+        .collect()
+}
+
+fn looked_at(candidates: &[(String, bool)]) -> Vec<Seen> {
+    koto::pooled(candidates, koto::READ_POOL, |(i, listed)| {
+        look(i, *listed).unwrap_or_else(|f| Seen::Unread(f.message))
+    })
 }
 
 fn joined<T>(h: std::thread::ScopedJoinHandle<'_, T>) -> T {
@@ -210,14 +306,8 @@ fn keep(tree: &mut BTreeMap<String, Value>, questions: Vec<Value>) {
 /// first, and the questions to decide in a prompt of their own once no step
 /// is left.
 fn ask(r: &mut Read, tree: BTreeMap<String, Value>) {
-    let candidates: Vec<(String, bool)> = tree
-        .into_iter()
-        .filter(|(_, q)| may_be_owners(q))
-        .map(|(i, q)| (i, q.get("addressee").is_some_and(is_owner)))
-        .collect();
-    let seen = koto::pooled(&candidates, koto::READ_POOL, |(i, listed)| {
-        look(i, *listed).unwrap_or_else(|f| Seen::Unread(f.message))
-    });
+    let candidates = candidates(tree);
+    let seen = looked_at(&candidates);
     let mut shown = Vec::new();
     let mut found = 0;
     for ((i, _), s) in candidates.iter().zip(seen) {
@@ -469,6 +559,11 @@ fn printed(r: Read, with_entries: bool) -> Value {
     out.insert("found".into(), json!(r.found));
     out.insert("left_to_listing".into(), json!(r.left_to_listing));
     out.insert("elsewhere".into(), json!(elsewhere));
+    if let Some(after) = &r.after {
+        out.insert("missing_here".into(), json!(after.missing));
+        let not_listed = after.outside.as_ref().map(Vec::len);
+        out.insert("not_listed".into(), json!(not_listed));
+    }
     if with_entries {
         let entries: Option<Vec<Value>> = r
             .elsewhere
@@ -485,22 +580,119 @@ fn printed(r: Read, with_entries: bool) -> Value {
 /// A question this session's tree doesn't hold: who asked and how long ago,
 /// never what it says, since it is another session's.
 fn entry(q: &Value) -> Value {
-    let age = q
-        .get("time")
-        .and_then(Value::as_str)
-        .and_then(epoch_seconds)
-        .map(|t| (now_seconds() - t).max(0));
     json!({
         "identity": q.get("identity"),
         "session": q.get("session").and_then(Value::as_str).map(untrusted::text),
-        "age_seconds": age,
+        "age_seconds": age(q),
         "asked_on_this_machine": q.get("raised_in_this_home").and_then(Value::as_bool),
     })
 }
 
-/// What the person is told with the prompt, in order. None of it names a
-/// session or an identity, and none of it says that nothing waits.
+/// How many seconds ago a listed question was asked.
+fn age(q: &Value) -> Option<i64> {
+    q.get("time")
+        .and_then(Value::as_str)
+        .and_then(epoch_seconds)
+        .map(|t| (now_seconds() - t).max(0))
+}
+
+fn age_words(seconds: i64) -> String {
+    let (n, unit) = match seconds {
+        s if s < 60 => return "less than a minute old".into(),
+        s if s < 3600 => (s / 60, "minute"),
+        s if s < 86400 => (s / 3600, "hour"),
+        s => (s / 86400, "day"),
+    };
+    format!("{n} {unit}{} old", if n == 1 { "" } else { "s" })
+}
+
+/// The machine a listed question was asked on, when its record says so in a
+/// name that can stand in a sentence: it is another session's text.
+fn machine(q: &Value) -> Option<&str> {
+    q.pointer("/raised_in/machine")
+        .and_then(Value::as_str)
+        .filter(|m| name_ok(m))
+}
+
+/// The one line for the questions that neither this session's tree nor the
+/// full listing holds, however many there are: how many, how old, on which
+/// machines, and what the person can do. It names no session, since which one
+/// to open can't be told from here.
+fn outside(qs: &[Value]) -> String {
+    let one = qs.len() == 1;
+    let mut line = if one {
+        "One question".to_string()
+    } else {
+        format!("{} questions", number(qs.len()))
+    };
+    if let Some(oldest) = qs.iter().filter_map(age).max() {
+        line.push_str(if one { ", " } else { ", the oldest " });
+        line.push_str(&age_words(oldest));
+    }
+    let machines: BTreeSet<&str> = qs.iter().filter_map(machine).collect();
+    let machines: Vec<&str> = machines.into_iter().collect();
+    if let Some((last, others)) = machines.split_last() {
+        line.push_str(", asked on ");
+        if !others.is_empty() {
+            line.push_str(&format!("{} and ", others.join(", ")));
+        }
+        line.push_str(last);
+    }
+    let unknown = qs.iter().filter(|q| machine(q).is_none()).count();
+    if !one && unknown == qs.len() {
+        line.push_str("; I don't know on which machines they were asked");
+    } else if !one && unknown > 0 {
+        line.push_str(&format!(
+            "; for {} of them I don't know the machine",
+            number(unknown).to_lowercase()
+        ));
+    }
+    let place = match machines.len() {
+        _ if unknown > 0 => "",
+        1 => " on that machine",
+        _ => " on those machines",
+    };
+    format!(
+        "{line}. I can't tell which session{} to open. Type /shirabe:pending in the sessions you have open{place}.",
+        if one { "" } else { "s" }
+    )
+}
+
+/// What the person is told once the full listing is back, beside what it
+/// shows. Empty when this machine's store holds nothing it left out.
+fn sentences_after(after: &After) -> Vec<String> {
+    let mut say = Vec::new();
+    if after.unreadable {
+        say.push(
+            "The full list couldn't be read, so this is only what this machine knows of.".into(),
+        );
+    }
+    match after.missing.len() {
+        0 => {}
+        1 => say.push(
+            "One question that waits on you in this session isn't in the full list.".to_string(),
+        ),
+        n => say.push(format!(
+            "{} questions that wait on you in this session aren't in the full list.",
+            number(n)
+        )),
+    }
+    match after.outside.as_deref() {
+        Some([]) => {}
+        Some(qs) => say.push(outside(qs)),
+        None => say.push(
+            "This machine's other sessions couldn't be read, so more may wait on you there.".into(),
+        ),
+    }
+    say
+}
+
+/// What the person is told, in order. None of it names a session or an
+/// identity, and none of it says that nothing waits.
 fn sentences(r: &Read) -> Vec<String> {
+    if let Some(after) = &r.after {
+        return sentences_after(after);
+    }
     let mut say = Vec::new();
     let asked = r.prompt.is_some();
     match r.elsewhere.as_ref().map(Vec::len) {

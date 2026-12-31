@@ -538,6 +538,11 @@ struct FirstArgs {
     /// doesn't hold, not only how many there are.
     #[arg(long)]
     elsewhere: bool,
+    /// The file holding what `pending` printed. Then no prompt is made, and
+    /// `say`, `missing_here` and `not_listed` cover only what waits on the
+    /// person and isn't in that listing.
+    #[arg(long, value_name = "FILE")]
+    listing: Option<std::path::PathBuf>,
 }
 
 #[derive(Args)]
