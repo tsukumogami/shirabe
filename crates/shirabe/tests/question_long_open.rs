@@ -178,7 +178,15 @@ fn answer_command(
     args.extend(["--call", call, "--position", "1"]);
     args.extend_from_slice(more);
     let mut c = s.cmd(&args);
+    // What the command writes to a temporary file or under the home directory
+    // lands where `copies` looks.
+    let [tmp, home] = ["tmp", "home"].map(|d| s.root.join(d));
+    for dir in [&tmp, &home] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
     c.env("SHIRABE_PRE_ACTION_HOOK", "off")
+        .env("TMPDIR", tmp)
+        .env("HOME", home)
         .env("CLAUDE_CODE_SESSION_ID", HID);
     if let Some(v) = attended {
         c.env("CLAUDE_CODE_SESSION_ATTENDED", v);
@@ -934,10 +942,80 @@ fn append(s: &Standin, after: &str) {
     std::fs::write(&record, format!("{held}{after}")).unwrap();
 }
 
+/// The harness's record of the session. The prompt's result is in it, written
+/// there by the harness (here by the test) before the command runs.
+const RECORD: &str = "account/.claude/projects/long-open/shirabe-long-open-test.jsonl";
+
+/// What koto prints for the question. It holds the reply only where the test
+/// makes the reply the answer koto has already.
+const HISTORY: &str = "koto/history/sid-solo_000000000001";
+
+/// Every file under the stand-in's root that holds [`secret_reply`], whole or
+/// its secret alone, by its path from there, and every koto call given it, a
+/// read or a write. The root has shirabe's state, its temporary files, its
+/// home directory and all the stand-in stores. The paths come sorted, then the
+/// calls.
+fn copies(s: &Standin) -> Vec<String> {
+    let reply = secret_reply();
+    let secret = reply.split(' ').next_back().unwrap();
+    let holds_it = |text: &str| text.contains(&reply) || text.contains(secret);
+    let mut found = Vec::new();
+    let mut dirs = vec![s.root.clone()];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            if entry.file_type().unwrap().is_dir() {
+                dirs.push(path);
+                continue;
+            }
+            let held = std::fs::read(&path).unwrap();
+            if holds_it(&String::from_utf8_lossy(&held)) {
+                let name = path.strip_prefix(&s.root).unwrap();
+                found.push(name.to_string_lossy().into_owned());
+            }
+        }
+    }
+    found.sort();
+    let calls = s.rawlog();
+    assert!(!calls.is_empty(), "no koto call was logged");
+    found.extend(calls.into_iter().filter(|c| holds_it(c)));
+    found
+}
+
+/// [`copies`] finds the reply in a file nobody expects it in and in the
+/// arguments of a koto call that only reads.
+#[test]
+fn a_copy_of_the_reply_is_found_in_a_file_and_in_a_koto_call() {
+    let reply = secret_reply();
+    let s = session(&replying(nobody_there(), &reply), false);
+    answer(&s, Some("1"), CALL, &[]);
+    assert_eq!(copies(&s), [RECORD]);
+
+    let kept = "state/shirabe/kept-answers/one.json";
+    let secret = reply.split(' ').next_back().unwrap();
+    for text in [&reply, secret] {
+        std::fs::create_dir_all(s.root.join(kept).parent().unwrap()).unwrap();
+        std::fs::write(s.root.join(kept), json!({"text": text}).to_string()).unwrap();
+        assert_eq!(copies(&s), [RECORD, kept]);
+    }
+    std::fs::remove_file(s.root.join(kept)).unwrap();
+
+    let read = ["decisions", "show", "manager", &reply];
+    std::process::Command::new(s.root.join("bin/koto"))
+        .args(read)
+        .env("KOTO_STANDIN", &s.data)
+        .output()
+        .unwrap();
+    assert!(s.writes().is_empty(), "{:?}", s.writes());
+    let found = copies(&s);
+    assert!(found.contains(&read.join(" ")), "{found:?}");
+}
+
 /// A prompt answered with [`secret_reply`] is refused over the reply in every
 /// run mode and both turns, whatever else `change` puts in the pick's way.
-/// Nothing is written or kept, the reply is printed nowhere, and the message
-/// doesn't have it repeated or passed on.
+/// Nothing is written or kept, the reply is printed nowhere and copied nowhere,
+/// and the message doesn't have it repeated or passed on.
 #[track_caller]
 fn never_passed_on(what: &str, rows: &[Value], change: impl Fn(&Standin)) {
     let rows = replying(rows.to_vec(), &secret_reply());
@@ -970,6 +1048,8 @@ fn never_passed_on(what: &str, rows: &[Value], change: impl Fn(&Standin)) {
                 !s.root.join("state/shirabe/kept-answers").exists(),
                 "{case}"
             );
+            // Only where the harness put it.
+            assert_eq!(copies(&s), [RECORD], "{case}");
         }
     }
 }
@@ -1151,7 +1231,7 @@ fn a_reply_before_a_line_too_long_to_read_is_passed_on_with_a_word_about_secrets
 
 /// The refused reply can be the owner's answer in effect, recorded elsewhere
 /// before anything looked at its shape. That stays exit 0, and the text isn't
-/// printed.
+/// printed or copied.
 #[test]
 fn a_secret_in_the_answer_already_there_is_not_printed() {
     let reply = secret_reply();
@@ -1180,6 +1260,8 @@ fn a_secret_in_the_answer_already_there_is_not_printed() {
                 );
                 assert!(v.get("text").is_some_and(Value::is_null), "{case}: {v}");
                 assert_eq!(v["text_hidden"], json!(true), "{case}: {v}");
+                // Only where the harness put it, and where koto had it before.
+                assert_eq!(copies(&s), [RECORD, HISTORY], "{case}");
             }
         }
     }
