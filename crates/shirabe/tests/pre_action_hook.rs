@@ -659,6 +659,7 @@ fn a_refused_fetch_names_the_form_that_passes() {
             "git fetch \"origin;x\"; git push",
             "git -c a.b=x fetch origin; git push",
             "git --config-env=a.b=X fetch origin; git push",
+            "git -C /a/b fetch --depth 1 origin; git push",
             "echo $(git fetch --depth=1); git push",
             "git fetch --depth=1 || true; git push",
             "git fetch origin | cat; git push",
@@ -685,6 +686,7 @@ fn a_refused_fetch_names_the_form_that_passes() {
                 && r.contains("only `;`, `&&`, `||` or a newline directly before or after it")
                 && r.contains("no newline in front that continues a `|` or follows a backslash")
                 && r.contains("no parentheses or backquotes around it")
+                && r.contains("a `-C <path>` in the same characters may stand between `git` and `fetch`")
                 && r.contains(OR_RUN_IT_FIRST)
         },
     );
@@ -785,6 +787,7 @@ fn the_form_a_refusal_names_passes_as_written() {
                 "git fetch --tags --no-tags --all -f --force; git push",
                 "git fetch _A.z-9; git push",
                 "git fetch 9 a/._+-Z9; git push",
+                "git -C /a/b fetch origin main; git push",
                 "ls &&\ngit fetch origin; git push",
                 "ls ||\ngit fetch origin; git push",
                 "ls; git fetch origin; git push",

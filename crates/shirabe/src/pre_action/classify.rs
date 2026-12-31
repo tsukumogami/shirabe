@@ -124,8 +124,9 @@ const FETCH_FORM: &str = "`git fetch [<remote> [<branch>...]]` with no options b
     `--all`, `-f` and `--force`, in ASCII letters, digits, spaces and `/._+-` only, \
     `<remote>` being a name of ASCII letters, digits, `.`, `_` and `-` that starts with neither \
     `.` nor `-`, no `<branch>` starting with `+`, with only `;`, `&&`, `||` or a newline directly \
-    before or after it, no newline in front that continues a `|` or follows a backslash, and with \
-    no parentheses or backquotes around it";
+    before or after it, no newline in front that continues a `|` or follows a backslash, with no \
+    parentheses or backquotes around it, and a `-C <path>` in the same characters may stand \
+    between `git` and `fetch`";
 
 /// A guarded `gh pr create|edit` segment.
 #[derive(Clone, Debug, PartialEq, Eq)]
