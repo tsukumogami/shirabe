@@ -189,7 +189,7 @@ fn read(given: Option<&str>, deadline: Instant, listed: Option<Option<&BTreeSet<
     let mut r = Read::default();
     let mut tree: BTreeMap<String, Value> = BTreeMap::new();
     let mut read_any = false;
-    let store = std::thread::scope(|s| {
+    let (store, mut earlier) = std::thread::scope(|s| {
         // The whole store's list doesn't need the session's place, so it runs
         // beside the look-up as well as beside the trees.
         let store = s.spawn(move || {
@@ -197,6 +197,7 @@ fn read(given: Option<&str>, deadline: Instant, listed: Option<Option<&BTreeSet<
                 questions(&["decisions", "open", "--person=owner"]).map_err(|r| r.error)
             })
         });
+        let mut before = Vec::new();
         match place(given) {
             Ok(None) => {}
             Ok(Some((p, unread))) => {
@@ -223,17 +224,36 @@ fn read(given: Option<&str>, deadline: Instant, listed: Option<Option<&BTreeSet<
                     }
                 }
                 if let Some((qs, unread)) = joined(earlier) {
-                    // A question an earlier run's tree holds is this
-                    // session's only where it still is the person's.
-                    keep(&mut tree, qs.into_iter().filter(may_be_owners).collect());
+                    before = qs;
                     r.unread.extend(unread);
                 }
                 r.session = Some(p.name);
             }
             Err(why) => r.unread.push(left("which session this is", &why)),
         }
-        joined(store)
+        (joined(store), before)
     });
+    // The lists are read side by side, so a question passed up to the person
+    // between the reads can still name a session in the tree's. The store's
+    // entry counts then.
+    if let Ok(all) = &store {
+        let theirs: BTreeMap<_, _> = all
+            .iter()
+            .filter(|q| waits_on_owner(q))
+            .filter_map(|q| Some((identity(q)?, q)))
+            .collect();
+        for q in tree.values_mut().chain(&mut earlier) {
+            if let Some(newer) = identity(q).and_then(|i| theirs.get(i)) {
+                if !waits_on_owner(q) {
+                    *q = (*newer).clone();
+                }
+            }
+        }
+    }
+    // A question an earlier run's tree holds is this session's only where it
+    // still is the person's.
+    earlier.retain(may_be_owners);
+    keep(&mut tree, earlier);
     let tree_unread = r
         .unread
         .iter()
@@ -286,7 +306,7 @@ fn still_open(tree: BTreeMap<String, Value>) -> Vec<String> {
 fn candidates(tree: BTreeMap<String, Value>) -> Vec<(String, bool)> {
     tree.into_iter()
         .filter(|(_, q)| may_be_owners(q))
-        .map(|(i, q)| (i, q.get("addressee").is_some_and(is_owner)))
+        .map(|(i, q)| (i, waits_on_owner(&q)))
         .collect()
 }
 
@@ -357,25 +377,34 @@ fn is_owner(v: &Value) -> bool {
     recipient_string(v).as_str() == Some("person:owner")
 }
 
+/// Whether a list has the question waiting on the person now.
+fn waits_on_owner(q: &Value) -> bool {
+    q.get("addressee").is_some_and(is_owner)
+}
+
 /// Whether a listed question waits on the person, or did before it was moved:
 /// a carry readdresses the question to a session, and it stays the person's.
 /// [`look`] settles the second case from the question's history.
 fn may_be_owners(q: &Value) -> bool {
-    q.get("addressee").is_some_and(is_owner)
+    waits_on_owner(q)
         || q.get("addressees")
             .and_then(Value::as_array)
             .is_some_and(|a| a.iter().any(is_owner))
 }
 
 /// Read one question. `listed` says that koto's list has it waiting on the
-/// person now.
+/// person, which counts where its history doesn't name who it waits on.
 fn look(identity: &str, listed: bool) -> Result<Seen, Failure> {
     // An answer kept for it is recorded by the full pass, not asked again.
     if kept::blocking(identity, &mut Vec::new()).is_some() {
         return Ok(Seen::Leave);
     }
     let h = History::read(identity)?;
-    if !h.open() || !(listed || h.carried_from_person(&format!("person:{OWNER}"))) {
+    // The history is read after the lists, so its word on who the question
+    // waits on now is the newer one: it may have been sent back to a session.
+    let now = h.raw.get("addressee").filter(|a| !a.is_null());
+    let theirs = now.map_or(listed, is_owner);
+    if !h.open() || !(theirs || h.carried_from_person(&format!("person:{OWNER}"))) {
         return Ok(Seen::Drop);
     }
     let stored = read_stored_by(identity, h.packet().as_deref(), koto::read_raw)?;
