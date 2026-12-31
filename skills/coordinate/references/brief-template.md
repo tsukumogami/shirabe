@@ -530,10 +530,11 @@ requests you opened, in the shirabe work-summary format (the same block
 
 A question you can't settle on your own evidence goes on the record, not
 into a message. Record your attempt to decide it with `shirabe question
-attempt --in <your session> --what "<the question>" --result undecided`
-(with `--undo cheap|costly --undo-reason "..."` in an unattended run), then
-raise it with `shirabe question raise --in <your session> --content <file>
---attempt <that id>`, following `references/question-procedure.md`, with
+attempt --in <your session> --what "<a few words of your own on what is
+asked>" --result undecided` (with `--undo cheap|costly --undo-reason "..."`
+in an unattended run). For `--what`, write a few words yourself; don't copy
+the question's text. Then raise it with `shirabe question raise --in <your session> --content
+<file> --attempt <that id>`, following `references/question-procedure.md`, with
 `--about <its full URL>` when it is about one pull request or issue. Word it
 for a person who knows nothing of your run: no ids, hashes, file or script
 names, error codes or names from the code, which `raise` refuses. It goes

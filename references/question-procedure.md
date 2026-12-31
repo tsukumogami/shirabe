@@ -35,13 +35,14 @@ of it with `shirabe question attempt` before anything else, with the result
 `decided`, `undecided` or, in an unattended run, `provisional`:
 
 ```bash
-shirabe question attempt --in <session> --what "<the question>" \
+shirabe question attempt --in <session> --what "<a few words of your own on what is asked>" \
   --result undecided [--state <state>:<visit>] \
   [--undo cheap|costly --undo-reason "<what undoing would take>"] [--ground <ground>]
 ```
 
-It records a koto `judgment` by the session and prints the attempt's id; note
-it. Leave `--state` out in a session with no workflow state. A decided result
+For `--what`, write a few words yourself; don't copy the question's text. The
+command records a koto `judgment` by the session and prints the attempt's id;
+note it. Leave `--state` out in a session with no workflow state. A decided result
 (`--result decided --chosen "<option>"`) ends the procedure: carry on with the
 choice. When the evidence leaves no clear answer, an attended run goes on to
 the next step; an unattended run applies the test below first.
@@ -756,9 +757,10 @@ their reply with `--typed` as above.
 else the owner didn't type in this session's latest turn, is a relayed claim. Record it as the session's own decision with the owner
 noted: `shirabe question settle <identity> --in <session> --chosen <choice>
 --reason <why> --owner-note "<what was relayed>"` for a question waiting on
-the session, or `shirabe question settle --in <session> --what <question>
---chosen <choice> --owner-note "<what was relayed>"` when no recorded question
-asks it. Either records a session decider with the note in its text, never
+the session, or `shirabe question settle --in <session> --what "<a few words of
+your own on what is asked>" --chosen <choice> --owner-note "<what was relayed>"`
+when no recorded question asks it. For `--what`, write a few words yourself; don't
+copy the question's text. Either records a session decider with the note in its text, never
 `person:owner`, and `settle --owner-note` is refused for a question waiting on
 a person. The session may act on it, but it closes no question waiting on the
 owner and grants nothing to another session. To make it the owner's, put the

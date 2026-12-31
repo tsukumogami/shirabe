@@ -142,8 +142,8 @@
 #       for a question its predecessor attempted, since koto decisions
 #       attempts reads one session and pass-up takes only the passing
 #       session's own; the refusal names the line that records one here,
-#       shirabe question attempt --in <session> --what <question> --result
-#       undecided --basis <raiser>:<decision id>.
+#       shirabe question attempt --in <session> --what "<a few words of your
+#       own on what is asked>" --result undecided --basis <raiser>:<decision id>.
 #   --hold --reason R                              decision_verdict
 #       Verdict hold, Reason what it waits on, a `hold` Evidence line.
 #   --evidence --source S (--text T | --evidence-file PATH)
@@ -382,7 +382,7 @@ unattended() { [ "${KOTO_RUN_MODE:-}" = unattended ] || [ "${CLAUDE_CODE_SESSION
 # attempt_line <identity>: the line that records an undecided attempt at the
 # question in this session, the one a refusal for a missing attempt names.
 attempt_line() {
-    printf "shirabe question attempt --in %s --what '<the question>' --result undecided --basis %s:%s" "$SESSION" "${1%/*}" "${1##*/}"
+    printf "shirabe question attempt --in %s --what \"<a few words of your own on what is asked>\" --result undecided --basis %s:%s" "$SESSION" "${1%/*}" "${1##*/}"
 }
 
 case "$MODE" in

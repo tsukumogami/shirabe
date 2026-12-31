@@ -1136,7 +1136,7 @@ make a copy the script's full path and this rule.
   fix a change. Its rebind passes `REVIEW_LEVEL` and `PLUGIN_ROOT` through, since
   an attach resets every rebind variable it leaves out. Exit codes are in its
   header; `scripts/fix-kind_test.sh` is its harness.
-- `scripts/record-choice.sh <session> <decision.json> [--what <question>] [--provisional --undo-reason <text>]`
+- `scripts/record-choice.sh <session> <decision.json> [--what "<a few words of your own on what the choice is about>"] [--provisional --undo-reason <text>]`
   — run by the agent at `analysis` and `implementation` for a choice it
   settles there (**Decision Capture**). It writes the state-choice decision
   first, then, when the choice had alternatives, a `shirabe question attempt`
@@ -1705,10 +1705,12 @@ During analysis and implementation, record non-obvious decisions. Write
 
 ```bash
 ${CLAUDE_PLUGIN_ROOT}/skills/work-on/scripts/record-choice.sh <WF> <scratch>/decision.json \
-  --what "<the question the choice answers>" \
+  --what "<a few words of your own on what the choice is about>" \
   [--provisional --undo-reason "<what undoing it would take>"]
 rm <scratch>/decision.json
 ```
+
+For `--what`, write a few words yourself; don't copy the question's text.
 
 The script writes the decision to koto's state-choice log first, as
 `koto decisions record <WF> --with-data` always did. When

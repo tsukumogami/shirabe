@@ -672,8 +672,9 @@ is never settled or answered by the coordinator itself; it is passed up,
 unless `references/question-procedure.md`, step 3, returns it, corrects its
 ground or keeps it open. A ground nobody recorded can't be enforced. A restarted coordinator can't pass
 up a question on its predecessor's attempt; record one in the new session
-with `shirabe question attempt --in <session> --what '<the question>'
---result undecided --basis <session>:<id>`. A report line holding a
+with `shirabe question attempt --in <session> --what "<a few words of your own
+on what is asked>" --result undecided --basis <session>:<id>`. For `--what`,
+write a few words yourself; don't copy the question's text. A report line holding a
 standalone `<word>/<digits>` token is taken for a question identity and
 dropped; every dropped line is counted in the verdict as `dropped:<n>`.
 A worker's questions are read from koto's combined read of this session's

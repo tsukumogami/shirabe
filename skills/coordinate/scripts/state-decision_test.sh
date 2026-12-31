@@ -898,7 +898,7 @@ setup "[$(E 1 coordinator-verdict "$HELD_A")]"
 question "$QA" true
 route "verdict 1" decision_verdict
 refused "--escalate: with no attempt of this session's, refused" --escalate --grounds changes-scope
-grep -qF "shirabe question attempt --in $S --what '<the question>' --result undecided --basis ${QA%/*}:${QA##*/}" "$T/err" \
+grep -qF "shirabe question attempt --in $S --what \"<a few words of your own on what is asked>\" --result undecided --basis ${QA%/*}:${QA##*/}" "$T/err" \
     && ok "  ... naming the shirabe question attempt line for this session" || bad "  ... naming the shirabe question attempt line for this session" "$(cat "$T/err")"
 printf '#!/usr/bin/env bash\nprintf "via SHIRABE_BIN\\n" >> "$KOTO_STORE/shirabe-bin-calls"\nexec "%s/testdata/question-stand-in/shirabe" "$@"\n' "$HERE" > "$T/shirabe-bin"
 chmod +x "$T/shirabe-bin"
