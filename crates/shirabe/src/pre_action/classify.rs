@@ -117,8 +117,8 @@ const LS_REMOTE_FORM: &str = "`git ls-remote <remote> [<pattern>...]` without op
     newline directly before or after it, no newline in front that continues a `|`, `&&` or `||` \
     or follows a backslash, and with no parentheses or backquotes around it";
 
-/// A form [`plain_fetch`] accepts, as the refusal names it. Quotes pass too,
-/// which the refusal leaves out.
+/// A form [`plain_fetch`] accepts, as the refusal names it. Quotes,
+/// `--no-pager` and `-P` pass too, which the refusal leaves out.
 const FETCH_FORM: &str = "`git fetch [<remote> [<branch>...]]` with no options but `-q`, \
     `--quiet`, `-v`, `--verbose`, `-p`, `--prune`, `--prune-tags`, `--tags`, `--no-tags`, \
     `--all`, `-f` and `--force`, in ASCII letters, digits, spaces and `/._+-` only, \
@@ -910,7 +910,9 @@ fn plain_ls_remote(seg: &Segment) -> bool {
 /// [<remote> [<branch>...]]` with [`FETCH_OPTIONS`] only:
 /// [`Segment::plain_beside_or`], no `-c` before `fetch`, the remote a name as
 /// in [`plain_ls_remote`], and no branch that starts with `+`. An argument may
-/// be quoted, so what is left without the quotes is checked again.
+/// be quoted, so what is left without the quotes is checked again. `-c` is
+/// looked for here because [`kind`] doesn't report it as an unknown option; the
+/// caller refuses those it does report.
 fn plain_fetch(seg: &Segment, args: &[Word]) -> bool {
     let before = &seg.words[..seg.words.len() - args.len()];
     let (options, names): (Vec<&str>, Vec<&str>) = args
