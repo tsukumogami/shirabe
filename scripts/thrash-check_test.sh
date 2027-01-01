@@ -6,7 +6,10 @@
 # Covers: three boundaries within 30 turns, at exactly 30 and at 31, with
 # sizes after them near the window, small, and mixed; the newest boundary 30
 # and 31 turns old; an earlier run of three among spread ones; five boundaries
-# within 240 turns; the size limit's edge, with and without an integer window;
+# within 240 turns; three close ones above the limit beside an older one with
+# room; the size limit's edge, with and without an integer window; the newest
+# size unknown while no new message has begun, through the reader and in an
+# older reader's report;
 # three sessions that refill fast and recover, and four that keep about half
 # their window or more free; a report without the turns and
 # after_tokens lines, and with one of the two; fewer than three boundaries;
@@ -136,6 +139,18 @@ check "the newest 31 turns old continues" 'is_plain'
 OUT=$(run_stdin "$(sized "160 220 280 340" 341 "150000 150000 150000 150000")" 2>&1); rc=$?
 check "four boundaries aren't enough" 'is_plain'
 
+echo "== three within 30 turns are read before five within 240 (#3597) =="
+# mixed <boundary_turns>: five within 240 turns, the oldest of which came back
+# small while the last three are above the limit.
+mixed() {
+    report 150000 5 "$1" 280000 350000
+    printf 'turns: 98\nafter_tokens: 100000 150000 150000 150000 150000\n'
+}
+OUT=$(run_stdin "$(mixed "20 60 75 86 97")" 2>&1); rc=$?
+check "an older compaction with room doesn't clear three close ones above the limit" 'is_stop "75 86 97"'
+OUT=$(run_stdin "$(mixed "20 60 65 86 97")" 2>&1); rc=$?
+check "it does once the last three span more than 30 turns" 'is_plain'
+
 echo "== the limit's edge: half the window, 140000 of 280000 =="
 OUT=$(run_stdin "$(sized "100 160 220 280 340" 341 "140001 140001 140001 140001 140001")" 2>&1); rc=$?
 check "all five just above the limit stops" 'is_stop "100 160 220 280 340"'
@@ -220,6 +235,57 @@ REP=$(CLAUDE_CODE_AUTO_COMPACT_WINDOW=280000 bash "$READER" "$T/big.jsonl" 2>&1)
 OUT=$(run_stdin "$REP" 2>&1); rc=$?
 check "and one whose compactions free nothing shows thrash" 'is_stop "1 2 3"'
 
+echo "== while no new message has begun, the newest size is unknown =="
+# msg <id> <tokens> and cut_rec: one assistant record, one compaction.
+msg() { printf '{"type":"assistant","isSidechain":false,"message":{"id":"%s","model":"x","usage":{"input_tokens":0,"cache_read_input_tokens":%s,"cache_creation_input_tokens":0}}}\n' "$1" "$2"; }
+cut_rec() { printf '{"type":"system","subtype":"compact_boundary","isSidechain":false}\n'; }
+# piped <transcript>: the reader's report through the check.
+piped() {
+    REP=$(CLAUDE_CODE_AUTO_COMPACT_WINDOW=280000 bash "$READER" "$1" 2>&1)
+    run_stdin "$REP"
+}
+# close_cuts <tokens>: three compactions at turns 1, 2 and 3. The record after
+# the last belongs to the message from before it, so it has the old size.
+close_cuts() {
+    msg o1 "$1"; cut_rec; msg o2 "$1"; cut_rec; msg o3 "$1"; cut_rec; msg o3 "$1"
+}
+close_cuts 240000 >"$T/three.jsonl"
+OUT=$(piped "$T/three.jsonl" 2>&1); rc=$?
+check "three above the limit, only the old message after the newest: advice, no stop" 'is_advice "1 2 3"'
+{ cat "$T/three.jsonl"; msg n1 240000; } >"$T/three-new.jsonl"
+OUT=$(piped "$T/three-new.jsonl" 2>&1); rc=$?
+check "a new message of the same size stops it" 'is_stop "1 2 3"'
+{ cat "$T/three.jsonl"; msg n1 60000; } >"$T/three-small.jsonl"
+OUT=$(piped "$T/three-small.jsonl" 2>&1); rc=$?
+check "a new message with room doesn't" 'is_advice "1 2 3"'
+# Five compactions 20 turns apart: within 240, the last three not within 30.
+{
+    for c in 1 2 3 4 5; do
+        for m in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+            msg "c$c-$m" 240000
+        done
+        cut_rec
+    done
+    msg c5-20 240000
+} >"$T/five.jsonl"
+OUT=$(piped "$T/five.jsonl" 2>&1); rc=$?
+check "five above the limit, only the old message after the newest: a plain continue" 'is_plain'
+{ cat "$T/five.jsonl"; msg n1 240000; } >"$T/five-new.jsonl"
+OUT=$(piped "$T/five-new.jsonl" 2>&1); rc=$?
+check "a new message of the same size stops that one too" 'is_stop "20 40 60 80 100"'
+close_cuts 360000 >"$T/over.jsonl"
+OUT=$(piped "$T/over.jsonl" 2>&1); rc=$?
+check "the hard stop still fires while the newest size is unknown, and alone" '[ "$rc" -eq 1 ] && [ "$OUT" = "status: cant_continue
+reason: hard_stop 360000 350000" ]'
+# An older reader prints the old size there. turns, equal to the newest
+# boundary, still tells.
+OUT=$(run_stdin "$(sized "361 365 380" 380 "240000 238000 241000")" 2>&1); rc=$?
+check "an older reader's old size never stops three within 30" 'is_advice "361 365 380"'
+OUT=$(run_stdin "$(sized "100 160 220 280 340" 340 "150000 150000 150000 150000 150000")" 2>&1); rc=$?
+check "nor five within 240" 'is_plain'
+OUT=$(run_stdin "$(sized "361 365 380" 381 "240000 238000 241000")" 2>&1); rc=$?
+check "one turn later it stops" 'is_stop "361 365 380"'
+
 echo "== refusals: exit 2, the line named, no status =="
 refused() {
     OUT=$(run_stdin "$2" 2>&1); rc=$?
@@ -256,6 +322,7 @@ refused "after_tokens for more than five" "$(sized "1 2 3 4 5 6" 7 "5 5 5 5 5 5"
 refused "after_tokens for four of six" "$(sized "1 2 3 4 5 6" 7 "5 5 5 5" unset)"
 refused "after_tokens: none with a boundary" "$(sized "4" 5 none unset)"
 refused "a noturn last" "$(sized "4 9" 10 "5 noturn" unset)"
+check "it names the after_tokens line and why" 'grep -qF "line 6: after_tokens ends in noturn but turns is above the newest boundary" <<<"$OUT"'
 OUT=$(run_stdin "$(report 1 0 none unset; printf 'turns: 3\nafter_tokens: none\n')" 2>&1); rc=$?
 check "no boundaries: after_tokens is none" 'is_plain'
 OUT=$(run_stdin "$(report 1 0 none unset; printf 'extra: 1\n')" 2>&1); rc=$?

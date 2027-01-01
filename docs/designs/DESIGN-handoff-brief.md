@@ -581,12 +581,16 @@ Code compares with its window within a few K.
 - the window in force, from `CLAUDE_CODE_AUTO_COMPACT_WINDOW` when it is set
   to an integer, and `invalid` when it is set to anything else;
 - the assistant turns so far, and what each of the latest five compactions
-  left: the input total of the first assistant turn after it.
+  left: the input total of the first assistant turn after it, or `noturn` when
+  another compaction followed before any turn. For the newest one `noturn` says
+  that no new message has begun since, so what it left isn't known yet. An
+  earlier entry can still hold the size from before its compaction, when the
+  next one came before a new message.
 
-It reads only usage integers and record types, and prints no transcript
-text. It works from any directory, including the workspace root, since it
-takes the transcript path. With an empty or missing transcript it exits
-non-zero naming it.
+It reads only usage integers, record types, the sidechain flag, model names and
+message ids, and prints no transcript text. It works from any directory,
+including the workspace root, since it takes the transcript path. With an empty
+or missing transcript it exits non-zero naming it.
 
 `scripts/thrash-check.sh` reads that report, never a transcript. A supervisor
 on another host runs it on what the session sent. Only a session whose newest
@@ -597,6 +601,19 @@ recovers when the stretch is over:
 |---|---|---|
 | three within 30 turns | can't continue | continue, with advice |
 | five within 240 turns | can't continue | continue |
+
+The row for three within 30 turns is read first: when those three all left the
+session above the limit, an older compaction with room doesn't clear it.
+
+What the newest compaction left isn't known until a new message begins. A
+message that began before the compaction still writes its size from before it,
+and three or five judged on that would stop a session whose compaction had just
+freed the room. So until then neither row stops a session: three within 30
+turns gives the advice, five within 240 a plain continue. The known limits
+below name the messages the reader takes for new too soon. The hard stop still
+fires on the last size written, which can then be the one from before the
+compaction. The next message corrects it, so a session runs the check on a
+later turn than the cut.
 
 The advice tells the session to do its large reads through local agents that
 return short answers, and says when it ends. It is a second line under
@@ -650,7 +667,8 @@ ran in December 2026.
 window. It has some room each time, so three rarely fall within 30 turns, but
 it rereads its rules into what is left and keeps cutting. 240 turns is 60 for
 each gap on average, less than half the 142 of the tightest healthy span below.
-The figure is set from that healthy side.
+The figure is set from that healthy side. The replay above gave no reason to
+change it: with the limit at half the window, it stops 2 of the 719 sessions.
 
 Five within 240 that come back at or below the limit get a plain continue, with
 no advice, unless the last three also fall within 30 turns. The advice belongs
@@ -669,7 +687,13 @@ doesn't: under a 200,000 window the limit is 100,000, about where a replacement
 that loads a heavy skill starts, so a stop just above it gains nothing. The
 check keeps nothing between runs, so a session that ignores the advice keeps
 getting it and is never stopped while its compactions leave it at or below the
-limit. And the size of a replacement rests on two measurements.
+limit. A message counts as begun at its first record with usage the reader
+counts, so one whose first such record comes late, after a compaction or after
+a newer message's, counts as newer than it is: what a compaction left can then
+read as the size from before it, another message's size or `noturn`, and can
+help stop the session for as long as the check counts that compaction. No local
+transcript showed one, so the reader doesn't handle it. And the size of a
+replacement rests on two measurements.
 
 **Reports across releases.** The two lines come last and are read together or
 not at all. Without them, three within 30 turns gives the advice and never a
@@ -679,6 +703,13 @@ session's own status lines travel with its report, and the two lines aren't
 dropped to get an answer, since the older check stops on pace alone. The hard
 stop still holds: whoever reads a refused report compares `context_tokens`
 with `hard_stop` by hand.
+
+The unknown newest size needs no new key or word. `turns` equals the newest
+boundary until the transcript shows a new message, so the check finds it in an
+older reader's report too, where the old size stands. The reader prints `noturn`
+in that place, which an older check refuses as a last entry. That refusal ends
+with the next message, and without it the older check could stop the session on
+the old size.
 
 The pace holds against the transcripts on hand. On this workspace's host,
 82 transcripts carry at least one boundary and 32 carry a gap between two.
