@@ -211,19 +211,21 @@ eq "PLUGIN_ROOT is declared rebindable" true "$(jq -c '.variables.PLUGIN_ROOT.re
 S=reconcile-engine
 koto init "$S" --template "$TPL" --var PLUGIN_ROOT="$PR" >/dev/null 2>&1 || { echo "FAIL: koto init"; exit 1; }
 next() { why_next "$S" --no-cleanup "$@" | jq -r '.state // .error.code // "?"'; }
+# The checks search ctx's answer from a here-string: a pipe into grep -q can
+# close before koto has written it all, and pipefail would fail the check.
 ctx() { koto context get "$S" "$1" 2>/dev/null; }
 
 # A blocked pass holds the state.
 echo 5 > "$STUB/read.rc"
 eq "a record read that fails holds the workflow in reconcile_pass" reconcile_pass "$(next)"
-ctx reconcile/refusal | grep -q '^case: unreadable' && pass "and names the case in reconcile/refusal" || fail "and names the case in reconcile/refusal" "$(ctx reconcile/refusal)"
+grep -q '^case: unreadable' <<<"$(ctx reconcile/refusal)" && pass "and names the case in reconcile/refusal" || fail "and names the case in reconcile/refusal" "$(ctx reconcile/refusal)"
 koto context exists "$S" reconcile/report.json && fail "no report while blocked" || pass "no report while blocked"
 rm -f "$STUB/read.rc"
 
 # A pending pass holds it too: the worker was missed, and its re-read is 30
 # seconds away.
 eq "a pass with the listing re-read still due holds the workflow in reconcile_pass" reconcile_pass "$(next)"
-ctx reconcile/progress | grep -q 're-checks left' && pass "and says so in reconcile/progress" || fail "and says so in reconcile/progress" "$(ctx reconcile/progress)"
+grep -q 're-checks left' <<<"$(ctx reconcile/progress)" && pass "and says so in reconcile/progress" || fail "and says so in reconcile/progress" "$(ctx reconcile/progress)"
 r=$(next --with-data '{"reconciled":"reported"}')
 [ "$r" != reconcile ] && [ "$(koto status "$S" 2>/dev/null | jq -r .current_state)" = reconcile_pass ] \
     && pass "evidence is refused in reconcile_pass ($r)" || fail "evidence is refused in reconcile_pass" "$r"
@@ -231,7 +233,7 @@ r=$(next --with-data '{"reconciled":"reported"}')
 set_clock 31
 eq "once the re-read is done the report is sealed and the workflow moves to reconcile" reconcile "$(next)"
 clear_clock
-ctx reconcile/report.md | grep -q 'not found on this read' && pass "the sealed report says the worker was not found on this read" || fail "the sealed report says the worker was not found on this read" "$(ctx reconcile/report.md)"
+grep -q 'not found on this read' <<<"$(ctx reconcile/report.md)" && pass "the sealed report says the worker was not found on this read" || fail "the sealed report says the worker was not found on this read" "$(ctx reconcile/report.md)"
 # koto's run start carries milliseconds; the deferral read takes it.
 RS=$(bash "$SC/coord-log.sh" run-start --session "$S" 2>/dev/null)
 grep -Eq '\.[0-9]+Z$' <<<"$RS" \

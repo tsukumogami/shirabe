@@ -271,8 +271,17 @@ eq "2: leg_wake=supported" supported "$(line leg_wake)"
 eq "2: no state= or tick= line" "" "$(printf '%s\n' "$OUT" | grep -E '^(state|tick)=')"
 
 # ---- 3. the relation and the carried keys ---------------------------------------------
-(cd "$W2" && koto session hierarchy "$B") | grep -qx "continues: $A" && ok "3: koto session hierarchy shows B continuing A" \
-    || bad "3: koto session hierarchy shows B continuing A" "$( (cd "$W2" && koto session hierarchy "$B") 2>&1)"
+# koto's whole answer first: a pipe into grep -q can close before koto has
+# written it all, and koto's failure would then read as no match.
+HIER=$(cd "$W2" && koto session hierarchy "$B" 2>&1)
+HIER_RC=$?
+if [ "$HIER_RC" -ne 0 ]; then
+    bad "3: koto session hierarchy shows B continuing A" "koto failed with exit $HIER_RC: $HIER"
+elif grep -qx "continues: $A" <<<"$HIER"; then
+    ok "3: koto session hierarchy shows B continuing A"
+else
+    bad "3: koto session hierarchy shows B continuing A" "$HIER"
+fi
 eq "3: B runs this plugin's root" "$PR" "$(cd "$W2" && bash "$PS/coord-log.sh" plugin-root --session "$B" 2>/dev/null | jq -r '.root')"
 BLOG="$(cd "$W2" && koto session dir "$B")/koto-$B.state.jsonl"
 eq "3: B's log holds no rebind" 0 "$(jq -s '[.[] | select((.type // "") | test("rebind"))] | length' "$BLOG")"

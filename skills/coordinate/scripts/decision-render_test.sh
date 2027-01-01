@@ -58,6 +58,9 @@ case_run() {
 }
 word() { printf '%s' "$OUT" | cut -d' ' -f1; }
 msg() { koto context get "$S" coord/decision_message.txt; }
+# The message is read whole first: a pipe into head can close before koto has
+# written it all.
+msg_line1() { head -n 1 <<<"$(msg)"; }
 keyseal() { printf '%s' "$OUT" | tr ' ' '\n' | sed -n 's/^keyseal:/sealed:/p'; }
 
 # --- the escalation -----------------------------------------------------------------
@@ -276,7 +279,7 @@ PRE_IDS=
 
 case_run "[$WITHDRAW]" "withdraw 6" decision_withdraw withdrawal
 eq "withdrawal: rendered" "message withdrawal 6 2" "$(printf '%s' "$OUT" | cut -d' ' -f1-4)"
-eq "withdrawal: names the decision and round" "Withdrawn: decision 6 round 2." "$(msg | head -1)"
+eq "withdrawal: names the decision and round" "Withdrawn: decision 6 round 2." "$(msg_line1)"
 case "$(msg)" in *"No answer is needed."*) ok "withdrawal: says no answer is needed" ;; *) bad "withdrawal: says no answer is needed" "$(msg)" ;; esac
 refused "withdrawal: an entry that owes none is refused" "[$(printf '%s' "$WITHDRAW" | jq -c '.owed = ""')]" "withdraw 6" decision_withdraw withdrawal
 
@@ -292,7 +295,7 @@ Decided by: coordinator
 EOF
 eq "reply to a worker: the decision, round, outcome, reason and who decided" "$(cat "$T/want")" "$(msg)"
 case_run "[$SETTLED_C]" "reply 5" decision_reply reply
-eq "reply to a coordinator: names the source's entry and round" "Answer: decision 2 round 1." "$(msg | head -1)"
+eq "reply to a coordinator: names the source's entry and round" "Answer: decision 2 round 1." "$(msg_line1)"
 refused "reply: an outcome without its reason is refused" "[$(printf '%s' "$SETTLED_W" | jq -c '.outcome = "keep it"')]" "reply 4" decision_reply reply
 refused "reply: an entry that owes none is refused" "[$(printf '%s' "$SETTLED_W" | jq -c '.owed = ""')]" "reply 4" decision_reply reply
 
